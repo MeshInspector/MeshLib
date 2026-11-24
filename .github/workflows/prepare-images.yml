@@ -292,6 +292,9 @@ jobs:
 
   windows-vcpkg-build-upload:
     if: ${{ inputs.need_windows_vcpkg_rebuild && !inputs.disable_windows }}
+    permissions:
+      id-token: write # OIDC -> AWS, for the S3 binary cache
+      contents: read
     timeout-minutes: 240
     runs-on: ${{ matrix.runner }}
     # install.bat (run inside the setup-vcpkg-windows action) picks the triplet
@@ -326,9 +329,9 @@ jobs:
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
+          role-to-assume: arn:aws:iam::259351611210:role/GitHubMeshLibAwsCredsRole
+          role-duration-seconds: 7200
           retry-max-attempts: 5
 
       # cache-only: this job exists to fill the cache, nothing here builds

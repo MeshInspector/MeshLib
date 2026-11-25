@@ -156,12 +156,12 @@ std::vector<char> loadCatalog( const std::string& fileName, const std::string& )
     return res;
 }
 
-/// makes the active locale again after a change of its name, domains or catalog paths
-void updateLocale()
+/// makes the locale of given name with the added domains and catalog paths
+std::locale generateLocale( const std::string& canonicalName )
 {
     // message facet for narrow characters only, as boost::locale::generator makes it
     // (no wide-character facets is crucial for Wasm support as we don't use ICU or iconv)
-    const auto infoLocale = boost::locale::util::create_info( std::locale::classic(), gLocaleCanonicalName );
+    const auto infoLocale = boost::locale::util::create_info( std::locale::classic(), canonicalName );
     const auto& data = std::use_facet<boost::locale::info>( infoLocale );
     boost::locale::gnu_gettext::messages_info info;
     info.language = data.language();
@@ -175,7 +175,7 @@ void updateLocale()
     // boost reads the files itself unless some of them are to be validated
     if ( !gValidatedDomains.empty() )
         info.callback = loadCatalog;
-    gLocale = std::locale( std::locale::classic(), boost::locale::gnu_gettext::create_messages_facet<char>( info ) );
+    return std::locale( std::locale::classic(), boost::locale::gnu_gettext::create_messages_facet<char>( info ) );
 }
 
 /// adds new domain and updates the active locale
@@ -187,7 +187,7 @@ void addLocaleDomain( const std::string& domainName, bool validateFormatStrings 
     const auto fileName = domainName.substr( 0, domainName.find( '/' ) );
     if ( validateFormatStrings && std::find( gValidatedDomains.begin(), gValidatedDomains.end(), fileName ) == gValidatedDomains.end() )
         gValidatedDomains.push_back( fileName );
-    updateLocale();
+    gLocale = generateLocale( gLocaleCanonicalName );
 }
 
 } // namespace
@@ -214,8 +214,7 @@ const std::locale& Locale::set( const std::string& localeName )
     // TODO: correct encoding processing
     if ( !gLocaleCanonicalName.ends_with( ".UTF-8" ) )
         gLocaleCanonicalName.append( ".UTF-8" );
-    updateLocale();
-    return gLocale;
+    return ( gLocale = generateLocale( gLocaleCanonicalName ) );
 }
 
 boost::signals2::connection Locale::onChanged( const std::function<void ( const std::string& )>& cb )
@@ -243,7 +242,7 @@ void Locale::addCatalogPath( const std::filesystem::path& path )
     if ( std::find( gLocaleDirs.begin(), gLocaleDirs.end(), path ) != gLocaleDirs.end() )
         return;
     gLocaleDirs.emplace_back( path );
-    updateLocale();
+    gLocale = generateLocale( gLocaleCanonicalName );
 }
 
 LocaleDomainId Locale::addDomain( const char* domainName, bool generic, bool validateFormatStrings )

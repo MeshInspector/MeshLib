@@ -63,30 +63,20 @@ std::unordered_map<std::string, std::string> gKnownLocales = {
 
 std::map<const char*, LocaleDomainId> gDomainCache = {};
 
-std::uint32_t swapBytes( std::uint32_t v )
-{
-    return ( v >> 24 ) | ( ( v >> 8 ) & 0xff00 ) | ( ( v << 8 ) & 0xff0000 ) | ( v << 24 );
-}
-
 /// makes not findable in the contents of .mo file the translations that cannot replace their originals in fmt::format or printf call
 void disableUnsafeTranslations( std::vector<char>& file, const std::string& fileName )
 {
     constexpr std::uint32_t cMagic = 0x950412de;
     if ( file.size() < 28 ) // header
         return;
-    bool swapped = false; // the file was written with another byte order
     auto get = [&]( size_t offset )
     {
         std::uint32_t v;
         std::memcpy( &v, file.data() + offset, sizeof( v ) );
-        return swapped ? swapBytes( v ) : v;
+        return v;
     };
     if ( get( 0 ) != cMagic )
-    {
-        swapped = true;
-        if ( get( 0 ) != cMagic )
-            return;
-    }
+        return;
     // tables of (length, offset) of original and translated strings
     const std::uint64_t num = get( 8 ), tables[2] = { get( 12 ), get( 16 ) };
     if ( tables[0] + num * 8 > file.size() || tables[1] + num * 8 > file.size() )

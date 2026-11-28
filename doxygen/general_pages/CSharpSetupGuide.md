@@ -264,7 +264,7 @@ When installing from a local directory, NuGet extracts the package into its glob
 ```sh
 rm -rf ~/.nuget/packages/meshlib
 ```
-On Windows, delete `%USERPROFILE%\.nuget\packages\meshlib`.
+On Windows, delete `%%USERPROFILE%\.nuget\packages\meshlib`.
 
 
 ## Try MeshLib with C# Examples

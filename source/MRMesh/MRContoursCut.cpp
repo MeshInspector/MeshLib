@@ -568,7 +568,8 @@ struct FaceHoles
 };
 
 // removes the faces that no other contour removed, and finds the holes of all of them; sets the contour points at the ends of the path edges
-// in exact, and every path edge in edgeCuts if it is given, with its cut triangle (see ExactCutPoints::cutTriangle) if exact has sortData
+// in exact if it has sortData or edgeCuts is given, and every path edge in edgeCuts, with its cut triangle (see ExactCutPoints::cutTriangle)
+// if exact has sortData
 FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge,
     ExactCutPoints& exact, HashMap<UndirectedEdgeId, FaceId>* edgeCuts = nullptr )
 {
@@ -591,6 +592,8 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
             edges.push_back( e );
             if ( e.undirected() >= firstNewEdge ) // a new edge is inside the face, while an old one has it on the left only
                 edges.push_back( e.sym() );
+            if ( !exact.sortData && !edgeCuts )
+                continue;
             exact.vertInters[topology.org( e )] = { i, pk };
             exact.vertInters[topology.dest( e )] = { i, pk + 1 };
             if ( edgeCuts )

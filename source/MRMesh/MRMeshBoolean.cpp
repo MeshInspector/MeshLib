@@ -356,6 +356,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices
     const SortIntersectionsData sortData{ inMesh, contours, converters.toInt, nullptr, 0, false };
     const VertId firstNewVert( mesh.topology.vertSize() );
+    [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
     // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
     auto cutRes = cutMesh( mesh, intContours, { .sortData = &sortData, .new2OldMap = outNew2Old ? &new2Old : nullptr,
@@ -369,6 +370,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
         return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
+#ifndef NDEBUG
+    // so every new face is a triangle: a failed monotone split, which can leave a polygon, is reported
+    for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )
+        assert( !mesh.topology.hasFace( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
+#endif
     convertIntFloatAllVerts( mesh, converters );
 
     // before any stitch changes the vertices: the second path of every closed pair goes along the first one from the same point

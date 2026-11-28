@@ -20,8 +20,9 @@ to** MeshLib's own top-level `LICENSE`, which covers only MeshLib itself.
   text was curated against**.
 
 The inclusion list is `doxygen/general_pages/ThirdpartyList.md`, reconciled against
-`.gitmodules` and `thirdparty/vcpkg/vcpkg.json`. Build- and test-only submodules (googletest,
-mrbind) are not shipped and are excluded (see `EXCLUDED_SUBMODULES` in the checker).
+`.gitmodules` and `thirdparty/vcpkg/vcpkg.json`. Submodules that ship nothing (googletest,
+mrbind) are excluded (see `EXCLUDED_SUBMODULES` in the checker); Google Test is still listed,
+because vcpkg builds ship its libraries from the vcpkg port.
 
 ## Shipping
 

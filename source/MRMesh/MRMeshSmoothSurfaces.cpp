@@ -99,6 +99,7 @@ struct Data
     Vector<double, FaceId> areas;
     double diag = 0;
     double bsplineThreshold = 0;
+    FitSmoothSurfacesSettings settings;
 
     Vector<Vector3d> pointsOf( const Vector<FaceId>& faces ) const
     {
@@ -164,15 +165,15 @@ void measure( Fit& r, const Vector<Vector3d>& pts )
 /// e.g. a thin cylinder to a small bump
 bool normalsAgree( const Data& d, const Vector<FaceId>& faces, const SmoothSurface& s )
 {
-    static const double cCos45 = std::cos( PI / 4 );
+    const double minCos = std::cos( d.settings.maxNormalAngle );
     double bad = 0, total = 0;
     for ( FaceId f : faces )
     {
         total += d.areas[f];
-        if ( std::abs( dot( surfaceNormal( s, d.centers[f] ), d.normals[f] ) ) < cCos45 )
+        if ( std::abs( dot( surfaceNormal( s, d.centers[f] ), d.normals[f] ) ) < minCos )
             bad += d.areas[f];
     }
-    return bad <= 0.2 * total;
+    return bad <= d.settings.maxDeviatedArea * total;
 }
 
 /// the axis of cylinder, cone or torus
@@ -330,11 +331,11 @@ Fit fitAnalytic( const Data& d, const Vector<FaceId>& faces )
             consider( findBestTorusWithAxis( sub, *axis ), true );
     }
 
-    // more complex type is taken only if it reduces the distance to the points 1.5 times;
+    // more complex type is taken only if it reduces the distance to the points minRmsReduction times;
     // the distance below 1e-6 of the size of the mesh is not distinguished from zero
     std::optional<Fit> res;
     for ( int t = cNumTypes - 1; t >= 0; --t )
-        if ( best[t] && boundedOnRevolution( d, faces, pts, best[t]->surf ) && ( !res || best[t]->rms <= std::max( 1.5 * res->rms, 1e-6 * d.diag ) ) )
+        if ( best[t] && boundedOnRevolution( d, faces, pts, best[t]->surf ) && ( !res || best[t]->rms <= std::max( d.settings.minRmsReduction * res->rms, 1e-6 * d.diag ) ) )
             res = best[t];
     return *res; // the plane always exists and is bounded
 }
@@ -390,11 +391,11 @@ FittedSmoothSurface toFitted( const Data& d, const Vector<FaceId>& faces, const 
     };
 }
 
-/// replaces the fit with B-spline surface if the fit is farther than the threshold and the B-spline surface is 1.5 times closer
+/// replaces the fit with B-spline surface if the fit is farther than the threshold and the B-spline surface is minRmsReduction times closer
 void improveByBSpline( const Data& d, const Vector<FaceId>& faces, Fit& fit )
 {
     if ( fit.rms > d.bsplineThreshold )
-        if ( auto bs = fitBSpline( d, faces ); bs && 1.5 * bs->rms < fit.rms )
+        if ( auto bs = fitBSpline( d, faces ); bs && d.settings.minRmsReduction * bs->rms < fit.rms )
             fit = std::move( *bs );
 }
 
@@ -442,6 +443,7 @@ Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmo
     auto d = makeData( mp.mesh, mp.region );
     if ( !d )
         return unexpected( std::move( d.error() ) );
+    d->settings = settings;
 
     Vector<FaceId> faces;
     for ( FaceId f : mp.mesh.topology.getFaceIds( mp.region ) )
@@ -457,13 +459,14 @@ Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmo
     return toFitted( *d, faces, fit );
 }
 
-Expected<MeshSmoothSurfaces> fitSmoothSurfaces( const Mesh& mesh, const Face2RegionMap& face2region,
+Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& mesh, const Face2RegionMap& face2region,
     const FitSmoothSurfacesSettings& settings, const ProgressCallback& progress )
 {
     MR_TIMER;
     auto d = makeData( mesh, nullptr );
     if ( !d )
         return unexpected( std::move( d.error() ) );
+    d->settings = settings;
 
     Vector<Vector<FaceId>, RegionId> faces;
     for ( FaceId f : mesh.topology.getValidFaces() )
@@ -501,12 +504,10 @@ Expected<MeshSmoothSurfaces> fitSmoothSurfaces( const Mesh& mesh, const Face2Reg
     }, subprogress( progress, 0.5f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
-    MeshSmoothSurfaces res;
-    res.bsplineThreshold = float( d->bsplineThreshold );
-    res.surfaces.resize( faces.size(), { .surface = Plane3d() } );
+    Vector<FittedSmoothSurface, RegionId> res( faces.size(), { .surface = Plane3d() } );
     for ( RegionId r( 0 ); r < fits.endId(); ++r )
         if ( !faces[r].empty() )
-            res.surfaces[r] = toFitted( *d, faces[r], fits[r] );
+            res[r] = toFitted( *d, faces[r], fits[r] );
     reportProgress( progress, 1.0f );
     return res;
 }

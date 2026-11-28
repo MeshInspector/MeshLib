@@ -21,9 +21,9 @@ TEST( MRMesh, FitSmoothSurfaces )
     EXPECT_EQ( numCylRegions, 3 );
     auto res = fitSmoothSurfaces( cyl, cylRegions );
     ASSERT_TRUE( res.has_value() );
-    ASSERT_EQ( res->surfaces.size(), 3 );
+    ASSERT_EQ( res->size(), 3 );
     int planes = 0, cylinders = 0;
-    for ( const auto& s : res->surfaces )
+    for ( const auto& s : *res )
     {
         EXPECT_LT( s.maxDist, 1e-5f );
         if ( std::holds_alternative<Plane3d>( s.surface ) )
@@ -43,14 +43,14 @@ TEST( MRMesh, FitSmoothSurfaces )
     EXPECT_EQ( cylinders, 1 );
 
     // a single region gets the same surface
-    for ( RegionId r( 0 ); r < res->surfaces.endId(); ++r )
+    for ( RegionId r( 0 ); r < res->endId(); ++r )
     {
         FaceBitSet region( cyl.topology.faceSize() );
         for ( FaceId f : cyl.topology.getValidFaces() )
             region.set( f, cylRegions[f] == r );
         const auto single = fitSmoothSurface( { cyl, &region } );
         ASSERT_TRUE( single.has_value() );
-        EXPECT_EQ( *single, res->surfaces[r] );
+        EXPECT_EQ( *single, (*res)[r] );
     }
     const FaceBitSet empty;
     EXPECT_FALSE( fitSmoothSurface( { cyl, &empty } ).has_value() );
@@ -61,17 +61,17 @@ TEST( MRMesh, FitSmoothSurfaces )
         sphere.points[v] += 0.01f * Vector3f( std::sin( 12.9898f * float( v ) ), std::sin( 78.233f * float( v ) ), std::sin( 37.719f * float( v ) ) );
     res = fitSmoothSurfaces( sphere, Face2RegionMap( sphere.topology.faceSize(), RegionId( 0 ) ) );
     ASSERT_TRUE( res.has_value() );
-    ASSERT_EQ( res->surfaces.size(), 1 );
-    const auto* s = std::get_if<Sphere3d>( &res->surfaces.front().surface );
+    ASSERT_EQ( res->size(), 1 );
+    const auto* s = std::get_if<Sphere3d>( &res->front().surface );
     ASSERT_TRUE( s );
     EXPECT_NEAR( s->radius, 1, 0.01 );
     EXPECT_LT( s->center.length(), 0.01 );
-    EXPECT_LT( res->surfaces.front().rms, 0.02f );
+    EXPECT_LT( res->front().rms, 0.02f );
 
     const auto torusMesh = makeTorus( 2.0f, 0.5f, 32, 32 );
     res = fitSmoothSurfaces( torusMesh, Face2RegionMap( torusMesh.topology.faceSize(), RegionId( 0 ) ) );
     ASSERT_TRUE( res.has_value() );
-    const auto* t = std::get_if<Torus3d>( &res->surfaces.front().surface );
+    const auto* t = std::get_if<Torus3d>( &res->front().surface );
     ASSERT_TRUE( t );
     EXPECT_NEAR( t->majorRadius, 2, 0.01 );
     EXPECT_NEAR( t->minorRadius, 0.5, 0.01 );
@@ -84,14 +84,19 @@ TEST( MRMesh, FitSmoothSurfaces )
     const Face2RegionMap waveRegions( wave.topology.faceSize(), RegionId( 0 ) );
     res = fitSmoothSurfaces( wave, waveRegions, { .bsplineThreshold = 1e-3f } );
     ASSERT_TRUE( res.has_value() );
-    const auto* bs = std::get_if<std::shared_ptr<const FittedBSplineSurface>>( &res->surfaces.front().surface );
+    const auto* bs = std::get_if<std::shared_ptr<const FittedBSplineSurface>>( &res->front().surface );
     ASSERT_TRUE( bs && *bs );
-    EXPECT_LT( res->surfaces.front().maxDist, 1e-3f );
-    EXPECT_NEAR( (*bs)->maxError, res->surfaces.front().maxDist, 1e-6 );
+    EXPECT_LT( res->front().maxDist, 1e-3f );
+    EXPECT_NEAR( (*bs)->maxError, res->front().maxDist, 1e-6 );
 
     res = fitSmoothSurfaces( wave, waveRegions, { .bsplineThreshold = 1e-3f, .allowBSplines = false } );
     ASSERT_TRUE( res.has_value() );
-    EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( res->surfaces.front().surface ) );
+    EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( res->front().surface ) );
+
+    // the simplest surface if more complex ones are required to be much closer
+    res = fitSmoothSurfaces( wave, waveRegions, { .allowBSplines = false, .minRmsReduction = 1e3f } );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_TRUE( std::holds_alternative<Plane3d>( res->front().surface ) );
 
     // single region: B-spline only with given threshold
     const auto single = fitSmoothSurface( wave, { .bsplineThreshold = 1e-3f } );

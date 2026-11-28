@@ -282,6 +282,7 @@ Expected<PointCloud> fromPly( std::istream& in, const PointsLoadSettings& settin
     {
         .colors = settings.colors,
         .normals = &res.normals,
+        .xf = settings.outXf,
         .callback = settings.callback,
         .telemetrySignal = settings.telemetrySignal
     };

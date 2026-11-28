@@ -778,6 +778,7 @@ static Expected<TriMesh> fromPlyAsTriMesh( std::istream& in, const MeshLoadSetti
         .triCornerUvCoords = settings.triCornerUvCoords,
         .normals = settings.normals,
         .texture = settings.texture,
+        .xf = settings.xf,
         .dir = dir,
         .callback = subprogress( settings.callback, 0.0f, 0.9f ),
         .telemetrySignal = settings.telemetrySignal

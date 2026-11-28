@@ -348,19 +348,20 @@ ViewportGL::ScaledPickRes ViewportGL::pickObjectsInRect( const PickParameters& p
 
         updatedRect.min = Vector2i( Vector2d( updatedRect.min ) * downScaleRatio );
         updatedRect.max = Vector2i( Vector2d( updatedRect.max ) * downScaleRatio );
-        updatedParams.baseRenderParams.viewport =
+        const auto& vp = updatedParams.baseRenderParams.viewport =
             Vector4i( Vector4d( updatedParams.baseRenderParams.viewport ) * downScaleRatio );
+        // rounding can put the last row or column of the rect outside of the downscaled viewport, where nothing is rendered
+        updatedRect = updatedRect.intersection( Box2i( {}, Vector2i( vp.z - 1, vp.w - 1 ) ) );
     }
 
     auto resColors = pickObjectsInRect_( updatedParams, updatedRect );
-    BasePickResults res( resColors.size() );
+    PickResults res( resColors.size() );
     ParallelFor( resColors, [&] ( size_t i )
     {
         auto geomId = resColors[i].color[1];
         if ( geomId >= params.renderVector.size() || !params.renderVector[geomId] )
             return;
-        res[i].geomId = geomId;
-        res[i].primId = resColors[i].color[0];
+        res[i] = { { geomId, resColors[i].color[0] }, float( resColors[i].color[3] ) / float( 0xffffffff ) };
     } );
     return { res,updatedRect };
 }

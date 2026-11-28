@@ -21,7 +21,7 @@ namespace MR
 struct FittedBSplineSurface;
 
 /// a smooth surface fitted to a region of a mesh:
-/// - the plane has unit normal;
+/// - the plane has unit normal directed as the normals of the triangles of the region;
 /// - the cylinder has unit direction, and its center and length span the vertices of the region along the axis;
 /// - the cone has unit direction from its apex to the region, and its height spans the vertices of the region;
 /// - the torus has unit axis;
@@ -45,7 +45,7 @@ struct FitSmoothSurfacesSettings
 {
     /// if the root-mean-square distance from the vertices of a region to its best analytic surface is above this value,
     /// then a B-spline surface is fitted to the region with this maximum distance from the vertices, and taken if it is minRmsReduction times closer;
-    /// if not positive, then 2.5 times the median of these distances over all regions is taken:
+    /// if not positive, then 2.5 times the lower median of these distances over the regions with at least 14 vertices is taken:
     /// most regions are expected to be analytic, and then the distances are the noise of the mesh;
     /// fitSmoothSurface of a single region does not try B-spline surfaces if this value is not positive
     float bsplineThreshold = 0;
@@ -53,8 +53,8 @@ struct FitSmoothSurfacesSettings
     /// if false, then only analytic surfaces are fitted
     bool allowBSplines = true;
 
-    /// a more complex surface (plane, cylinder, cone, sphere, torus, B-spline from the simplest) is taken only if
-    /// it reduces the root-mean-square distance from the vertices of the region this many times
+    /// the simplest surface (plane, cylinder, cone, sphere, torus, B-spline) is taken, whose root-mean-square distance from the vertices
+    /// of the region is at most this many times larger than the smallest distance of all surfaces
     float minRmsReduction = 1.5f;
 
     /// a curved surface is rejected if the normals of more than this fraction of the area of the region
@@ -65,12 +65,13 @@ struct FitSmoothSurfacesSettings
     float maxNormalAngle = PI_F / 4;
 };
 
-/// fits a surface to every region of the mesh: the simplest of plane, cylinder, cone, sphere and torus, unless a more complex one
-/// is closer to the vertices of the region (see FitSmoothSurfacesSettings); curved surfaces fitted to a different shape are rejected
+/// fits a surface to every region of the mesh: the simplest of plane, cylinder, cone, sphere and torus, which is not much farther
+/// from the vertices of the region than the closest of them (see FitSmoothSurfacesSettings::minRmsReduction); a curved type is fitted
+/// only to more vertices than its parameters (5 of cylinder, 6 of cone, 4 of sphere, 7 of torus); curved surfaces fitted to a different shape are rejected
 /// (if their normals deviate from the normals of the triangles, or if a surface of revolution is cut by the region only on one side,
 /// e.g. a cylinder fitted to a small bump); the regions far from all analytic surfaces get B-spline surfaces;
 /// the regions are given by the faces of the mesh, e.g. selected by the user or found by MeshComponents::getAllComponentsMap with separating edges;
-/// \param face2region the region of every valid face of the mesh
+/// \param face2region the region of every valid face of the mesh, the faces with invalid ids are ignored
 /// \return the surface of every region, the regions without faces get planes with zero normals;
 /// or an error if the mesh has no triangles or zero size, or the operation is canceled
 [[nodiscard]] MRMESH_API Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& mesh, const Face2RegionMap& face2region,
@@ -78,8 +79,9 @@ struct FitSmoothSurfacesSettings
 
 /// fits a surface to one region of the mesh in the same way as fitSmoothSurfaces;
 /// \param mp the mesh and its region, the whole mesh if the region is null
-/// \return an error if the region has no triangles or the mesh has zero size
-[[nodiscard]] MRMESH_API Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmoothSurfacesSettings& settings = {} );
+/// \return an error if the region has no triangles or the mesh has zero size, or the operation is canceled
+[[nodiscard]] MRMESH_API Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmoothSurfacesSettings& settings = {},
+    const ProgressCallback& progress = {} );
 
 /// signed distance from the point to the surface: positive outside of sphere, torus, cylinder and cone (away from the axis),
 /// and in the direction of the normal of plane and B-spline surface; cylinder and cone are infinite here

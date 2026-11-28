@@ -11,7 +11,9 @@
 #include "MRTimer.h"
 
 #include <array>
+#include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 
 namespace MR
@@ -63,32 +65,28 @@ Vector3d surfaceNormal( const SmoothSurface& s, const Vector3d& p )
     if ( const auto* plane = std::get_if<Plane3d>( &s ) )
         return plane->n;
     if ( const auto* sphere = std::get_if<Sphere3d>( &s ) )
-    {
-        const Vector3d d = p - sphere->center;
-        return d / std::max( d.length(), 1e-12 );
-    }
+        return ( p - sphere->center ).normalized();
+    if ( const auto* torus = std::get_if<Torus3d>( &s ) )
+        return torus->normal( p );
     if ( const auto* bs = std::get_if<std::shared_ptr<const FittedBSplineSurface>>( &s ) )
     {
         assert( *bs );
         return bsplineNormal( **bs, ( *bs )->project( p ) );
     }
-    const auto* cyl = std::get_if<Cylinder3d>( &s );
     const auto* cone = std::get_if<Cone3d>( &s );
-    const auto* torus = std::get_if<Torus3d>( &s );
-    const Line3d axis = cyl ? cyl->mainAxis : cone ? cone->axis : Line3d( torus->center, torus->axis );
-    const auto [rv, h] = radialAndHeight( axis, p );
-    const double rho = rv.length();
-    const Vector3d er = rv / std::max( rho, 1e-12 );
-    if ( cyl )
+    const Line3d axis = cone ? cone->axis : std::get<Cylinder3d>( s ).mainAxis;
+    const Vector3d er = radialAndHeight( axis, p ).first.normalized();
+    if ( !cone )
         return er;
-    if ( cone )
-        return er * std::cos( cone->angle ) - axis.d * std::sin( cone->angle );
-    const Vector3d n = er * ( rho - torus->majorRadius ) + h * axis.d;
-    return n / std::max( n.length(), 1e-12 );
+    return er * std::cos( cone->angle ) - axis.d * std::sin( cone->angle );
 }
 
 namespace
 {
+
+/// the number of parameters of every analytic type in the order of SmoothSurface alternatives:
+/// plane, cylinder, cone, sphere and torus; a curved type is fitted only to more points than its parameters
+constexpr std::array<size_t, 5> cNumParams{ 3, 5, 6, 4, 7 };
 
 /// the mesh in the form convenient for the fitting
 struct Data
@@ -117,12 +115,12 @@ struct Data
         return res;
     }
 
-    FaceBitSet bitSet( const Vector<FaceId>& faces ) const
+    std::vector<EdgeLoop> boundaryOf( const Vector<FaceId>& faces ) const
     {
-        FaceBitSet res( mesh->topology.faceSize() );
+        FaceBitSet region( mesh->topology.faceSize() );
         for ( FaceId f : faces )
-            res.set( f );
-        return res;
+            region.set( f );
+        return findLeftBoundary( mesh->topology, &region );
     }
 };
 
@@ -132,9 +130,10 @@ struct Fit
     SmoothSurface surf;
     double rms = 0;
     double maxDist = 0;
+    size_t numPts = 0;
 };
 
-/// evenly chosen elements of v, at most maxNum of them
+/// one pseudo-random element from each of maxNum equal ranges of v; not with a constant step, which can take one row of a regular grid
 template<typename T>
 Vector<T> subsample( const Vector<T>& v, size_t maxNum )
 {
@@ -142,23 +141,35 @@ Vector<T> subsample( const Vector<T>& v, size_t maxNum )
         return v;
     Vector<T> res;
     res.reserve( maxNum );
+    std::uint64_t state = 0x9E3779B97F4A7C15ull;
     for ( size_t i = 0; i < maxNum; ++i )
-        res.push_back( v[i * ( v.size() - 1 ) / ( maxNum - 1 )] );
+    {
+        const size_t begin = i * v.size() / maxNum, end = ( i + 1 ) * v.size() / maxNum;
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        res.push_back( v[begin + size_t( state >> 33 ) % ( end - begin )] );
+    }
     return res;
 }
 
 /// computes the root-mean-square and the maximum distances from the points to the surface
-void measure( Fit& r, const Vector<Vector3d>& pts )
+void measure( Fit& r, const Vector<Vector3d>& pts, bool parallel = false )
 {
+    Vector<double> dists( pts.size() );
+    auto dist = [&]( size_t i ) { dists[i] = std::abs( signedDistance( r.surf, pts[i] ) ); };
+    if ( parallel )
+        ParallelFor( dists, dist );
+    else
+        for ( size_t i = 0; i < pts.size(); ++i )
+            dist( i );
     double sum = 0, mx = 0;
-    for ( const auto& p : pts )
+    for ( double x : dists )
     {
-        const double dist = std::abs( signedDistance( r.surf, p ) );
-        sum += sqr( dist );
-        mx = std::max( mx, dist );
+        sum += sqr( x );
+        mx = std::max( mx, x );
     }
     r.rms = pts.empty() ? 0 : std::sqrt( sum / double( pts.size() ) );
     r.maxDist = mx;
+    r.numPts = pts.size();
 }
 
 /// the normals of the triangles must mostly agree with the normals of a curved surface, otherwise it is fitted to a shape of different kind,
@@ -190,15 +201,14 @@ std::optional<Line3d> revolutionAxis( const SmoothSurface& s )
 
 /// a region on a surface of revolution with exactly one boundary loop going around the axis would be unbounded on one side,
 /// e.g. a small bump on a plane, fitted by a cylinder
-bool boundedOnRevolution( const Data& d, const Vector<FaceId>& faces, const Vector<Vector3d>& pts, const SmoothSurface& s )
+bool boundedOnRevolution( const Data& d, const std::vector<EdgeLoop>& loops, const Vector<Vector3d>& pts, const Fit& fit )
 {
-    const auto axis = revolutionAxis( s );
+    const auto axis = revolutionAxis( fit.surf );
     if ( !axis )
         return true;
-    const auto region = d.bitSet( faces );
     const Vector3d x = axis->d.perpendicular().first, y = cross( axis->d, x );
     int around = 0;
-    for ( const auto& loop : findLeftBoundary( d.mesh->topology, &region ) )
+    for ( const auto& loop : loops )
     {
         double total = 0, prev = 0;
         for ( size_t i = 0; i <= loop.size(); ++i )
@@ -214,45 +224,30 @@ bool boundedOnRevolution( const Data& d, const Vector<FaceId>& faces, const Vect
     }
     if ( around != 1 )
         return true;
-    // a loop around the apex of a cone bounds it
-    if ( std::holds_alternative<Cone3d>( s ) )
+    // a loop around the apex of a cone bounds it, the apex of a scanned cone is within the noise from the vertices
+    if ( std::holds_alternative<Cone3d>( fit.surf ) )
+    {
+        const double tol = std::max( 5e-6 * d.diag, 3 * fit.rms );
         for ( const auto& p : pts )
-            if ( ( p - axis->p ).length() < 5e-6 * d.diag )
+            if ( ( p - axis->p ).length() < tol )
                 return true;
+    }
     return false;
-}
-
-bool isFinite( const Vector3d& v )
-{
-    return std::isfinite( v.x + v.y + v.z );
 }
 
 bool isFinite( const SmoothSurface& s )
 {
     if ( const auto* plane = std::get_if<Plane3d>( &s ) )
-        return isFinite( plane->n ) && std::isfinite( plane->d );
+        return plane->n.isFinite() && std::isfinite( plane->d );
     if ( const auto* cyl = std::get_if<Cylinder3d>( &s ) )
-        return isFinite( cyl->center() ) && isFinite( cyl->direction() ) && std::isfinite( cyl->radius );
+        return cyl->center().isFinite() && cyl->direction().isFinite() && std::isfinite( cyl->radius );
     if ( const auto* cone = std::get_if<Cone3d>( &s ) )
-        return isFinite( cone->center() ) && isFinite( cone->direction() ) && std::isfinite( cone->angle );
+        return cone->center().isFinite() && cone->direction().isFinite() && std::isfinite( cone->angle );
     if ( const auto* sphere = std::get_if<Sphere3d>( &s ) )
-        return isFinite( sphere->center ) && std::isfinite( sphere->radius );
+        return sphere->center.isFinite() && std::isfinite( sphere->radius );
     if ( const auto* torus = std::get_if<Torus3d>( &s ) )
-        return isFinite( torus->center ) && isFinite( torus->axis ) && std::isfinite( torus->majorRadius + torus->minorRadius );
+        return torus->center.isFinite() && torus->axis.isFinite() && std::isfinite( torus->majorRadius + torus->minorRadius );
     return true;
-}
-
-/// the best plane through the points
-Plane3d fitPlane( const Vector<Vector3d>& pts )
-{
-    PointAccumulator acc;
-    for ( const auto& p : pts )
-        acc.addPoint( p );
-    Vector3d c, vals;
-    Matrix3d vecs;
-    if ( !acc.getCenteredCovarianceEigen( c, vecs, vals ) )
-        return Plane3d::fromDirAndPt( Vector3d( 0, 0, 1 ), c );
-    return Plane3d::fromDirAndPt( vecs.x, c );
 }
 
 /// minimizes the sum of squared distances from the points to the cylinder, the cone or the torus starting from given one
@@ -266,26 +261,19 @@ SmoothSurface refine( const SmoothSurface& s, const Vector<Vector3d>& pts )
         if ( refined == *torus )
             return s;
         // without major radius it is a sphere
-        if ( refined.majorRadius < 1e-3 * refined.minorRadius )
+        if ( std::abs( refined.majorRadius ) < 1e-3 * refined.minorRadius )
             return Sphere3d( refined.center, refined.minorRadius );
         return refined;
     }
-    // the refinements of cylinder and cone need at least 7 points, and a surface through fewer points (e.g. a cylinder through
-    // two triangles) is found by them too if all the points are repeated: it does not change the closest surface
-    Vector<Vector3d> repeated;
-    while ( pts.size() < 7 && repeated.size() < 7 )
-        for ( const auto& q : pts )
-            repeated.push_back( q );
-    const auto& ps = repeated.empty() ? pts : repeated;
     SmoothSurface res = s;
     if ( const auto* cyl = std::get_if<Cylinder3d>( &s ) )
-        res = refineCylinder( ps, *cyl );
+        res = refineCylinder( pts, *cyl );
     else if ( const auto* cone = std::get_if<Cone3d>( &s ) )
-        res = refineCone( ps, *cone );
+        res = refineCone( pts, *cone );
     return isFinite( res ) ? res : s;
 }
 
-/// the simplest of plane, cylinder, cone, sphere and torus, which fits the faces not much worse than any more complex of them
+/// the simplest of plane, cylinder, cone, sphere and torus, which fits the faces not much worse than the best of them
 Fit fitAnalytic( const Data& d, const Vector<FaceId>& faces )
 {
     const auto pts = d.pointsOf( faces );
@@ -301,16 +289,15 @@ Fit fitAnalytic( const Data& d, const Vector<FaceId>& faces )
     }
 
     // the best surface of every analytic type, in the order of SmoothSurface alternatives
-    constexpr int cNumTypes = 5;
-    std::array<std::optional<Fit>, cNumTypes> best;
+    std::array<std::optional<Fit>, cNumParams.size()> best;
     auto consider = [&]( const auto& fitted, bool refined )
     {
         if ( !fitted )
             return;
         SmoothSurface s = *fitted;
         if ( refined )
-            s = refine( s, sub );
-        if ( !isFinite( s ) || ( !std::holds_alternative<Plane3d>( s ) && !normalsAgree( d, faces, s ) ) )
+            s = refine( s, pts );
+        if ( pts.size() <= cNumParams[s.index()] || !isFinite( s ) || !normalsAgree( d, faces, s ) )
             return;
         Fit r{ .surf = std::move( s ) };
         measure( r, pts );
@@ -318,33 +305,72 @@ Fit fitAnalytic( const Data& d, const Vector<FaceId>& faces )
         if ( !b || r.rms < b->rms )
             b = std::move( r );
     };
-    consider( std::optional<Plane3d>( fitPlane( pts ) ), false );
-    if ( pts.size() >= 4 )
+
+    // the plane is always kept (even not finite, e.g. for NaN vertices) and oriented as the triangles
+    PointAccumulator acc;
+    for ( const auto& p : pts )
+        acc.addPoint( p );
+    auto plane = acc.getBestPlane();
+    Vector3d areaNormal;
+    for ( FaceId f : faces )
+        areaNormal += d.areas[f] * d.normals[f];
+    if ( dot( plane.n, areaNormal ) < 0 )
+        plane = -plane;
+    best[0] = Fit{ .surf = plane };
+    measure( *best[0], pts );
+
+    const auto axis = findRevolutionAxis( normalLines );
+    consider( findBestCylinderByNormals( sub, ns ), true );
+    consider( findBestConeByTangentPlanes( sub, tangentPlanes ), true );
+    if ( axis )
+        consider( findBestConeWithAxis( sub, *axis ), true );
+    consider( findBestSphere( sub ), false );
+    if ( axis )
+        consider( findBestTorusWithAxis( sub, *axis ), true );
+
+    // only the surfaces bounding the region are taken; the boundary of the region is found only if needed
+    std::optional<std::vector<EdgeLoop>> loops;
+    std::array<std::optional<bool>, cNumParams.size()> boundedCache;
+    auto bounded = [&]( size_t t )
     {
-        const auto axis = findRevolutionAxis( normalLines );
-        consider( findBestCylinderByNormals( sub, ns ), true );
-        consider( findBestConeByTangentPlanes( sub, tangentPlanes ), true );
-        if ( axis )
-            consider( findBestConeWithAxis( sub, *axis ), true );
-        consider( findBestSphere( sub ), false );
-        if ( axis )
-            consider( findBestTorusWithAxis( sub, *axis ), true );
+        if ( !boundedCache[t] )
+        {
+            if ( !loops && revolutionAxis( best[t]->surf ) )
+                loops = d.boundaryOf( faces );
+            boundedCache[t] = !loops || boundedOnRevolution( d, *loops, pts, *best[t] );
+        }
+        return *boundedCache[t];
+    };
+
+    // the smallest distance of the bounded surfaces
+    std::array<size_t, cNumParams.size()> order;
+    for ( size_t t = 0; t < order.size(); ++t )
+        order[t] = t;
+    std::sort( order.begin(), order.end(), [&]( size_t a, size_t b )
+        { return ( best[a] ? best[a]->rms : DBL_MAX ) < ( best[b] ? best[b]->rms : DBL_MAX ); } );
+    double minRms = DBL_MAX;
+    for ( size_t t : order )
+    {
+        if ( best[t] && bounded( t ) )
+        {
+            minRms = best[t]->rms;
+            break;
+        }
     }
 
-    // more complex type is taken only if it reduces the distance to the points minRmsReduction times;
+    // the simplest surface not minRmsReduction times farther than the closest one;
     // the distance below 1e-6 of the size of the mesh is not distinguished from zero
-    std::optional<Fit> res;
-    for ( int t = cNumTypes - 1; t >= 0; --t )
-        if ( best[t] && boundedOnRevolution( d, faces, pts, best[t]->surf ) && ( !res || best[t]->rms <= std::max( d.settings.minRmsReduction * res->rms, 1e-6 * d.diag ) ) )
-            res = best[t];
-    return *res; // the plane always exists and is bounded
+    const double limit = std::max( d.settings.minRmsReduction * minRms, 1e-6 * d.diag );
+    for ( size_t t = 0; t < best.size(); ++t )
+        if ( best[t] && best[t]->rms <= limit && bounded( t ) )
+            return *best[t];
+    return *best[0];
 }
 
 /// B-spline surface fitted to the faces, if they have one boundary loop not touching itself
-std::optional<Fit> fitBSpline( const Data& d, const Vector<FaceId>& faces )
+std::optional<Fit> fitBSpline( const Data& d, const Vector<FaceId>& faces, const ProgressCallback& progress )
 {
-    const auto region = d.bitSet( faces );
-    const auto loops = findLeftBoundary( d.mesh->topology, &region );
+    const auto loops = d.boundaryOf( faces );
     if ( loops.size() != 1 )
         return {};
     Vector<VertId> loopVerts;
@@ -353,11 +379,15 @@ std::optional<Fit> fitBSpline( const Data& d, const Vector<FaceId>& faces )
     std::sort( loopVerts.begin(), loopVerts.end() );
     if ( std::adjacent_find( loopVerts.begin(), loopVerts.end() ) != loopVerts.end() )
         return {};
-    auto bs = fitBSplineSurfaceToMesh( { *d.mesh, &region }, { .tolerance = d.bsplineThreshold } );
+    FaceBitSet region( d.mesh->topology.faceSize() );
+    for ( FaceId f : faces )
+        region.set( f );
+    // the threshold is a root-mean-square distance, and the tolerance is the maximum one, which is about 3 times larger for noisy vertices
+    auto bs = fitBSplineSurfaceToMesh( { *d.mesh, &region }, { .tolerance = 3 * d.bsplineThreshold }, progress );
     if ( !bs )
         return {};
     Fit res{ .surf = std::shared_ptr<const FittedBSplineSurface>( std::make_shared<FittedBSplineSurface>( std::move( *bs ) ) ) };
-    measure( res, d.pointsOf( faces ) );
+    measure( res, d.pointsOf( faces ), true );
     return res;
 }
 
@@ -392,10 +422,10 @@ FittedSmoothSurface toFitted( const Data& d, const Vector<FaceId>& faces, const 
 }
 
 /// replaces the fit with B-spline surface if the fit is farther than the threshold and the B-spline surface is minRmsReduction times closer
-void improveByBSpline( const Data& d, const Vector<FaceId>& faces, Fit& fit )
+void improveByBSpline( const Data& d, const Vector<FaceId>& faces, Fit& fit, const ProgressCallback& progress = {} )
 {
     if ( fit.rms > d.bsplineThreshold )
-        if ( auto bs = fitBSpline( d, faces ); bs && d.settings.minRmsReduction * bs->rms < fit.rms )
+        if ( auto bs = fitBSpline( d, faces, progress ); bs && d.settings.minRmsReduction * bs->rms < fit.rms )
             fit = std::move( *bs );
 }
 
@@ -437,7 +467,7 @@ Expected<Data> makeData( const Mesh& mesh, const FaceBitSet* region )
 
 } //anonymous namespace
 
-Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmoothSurfacesSettings& settings )
+Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmoothSurfacesSettings& settings, const ProgressCallback& progress )
 {
     MR_TIMER;
     auto d = makeData( mp.mesh, mp.region );
@@ -453,9 +483,13 @@ Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmo
         return unexpected( "Region is empty" );
 
     auto fit = fitAnalytic( *d, faces );
+    if ( !reportProgress( progress, 0.1f ) )
+        return unexpectedOperationCanceled();
     d->bsplineThreshold = settings.bsplineThreshold;
     if ( settings.allowBSplines && d->bsplineThreshold > 0 )
-        improveByBSpline( *d, faces, fit );
+        improveByBSpline( *d, faces, fit, subprogress( progress, 0.1f, 1.0f ) );
+    if ( !reportProgress( progress, 1.0f ) )
+        return unexpectedOperationCanceled();
     return toFitted( *d, faces, fit );
 }
 
@@ -472,6 +506,8 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
     for ( FaceId f : mesh.topology.getValidFaces() )
     {
         const RegionId r = face2region[f];
+        if ( !r )
+            continue;
         if ( r >= faces.size() )
             faces.resize( r + 1 );
         faces[r].push_back( f );
@@ -488,13 +524,22 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
     d->bsplineThreshold = settings.bsplineThreshold;
     if ( !( d->bsplineThreshold > 0 ) )
     {
-        // the noise of the mesh: most regions are expected to have analytic surfaces
-        Vector<double> rms;
+        // the noise of the mesh: most regions are expected to have analytic surfaces; the lower median, so that a freeform region does not raise
+        // the threshold above itself, of the regions with enough vertices, since the surfaces of the smaller ones pass near all their vertices
+        constexpr size_t cMinPts = 2 * cNumParams.back();
+        Vector<double> rms, smallRms;
         for ( RegionId r( 0 ); r < fits.endId(); ++r )
             if ( !faces[r].empty() )
-                rms.push_back( fits[r].rms );
-        std::nth_element( rms.begin(), rms.begin() + rms.size() / 2, rms.end() );
-        d->bsplineThreshold = std::max( 2.5 * rms[rms.size() / 2], 1e-6 * d->diag );
+                ( fits[r].numPts >= cMinPts ? rms : smallRms ).push_back( fits[r].rms );
+        if ( rms.empty() )
+            rms = std::move( smallRms );
+        if ( !rms.empty() )
+        {
+            const auto median = rms.begin() + ( rms.size() - 1 ) / 2;
+            std::nth_element( rms.begin(), median, rms.end() );
+            d->bsplineThreshold = 2.5 * *median;
+        }
+        d->bsplineThreshold = std::max( d->bsplineThreshold, 1e-6 * d->diag );
     }
 
     if ( settings.allowBSplines && !ParallelFor( fits, [&]( RegionId r )

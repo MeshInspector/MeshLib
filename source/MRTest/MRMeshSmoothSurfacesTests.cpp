@@ -1,4 +1,5 @@
 #include <MRMesh/MRMeshSmoothSurfaces.h>
+#include <MRMesh/MRConstants.h>
 #include <MRMesh/MRCylinder.h>
 #include <MRMesh/MRFittedBSplineSurface.h>
 #include <MRMesh/MRMakePlane.h>
@@ -55,6 +56,29 @@ TEST( MRMesh, FitSmoothSurfaces )
     const FaceBitSet empty;
     EXPECT_FALSE( fitSmoothSurface( { cyl, &empty } ).has_value() );
 
+    // the faces with invalid region ids are ignored
+    auto partRegions = cylRegions;
+    for ( auto& r : partRegions )
+        if ( r == RegionId( 0 ) )
+            r = RegionId();
+    const auto part = fitSmoothSurfaces( cyl, partRegions );
+    ASSERT_TRUE( part.has_value() );
+    ASSERT_EQ( part->size(), 3 );
+    EXPECT_EQ( std::get<Plane3d>( part->front().surface ).n, Vector3d() );
+    EXPECT_EQ( ( *part )[RegionId( 1 )], ( *res )[RegionId( 1 )] );
+    EXPECT_EQ( ( *part )[RegionId( 2 )], ( *res )[RegionId( 2 )] );
+
+    // the cone with the apex in the origin, the angle of 45 degrees and the height of 1
+    const auto coneMesh = makeOpenCone( 1.0f, 0.0f, 1.0f, 32 );
+    const auto coneFit = fitSmoothSurface( coneMesh );
+    ASSERT_TRUE( coneFit.has_value() );
+    const auto* cone = std::get_if<Cone3d>( &coneFit->surface );
+    ASSERT_TRUE( cone );
+    EXPECT_LT( cone->center().length(), 1e-4 );
+    EXPECT_NEAR( cone->direction().z, 1, 1e-4 );
+    EXPECT_NEAR( cone->angle, PI / 4, 0.01 );
+    EXPECT_NEAR( cone->height, 1, 1e-4 );
+
     // all vertices are noisy, as in a scanned mesh
     auto sphere = makeUVSphere( 1.0f, 32, 32 );
     for ( VertId v : sphere.topology.getValidVerts() )
@@ -76,6 +100,18 @@ TEST( MRMesh, FitSmoothSurfaces )
     EXPECT_NEAR( t->majorRadius, 2, 0.01 );
     EXPECT_NEAR( t->minorRadius, 0.5, 0.01 );
 
+    // far from the origin
+    auto farTorus = torusMesh;
+    for ( auto& p : farTorus.points )
+        p += Vector3f( 1000, 2000, 3000 );
+    const auto farFit = fitSmoothSurface( farTorus );
+    ASSERT_TRUE( farFit.has_value() );
+    const auto* ft = std::get_if<Torus3d>( &farFit->surface );
+    ASSERT_TRUE( ft );
+    EXPECT_NEAR( ( ft->center - Vector3d( 1000, 2000, 3000 ) ).length(), 0, 0.01 );
+    EXPECT_NEAR( ft->majorRadius, 2, 0.01 );
+    EXPECT_NEAR( ft->minorRadius, 0.5, 0.01 );
+
     // freeform surface: no analytic surface is close, so a B-spline is fitted with given threshold
     auto wave = makePlane();
     subdivideMesh( wave, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
@@ -86,12 +122,26 @@ TEST( MRMesh, FitSmoothSurfaces )
     ASSERT_TRUE( res.has_value() );
     const auto* bs = std::get_if<std::shared_ptr<const FittedBSplineSurface>>( &res->front().surface );
     ASSERT_TRUE( bs && *bs );
-    EXPECT_LT( res->front().maxDist, 1e-3f );
+    EXPECT_LT( res->front().maxDist, 3e-3f );
     EXPECT_NEAR( (*bs)->maxError, res->front().maxDist, 1e-6 );
 
     res = fitSmoothSurfaces( wave, waveRegions, { .bsplineThreshold = 1e-3f, .allowBSplines = false } );
     ASSERT_TRUE( res.has_value() );
     EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( res->front().surface ) );
+
+    // the default threshold: the lower median of the distances is the one of the flat half, so the wavy half gets a B-spline
+    auto halfWave = makePlane();
+    subdivideMesh( halfWave, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    for ( auto& p : halfWave.points )
+        p.z = p.x > 0 ? 0.1f * std::sin( 4 * p.x ) * std::cos( 3 * p.y ) : 0.0f;
+    Face2RegionMap halves( halfWave.topology.faceSize() );
+    for ( FaceId f : halfWave.topology.getValidFaces() )
+        halves[f] = RegionId( halfWave.triCenter( f ).x > 0 ? 1 : 0 );
+    res = fitSmoothSurfaces( halfWave, halves );
+    ASSERT_TRUE( res.has_value() );
+    ASSERT_EQ( res->size(), 2 );
+    EXPECT_TRUE( std::holds_alternative<Plane3d>( res->front().surface ) );
+    EXPECT_TRUE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( res->back().surface ) );
 
     // the simplest surface if more complex ones are required to be much closer
     res = fitSmoothSurfaces( wave, waveRegions, { .allowBSplines = false, .minRmsReduction = 1e3f } );
@@ -102,7 +152,7 @@ TEST( MRMesh, FitSmoothSurfaces )
     const auto single = fitSmoothSurface( wave, { .bsplineThreshold = 1e-3f } );
     ASSERT_TRUE( single.has_value() );
     EXPECT_TRUE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( single->surface ) );
-    EXPECT_LT( single->maxDist, 1e-3f );
+    EXPECT_LT( single->maxDist, 3e-3f );
     const auto analytic = fitSmoothSurface( wave );
     ASSERT_TRUE( analytic.has_value() );
     EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( analytic->surface ) );

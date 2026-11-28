@@ -21,6 +21,7 @@ struct PlyLoadParams
     TriCornerUVCoords* triCornerUvCoords = nullptr;///< optional load artifact: per-corner uv-coordinates for each triangle
     VertNormals* normals = nullptr;  ///< optional load artifact: per-vertex normals
     MeshTexture* texture = nullptr;  ///< optional load artifact: texture image
+    AffineXf3f* xf = nullptr;        ///< optional output: transform for the loaded points to improve precision of their coordinates stored as doubles in the file
 
     std::filesystem::path dir;       ///< directory to load texture files from
     ProgressCallback callback;       ///< callback for set progress and stop process

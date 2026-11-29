@@ -1619,9 +1619,6 @@
     <ClCompile Include="MRMeshToStepBRep.cpp">
       <Filter>Source Files\IO</Filter>
     </ClCompile>
-    <ClCompile Include="MRMeshToStepFit.cpp">
-      <Filter>Source Files\IO</Filter>
-    </ClCompile>
     <ClCompile Include="MRMeshSave.cpp">
       <Filter>Source Files\IO</Filter>
     </ClCompile>

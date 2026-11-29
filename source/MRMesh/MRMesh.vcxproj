@@ -804,7 +804,6 @@
     <ClCompile Include="MRMeshTopology.cpp" />
     <ClCompile Include="MRMeshToStep.cpp" />
     <ClCompile Include="MRMeshToStepBRep.cpp" />
-    <ClCompile Include="MRMeshToStepFit.cpp" />
     <ClCompile Include="MRMeshBuilder.cpp" />
     <ClCompile Include="MRVertDuplication.cpp" />
     <ClCompile Include="MRMeshLoad.cpp" />

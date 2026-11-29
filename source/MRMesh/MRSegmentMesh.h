@@ -40,4 +40,9 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
     const GroupOrder& groupOrder, int numSegments,
     FaceColors* outFaceColors = nullptr ); ///< optional output face coloring where all faces of one segment share the same color
 
+/// executes grouping of segments till desired number of segments is reached,
+/// then returns the mapping: FaceId -> RegionId in [0, numSegments), invalid faces are mapped in invalid RegionId
+[[nodiscard]] MRMESH_API Face2RegionMap findSegmentRegions( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments );
+
 } //namespace MR

@@ -42,8 +42,11 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     return res;
 }
 
-UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
-    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+namespace
+{
+
+/// executes grouping of segments till desired number of segments is reached, and returns the root face of each face's segment
+FaceMap findSegmentRoots( const MeshTopology& topology, const GroupOrder& groupOrder, int numSegments )
 {
     MR_TIMER;
     int numMerges = topology.numValidFaces() - numSegments;
@@ -57,7 +60,16 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
        [[maybe_unused]] auto p = unionFindStruct.unite( groupOrder[i].aFace, groupOrder[i].bFace );
        assert( p.second );
     }
-    const auto & roots = unionFindStruct.roots();
+    return unionFindStruct.roots();
+}
+
+} //anonymous namespace
+
+UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+{
+    MR_TIMER;
+    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
 
     UndirectedEdgeBitSet res( topology.undirectedEdgeSize() );
     BitSetParallelForAll( res, [&]( UndirectedEdgeId ue )
@@ -93,6 +105,13 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     }
 
     return res;
+}
+
+Face2RegionMap findSegmentRegions( const MeshTopology& topology, const GroupOrder& groupOrder, int numSegments )
+{
+    MR_TIMER;
+    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
+    return getUniqueRootIds( roots, topology.getValidFaces() ).first;
 }
 
 } //namespace MR

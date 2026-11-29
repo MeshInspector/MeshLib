@@ -2,6 +2,7 @@
 #include <MRMesh/MRConstants.h>
 #include <MRMesh/MRLine3.h>
 #include <MRMesh/MRPlane3.h>
+#include <MRMesh/MRSphere.h>
 #include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
 #include <cstdint>
@@ -187,6 +188,71 @@ TEST( MRMesh, FindBestSphereCap )
     EXPECT_LT( rt.majorRadius, 1e-3 );
     EXPECT_NEAR( rt.minorRadius, 7, 1e-3 );
     EXPECT_NEAR( ( rt.center - c ).length(), 0, 1e-3 );
+}
+
+TEST( MRMesh, RefineSphere )
+{
+    std::mt19937 gen( 0 );
+    const Vector3d c( 3, -2, 5 ), dir = Vector3d( 1, 2, 3 ).normalized();
+    const auto [u, v] = dir.perpendicular();
+    const double radius = 7;
+    const Sphere3d truth( c, radius );
+    const auto cost = [&]( const Sphere3d& x, const Vector<Vector3d>& ps )
+    {
+        double sum = 0;
+        for ( const auto& p : ps )
+            sum += sqr( x.distance( p ) );
+        return sum;
+    };
+    // the points of a cap of 0.5 radians with given number of rings and points in a ring, shifted along the normals by noise
+    const auto noisyCap = [&]( int rings, int ringPts, double amp )
+    {
+        Vector<Vector3d> pts;
+        for ( int i = 0; i < rings; ++i )
+            for ( int j = 0; j < ringPts; ++j )
+            {
+                const double theta = 0.5 * i / rings, phi = 2 * PI * j / ringPts;
+                const Vector3d n = std::cos( theta ) * dir + std::sin( theta ) * ( std::cos( phi ) * u + std::sin( phi ) * v );
+                pts.push_back( c + ( radius + noise( gen, amp ) ) * n );
+            }
+        return pts;
+    };
+
+    // exact points: the refinement keeps the sphere, and finds it from a shifted one
+    const auto exact = noisyCap( 10, 10, 0 );
+    const auto same = refineSphere( exact, truth );
+    EXPECT_NEAR( ( same.center - c ).length(), 0, 1e-9 );
+    EXPECT_NEAR( same.radius, radius, 1e-9 );
+    const Sphere3d shifted( c + Vector3d( 0.3, -0.2, 0.1 ), 6.5 );
+    const auto found = refineSphere( exact, shifted );
+    EXPECT_NEAR( ( found.center - c ).length(), 0, 1e-7 );
+    EXPECT_NEAR( found.radius, radius, 1e-7 );
+
+    // noisy points: the refined sphere is closer to them than the algebraic one of findBestSphere and than the true one
+    const auto noisy = noisyCap( 10, 10, 0.2 );
+    const auto algebraic = findBestSphere( noisy );
+    ASSERT_TRUE( algebraic );
+    const auto refined = refineSphere( noisy, *algebraic );
+    EXPECT_LE( cost( refined, noisy ), cost( *algebraic, noisy ) );
+    EXPECT_LT( cost( refined, noisy ), cost( truth, noisy ) );
+    EXPECT_LE( cost( refineSphere( noisy, shifted ), noisy ), cost( shifted, noisy ) );
+
+    // more points than the minimization uses: with all the points the sum of squared distances is the smallest, and with 100 points it is the largest
+    const auto many = noisyCap( 100, 300, 0.05 );
+    const auto def = refineSphere( many, shifted );
+    const auto all = refineSphere( many, shifted, SIZE_MAX );
+    const auto few = refineSphere( many, shifted, 100 );
+    EXPECT_LE( cost( all, many ), cost( def, many ) );
+    EXPECT_LT( cost( def, many ), cost( few, many ) );
+    EXPECT_LT( cost( few, many ), cost( shifted, many ) );
+    EXPECT_NEAR( def.radius, radius, 1e-2 );
+    EXPECT_NEAR( few.radius, radius, 0.2 );
+
+    // too few points
+    const Vector<Vector3d> four( exact.begin(), exact.begin() + 4 );
+    const auto kept = refineSphere( four, shifted );
+    EXPECT_EQ( kept.center, shifted.center );
+    EXPECT_EQ( kept.radius, shifted.radius );
 }
 
 TEST( MRMesh, FindBestCircleShortArc )

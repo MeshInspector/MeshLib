@@ -93,6 +93,25 @@
       "version": "1be298e1bd68957e4cd352e1f676f00e07dcfb57"
     },
     {
+      "id": "googletest",
+      "modules": [
+        "MRTest",
+        "MRTestCuda"
+      ],
+      "license": "BSD-3-Clause",
+      "upstream": "https://github.com/google/googletest",
+      "license_source": "https://raw.githubusercontent.com/google/googletest/v1.18.0/LICENSE",
+      "source": {
+        "type": "vcpkg-registry",
+        "ports": [
+          "gtest"
+        ]
+      },
+      "version": {
+        "gtest": "1.18.0#0"
+      }
+    },
+    {
       "id": "libtiff",
       "modules": [
         "MRMesh"

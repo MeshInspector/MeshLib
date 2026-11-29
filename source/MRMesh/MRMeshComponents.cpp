@@ -561,6 +561,84 @@ size_t getNumComponents( const MeshPart& meshPart, FaceIncidence incidence, cons
     return res;
 }
 
+MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
+{
+    MR_TIMER;
+    const auto& topology = meshPart.mesh.topology;
+    const FaceBitSet& region = topology.getFaceIds( meshPart.region );
+    MeshPartTopologyMetrics res;
+    res.numFaces = int( region.count() );
+    if ( res.numFaces == 0 )
+        return res;
+
+    // left boundary edges: region face on the left, not-region face or hole on the right
+    EdgeBitSet leftBd( topology.edgeSize() );
+    std::atomic<int> numUndirectedEdges{ 0 }, numBdEdges{ 0 };
+    BitSetParallelForAll( leftBd, [&]( EdgeId e )
+    {
+        const bool l = contains( region, topology.left( e ) );
+        const bool r = contains( region, topology.right( e ) );
+        if ( e.even() && ( l || r ) )
+            numUndirectedEdges.fetch_add( 1, std::memory_order_relaxed );
+        if ( l && !r )
+        {
+            numBdEdges.fetch_add( 1, std::memory_order_relaxed );
+            leftBd.set( e );
+        }
+    } );
+    res.numUndirectedEdges = numUndirectedEdges;
+    res.numBdEdges = numBdEdges;
+
+    std::atomic<int> numVerts{ 0 }, numVertFans{ 0 }, numNonManifoldVerts{ 0 };
+    BitSetParallelFor( topology.getValidVerts(), [&]( VertId v )
+    {
+        bool incident = false;
+        int fans = 0; // the number of left boundary edges originating in v
+        for ( EdgeId e : orgRing( topology, v ) )
+        {
+            if ( !contains( region, topology.left( e ) ) )
+                continue;
+            incident = true;
+            if ( leftBd.test( e ) )
+                ++fans;
+        }
+        if ( !incident )
+            return;
+        fans = std::max( fans, 1 ); // all faces around v are in region
+        numVerts.fetch_add( 1, std::memory_order_relaxed );
+        numVertFans.fetch_add( fans, std::memory_order_relaxed );
+        if ( fans > 1 )
+            numNonManifoldVerts.fetch_add( 1, std::memory_order_relaxed );
+    } );
+    res.numVerts = numVerts;
+    res.numVertFans = numVertFans;
+    res.numNonManifoldVerts = numNonManifoldVerts;
+
+    // count boundary loops, continuing each loop inside the same fan of region faces in every vertex
+    for ( EdgeId e0 : leftBd )
+    {
+        ++res.numHoles;
+        EdgeId e = e0;
+        do
+        {
+            leftBd.reset( e );
+            // rotate clockwise around the destination of e from e.sym() till leaving the region
+            e = e.sym();
+            do
+                e = topology.prev( e );
+            while ( contains( region, topology.right( e ) ) );
+            assert( contains( region, topology.left( e ) ) );
+        } while ( e != e0 );
+    }
+
+    res.numComponents = int( getNumComponents( meshPart, FaceIncidence::PerEdge ) );
+    res.eulerCharacteristic = res.numVertFans - res.numUndirectedEdges + res.numFaces;
+    assert( ( res.eulerCharacteristic + res.numHoles ) % 2 == 0 );
+    res.numHandles = res.numComponents - ( res.eulerCharacteristic + res.numHoles ) / 2;
+    assert( res.numHandles >= 0 );
+    return res;
+}
+
 std::pair<std::vector<FaceBitSet>, int> getAllComponents( const MeshPart& meshPart, int maxComponentCount,
     FaceIncidence incidence /*= FaceIncidence::PerEdge*/, const UndirectedEdgeBitSet * isCompBd /*= {}*/ )
 {

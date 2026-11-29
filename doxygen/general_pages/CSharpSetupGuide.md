@@ -214,7 +214,7 @@ For deployment, you might wish to publish for a single RID (single platform), wh
 dotnet publish -r linux-x64 --self-contained false
 ```
 
-This copies only about 125 MB of libraries to the output directory (about 80 MB for `win-x64`), as opposed to 530 MB.
+This copies only about 125 MB to the output directory (about 80 MB for `win-x64`), as opposed to about 530 MB.
 
 Supported platform IDs are: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`.
 

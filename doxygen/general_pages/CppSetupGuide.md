@@ -207,14 +207,15 @@ cd MeshLib
 git submodule update --init thirdparty/imgui
 ```
  3. **Install/Build [Dependencies](\ref ThirdParty) and Compile**:
+ <br/> Each script asks *"Build with emscripten?"* and waits 5 seconds: `y` (multi-threaded), `s` (single-threaded) and `l` (multi-threaded wasm64) select an [Emscripten build](\ref CppSetupWASMLocalBuild); any other key, or no keypress within 5 seconds, gives the native build needed here.
 ```sh
-./scripts/build_cpm_thirdparty.sh  # Do not select emscripten in the corresponding question
-./scripts/build_source.sh          # Do not select emscripten in the corresponding question
+./scripts/build_cpm_thirdparty.sh
+./scripts/build_source.sh
 ```
-You may also run the scripts in the non-interactive mode (see [Building WebAssembly with MeshLib Using Emscripten](\ref CppSetupWASM) for more info):
+`build_source.sh` then also asks, with the same 5-second timeout, whether to build Release (default yes) and Debug (default no). To run both scripts without any prompt (scripts, CI), pre-set all the answers:
 ```sh
 MR_EMSCRIPTEN=OFF ./scripts/build_cpm_thirdparty.sh
-MR_EMSCRIPTEN=OFF ./scripts/build_source.sh
+MR_EMSCRIPTEN=OFF MESHLIB_BUILD_RELEASE=ON MESHLIB_BUILD_DEBUG=OFF ./scripts/build_source.sh
 ```
 > [!NOTE]
 > Dependencies are installed automatically on Ubuntu only. Elsewhere `build_cpm_thirdparty.sh` prints *"Unsupported system. Installing dependencies is your responsibility."*, so install the equivalents of [`requirements/ubuntu.txt`](https://github.com/MeshInspector/MeshLib/blob/master/requirements/ubuntu.txt) yourself first.

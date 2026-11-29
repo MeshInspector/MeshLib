@@ -11,6 +11,7 @@
 #include "MRCone3.h"
 #include "MRTorus3.h"
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace MR
@@ -163,5 +164,25 @@ private:
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)
 [[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000 );
+
+/// calls f( i ) for one index i from each of maxNum equal ranges of [0, size) if size > maxNum, otherwise for every index;
+/// the index in a range is pseudo-random, because indices with a constant step can take one row of a regular grid; the generator is the same on all platforms
+template <typename F>
+void forEachSubsampledIndex( size_t size, size_t maxNum, F && f )
+{
+    if ( size <= maxNum )
+    {
+        for ( size_t i = 0; i < size; ++i )
+            f( i );
+        return;
+    }
+    std::uint64_t state = 0x9E3779B97F4A7C15ull;
+    for ( size_t i = 0; i < maxNum; ++i )
+    {
+        const size_t begin = i * size / maxNum, end = ( i + 1 ) * size / maxNum;
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        f( begin + size_t( state >> 33 ) % ( end - begin ) );
+    }
+}
 
 } // namespace MR

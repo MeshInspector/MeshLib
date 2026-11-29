@@ -5,6 +5,7 @@
 #include <MRMesh/MRMakePlane.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshBuilder.h>
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRMeshSubdivide.h>
 #include <MRMesh/MRTorus.h>
@@ -156,6 +157,76 @@ TEST( MRMesh, FitSmoothSurfaces )
     const auto analytic = fitSmoothSurface( wave );
     ASSERT_TRUE( analytic.has_value() );
     EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( analytic->surface ) );
+
+    // cancellation inside the fitting of B-spline surface, even if the callback returns false only once
+    auto cancelOnce = [&]( float after )
+    {
+        return [after, calls = 0]( float p ) mutable { return !( p >= after && ++calls == 2 ); };
+    };
+    EXPECT_FALSE( fitSmoothSurface( wave, { .bsplineThreshold = 1e-3f }, cancelOnce( 0.1f ) ).has_value() );
+    EXPECT_FALSE( fitSmoothSurfaces( wave, waveRegions, { .bsplineThreshold = 1e-3f }, cancelOnce( 0.5f ) ).has_value() );
+}
+
+TEST( MRMesh, FitSmoothSurfacesNoisy )
+{
+    auto noise = []( VertId v, float a )
+    {
+        return a * Vector3f( std::sin( 12.9898f * float( v ) ), std::sin( 78.233f * float( v ) ), std::sin( 37.719f * float( v ) ) );
+    };
+
+    // a noisy cylinder with vertices inside its side
+    auto cyl = makeOpenCylinder( 1.0f, -1.0f, 1.0f, 64 );
+    subdivideMesh( cyl, { .maxEdgeLen = 0.1f, .maxEdgeSplits = 100000 } );
+    for ( VertId v : cyl.topology.getValidVerts() )
+    {
+        auto& p = cyl.points[v];
+        const Vector2f r = Vector2f( p.x, p.y ).normalized();
+        p = Vector3f( r.x, r.y, p.z ) + noise( v, 0.01f );
+    }
+    const auto cylFit = fitSmoothSurface( cyl );
+    ASSERT_TRUE( cylFit.has_value() );
+    const auto* c = std::get_if<Cylinder3d>( &cylFit->surface );
+    ASSERT_TRUE( c );
+    EXPECT_NEAR( c->radius, 1, 0.01 );
+    EXPECT_NEAR( std::abs( c->direction().z ), 1, 1e-3 );
+
+    // a small bump on a plane is not a part of a cylinder or a torus cut on one side only, but a cone with the apex in the bump is fine
+    auto bumpy = makePlane();
+    subdivideMesh( bumpy, { .maxEdgeLen = 0.03f, .maxEdgeSplits = 100000 } );
+    for ( auto& p : bumpy.points )
+        p.z = 0.05f * std::exp( -( sqr( p.x ) + sqr( p.y ) ) / 0.01f );
+    FaceBitSet bump( bumpy.topology.faceSize() );
+    for ( FaceId f : bumpy.topology.getValidFaces() )
+        bump.set( f, bumpy.triCenter( f ).z > 0.01f );
+    const auto bumpFit = fitSmoothSurface( { bumpy, &bump } );
+    ASSERT_TRUE( bumpFit.has_value() );
+    EXPECT_FALSE( std::holds_alternative<Cylinder3d>( bumpFit->surface ) );
+    EXPECT_FALSE( std::holds_alternative<Torus3d>( bumpFit->surface ) );
+    EXPECT_LT( bumpFit->rms, 2e-3f );
+
+    // noisy flat strips of 8 vertices: more complex surfaces pass closer to their vertices only due to their parameters
+    int planes = 0;
+    for ( int k = 0; k < 10; ++k )
+    {
+        Mesh strip;
+        for ( int i = 0; i < 4; ++i )
+            for ( int j = 0; j < 2; ++j )
+                strip.points.emplace_back( float( i ), float( j ), 0.1f * std::sin( 12.9898f * float( 8 * k + 2 * i + j + 1 ) ) );
+        Triangulation t;
+        for ( int i = 0; i < 3; ++i )
+        {
+            t.push_back( { VertId( 2 * i ), VertId( 2 * i + 2 ), VertId( 2 * i + 1 ) } );
+            t.push_back( { VertId( 2 * i + 1 ), VertId( 2 * i + 2 ), VertId( 2 * i + 3 ) } );
+        }
+        strip.topology = MeshBuilder::fromTriangles( t );
+        const auto stripFit = fitSmoothSurface( strip );
+        ASSERT_TRUE( stripFit.has_value() );
+        if ( std::holds_alternative<Plane3d>( stripFit->surface ) )
+            ++planes;
+        else // too few vertices for other types
+            EXPECT_TRUE( std::holds_alternative<Sphere3d>( stripFit->surface ) );
+    }
+    EXPECT_GE( planes, 5 );
 }
 
 } //namespace MR

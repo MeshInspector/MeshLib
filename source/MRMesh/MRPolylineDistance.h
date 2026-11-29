@@ -21,7 +21,7 @@ struct PolylinePolylineDistanceResult
  * \param rigidB2A rigid transformation from B-polyline space to A-polyline space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger, then the function exits returning maxDistanceSq and no valid point in a
  */
-[[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findMaxDistanceOneWay( const Polyline3& a, const Polyline3& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(polyline) [[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findMaxDistanceOneWay( const Polyline3& a, const Polyline3& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the vertex of one polyline most distant from the other polyline (in both directions),
@@ -31,7 +31,7 @@ struct PolylinePolylineDistanceResult
  * \param rigidB2A rigid transformation from B-polyline space to A-polyline space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger, then the function exits returning maxDistanceSq and one valid point only
  */
-[[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findMaxDistance( const Polyline3& a, const Polyline3& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(polyline) [[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findMaxDistance( const Polyline3& a, const Polyline3& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the point of B-polyline (inside its segments as well, not only in vertices) most distant from A-polyline;
@@ -46,7 +46,7 @@ struct PolylinePolylineDistanceResult
  * \param rigidB2A rigid transformation from B-polyline space to A-polyline space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger, then the function exits returning maxDistanceSq and no valid point in a
  */
-[[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findHausdorffDistanceOneWay( const Polyline3& a, const Polyline3& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(polyline) [[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findHausdorffDistanceOneWay( const Polyline3& a, const Polyline3& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the point of one polyline (not only in vertices) most distant from the other polyline (in both directions);
@@ -59,6 +59,6 @@ struct PolylinePolylineDistanceResult
  * \param rigidB2A rigid transformation from B-polyline space to A-polyline space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger, then the function exits returning maxDistanceSq and one valid point only
  */
-[[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findHausdorffDistance( const Polyline3& a, const Polyline3& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(polyline) [[nodiscard]] MRMESH_API PolylinePolylineDistanceResult findHausdorffDistance( const Polyline3& a, const Polyline3& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 } // namespace MR

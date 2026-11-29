@@ -84,7 +84,7 @@ MRMESH_API MeshMeshCollisionStatus findCollisionStatus( const MeshPart& a, const
  * \param rigidB2A rigid transformation from B-mesh space to A mesh space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq and no valid point in a
  */
-MRMESH_API MeshMeshDistanceResult findMaxDistanceOneWay( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API MeshMeshDistanceResult findMaxDistanceOneWay( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the vertex of one mesh most distant from the other mesh (in both directions)
@@ -92,7 +92,7 @@ MRMESH_API MeshMeshDistanceResult findMaxDistanceOneWay( const MeshPart& a, cons
  * \param rigidB2A rigid transformation from B-mesh space to A mesh space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq and one valid point only
  */
-MRMESH_API MeshMeshDistanceResult findMaxDistance( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API MeshMeshDistanceResult findMaxDistance( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief returns the maximum of the squared distances from each B-mesh vertex to A-mesh;
@@ -126,7 +126,7 @@ MRMESH_API float findMaxDistanceSq( const MeshPart& a, const MeshPart& b, const 
  * \param rigidB2A rigid transformation from B-mesh space to A mesh space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq and no valid point in a
  */
-MRMESH_API MeshMeshDistanceResult findHausdorffDistanceOneWay( const MeshPart& a, const MeshPart& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API MeshMeshDistanceResult findHausdorffDistanceOneWay( const MeshPart& a, const MeshPart& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the point of one mesh (not only in vertices) most distant from the other mesh (in both directions);
@@ -138,7 +138,7 @@ MRMESH_API MeshMeshDistanceResult findHausdorffDistanceOneWay( const MeshPart& a
  * \param rigidB2A rigid transformation from B-mesh space to A mesh space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq and one valid point only
  */
-MRMESH_API MeshMeshDistanceResult findHausdorffDistance( const MeshPart& a, const MeshPart& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API MeshMeshDistanceResult findHausdorffDistance( const MeshPart& a, const MeshPart& b, float tolerance, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /// \}
 

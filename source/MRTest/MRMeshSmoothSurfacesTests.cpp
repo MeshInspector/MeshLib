@@ -175,9 +175,11 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
         return a * Vector3f( std::sin( 12.9898f * float( v ) ), std::sin( 78.233f * float( v ) ), std::sin( 37.719f * float( v ) ) );
     };
 
-    // a noisy cylinder with vertices inside its side
+    // a noisy cylinder with vertices inside its side, enough for the parallel computations and the subsampling
     auto cyl = makeOpenCylinder( 1.0f, -1.0f, 1.0f, 64 );
-    subdivideMesh( cyl, { .maxEdgeLen = 0.1f, .maxEdgeSplits = 100000 } );
+    subdivideMesh( cyl, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    EXPECT_GT( cyl.topology.numValidVerts(), 2000 );
+    EXPECT_GT( cyl.topology.numValidFaces(), 4096 );
     for ( VertId v : cyl.topology.getValidVerts() )
     {
         auto& p = cyl.points[v];
@@ -237,6 +239,29 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
             EXPECT_TRUE( std::holds_alternative<Sphere3d>( stripFit->surface ) );
     }
     EXPECT_GE( planes, 8 ); // 9 with MSVC
+
+    // coarse fillets of 3 segments across, 8 vertices: the cylinder passes through them exactly, as the sphere does through the two rings
+    for ( float len : { 0.5f, 5.0f } )
+    {
+        Mesh fillet;
+        for ( int i = 0; i < 4; ++i )
+            for ( int j = 0; j < 2; ++j )
+                fillet.points.emplace_back( std::cos( PI_F / 6 * float( i ) ), std::sin( PI_F / 6 * float( i ) ), len * float( j ) );
+        Triangulation t;
+        for ( int i = 0; i < 3; ++i )
+        {
+            t.push_back( { VertId( 2 * i ), VertId( 2 * i + 2 ), VertId( 2 * i + 1 ) } );
+            t.push_back( { VertId( 2 * i + 1 ), VertId( 2 * i + 2 ), VertId( 2 * i + 3 ) } );
+        }
+        fillet.topology = MeshBuilder::fromTriangles( t );
+        const auto filletFit = fitSmoothSurface( fillet );
+        ASSERT_TRUE( filletFit.has_value() );
+        const auto* fc = std::get_if<Cylinder3d>( &filletFit->surface );
+        ASSERT_TRUE( fc );
+        EXPECT_NEAR( fc->radius, 1, 1e-5 );
+        EXPECT_NEAR( std::abs( fc->direction().z ), 1, 1e-5 );
+        EXPECT_NEAR( fc->length, len, 1e-5 );
+    }
 
     // noisy part of a sphere
     auto sphere = makeUVSphere( 1.0f, 64, 64 );

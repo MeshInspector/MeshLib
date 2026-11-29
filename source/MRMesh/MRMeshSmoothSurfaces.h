@@ -47,8 +47,8 @@ struct FitSmoothSurfacesSettings
     /// if the root-mean-square distance from the vertices of a region to its selected analytic surface is above this value,
     /// then a B-spline surface is fitted to the region with 3 times this value as the maximum distance from the vertices (the maximum distance
     /// from noisy vertices is about 3 times the root-mean-square one), and the surface is selected again among the analytic ones and the B-spline one;
-    /// if not positive, then 2.5 times the lower median of these distances over the regions with at least 14 vertices is taken:
-    /// most regions are expected to be analytic, and then the distances are the noise of the mesh;
+    /// if not positive, then 2.5 times the lower median of these distances over the regions with at least 14 vertices is taken,
+    /// but not less than 1e-6 of the diagonal of the mesh: most regions are expected to be analytic, and then the distances are the noise of the mesh;
     /// fitSmoothSurface of a single region does not try B-spline surfaces if this value is not positive
     float bsplineThreshold = 0;
 
@@ -72,7 +72,8 @@ struct FitSmoothSurfacesSettings
 
 /// fits a surface to every region of the mesh: the simplest of plane, cylinder, cone, sphere and torus, which is not much farther
 /// from the vertices of the region than the closest of them (see FitSmoothSurfacesSettings::minRmsReduction); a curved type is fitted
-/// only to at least twice as many vertices as its parameters (5 of cylinder, 6 of cone, 4 of sphere, 7 of torus); curved surfaces fitted to a different shape are rejected
+/// only to more vertices than its parameters (5 of cylinder, 6 of cone, 4 of sphere, 7 of torus), and to fewer than twice as many only if it passes through them
+/// within 1e-6 of the diagonal of the mesh (e.g. a coarse fillet of two rows of vertices); curved surfaces fitted to a different shape are rejected
 /// (if their normals deviate from the normals of the triangles, or if a surface of revolution is cut by the region only on one side,
 /// e.g. a cylinder fitted to a small bump, but a cone with its apex near a vertex of the region is kept); the regions far from all analytic surfaces
 /// get B-spline surfaces, if they have one boundary loop not touching itself and at least 35 vertices;

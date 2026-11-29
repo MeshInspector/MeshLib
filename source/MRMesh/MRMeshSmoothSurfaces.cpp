@@ -111,8 +111,8 @@ namespace
 {
 
 /// the number of parameters of every analytic type in the order of SmoothSurface alternatives:
-/// plane, cylinder, cone, sphere and torus; a curved type is fitted only to at least twice as many points as its parameters,
-/// since with fewer points their distances are too small by chance to compare the types
+/// plane, cylinder, cone, sphere and torus; a curved type is fitted only to more points than its parameters, and is taken for fewer than twice as many
+/// points only if it passes through them exactly, since otherwise its distances are too small by chance to compare the types
 constexpr std::array<size_t, 5> cNumParams{ 3, 5, 6, 4, 7 };
 
 /// the index of B-spline surface in SmoothSurface alternatives
@@ -397,14 +397,16 @@ Candidates fitAnalytic( const Data& d, const Region& reg )
         SmoothSurface s = *fitted;
         // not refined for too few points; a torus can become a sphere
         const size_t minParams = std::holds_alternative<Torus3d>( s ) ? cNumParams[3] : cNumParams[s.index()];
-        if ( pts.size() < 2 * minParams )
+        if ( pts.size() <= minParams )
             return;
         s = refine( s, pts );
         const size_t t = s.index();
-        if ( pts.size() < 2 * cNumParams[t] || !isFinite( s ) || !normalsAgree( d, reg, s ) )
+        if ( pts.size() <= cNumParams[t] || !isFinite( s ) || !normalsAgree( d, reg, s ) )
             return;
         Fit r{ .surf = std::move( s ), .numParams = cNumParams[t] };
         measure( r, pts );
+        if ( pts.size() < 2 * cNumParams[t] && !passesExactly( d, r ) )
+            return;
         if ( !( !best[t] || r.rms < best[t]->rms ) || !boundedOnRevolution( d, reg, r ) )
             return;
         best[t] = std::move( r );

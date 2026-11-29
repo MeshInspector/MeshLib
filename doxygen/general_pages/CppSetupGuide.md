@@ -207,11 +207,12 @@ cd MeshLib
 git submodule update --init thirdparty/imgui
 ```
  3. **Install/Build [Dependencies](\ref ThirdParty) and Compile**:
+ <br/> Each script asks *"Build with emscripten?"* and waits 5 seconds: `y` (multi-threaded), `s` (single-threaded) and `l` (multi-threaded wasm64) select an [Emscripten build](\ref CppSetupWASMLocalBuild); any other key, or no keypress within 5 seconds, gives the native build needed here.
 ```sh
-./scripts/build_cpm_thirdparty.sh  # Do not select emscripten in the corresponding question
-./scripts/build_source.sh          # Do not select emscripten in the corresponding question
+./scripts/build_cpm_thirdparty.sh
+./scripts/build_source.sh
 ```
-You may also run the scripts in the non-interactive mode (see [Building WebAssembly with MeshLib Using Emscripten](\ref CppSetupWASM) for more info):
+To skip the prompt (scripts, CI), pre-set `MR_EMSCRIPTEN` for both scripts:
 ```sh
 MR_EMSCRIPTEN=OFF ./scripts/build_cpm_thirdparty.sh
 MR_EMSCRIPTEN=OFF ./scripts/build_source.sh

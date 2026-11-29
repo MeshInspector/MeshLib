@@ -101,7 +101,7 @@ MR_BIND_OVERLOAD_SUFFIX() MRMESH_API MeshMeshDistanceResult findMaxDistance( con
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq
  * \sa \ref findMaxDistanceOneWay returning the points as well
  */
-MRMESH_API float findMaxDistanceSqOneWay( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API float findMaxDistanceSqOneWay( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief returns the maximum of squared distances from each mesh vertex to the other mesh (in both directions);
@@ -110,7 +110,7 @@ MRMESH_API float findMaxDistanceSqOneWay( const MeshPart& a, const MeshPart& b, 
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq
  * \sa \ref findMaxDistance returning the points as well
  */
-MRMESH_API float findMaxDistanceSq( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX() MRMESH_API float findMaxDistanceSq( const MeshPart& a, const MeshPart& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief finds the point of B-mesh (inside its triangles as well, not only in vertices) most distant from A-mesh;

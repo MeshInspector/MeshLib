@@ -22,14 +22,6 @@ PolylinePolylineDistanceResult findMaxDistanceOneWay( const Polyline3& a, const 
     if ( !firstVert )
         return res;
 
-    if ( !a.topology.lastNotLoneEdge().valid() )
-    {
-        // nothing to measure the distance to
-        res.b = b.toEdgePoint( firstVert );
-        res.distSq = maxDistanceSq;
-        return res;
-    }
-
     auto inA = [&]( VertId v ) { return rigidB2A ? ( *rigidB2A )( b.points[v] ) : b.points[v]; };
 
     struct VertDist
@@ -90,15 +82,8 @@ struct LineCorner
     float t = 0; // the position on the segment of B: 0 - in its origin, 1 - in its destination
 };
 
-bool hasEdges( const Polyline3& a )
-{
-    return a.topology.lastNotLoneEdge().valid();
-}
-
 LineCorner projectCorner( const Vector3f& p, float t, const Polyline3& a, float maxDistanceSq )
 {
-    if ( !hasEdges( a ) )
-        return { p, maxDistanceSq, {}, t }; // nothing to measure the distance to
     const auto r = findProjectionOnPolyline( p, a, maxDistanceSq );
     return { p, r.distSq, r.line, t };
 }
@@ -118,8 +103,7 @@ VertsOnPolyline projectVerts( const Polyline3& a, const Polyline3& b, const Affi
     if ( !bVerts.any() )
         return res;
 
-    if ( hasEdges( a ) )
-        a.getAABBTree(); // prepare the tree before the parallel region
+    a.getAABBTree(); // prepare the tree before the parallel region
     res.corners.resize( bVerts.find_last() + 1 );
     BitSetParallelFor( bVerts, [&]( VertId v )
     {
@@ -156,8 +140,6 @@ PolylinePolylineDistanceResult findMaxDistanceInsideSegments( const Polyline3& a
         {
             if ( k > 0 && s[1].e == s[0].e )
                 continue;
-            if ( !s[k].e )
-                return FLT_MAX;
             const auto& p = s[1 - k].p;
             const float dSq = ( closestPointOnLineSegm( p, a.edgeSegment( s[k].e ) ) - p ).lengthSq();
             ubSq = std::min( ubSq, std::max( s[k].distSq, dSq ) );
@@ -230,15 +212,10 @@ PolylinePolylineDistanceResult findMaxDistanceInsideSegments( const Polyline3& a
     }
 
     const auto& bestP = best.be ? best.c.p : bv.corners[bv.maxVert].p;
-    if ( hasEdges( a ) )
-    {
-        const auto proj = findProjectionOnPolyline( bestP, a, maxDistanceSq );
-        if ( proj.valid() )
-            res.a = a.toEdgePoint( EdgeId( proj.line ), proj.point );
-        res.distSq = proj.distSq;
-    }
-    else
-        res.distSq = maxDistanceSq;
+    const auto proj = findProjectionOnPolyline( bestP, a, maxDistanceSq );
+    if ( proj.valid() )
+        res.a = a.toEdgePoint( EdgeId( proj.line ), proj.point );
+    res.distSq = proj.distSq;
     res.b = best.be ? EdgePoint( best.be, best.c.t ) : b.toEdgePoint( bv.maxVert );
     return res;
 }

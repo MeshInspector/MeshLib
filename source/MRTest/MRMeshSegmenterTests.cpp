@@ -19,10 +19,9 @@ TEST( MRMesh, SegmentMesh )
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 11 );
     // first the two triangles of every cube side are merged
-    EXPECT_EQ( findSegmentBoundaries( cube.topology, *order, 6 ).count(), 12 );
-
     const auto roots = findSegmentRoots( cube.topology, *order, 6 );
     ASSERT_EQ( roots.size(), cube.topology.faceSize() );
+    EXPECT_EQ( findSegmentBoundaries( cube.topology, roots ).count(), 12 );
     const auto [regions, numRegions] = getUniqueRootIds( roots, cube.topology.getValidFaces() );
     ASSERT_EQ( numRegions, 6 );
     std::vector<int> regionSizes( 6 );
@@ -73,7 +72,7 @@ TEST( MRMesh, MeshSegmenter )
     const auto order = MeshSegmenter<Policy>::run( cube.topology, Policy{ cube } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 6 );
-    EXPECT_EQ( findSegmentBoundaries( cube.topology, *order, 6 ).count(), 12 );
+    EXPECT_EQ( findSegmentBoundaries( cube.topology, findSegmentRoots( cube.topology, *order, 6 ) ).count(), 12 );
 }
 
 TEST( MRMesh, NarrowNeckSegmentPolicy )

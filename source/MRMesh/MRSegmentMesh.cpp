@@ -33,8 +33,8 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     if ( !maybeOrder )
         return unexpected( std::move( maybeOrder.error() ) );
 
-    const auto segmentBds = findSegmentBoundaries( mesh.topology, *maybeOrder,
-        mesh.topology.numValidFaces() - (int)maybeOrder->size() );
+    const auto segmentBds = findSegmentBoundaries( mesh.topology, findSegmentRoots( mesh.topology, *maybeOrder,
+        mesh.topology.numValidFaces() - (int)maybeOrder->size() ) );
     auto res = MeshComponents::getLargestComponent( mesh, MeshComponents::PerEdge, &segmentBds );
 
     if ( !reportProgress( progress, 1.0f ) )
@@ -59,12 +59,9 @@ FaceMap findSegmentRoots( const MeshTopology& topology, const GroupOrder& groupO
     return unionFindStruct.roots();
 }
 
-UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
-    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology, const FaceMap& segmentRoots )
 {
     MR_TIMER;
-    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
-
     UndirectedEdgeBitSet res( topology.undirectedEdgeSize() );
     BitSetParallelForAll( res, [&]( UndirectedEdgeId ue )
     {
@@ -74,14 +71,20 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
         const auto r = topology.right( ue );
         if ( !r )
             return;
-        if ( roots[l] != roots[r] )
+        if ( segmentRoots[l] != segmentRoots[r] )
             res.set( ue );
     } );
+    return res;
+}
 
+UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+{
+    MR_TIMER;
+    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
     if ( outFaceColors )
         *outFaceColors = getSegmentColors( topology, roots );
-
-    return res;
+    return findSegmentBoundaries( topology, roots );
 }
 
 FaceColors getSegmentColors( const MeshTopology& topology, const FaceMap& segmentRoots )

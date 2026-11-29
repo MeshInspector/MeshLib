@@ -34,9 +34,9 @@ double snapPoint( V3& p, const Data& d, const Vector<int>& regions )
         for ( int r : regions )
         {
             const auto& s = d.regions[r].surf;
-            const V3 n = s.normal( p );
+            const V3 n = surfaceNormal( s, p );
             jtj += outerSquare( n );
-            jtf += n * s.dist( p );
+            jtf += n * normalDistance( s, p );
         }
         const V3 step = jtj.pseudoinverse( 0.01 ) * jtf;
         p -= step;
@@ -45,7 +45,7 @@ double snapPoint( V3& p, const Data& d, const Vector<int>& regions )
     }
     double res = 0;
     for ( int r : regions )
-        res = std::max( res, std::abs( d.regions[r].surf.dist( p ) ) );
+        res = std::max( res, std::abs( normalDistance( d.regions[r].surf, p ) ) );
     return res;
 }
 
@@ -61,8 +61,7 @@ void facetUnboundedRegions( Data& d, Vector<Vector<int>>& faces )
         for ( int f : faces[r] )
         {
             Region t;
-            t.surf.c = d.centers[f];
-            t.surf.a = d.normals[f];
+            t.surf = Plane3d::fromDirAndPt( d.normals[f], d.centers[f] );
             t.facetOf = f;
             d.sub[f] = (int)d.regions.size();
             d.regions.push_back( t );
@@ -139,7 +138,7 @@ Expected<void> fitRegions( Data& d, const ProgressCallback& cb )
     for ( int r = 0; r < (int)d.regions.size(); ++r )
     {
         const auto& fit = ( *fits )[RegionId( r )];
-        d.regions[r] = { .surf = toSurf( fit.surface ), .rms = fit.rms, .maxDist = fit.maxDist };
+        d.regions[r] = { .surf = fit.surface, .rms = fit.rms, .maxDist = fit.maxDist };
     }
 
     auto faces = d.facesOfRegions();
@@ -239,10 +238,11 @@ void snapBoundaries( Data& d )
         if ( r.facetOf < 0 )
             continue;
         const auto& t = d.tris[r.facetOf];
+        auto& plane = std::get<Plane3d>( r.surf );
         const V3 n = cross( d.pts[t[1]] - d.pts[t[0]], d.pts[t[2]] - d.pts[t[0]] );
-        r.surf.c = ( d.pts[t[0]] + d.pts[t[1]] + d.pts[t[2]] ) / 3.0;
         if ( n.lengthSq() > 0 )
-            r.surf.a = n.normalized();
+            plane.n = n.normalized();
+        plane.d = dot( plane.n, ( d.pts[t[0]] + d.pts[t[1]] + d.pts[t[2]] ) / 3.0 );
     }
 }
 

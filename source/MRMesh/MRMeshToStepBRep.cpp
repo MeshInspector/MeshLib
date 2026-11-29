@@ -2,6 +2,7 @@
 #include "MRBestFit.h"
 #include "MRBox.h"
 #include "MRBSpline.h"
+#include "MRFittedBSplineSurface.h"
 #include "MRMatrix3.h"
 #include "MRSymMatrix3.h"
 #include "MRTimer.h"
@@ -20,6 +21,14 @@ namespace MeshToStep
 
 namespace
 {
+
+V3 centroid( const Vector<V3>& pts )
+{
+    V3 res;
+    for ( const auto& p : pts )
+        res += p;
+    return pts.empty() ? res : res / double( pts.size() );
+}
 
 /// a curve of the boundary between two regions
 struct Curve
@@ -48,7 +57,7 @@ public:
     MeshToStepStats write( std::ostream& out );
 
 private:
-    using Surfs = Vector<const Surf*>;
+    using Surfs = Vector<const SmoothSurface*>;
     using DirEdge = std::pair<int, int>;
     struct EdgeUse
     {
@@ -92,8 +101,8 @@ double BRepWriter::curveTol_( const Surfs& ss ) const
 {
     double res = tol_;
     for ( auto s : ss )
-        if ( s->type == SurfType::BSpline )
-            res = std::max( res, 3 * s->bs->maxError );
+        if ( const auto* bs = std::get_if<std::shared_ptr<const FittedBSplineSurface>>( s ) )
+            res = std::max( res, 3 * ( *bs )->maxError );
     return res;
 }
 
@@ -110,7 +119,8 @@ double BRepWriter::onSurfs_( const Vector<V3>& pts, const Surfs& ss ) const
 {
     double res = 0;
     for ( auto s : ss )
-        res = std::max( res, s->maxDist( pts ) );
+        for ( const auto& p : pts )
+            res = std::max( res, std::abs( normalDistance( *s, p ) ) );
     return res;
 }
 
@@ -209,14 +219,15 @@ std::optional<Curve> BRepWriter::axisCircle_( const Vector<V3>& p, const Surfs& 
 {
     for ( auto s : ss )
     {
-        if ( s->type != SurfType::Cyl && s->type != SurfType::Cone && s->type != SurfType::Torus )
+        const auto axis = revolutionAxis( *s );
+        if ( !axis )
             continue;
         double minH = DBL_MAX, maxH = -DBL_MAX, minR = DBL_MAX, maxR = -DBL_MAX, sumH = 0, sumR = 0;
         for ( const auto& q : p )
         {
-            const V3 d = q - s->c;
-            const double h = dot( d, s->a );
-            const double rho = ( d - h * s->a ).length();
+            const V3 d = q - axis->p;
+            const double h = dot( d, axis->d );
+            const double rho = ( d - h * axis->d ).length();
             minH = std::min( minH, h );
             maxH = std::max( maxH, h );
             minR = std::min( minR, rho );
@@ -227,7 +238,7 @@ std::optional<Curve> BRepWriter::axisCircle_( const Vector<V3>& p, const Surfs& 
         const double rad = sumR / double( p.size() );
         if ( maxH - minH > tol_ || maxR - minR > tol_ || rad < 1e-9 * d_.diag )
             continue;
-        if ( auto res = circleFrom_( p, s->c + s->a * ( sumH / double( p.size() ) ), s->a, rad, ss, closed ) )
+        if ( auto res = circleFrom_( p, axis->p + axis->d * ( sumH / double( p.size() ) ), axis->d, rad, ss, closed ) )
             return res;
     }
     return {};
@@ -250,10 +261,11 @@ std::optional<Curve> BRepWriter::tryCircle_( const Vector<V3>& p, const Surfs& s
     // only the circles orthogonal to the axis lie on a surface of revolution, and also the meridians of a torus
     for ( auto s : ss )
     {
-        if ( s->type != SurfType::Cyl && s->type != SurfType::Cone && s->type != SurfType::Torus )
+        const auto axis = revolutionAxis( *s );
+        if ( !axis )
             continue;
-        const double c = std::abs( dot( n, s->a ) );
-        if ( c < 1 - 1e-4 && ( s->type != SurfType::Torus || c > 1e-2 ) )
+        const double c = std::abs( dot( n, axis->d ) );
+        if ( c < 1 - 1e-4 && ( !std::holds_alternative<Torus3d>( *s ) || c > 1e-2 ) )
             return {};
     }
     Vector<V2> proj;
@@ -288,7 +300,7 @@ Curve BRepWriter::spline_( const Vector<V3>& p, const Surfs& ss ) const
             V3 m = ( q[i] + q[i + 1] ) / 2.0;
             for ( int it = 0; it < 30; ++it )
                 for ( auto s : ss )
-                    m -= s->dist( m ) * s->normal( m );
+                    m -= normalDistance( *s, m ) * surfaceNormal( *s, m );
             z.push_back( m );
         }
         z.push_back( q.back() );
@@ -299,7 +311,7 @@ Curve BRepWriter::spline_( const Vector<V3>& p, const Surfs& ss ) const
     {
         for ( int it = 0; it < 30; ++it )
             for ( auto s : ss )
-                m -= s->dist( m ) * s->normal( m );
+                m -= normalDistance( *s, m ) * surfaceNormal( *s, m );
         return m;
     };
     {
@@ -706,50 +718,57 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
     Vector<std::string> faceIds( d.regions.size() );
     for ( size_t r = 0; r < d.regions.size(); ++r )
     {
-        const Surf& s = d.regions[r].surf;
+        const SmoothSurface& s = d.regions[r].surf;
         const auto& fs = regFaces[r];
         if ( fs.empty() )
             continue;
         stats.maxDeviation = std::max( stats.maxDeviation, float( d.regions[r].maxDist ) );
         const auto verts = d.vertsOf( fs );
+        // the range of the vertices along the axis of a surface of revolution
         double minH = DBL_MAX, maxH = -DBL_MAX;
-        for ( int v : verts )
-        {
-            const double h = dot( d.pts[v] - s.c, s.a );
-            minH = std::min( minH, h );
-            maxH = std::max( maxH, h );
-        }
+        if ( const auto axis = revolutionAxis( s ) )
+            for ( int v : verts )
+            {
+                const double h = dot( d.pts[v] - axis->p, axis->d );
+                minH = std::min( minH, h );
+                maxH = std::max( maxH, h );
+            }
         std::string srf;
-        switch ( s.type )
+        if ( const auto* plane = std::get_if<Plane3d>( &s ) )
         {
-        case SurfType::Plane:
             ++stats.planes;
-            srf = add_( fmt::format( "PLANE('',{})", axis2_( s.c, snapped( s.a ) ) ) );
-            break;
-        case SurfType::Cyl:
+            srf = add_( fmt::format( "PLANE('',{})", axis2_( plane->n * plane->d, snapped( plane->n ) ) ) );
+        }
+        else if ( const auto* cyl = std::get_if<Cylinder3d>( &s ) )
+        {
             ++stats.cylinders;
-            srf = add_( fmt::format( "CYLINDRICAL_SURFACE('',{},{})", axis2_( s.c + s.a * minH, snapped( s.a ) ), stepReal( rounded( s.r, 1e9 ) ) ) );
-            break;
-        case SurfType::Cone:
+            const V3 a = cyl->direction();
+            srf = add_( fmt::format( "CYLINDRICAL_SURFACE('',{},{})", axis2_( cyl->center() + a * minH, snapped( a ) ), stepReal( rounded( cyl->radius, 1e9 ) ) ) );
+        }
+        else if ( const auto* cone = std::get_if<Cone3d>( &s ) )
         {
             ++stats.cones;
+            const V3 a = cone->direction();
             const double h0 = ( minH + maxH ) / 2;
-            srf = add_( fmt::format( "CONICAL_SURFACE('',{},{},{})", axis2_( s.c + s.a * h0, snapped( s.a ) ), stepReal( std::abs( h0 ) * std::tan( s.r ) ), stepReal( s.r ) ) );
-            break;
+            srf = add_( fmt::format( "CONICAL_SURFACE('',{},{},{})", axis2_( cone->center() + a * h0, snapped( a ) ),
+                stepReal( std::abs( h0 ) * std::tan( cone->angle ) ), stepReal( cone->angle ) ) );
         }
-        case SurfType::Sphere:
+        else if ( const auto* sphere = std::get_if<Sphere3d>( &s ) )
+        {
             ++stats.spheres;
-            srf = add_( fmt::format( "SPHERICAL_SURFACE('',{},{})", axis2_( s.c, V3( 0, 0, 1 ) ), stepReal( rounded( s.r, 1e9 ) ) ) );
-            break;
-        case SurfType::Torus:
+            srf = add_( fmt::format( "SPHERICAL_SURFACE('',{},{})", axis2_( sphere->center, V3( 0, 0, 1 ) ), stepReal( rounded( sphere->radius, 1e9 ) ) ) );
+        }
+        else if ( const auto* torus = std::get_if<Torus3d>( &s ) )
+        {
             ++stats.tori;
-            srf = add_( fmt::format( "TOROIDAL_SURFACE('',{},{},{})", axis2_( s.c, snapped( s.a ) ), stepReal( rounded( s.R, 1e9 ) ), stepReal( rounded( s.r, 1e9 ) ) ) );
-            break;
-        case SurfType::BSpline:
+            srf = add_( fmt::format( "TOROIDAL_SURFACE('',{},{},{})", axis2_( torus->center, snapped( torus->axis ) ),
+                stepReal( rounded( torus->majorRadius, 1e9 ) ), stepReal( rounded( torus->minorRadius, 1e9 ) ) ) );
+        }
+        else
         {
             ++stats.bsplines;
             Vector<std::string> rows;
-            const auto& bs = s.bs->surface;
+            const auto& bs = std::get<std::shared_ptr<const FittedBSplineSurface>>( s )->surface;
             const int nu = bs.numU(), nv = bs.numV();
             for ( int i = 0; i < nu; ++i )
             {
@@ -762,12 +781,10 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
             const auto [mv, kv] = knotLists( bs.knotsV );
             srf = add_( fmt::format( "B_SPLINE_SURFACE_WITH_KNOTS('',{0},{0},({1}),.UNSPECIFIED.,.F.,.F.,.F.,({2}),({3}),({4}),({5}),.UNSPECIFIED.)",
                 bs.degreeU, joined( rows ), mu, mv, ku, kv ) );
-            break;
-        }
         }
         double sense = 0;
         for ( int f : fs )
-            sense += dot( s.normal( d.centers[f] ), d.normals[f] ) * d.areas[f];
+            sense += dot( surfaceNormal( s, d.centers[f] ), d.normals[f] ) * d.areas[f];
 
         // the loop with the largest bounding box is the outer one
         const auto& loops = loops_[r];
@@ -794,21 +811,22 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
             for ( const auto& [e, fwd] : loops[li] )
                 oes.push_back( add_( fmt::format( "ORIENTED_EDGE('',*,*,{},{})", edgeIds[e], fwd ? ".T." : ".F." ) ) );
             const auto el = add_( fmt::format( "EDGE_LOOP('',({}))", joined( oes ) ) );
-            bounds.push_back( add_( fmt::format( "{}('',{},.T.)", bounds.empty() && s.type == SurfType::Plane ? "FACE_OUTER_BOUND" : "FACE_BOUND", el ) ) );
+            bounds.push_back( add_( fmt::format( "{}('',{},.T.)", bounds.empty() && std::holds_alternative<Plane3d>( s ) ? "FACE_OUTER_BOUND" : "FACE_BOUND", el ) ) );
         }
         auto addVertexLoop = [&]( int v )
         {
             const auto vl = add_( fmt::format( "VERTEX_LOOP('',{})", vertex_( v ) ) );
             bounds.push_back( add_( fmt::format( "FACE_BOUND('',{},.T.)", vl ) ) );
         };
-        if ( s.type == SurfType::Cone )
+        if ( const auto* cone = std::get_if<Cone3d>( &s ) )
         {
             // the apex inside the face
+            const V3 apex = cone->center();
             int best = verts[0];
             for ( int v : verts )
-                if ( ( d.pts[v] - s.c ).lengthSq() < ( d.pts[best] - s.c ).lengthSq() )
+                if ( ( d.pts[v] - apex ).lengthSq() < ( d.pts[best] - apex ).lengthSq() )
                     best = v;
-            if ( ( d.pts[best] - s.c ).length() < 5 * d.edgeTol && !loopVerts.count( best ) )
+            if ( ( d.pts[best] - apex ).length() < 5 * d.edgeTol && !loopVerts.count( best ) )
                 addVertexLoop( best );
         }
         if ( bounds.empty() )

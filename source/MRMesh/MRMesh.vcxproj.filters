@@ -192,9 +192,6 @@
     <ClInclude Include="MRMeshToStepData.hpp">
       <Filter>Source Files\IO</Filter>
     </ClInclude>
-    <ClInclude Include="MRMeshToStepSurf.hpp">
-      <Filter>Source Files\IO</Filter>
-    </ClInclude>
     <ClInclude Include="MRMeshSave.h">
       <Filter>Source Files\IO</Filter>
     </ClInclude>
@@ -1623,9 +1620,6 @@
       <Filter>Source Files\IO</Filter>
     </ClCompile>
     <ClCompile Include="MRMeshToStepFit.cpp">
-      <Filter>Source Files\IO</Filter>
-    </ClCompile>
-    <ClCompile Include="MRMeshToStepSurf.cpp">
       <Filter>Source Files\IO</Filter>
     </ClCompile>
     <ClCompile Include="MRMeshSave.cpp">

@@ -212,10 +212,10 @@ git submodule update --init thirdparty/imgui
 ./scripts/build_cpm_thirdparty.sh
 ./scripts/build_source.sh
 ```
-To skip the prompt (scripts, CI), pre-set `MR_EMSCRIPTEN` for both scripts:
+`build_source.sh` then also asks, with the same 5-second timeout, whether to build Release (default yes) and Debug (default no). To run both scripts without any prompt (scripts, CI), pre-set all the answers:
 ```sh
 MR_EMSCRIPTEN=OFF ./scripts/build_cpm_thirdparty.sh
-MR_EMSCRIPTEN=OFF ./scripts/build_source.sh
+MR_EMSCRIPTEN=OFF MESHLIB_BUILD_RELEASE=ON MESHLIB_BUILD_DEBUG=OFF ./scripts/build_source.sh
 ```
 > [!NOTE]
 > Dependencies are installed automatically on Ubuntu only. Elsewhere `build_cpm_thirdparty.sh` prints *"Unsupported system. Installing dependencies is your responsibility."*, so install the equivalents of [`requirements/ubuntu.txt`](https://github.com/MeshInspector/MeshLib/blob/master/requirements/ubuntu.txt) yourself first.

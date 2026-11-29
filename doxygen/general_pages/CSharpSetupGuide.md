@@ -207,14 +207,14 @@ and a `cube.stl` of about 700 bytes appears in the working directory.
 
 ## Package Size and Native Runtimes {#MeshLibCSharpPackageSize}
 
-The NuGet package carries prebuilt native libraries for **all six** supported platforms, so it is large: 200+ MB Nuget download, 700+ MB copied to the build directory by default.
+The NuGet package carries prebuilt native libraries for **all six** supported platforms, so it is large: about 170 MB NuGet download, about 530 MB copied to the build directory by default (measured with MeshLib 3.2.0.75).
 
 For deployment, you might wish to publish for a single RID (single platform), which omits the unnecessary libraries for other platforms, e.g.:
 ```cmd
 dotnet publish -r linux-x64 --self-contained false
 ```
 
-This copies only about 180 MB of libraries to the output directory, as opposed to 700+ MB.
+This copies only about 125 MB to the output directory (about 80 MB for `win-x64`), as opposed to about 530 MB.
 
 Supported platform IDs are: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`.
 

@@ -27,6 +27,24 @@ static Box2i roundBox( const Box2f & rectf )
     };
 }
 
+// downscales the picker rendering in params, if the rect is larger than maxRenderResolutionSide;
+// returns the rect in the rendered viewport, cut to it
+static Box2i downscalePickRect( ViewportGL::PickParameters& params, const Box2i& rect, int maxRenderResolutionSide )
+{
+    Box2i res = rect;
+    auto& vp = params.baseRenderParams.viewport;
+    const double maxSide = std::max( width( rect ), height( rect ) );
+    if ( maxSide > maxRenderResolutionSide )
+    {
+        const double ratio = maxRenderResolutionSide / maxSide;
+        res.min = Vector2i( Vector2d( rect.min ) * ratio );
+        res.max = Vector2i( Vector2d( rect.max ) * ratio );
+        vp = Vector4i( Vector4d( vp ) * ratio );
+    }
+    // nothing is rendered outside of the viewport, where the given rect or rounding can put its last row or column
+    return res.intersection( Box2i( {}, Vector2i( vp.z - 1, vp.w - 1 ) ) );
+}
+
 ViewportGL& ViewportGL::operator=( ViewportGL&& other ) noexcept
 {
     free();
@@ -287,25 +305,8 @@ std::vector<unsigned> ViewportGL::findUniqueObjectsInRect( const PickParameters&
     if ( !rect.valid() )
         return {};
 
-    double maxBoxSide = double( maxRenderResolutionSide );
-    double rWidth = double( width( rect ) );
-    double rHeight = double( height( rect ) );
-    Box2i updatedRect = rect;
     PickParameters updatedParams = params;
-    if ( rWidth > maxBoxSide || rHeight > maxBoxSide )
-    {
-        double downScaleRatio = 1.0f;
-        if ( rWidth > rHeight )
-            downScaleRatio = maxBoxSide / rWidth;
-        else
-            downScaleRatio = maxBoxSide / rHeight;
-
-        updatedRect.min = Vector2i( Vector2d( updatedRect.min ) * downScaleRatio );
-        updatedRect.max = Vector2i( Vector2d( updatedRect.max ) * downScaleRatio );
-        updatedParams.baseRenderParams.viewport =
-            Vector4i( Vector4d( updatedParams.baseRenderParams.viewport ) * downScaleRatio );
-    }
-
+    const auto updatedRect = downscalePickRect( updatedParams, rect, maxRenderResolutionSide );
     auto resColors = pickObjectsInRect_( updatedParams, updatedRect );
 
     tbb::enumerable_thread_specific<BitSet> bitSetPerThread( params.renderVector.size() );
@@ -333,27 +334,8 @@ ViewportGL::ScaledPickRes ViewportGL::pickObjectsInRect( const PickParameters& p
     if ( !rect.valid() )
         return {};
 
-    double maxBoxSide = double( maxRenderResolutionSide );
-    double rWidth = double( width( rect ) );
-    double rHeight = double( height( rect ) );
-    Box2i updatedRect = rect;
     PickParameters updatedParams = params;
-    if ( rWidth > maxBoxSide || rHeight > maxBoxSide )
-    {
-        double downScaleRatio = 1.0f;
-        if ( rWidth > rHeight )
-            downScaleRatio = maxBoxSide / rWidth;
-        else
-            downScaleRatio = maxBoxSide / rHeight;
-
-        updatedRect.min = Vector2i( Vector2d( updatedRect.min ) * downScaleRatio );
-        updatedRect.max = Vector2i( Vector2d( updatedRect.max ) * downScaleRatio );
-        const auto& vp = updatedParams.baseRenderParams.viewport =
-            Vector4i( Vector4d( updatedParams.baseRenderParams.viewport ) * downScaleRatio );
-        // rounding can put the last row or column of the rect outside of the downscaled viewport, where nothing is rendered
-        updatedRect = updatedRect.intersection( Box2i( {}, Vector2i( vp.z - 1, vp.w - 1 ) ) );
-    }
-
+    const auto updatedRect = downscalePickRect( updatedParams, rect, maxRenderResolutionSide );
     auto resColors = pickObjectsInRect_( updatedParams, updatedRect );
     PickResults res( resColors.size() );
     ParallelFor( resColors, [&] ( size_t i )

@@ -11,6 +11,7 @@
 #include <MRMesh/MRTorus.h>
 #include <gtest/gtest.h>
 #include <cmath>
+#include <cstdint>
 
 namespace MR
 {
@@ -204,6 +205,15 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
     EXPECT_FALSE( std::holds_alternative<Torus3d>( bumpFit->surface ) );
     EXPECT_LT( bumpFit->rms, 2e-3f );
 
+    // uncorrelated values in [-1, 1], the same on all platforms
+    auto hashNoise = []( int n )
+    {
+        std::uint32_t h = std::uint32_t( n + 1 ) * 2654435761u;
+        h ^= h >> 15;
+        h *= 2246822519u;
+        h ^= h >> 13;
+        return float( h & 0xFFFF ) / 32767.5f - 1;
+    };
     // noisy flat strips of 8 vertices: more complex surfaces pass closer to their vertices only due to their parameters
     int planes = 0;
     for ( int k = 0; k < 10; ++k )
@@ -211,7 +221,7 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
         Mesh strip;
         for ( int i = 0; i < 4; ++i )
             for ( int j = 0; j < 2; ++j )
-                strip.points.emplace_back( float( i ), float( j ), 0.1f * std::sin( 12.9898f * float( 8 * k + 2 * i + j + 1 ) ) );
+                strip.points.emplace_back( float( i ), float( j ), 0.1f * hashNoise( 8 * k + 2 * i + j ) );
         Triangulation t;
         for ( int i = 0; i < 3; ++i )
         {
@@ -226,7 +236,88 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
         else // too few vertices for other types
             EXPECT_TRUE( std::holds_alternative<Sphere3d>( stripFit->surface ) );
     }
-    EXPECT_GE( planes, 5 );
+    EXPECT_GE( planes, 8 ); // 9 with MSVC
+
+    // noisy part of a sphere
+    auto sphere = makeUVSphere( 1.0f, 64, 64 );
+    FaceBitSet cap( sphere.topology.faceSize() );
+    for ( FaceId f : sphere.topology.getValidFaces() )
+        cap.set( f, sphere.triCenter( f ).z > 0.7f );
+    for ( VertId v : sphere.topology.getValidVerts() )
+        sphere.points[v] += noise( v, 0.005f );
+    const auto capFit = fitSmoothSurface( { sphere, &cap } );
+    ASSERT_TRUE( capFit.has_value() );
+    const auto* cs = std::get_if<Sphere3d>( &capFit->surface );
+    ASSERT_TRUE( cs );
+    EXPECT_NEAR( cs->radius, 1, 0.05 );
+
+    // noisy band of a cone
+    auto cone = makeOpenCone( 1.0f, 0.0f, 1.0f, 64 );
+    // no flips, which can cut the apex
+    subdivideMesh( cone, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 0 } );
+    FaceBitSet band( cone.topology.faceSize() );
+    for ( FaceId f : cone.topology.getValidFaces() )
+        band.set( f, cone.triCenter( f ).z > 0.3f );
+    for ( VertId v : cone.topology.getValidVerts() )
+    {
+        auto& p = cone.points[v];
+        const Vector2f r = Vector2f( p.x, p.y ).normalized();
+        p = Vector3f( p.z * r.x, p.z * r.y, p.z ) + noise( v, 0.003f );
+    }
+    const auto bandFit = fitSmoothSurface( { cone, &band } );
+    ASSERT_TRUE( bandFit.has_value() );
+    const auto* bc = std::get_if<Cone3d>( &bandFit->surface );
+    ASSERT_TRUE( bc );
+    EXPECT_NEAR( bc->angle, PI / 4, 0.02 );
+}
+
+TEST( MRMesh, SmoothSurfaceDistances )
+{
+    // the signs and the normals: positive outside or along the normal
+    const Sphere3d sphere( Vector3d(), 1 );
+    EXPECT_NEAR( signedDistance( sphere, Vector3d( 0, 0, 2 ) ), 1, 1e-12 );
+    EXPECT_NEAR( signedDistance( sphere, Vector3d( 0, 0, 0.5 ) ), -0.5, 1e-12 );
+    EXPECT_NEAR( ( surfaceNormal( sphere, Vector3d( 0, 0, 2 ) ) - Vector3d( 0, 0, 1 ) ).length(), 0, 1e-12 );
+
+    const Torus3d torus( Vector3d(), Vector3d( 0, 0, 1 ), 2, 0.5 );
+    EXPECT_NEAR( signedDistance( torus, Vector3d( 3, 0, 0 ) ), 0.5, 1e-12 );
+    EXPECT_NEAR( signedDistance( torus, Vector3d( 2, 0, 0.25 ) ), -0.25, 1e-12 );
+    EXPECT_NEAR( ( surfaceNormal( torus, Vector3d( 3, 0, 0 ) ) - Vector3d( 1, 0, 0 ) ).length(), 0, 1e-12 );
+
+    // the apex in the origin, the axis along z, 45 degrees
+    const Cone3d cone( Line3d( Vector3d(), Vector3d( 0, 0, 1 ) ), PI / 4, 1 );
+    EXPECT_NEAR( signedDistance( cone, Vector3d( 2, 0, 1 ) ), std::sqrt( 0.5 ), 1e-12 );
+    EXPECT_NEAR( signedDistance( cone, Vector3d( 0, 0, 1 ) ), -std::sqrt( 0.5 ), 1e-12 );
+    EXPECT_NEAR( signedDistance( cone, Vector3d( 0, 0, -1 ) ), 1, 1e-12 ); // behind the apex
+    EXPECT_NEAR( signedDistance( cone, Vector3d( 1, 0, -2 ) ), std::sqrt( 5.0 ), 1e-12 );
+    const double h = std::sqrt( 0.5 );
+    EXPECT_NEAR( ( surfaceNormal( cone, Vector3d( 2, 0, 1 ) ) - Vector3d( h, 0, -h ) ).length(), 0, 1e-12 );
+    EXPECT_NEAR( ( surfaceNormal( cone, Vector3d( 0, 0, -1 ) ) - Vector3d( 0, 0, -1 ) ).length(), 0, 1e-12 );
+    EXPECT_NEAR( surfaceNormal( cone, Vector3d( 0, 0, 1 ) ).length(), 1, 1e-12 ); // on the axis
+
+    // B-spline surface of the wave, the normals of its triangles are along z
+    auto wave = makePlane();
+    subdivideMesh( wave, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    for ( auto& p : wave.points )
+        p.z = 0.1f * std::sin( 4 * p.x ) * std::cos( 3 * p.y );
+    const auto fit = fitSmoothSurface( wave, { .bsplineThreshold = 1e-3f } );
+    ASSERT_TRUE( fit.has_value() );
+    ASSERT_TRUE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( fit->surface ) );
+    // the top of the wave, where its normal is along z, and the curvature radius is larger than the distances
+    const Vector3d top( PI / 8, 0, 0.1 + 0.5 );
+    EXPECT_NEAR( signedDistance( fit->surface, top ), 0.5, 0.01 );
+    EXPECT_NEAR( signedDistance( fit->surface, Vector3d( PI / 8, 0, 0.1 - 0.5 ) ), -0.5, 0.01 );
+    EXPECT_GT( surfaceNormal( fit->surface, top ).z, 0.99 );
+    // beyond the border of the surface the distance is not just the component along the normal
+    EXPECT_GT( std::abs( signedDistance( fit->surface, Vector3d( 3, 0, 0 ) ) ), 2 );
+
+    // no B-spline surface for a region with two boundary loops
+    FaceBitSet ring( wave.topology.faceSize() );
+    for ( FaceId f : wave.topology.getValidFaces() )
+        ring.set( f, Vector2f( wave.triCenter( f ).x, wave.triCenter( f ).y ).length() > 0.2f );
+    const auto ringFit = fitSmoothSurface( { wave, &ring }, { .bsplineThreshold = 1e-3f } );
+    ASSERT_TRUE( ringFit.has_value() );
+    EXPECT_FALSE( std::holds_alternative<std::shared_ptr<const FittedBSplineSurface>>( ringFit->surface ) );
 }
 
 } //namespace MR

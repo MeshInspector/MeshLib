@@ -137,6 +137,11 @@ private:
 /// the result can have minorRadius > majorRadius (a spindle torus)
 [[nodiscard]] MRMESH_API std::optional<Torus3d> findBestTorusWithAxis( const Vector<Vector3d>& points, const Line3d& axis );
 
+/// minimizes the sum of squared distances from the points to the sphere by Levenberg-Marquardt method starting from given sphere,
+/// e.g. from the biased one of findBestSphere; the result is never worse than given sphere, which is returned for fewer than 5 points
+/// or if the minimization gives not finite values; more than maxPoints points are treated as in refineTorus (the minimization has 4 parameters here)
+[[nodiscard]] MRMESH_API Sphere3d refineSphere( const Vector<Vector3d>& points, const Sphere3d& sphere, size_t maxPoints = 10000 );
+
 /// minimizes the sum of squared distances from the points to the torus by Levenberg-Marquardt method starting from given torus;
 /// the result is never worse than given torus (with unit axis and non-negative radii), which is returned for fewer than 8 points;
 /// it can be degenerate, so check its radii: majorRadius is about zero if a sphere fits the points better than any torus,

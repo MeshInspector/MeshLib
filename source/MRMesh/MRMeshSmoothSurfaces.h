@@ -24,7 +24,7 @@ struct FittedBSplineSurface;
 /// - the plane has unit normal directed as the normals of the triangles of the region;
 /// - the cylinder has unit direction, and its center and length span the vertices of the region along the axis;
 /// - the cone has unit direction from its apex to the region, and its height spans the vertices of the region;
-/// - the torus has unit axis;
+/// - the torus has unit axis, and can be a spindle torus (minor radius larger than major one), which is DEGENERATE_TOROIDAL_SURFACE in STEP;
 /// - the B-spline surface is fitted to a region with one boundary loop not touching itself and at least 35 vertices,
 ///   where analytic surfaces are far from the vertices
 using SmoothSurface = std::variant<Plane3d, Cylinder3d, Cone3d, Sphere3d, Torus3d, std::shared_ptr<const FittedBSplineSurface>>;
@@ -74,12 +74,13 @@ struct FitSmoothSurfacesSettings
 /// from the vertices of the region than the closest of them (see FitSmoothSurfacesSettings::minRmsReduction); a curved type is fitted
 /// only to at least twice as many vertices as its parameters (5 of cylinder, 6 of cone, 4 of sphere, 7 of torus); curved surfaces fitted to a different shape are rejected
 /// (if their normals deviate from the normals of the triangles, or if a surface of revolution is cut by the region only on one side,
-/// e.g. a cylinder fitted to a small bump); the regions far from all analytic surfaces get B-spline surfaces, if they have
-/// one boundary loop not touching itself and at least 35 vertices;
+/// e.g. a cylinder fitted to a small bump, but a cone with its apex near a vertex of the region is kept); the regions far from all analytic surfaces
+/// get B-spline surfaces, if they have one boundary loop not touching itself and at least 35 vertices;
 /// the regions are given by the faces of the mesh, e.g. selected by the user or found by MeshComponents::getAllComponentsMap with separating edges;
 /// \param face2region the region of every valid face of the mesh, the faces with invalid ids are ignored
-/// \return the surface of every region, the regions without faces get planes with zero normals;
-/// or an error if the mesh has no triangles or zero size, or the operation is canceled
+/// \return the surface of every region from 0 to the largest id of the regions of the valid faces (so the regions after it are missing),
+/// the regions without faces get planes with zero normals; or an error if the mesh has no triangles or zero size, or the operation is canceled;
+/// the cancellation is checked in the calling thread, so it can wait for the fitting of B-spline surfaces in other threads
 [[nodiscard]] MRMESH_API Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& mesh, const Face2RegionMap& face2region,
     const FitSmoothSurfacesSettings& settings = {}, const ProgressCallback& progress = {} );
 
@@ -90,12 +91,14 @@ struct FitSmoothSurfacesSettings
     const ProgressCallback& progress = {} );
 
 /// signed distance from the point to the surface: positive outside of sphere, torus, cylinder and cone (away from the axis),
-/// and in the direction of the normal of plane and B-spline surface; cylinder and cone are infinite here;
+/// and in the direction of the normal of plane and B-spline surface; cylinder and cone are infinite here, and the cone has one nappe:
+/// the distance from a point behind its apex is the distance to the apex; the distance to B-spline surface is to the point found by
+/// FittedBSplineSurface::project;
 /// the normal of plane, the axis of torus and the directions of cylinder and cone must be unit, as in fitted surfaces
 [[nodiscard]] MRMESH_API double signedDistance( const SmoothSurface& s, const Vector3d& p );
 
 /// unit normal of the surface at its point closest to given one, directed as in signedDistance, with the same requirements;
-/// for a point on the axis of cylinder or cone some normal at the points closest to it
+/// for a point on the axis of cylinder or cone some normal at the points closest to it, for a point behind the apex of cone the direction from the apex
 [[nodiscard]] MRMESH_API Vector3d surfaceNormal( const SmoothSurface& s, const Vector3d& p );
 
 } //namespace MR

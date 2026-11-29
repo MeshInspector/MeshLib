@@ -537,7 +537,7 @@ void ViewerSettingsPlugin::drawViewportTab_( float menuWidth )
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, style.ItemSpacing.y * 1.5f } );
 
     ImGui::PushStyleVar( ImGuiStyleVar_FramePadding, { style.FramePadding.x, cButtonPadding * UI::scale() } );
-    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ) } );
+    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ), _tr( "Pick / Nearest Visible" ) } );
     viewport.rotationCenterMode( rotMode );
     ImGui::PopStyleVar();
 

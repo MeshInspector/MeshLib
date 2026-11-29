@@ -371,8 +371,10 @@ public:
         {
             Static, // scene is always rotated around its center or another manually set point
             DynamicStatic, // scene is rotated around picked point on object, or around center, if miss pick
-            Dynamic // scene is rotated around picked point on object, or around last rotation pivot, if miss pick
-        } rotationMode{ RotationCenterMode::Dynamic };
+            Dynamic, // scene is rotated around picked point on object, or around last rotation pivot, if miss pick
+            DynamicNearest // scene is rotated around picked point on object, or around visible point closest to the cursor on screen, if miss pick,
+                           // or around last rotation pivot, if nothing is visible
+        } rotationMode{ RotationCenterMode::DynamicNearest };
 
         // in Static RotationMode, this world space point is used as rotation pivot
         // if it is not set, scene box center is used instead
@@ -619,6 +621,8 @@ private:
     /// caller of this function should respect `params_.rotationMode` and `params_.staticRotationPivot`;
     /// the pivot is drawn during rotation, so its change requires redraw
     void setRotationPivot_( const Vector3f& point ) { needRedraw_ |= rotationPivot_ != point; rotationPivot_ = point; }
+    /// finds world point of pickable objects visible in the viewport, which is the closest to the mouse cursor in viewport space
+    std::optional<Vector3f> findVisiblePointClosestToMouse_() const;
     // initializes view matrix based on camera position
     void setupViewMatrix_();
     // returns world space to camera space transformation

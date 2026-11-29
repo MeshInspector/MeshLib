@@ -1,4 +1,5 @@
 #include <MRMesh/MRMeshSegmenter.h>
+#include <MRMesh/MRUnionFind.h>
 #include <MRMesh/MRNarrowNeckSegmentPolicy.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRCube.h>
@@ -19,14 +20,13 @@ TEST( MRMesh, SegmentMesh )
     // first the two triangles of every cube side are merged
     EXPECT_EQ( findSegmentBoundaries( cube.topology, *order, 6 ).count(), 12 );
 
-    const auto regions = findSegmentRegions( cube.topology, *order, 6 );
-    ASSERT_EQ( regions.size(), cube.topology.faceSize() );
+    const auto roots = findSegmentRoots( cube.topology, *order, 6 );
+    ASSERT_EQ( roots.size(), cube.topology.faceSize() );
+    const auto [regions, numRegions] = getUniqueRootIds( roots, cube.topology.getValidFaces() );
+    ASSERT_EQ( numRegions, 6 );
     std::vector<int> regionSizes( 6 );
     for ( auto f : cube.topology.getValidFaces() )
-    {
-        ASSERT_TRUE( regions[f] >= 0 && regions[f] < 6 );
         ++regionSizes[regions[f]];
-    }
     EXPECT_EQ( regionSizes, std::vector<int>( 6, 2 ) );
 }
 

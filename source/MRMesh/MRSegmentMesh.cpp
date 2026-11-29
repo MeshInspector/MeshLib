@@ -42,10 +42,6 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     return res;
 }
 
-namespace
-{
-
-/// executes grouping of segments till desired number of segments is reached, and returns the root face of each face's segment
 FaceMap findSegmentRoots( const MeshTopology& topology, const GroupOrder& groupOrder, int numSegments )
 {
     MR_TIMER;
@@ -62,8 +58,6 @@ FaceMap findSegmentRoots( const MeshTopology& topology, const GroupOrder& groupO
     }
     return unionFindStruct.roots();
 }
-
-} //anonymous namespace
 
 UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
@@ -105,13 +99,6 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     }
 
     return res;
-}
-
-Face2RegionMap findSegmentRegions( const MeshTopology& topology, const GroupOrder& groupOrder, int numSegments )
-{
-    MR_TIMER;
-    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
-    return getUniqueRootIds( roots, topology.getValidFaces() ).first;
 }
 
 } //namespace MR

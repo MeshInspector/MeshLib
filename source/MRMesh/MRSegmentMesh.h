@@ -35,14 +35,15 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
     const ProgressCallback& progress = {} );
 
 /// executes grouping of segments till desired number of segments is reached,
+/// then returns for each face the root face of its segment (all faces of one segment share the same root);
+/// call getUniqueRootIds( roots, topology.getValidFaces() ) to convert it into Face2RegionMap
+[[nodiscard]] MRMESH_API FaceMap findSegmentRoots( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments );
+
+/// executes grouping of segments till desired number of segments is reached,
 /// then returns the boundary edges in between the segments
 [[nodiscard]] MRMESH_API UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     const GroupOrder& groupOrder, int numSegments,
     FaceColors* outFaceColors = nullptr ); ///< optional output face coloring where all faces of one segment share the same color
-
-/// executes grouping of segments till desired number of segments is reached,
-/// then returns the mapping: FaceId -> RegionId in [0, numSegments), invalid faces are mapped in invalid RegionId
-[[nodiscard]] MRMESH_API Face2RegionMap findSegmentRegions( const MeshTopology& topology,
-    const GroupOrder& groupOrder, int numSegments );
 
 } //namespace MR

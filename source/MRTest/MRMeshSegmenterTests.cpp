@@ -1,5 +1,6 @@
 #include <MRMesh/MRMeshSegmenter.h>
 #include <MRMesh/MRUnionFind.h>
+#include <MRMesh/MRColor.h>
 #include <MRMesh/MRNarrowNeckSegmentPolicy.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRCube.h>
@@ -28,6 +29,17 @@ TEST( MRMesh, SegmentMesh )
     for ( auto f : cube.topology.getValidFaces() )
         ++regionSizes[regions[f]];
     EXPECT_EQ( regionSizes, std::vector<int>( 6, 2 ) );
+
+    const auto colors = getSegmentColors( cube.topology, roots );
+    ASSERT_EQ( colors.size(), cube.topology.faceSize() );
+    std::vector<Color> regionColors( 6 );
+    for ( auto f : cube.topology.getValidFaces() )
+        regionColors[regions[f]] = colors[f];
+    for ( auto f : cube.topology.getValidFaces() )
+        EXPECT_EQ( colors[f], regionColors[regions[f]] );
+    for ( int i = 0; i < 6; ++i )
+        for ( int j = i + 1; j < 6; ++j )
+            EXPECT_NE( regionColors[i], regionColors[j] );
 }
 
 TEST( MRMesh, MeshSegmenter )

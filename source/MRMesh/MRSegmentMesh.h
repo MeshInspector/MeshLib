@@ -46,4 +46,8 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
     const GroupOrder& groupOrder, int numSegments,
     FaceColors* outFaceColors = nullptr ); ///< optional output face coloring where all faces of one segment share the same color
 
+/// returns face coloring where all faces of one segment share the same color,
+/// given for each face the root face of its segment, e.g. from findSegmentRoots
+[[nodiscard]] MRMESH_API FaceColors getSegmentColors( const MeshTopology& topology, const FaceMap& segmentRoots );
+
 } //namespace MR

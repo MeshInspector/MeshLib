@@ -79,25 +79,31 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     } );
 
     if ( outFaceColors )
-    {
-        outFaceColors->resizeNoInit( topology.faceSize() );
-        HashMap<FaceId, Color> root2Color;
-        // give colors to segments ignoring the contrast on their boundaries
-        int nextColor = 0;
-        for ( auto f : topology.getValidFaces() )
-        {
-            if ( roots[f] != f )
-                continue;
-            root2Color[f] = HexPalette::colorAtStep( nextColor++ );
-        }
-        BitSetParallelFor( topology.getValidFaces(), [&]( FaceId& f )
-        {
-            auto it = root2Color.find( roots[f] );
-            assert( it != root2Color.end() );
-            (*outFaceColors)[f] = it->second;
-        } );
-    }
+        *outFaceColors = getSegmentColors( topology, roots );
 
+    return res;
+}
+
+FaceColors getSegmentColors( const MeshTopology& topology, const FaceMap& segmentRoots )
+{
+    MR_TIMER;
+    FaceColors res;
+    res.resizeNoInit( topology.faceSize() );
+    HashMap<FaceId, Color> root2Color;
+    // give colors to segments ignoring the contrast on their boundaries
+    int nextColor = 0;
+    for ( auto f : topology.getValidFaces() )
+    {
+        if ( segmentRoots[f] != f )
+            continue;
+        root2Color[f] = HexPalette::colorAtStep( nextColor++ );
+    }
+    BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
+    {
+        auto it = root2Color.find( segmentRoots[f] );
+        assert( it != root2Color.end() );
+        res[f] = it->second;
+    } );
     return res;
 }
 

@@ -323,6 +323,38 @@ TEST(MRMesh, LoadPlyPointCloud)
     EXPECT_EQ( loadRes->topology.numValidFaces(), 0 );
 }
 
+TEST(MRMesh, LoadPlyDoubleCoordsWithXf)
+{
+    // a square with side 10.01 far from the origin, stored as doubles
+    const Vector3d ps[4] = { { 1000000, 2000000, 0 }, { 1000010.01, 2000000, 0 }, { 1000010.01, 2000010.01, 0 }, { 1000000, 2000010.01, 0 } };
+    std::string file = "ply\nformat ascii 1.0\nelement vertex 4\nproperty double x\nproperty double y\nproperty double z\n"
+        "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
+    for ( const auto & p : ps )
+        file += fmt::format( "{} {} {}\n", p.x, p.y, p.z );
+    file += "4 0 1 2 3\n";
+
+    auto checkPoints = [&] ( const VertCoords & points, const AffineXf3f & xf )
+    {
+        ASSERT_EQ( points.size(), 4 );
+        EXPECT_NE( xf, AffineXf3f{} );
+        for ( VertId v( 0 ); v < 4; ++v )
+            EXPECT_LT( ( Vector3d( xf.b ) + Vector3d( points[v] ) - ps[v] ).length(), 1e-5 );
+    };
+
+    AffineXf3f xf;
+    std::istringstream meshIn( file );
+    auto mesh = MeshLoad::fromPly( meshIn, { .xf = &xf } );
+    ASSERT_TRUE( mesh.has_value() );
+    EXPECT_NEAR( mesh->area(), 10.01 * 10.01, 1e-4 );
+    checkPoints( mesh->points, xf );
+
+    AffineXf3f pointsXf;
+    std::istringstream pointsIn( file );
+    auto cloud = PointsLoad::fromPly( pointsIn, { .outXf = &pointsXf } );
+    ASSERT_TRUE( cloud.has_value() );
+    checkPoints( cloud->points, pointsXf );
+}
+
 TEST(MRMesh, LoadAsTriMeshAllFormats)
 {
     // two closed triangle fans sharing only the central vertex #0

@@ -20,7 +20,6 @@
 #pragma warning(pop)
 #endif
 #include <cassert>
-#include <cstdint>
 
 namespace MR
 {
@@ -249,6 +248,34 @@ std::optional<Sphere<V>> findBestSphereT( const Vector<V>& points )
     return Sphere<V>( mean + c, std::sqrt( r2 ) );
 }
 
+/// the distances from the points to the sphere with the parameters: the shift of the center from c0, radius;
+/// the functor for Eigen::LevenbergMarquardt
+struct SphereDistances
+{
+    const Vector<Vector3d>& points;
+    Vector3d c0;
+
+    int values() const { return int( points.size() ); }
+    int operator()( const Eigen::VectorXd& x, Eigen::VectorXd& f ) const
+    {
+        const Vector3d c = c0 + Vector3d( x[0], x[1], x[2] );
+        for ( int i = 0; i < values(); ++i )
+            f[i] = ( points[i] - c ).length() - std::abs( x[3] );
+        return 0;
+    }
+    /// the derivatives of a distance by the center: -e, by the radius: -1, where e is the unit direction from the center to the point
+    int df( const Eigen::VectorXd& x, Eigen::MatrixXd& jac ) const
+    {
+        const Vector3d c = c0 + Vector3d( x[0], x[1], x[2] );
+        for ( int i = 0; i < values(); ++i )
+        {
+            const Vector3d e = ( points[i] - c ).normalized();
+            jac.row( i ) << -e.x, -e.y, -e.z, x[3] < 0 ? 1 : -1;
+        }
+        return 0;
+    }
+};
+
 /// the distances from the points to the torus with the parameters: the shift of the center from c0, not-unit axis, major and minor radii;
 /// the functor for Eigen::LevenbergMarquardt
 struct TorusDistances
@@ -377,15 +404,7 @@ void minimizeByPoints( const Vector<Vector3d>& points, const Vector3d& c0, Eigen
     }
     Vector<Vector3d> sample;
     sample.reserve( maxPoints );
-    // one point from each of maxPoints equal ranges; a pseudo-random one, because points taken with a constant step
-    // can be all in one row of a regular grid; the generator is the same on all platforms
-    std::uint64_t state = 0x9E3779B97F4A7C15ull;
-    for ( size_t i = 0; i < maxPoints; ++i )
-    {
-        const size_t begin = i * points.size() / maxPoints, end = ( i + 1 ) * points.size() / maxPoints;
-        state = state * 6364136223846793005ull + 1442695040888963407ull;
-        sample.push_back( points[begin + size_t( state >> 33 ) % ( end - begin )] );
-    }
+    forEachSubsampledIndex( points.size(), maxPoints, [&]( size_t i ) { sample.push_back( points[i] ); } );
     Eigen::VectorXd res = x;
     {
         F f{ sample, c0 };
@@ -583,6 +602,18 @@ std::optional<Torus3d> findBestTorusWithAxis( const Vector<Vector3d>& points, co
     if ( !circle || !( circle->center.x > 0 ) )
         return {};
     return Torus3d( axis.p + a * circle->center.y, a, circle->center.x, circle->radius );
+}
+
+Sphere3d refineSphere( const Vector<Vector3d>& points, const Sphere3d& sphere, size_t maxPoints )
+{
+    if ( points.size() < 5 )
+        return sphere;
+    // see the comments in refineTorus
+    Eigen::VectorXd x( 4 );
+    x << 0, 0, 0, sphere.radius;
+    minimizeByPoints<SphereDistances>( points, sphere.center, x, maxPoints );
+    const Sphere3d res( sphere.center + Vector3d( x[0], x[1], x[2] ), std::abs( x[3] ) );
+    return std::isfinite( res.center.x + res.center.y + res.center.z + res.radius ) ? res : sphere;
 }
 
 Torus3d refineTorus( const Vector<Vector3d>& points, const Torus3d& torus, size_t maxPoints )

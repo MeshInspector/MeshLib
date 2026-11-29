@@ -33,8 +33,8 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     if ( !maybeOrder )
         return unexpected( std::move( maybeOrder.error() ) );
 
-    const auto segmentBds = findSegmentBoundaries( mesh.topology, *maybeOrder,
-        mesh.topology.numValidFaces() - (int)maybeOrder->size() );
+    const auto segmentBds = findSegmentBoundaries( mesh.topology, findSegmentRoots( mesh.topology, *maybeOrder,
+        mesh.topology.numValidFaces() - (int)maybeOrder->size() ) );
     auto res = MeshComponents::getLargestComponent( mesh, MeshComponents::PerEdge, &segmentBds );
 
     if ( !reportProgress( progress, 1.0f ) )
@@ -42,8 +42,7 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     return res;
 }
 
-UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
-    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+FaceMap findSegmentRoots( const MeshTopology& topology, const GroupOrder& groupOrder, int numSegments )
 {
     MR_TIMER;
     int numMerges = topology.numValidFaces() - numSegments;
@@ -57,8 +56,12 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
        [[maybe_unused]] auto p = unionFindStruct.unite( groupOrder[i].aFace, groupOrder[i].bFace );
        assert( p.second );
     }
-    const auto & roots = unionFindStruct.roots();
+    return unionFindStruct.roots();
+}
 
+UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology, const FaceMap& segmentRoots )
+{
+    MR_TIMER;
     UndirectedEdgeBitSet res( topology.undirectedEdgeSize() );
     BitSetParallelForAll( res, [&]( UndirectedEdgeId ue )
     {
@@ -68,30 +71,42 @@ UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
         const auto r = topology.right( ue );
         if ( !r )
             return;
-        if ( roots[l] != roots[r] )
+        if ( segmentRoots[l] != segmentRoots[r] )
             res.set( ue );
     } );
+    return res;
+}
 
+UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments, FaceColors* outFaceColors )
+{
+    MR_TIMER;
+    const auto roots = findSegmentRoots( topology, groupOrder, numSegments );
     if ( outFaceColors )
-    {
-        outFaceColors->resizeNoInit( topology.faceSize() );
-        HashMap<FaceId, Color> root2Color;
-        // give colors to segments ignoring the contrast on their boundaries
-        int nextColor = 0;
-        for ( auto f : topology.getValidFaces() )
-        {
-            if ( roots[f] != f )
-                continue;
-            root2Color[f] = HexPalette::colorAtStep( nextColor++ );
-        }
-        BitSetParallelFor( topology.getValidFaces(), [&]( FaceId& f )
-        {
-            auto it = root2Color.find( roots[f] );
-            assert( it != root2Color.end() );
-            (*outFaceColors)[f] = it->second;
-        } );
-    }
+        *outFaceColors = getSegmentColors( topology, roots );
+    return findSegmentBoundaries( topology, roots );
+}
 
+FaceColors getSegmentColors( const MeshTopology& topology, const FaceMap& segmentRoots )
+{
+    MR_TIMER;
+    FaceColors res;
+    res.resizeNoInit( topology.faceSize() );
+    HashMap<FaceId, Color> root2Color;
+    // give colors to segments ignoring the contrast on their boundaries
+    int nextColor = 0;
+    for ( auto f : topology.getValidFaces() )
+    {
+        if ( segmentRoots[f] != f )
+            continue;
+        root2Color[f] = HexPalette::colorAtStep( nextColor++ );
+    }
+    BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
+    {
+        auto it = root2Color.find( segmentRoots[f] );
+        assert( it != root2Color.end() );
+        res[f] = it->second;
+    } );
     return res;
 }
 

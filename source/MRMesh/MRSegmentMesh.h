@@ -35,9 +35,24 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
     const ProgressCallback& progress = {} );
 
 /// executes grouping of segments till desired number of segments is reached,
+/// then returns for each face the root face of its segment (all faces of one segment share the same root);
+/// call getUniqueRootIds( roots, topology.getValidFaces() ) to convert it into Face2RegionMap
+[[nodiscard]] MRMESH_API FaceMap findSegmentRoots( const MeshTopology& topology,
+    const GroupOrder& groupOrder, int numSegments );
+
+/// returns the boundary edges in between the segments,
+/// given for each face the root face of its segment, e.g. from findSegmentRoots
+[[nodiscard]] MRMESH_API UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology, const FaceMap& segmentRoots );
+
+/// executes grouping of segments till desired number of segments is reached,
 /// then returns the boundary edges in between the segments
+[[deprecated( "use findSegmentBoundaries( topology, findSegmentRoots( topology, groupOrder, numSegments ) ) and getSegmentColors" )]]
 [[nodiscard]] MRMESH_API UndirectedEdgeBitSet findSegmentBoundaries( const MeshTopology& topology,
     const GroupOrder& groupOrder, int numSegments,
     FaceColors* outFaceColors = nullptr ); ///< optional output face coloring where all faces of one segment share the same color
+
+/// returns face coloring where all faces of one segment share the same color,
+/// given for each face the root face of its segment, e.g. from findSegmentRoots
+[[nodiscard]] MRMESH_API FaceColors getSegmentColors( const MeshTopology& topology, const FaceMap& segmentRoots );
 
 } //namespace MR

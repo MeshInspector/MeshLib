@@ -1,18 +1,14 @@
 #include "MRMeshToStepData.hpp"
 #include "MRBitSet.h"
-#include "MRFittedBSplineSurface.h"
+#include "MRMeshSmoothSurfaces.h"
 #include "MRMeshTopology.h"
 #include "MRParallelFor.h"
-#include "MRRegionBoundary.h"
 #include "MRSymMatrix3.h"
 #include "MRTimer.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <map>
-#include <memory>
-#include <optional>
 #include <set>
 
 namespace MR
@@ -23,165 +19,6 @@ namespace MeshToStep
 
 namespace
 {
-
-/// evenly chosen elements of v, at most maxNum of them
-template<typename T>
-Vector<T> subsample( const Vector<T>& v, size_t maxNum )
-{
-    if ( v.size() <= maxNum )
-        return v;
-    Vector<T> res;
-    res.reserve( maxNum );
-    for ( size_t i = 0; i < maxNum; ++i )
-        res.push_back( v[i * ( v.size() - 1 ) / ( maxNum - 1 )] );
-    return res;
-}
-
-/// computes the root-mean-square and the maximum distances from the points to the surface
-void measure( Region& r, const Vector<V3>& pts )
-{
-    double sum = 0, mx = 0;
-    for ( const auto& p : pts )
-    {
-        const double dist = std::abs( r.surf.dist( p ) );
-        sum += sqr( dist );
-        mx = std::max( mx, dist );
-    }
-    r.rms = pts.empty() ? 0 : std::sqrt( sum / double( pts.size() ) );
-    r.maxDist = mx;
-}
-
-Vector<V3> pointsOf( const Data& d, const Vector<int>& faces )
-{
-    Vector<V3> res;
-    for ( int v : d.vertsOf( faces ) )
-        res.push_back( d.pts[v] );
-    return res;
-}
-
-/// the normals of the triangles must mostly agree with the normals of a curved surface, otherwise it is fitted to a shape of different kind,
-/// e.g. a thin cylinder to a small bump
-bool normalsAgree( const Data& d, const Vector<int>& faces, const Surf& s )
-{
-    static const double cCos45 = std::cos( PI / 4 );
-    double bad = 0, total = 0;
-    for ( int f : faces )
-    {
-        total += d.areas[f];
-        if ( std::abs( dot( s.normal( d.centers[f] ), d.normals[f] ) ) < cCos45 )
-            bad += d.areas[f];
-    }
-    return bad <= 0.2 * total;
-}
-
-/// a face on a surface of revolution with exactly one boundary loop going around the axis would be unbounded on one side,
-/// e.g. a small bump on a plane, fitted by a cylinder
-bool boundedOnRevolution( const Data& d, const Vector<int>& faces, const Surf& s )
-{
-    if ( s.type != SurfType::Cyl && s.type != SurfType::Cone && s.type != SurfType::Torus )
-        return true;
-    FaceBitSet region( d.nf );
-    for ( int f : faces )
-        region.set( FaceId( f ) );
-    const V3 x = s.a.perpendicular().first, y = cross( s.a, x );
-    int around = 0;
-    for ( const auto& loop : findLeftBoundary( d.mesh->topology, &region ) )
-    {
-        double total = 0, prev = 0;
-        for ( size_t i = 0; i <= loop.size(); ++i )
-        {
-            const V3 q = d.pts[d.mesh->topology.org( loop[i % loop.size()] )] - s.c;
-            const double ang = std::atan2( dot( q, y ), dot( q, x ) );
-            if ( i > 0 )
-                total += std::remainder( ang - prev, 2 * PI );
-            prev = ang;
-        }
-        if ( std::abs( total ) > PI )
-            ++around;
-    }
-    if ( around != 1 )
-        return true;
-    // a loop around the apex of a cone bounds it
-    if ( s.type == SurfType::Cone )
-        for ( int v : d.vertsOf( faces ) )
-            if ( ( d.pts[v] - s.c ).length() < 5 * d.edgeTol )
-                return true;
-    return false;
-}
-
-/// the simplest of plane, cylinder, cone, sphere and torus, which fits the faces not much worse than any more complex of them
-Region fitAnalytic( const Data& d, const Vector<int>& faces )
-{
-    const auto pts = pointsOf( d, faces );
-    const auto sub = subsample( pts, 2000 );
-    Vector<V3> ns, cs;
-    for ( int f : subsample( faces, 2000 ) )
-    {
-        ns.push_back( d.normals[f] );
-        cs.push_back( d.centers[f] );
-    }
-
-    // the best surface of every type
-    constexpr int cNumTypes = int( SurfType::Torus ) + 1;
-    std::array<std::optional<Region>, cNumTypes> best;
-    auto consider = [&]( std::optional<Surf> s, bool refined )
-    {
-        if ( !s )
-            return;
-        if ( refined )
-            s = refine( *s, sub );
-        if ( !s->finite() || ( s->type != SurfType::Plane && !normalsAgree( d, faces, *s ) ) )
-            return;
-        Region r{ .surf = *s };
-        measure( r, pts );
-        auto& b = best[int( s->type )];
-        if ( !b || r.rms < b->rms )
-            b = std::move( r );
-    };
-    consider( fitPlane( pts ), false );
-    if ( pts.size() >= 4 )
-    {
-        consider( fitCyl( sub, ns ), true );
-        consider( fitConeByNormals( sub, cs, ns ), true );
-        consider( fitRevolution( sub, cs, ns, SurfType::Cone ), true );
-        consider( fitSphere( sub ), false );
-        consider( fitRevolution( sub, cs, ns, SurfType::Torus ), true );
-    }
-
-    // more complex type is taken only if it reduces the distance to the points 1.5 times;
-    // the distance below 1e-6 of the size of the mesh is not distinguished from zero
-    std::optional<Region> res;
-    for ( int t = cNumTypes - 1; t >= 0; --t )
-        if ( best[t] && boundedOnRevolution( d, faces, best[t]->surf ) && ( !res || best[t]->rms <= std::max( 1.5 * res->rms, 1e-6 * d.diag ) ) )
-            res = best[t];
-    return *res; // the plane always exists and is bounded
-}
-
-/// B-spline surface fitted to the faces, if they form one disk
-std::optional<Region> fitBSpline( const Data& d, const Vector<int>& faces )
-{
-    FaceBitSet region( d.nf );
-    for ( int f : faces )
-        region.set( FaceId( f ) );
-    // only a disk can be parametrized: one boundary loop not touching itself in a vertex
-    const auto loops = findLeftBoundary( d.mesh->topology, &region );
-    if ( loops.size() != 1 )
-        return {};
-    Vector<VertId> loopVerts;
-    for ( EdgeId e : loops[0] )
-        loopVerts.push_back( d.mesh->topology.org( e ) );
-    std::sort( loopVerts.begin(), loopVerts.end() );
-    if ( std::adjacent_find( loopVerts.begin(), loopVerts.end() ) != loopVerts.end() )
-        return {};
-    auto bs = fitBSplineSurfaceToMesh( { *d.mesh, &region }, { .tolerance = d.tol } );
-    if ( !bs )
-        return {};
-    Region res;
-    res.surf.type = SurfType::BSpline;
-    res.surf.bs = std::make_shared<FittedBSplineSurface>( std::move( *bs ) );
-    measure( res, pointsOf( d, faces ) );
-    return res;
-}
 
 /// moves the point to the closest one lying on all the surfaces (approximately if they are nearly tangent);
 /// \return the maximum distance from the moved point to the surfaces
@@ -288,36 +125,41 @@ void facetUnboundedRegions( Data& d, Vector<Vector<int>>& faces )
 
 } //anonymous namespace
 
-bool fitRegions( Data& d, const ProgressCallback& cb )
+Expected<void> fitRegions( Data& d, const ProgressCallback& cb )
 {
     MR_TIMER;
-    auto faces = d.facesOfRegions();
-    if ( !ParallelFor( size_t( 0 ), faces.size(), [&]( size_t r )
+    Face2RegionMap face2region( d.nf );
+    for ( int f = 0; f < d.nf; ++f )
+        if ( d.valid( f ) )
+            face2region[FaceId( f )] = RegionId( d.sub[f] );
+    auto fits = fitSmoothSurfaces( *d.mesh, face2region, { .bsplineThreshold = float( d.tol ) }, cb );
+    if ( !fits )
+        return unexpected( std::move( fits.error() ) );
+    assert( fits->size() == d.regions.size() );
+    for ( int r = 0; r < (int)d.regions.size(); ++r )
     {
-        d.regions[r] = fitAnalytic( d, faces[r] );
-    }, subprogress( cb, 0.0f, 0.5f ) ) )
-        return false;
-
-    if ( !( d.tol > 0 ) )
-    {
-        // the noise of the mesh: most faces are expected to have analytic surfaces
-        Vector<double> rms;
-        for ( const auto& r : d.regions )
-            rms.push_back( r.rms );
-        std::nth_element( rms.begin(), rms.begin() + rms.size() / 2, rms.end() );
-        d.tol = std::max( 2.5 * rms[rms.size() / 2], 1e-6 * d.diag );
+        const auto& fit = ( *fits )[RegionId( r )];
+        d.regions[r] = { .surf = toSurf( fit.surface ), .rms = fit.rms, .maxDist = fit.maxDist };
     }
 
-    if ( !ParallelFor( size_t( 0 ), faces.size(), [&]( size_t r )
+    auto faces = d.facesOfRegions();
+    if ( !( d.tol > 0 ) )
     {
-        auto& reg = d.regions[r];
-        if ( reg.rms > d.tol )
-            if ( auto bs = fitBSpline( d, faces[r] ); bs && 1.5 * bs->rms < reg.rms )
-                reg = std::move( *bs );
-    }, subprogress( cb, 0.5f, 1.0f ) ) )
-        return false;
+        // the noise of the mesh as fitSmoothSurfaces estimates it, but from the selected surfaces including B-spline ones
+        Vector<double> rms;
+        for ( int r = 0; r < (int)d.regions.size(); ++r )
+            if ( d.vertsOf( faces[r] ).size() >= 14 && std::isfinite( d.regions[r].rms ) )
+                rms.push_back( d.regions[r].rms );
+        if ( !rms.empty() )
+        {
+            const auto median = rms.begin() + ( rms.size() - 1 ) / 2;
+            std::nth_element( rms.begin(), median, rms.end() );
+            d.tol = 2.5 * *median;
+        }
+        d.tol = std::max( d.tol, 1e-6 * d.diag );
+    }
     facetUnboundedRegions( d, faces );
-    return true;
+    return {};
 }
 
 void snapBoundaries( Data& d )

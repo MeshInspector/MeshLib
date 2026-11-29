@@ -76,8 +76,8 @@ Expected<MeshToStepStats> saveMeshAsStep( const Mesh& mesh, const UndirectedEdge
     auto d = MeshToStep::makeData( mesh, faceBoundaries, settings );
     if ( !( d.diag > 0 ) )
         return unexpected( "Mesh is degenerate" );
-    if ( !MeshToStep::fitRegions( d, subprogress( settings.progress, 0.0f, 0.8f ) ) )
-        return unexpectedOperationCanceled();
+    if ( auto fitted = MeshToStep::fitRegions( d, subprogress( settings.progress, 0.0f, 0.8f ) ); !fitted )
+        return unexpected( std::move( fitted.error() ) );
     MeshToStep::snapBoundaries( d );
     if ( !reportProgress( settings.progress, 0.9f ) )
         return unexpectedOperationCanceled();

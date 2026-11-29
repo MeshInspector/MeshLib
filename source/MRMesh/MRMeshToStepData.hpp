@@ -36,7 +36,7 @@ struct Data
     Vector<double> areas;
     Vector<int> sub;      ///< region by face, -1 for invalid faces
     Vector<Region> regions;
-    double tol = 0;       ///< root-mean-square distance from the vertices to an analytic surface, above which a B-spline surface is tried
+    double tol = 0;       ///< root-mean-square distance from the vertices to an analytic surface, above which a B-spline surface is tried (FitSmoothSurfacesSettings::bsplineThreshold)
     Vector<double> snapErr; ///< by vertex: the maximum distance from a vertex on the boundaries of regions to their surfaces
     double edgeTol = 0;   ///< the precision of the curves and the vertices of the result, where all surfaces meet exactly
     double diag = 0;
@@ -69,9 +69,9 @@ struct Data
 /// prepares the data for the conversion of the mesh: every connected part of triangles not separated by faceBoundaries is a region
 Data makeData( const Mesh& mesh, const UndirectedEdgeBitSet& faceBoundaries, const MeshToStepSettings& settings );
 
-/// finds the surface of every region;
-/// \return false if the operation was canceled
-bool fitRegions( Data& d, const ProgressCallback& cb );
+/// finds the surface of every region by fitSmoothSurfaces, and the tolerance if it is not given;
+/// the regions enclosed by another one, whose surfaces do not meet along their boundaries, are faceted
+Expected<void> fitRegions( Data& d, const ProgressCallback& cb );
 
 /// moves the vertices on the boundaries of regions to the closest points lying on the surfaces of all regions around them
 void snapBoundaries( Data& d );

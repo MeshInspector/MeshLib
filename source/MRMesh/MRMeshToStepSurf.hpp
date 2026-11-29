@@ -3,6 +3,7 @@
 #include "MRMeshFwd.h"
 #include "MRConstants.h"
 #include "MRFittedBSplineSurface.h"
+#include "MRMeshSmoothSurfaces.h"
 #include "MRVector.h"
 #include "MRVector2.h"
 #include "MRVector3.h"
@@ -103,29 +104,10 @@ struct Surf
     }
 };
 
+/// the surface fitted by fitSmoothSurfaces in the form of this file
+Surf toSurf( const SmoothSurface& s );
+
 V3 centroid( const Vector<V3>& pts );
-
-Surf fitPlane( const Vector<V3>& pts );
-
-std::optional<Surf> fitSphere( const Vector<V3>& pts );
-
-/// cylinder with the axis orthogonal to given normals
-std::optional<Surf> fitCyl( const Vector<V3>& pts, const Vector<V3>& normals );
-
-/// cone with given axis fitted to the points
-std::optional<Surf> axisCone( const Vector<V3>& pts, const V3& a, const V3& c );
-
-/// torus with given axis fitted to the points
-std::optional<Surf> axisTorus( const Vector<V3>& pts, const V3& a, const V3& c );
-
-/// cone tangent to the planes passing through the points pc with given normals; unlike fitRevolution, it works for one strip of triangles
-std::optional<Surf> fitConeByNormals( const Vector<V3>& pts, const Vector<V3>& pc, const Vector<V3>& normals );
-
-/// cone or torus fitted to the points, with the axis found from the normals in the points pc
-std::optional<Surf> fitRevolution( const Vector<V3>& pts, const Vector<V3>& pc, const Vector<V3>& normals, SurfType type );
-
-/// minimizes the sum of squared distances from the points to the surface by Levenberg-Marquardt method
-Surf refine( const Surf& s0, const Vector<V3>& pts );
 
 } //namespace MeshToStep
 

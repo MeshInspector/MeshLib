@@ -153,6 +153,15 @@ struct Region
     Vector<Vector3d> pts;
     /// the edges with the left face in the region and the right one not
     Vector<EdgeId> boundary;
+
+    /// frees the data needed only for the analytic fits
+    void releaseAnalyticData()
+    {
+        normals = {};
+        centers = {};
+        areas = {};
+        boundary = {};
+    }
 };
 
 /// fills the region with given faces; inRegion( f ) tells whether a valid face is in the region
@@ -229,6 +238,12 @@ Fit select( const Data& d, const Candidates& cands )
         if ( c && score( *c ) <= limit )
             return *c;
     return *cands[0];
+}
+
+/// the surface passing so close to the points is selected if it is the simplest one, even after B-spline surface is added
+bool passesExactly( const Data& d, const Fit& fit )
+{
+    return score( fit ) <= 1e-6 * d.diag;
 }
 
 /// one element from each of maxNum equal ranges of v
@@ -407,6 +422,9 @@ Candidates fitAnalytic( const Data& d, const Region& reg )
         plane = -plane;
     best[0] = Fit{ .surf = plane, .numParams = cNumParams[0] };
     measure( *best[0], pts );
+    // no other surface is selected instead of the plane passing so close
+    if ( passesExactly( d, *best[0] ) )
+        return best;
 
     const auto axis = findRevolutionAxis( normalLines );
     consider( findBestCylinderByNormals( sub, ns ) );
@@ -424,11 +442,16 @@ Expected<std::optional<Fit>> fitBSpline( const Data& d, const Region& reg, const
 {
     if ( reg.pts.size() < cMinBSplineVerts )
         return std::optional<Fit>{};
-    const auto& topology = d.mesh->topology;
-    FaceBitSet region( topology.faceSize() );
-    for ( FaceId f : reg.faces )
-        region.set( f );
-    const auto loops = findLeftBoundary( topology, region );
+    // a copy of the region, so that the fitting allocates in proportion to the region and not to the whole mesh
+    Mesh part;
+    {
+        FaceBitSet region( d.mesh->topology.faceSize() );
+        for ( FaceId f : reg.faces )
+            region.set( f );
+        part.addMeshPart( { *d.mesh, &region }, PartMapping{} );
+    }
+    const auto& topology = part.topology;
+    const auto loops = findLeftBoundary( topology );
     if ( loops.size() != 1 )
         return std::optional<Fit>{};
     Vector<VertId> loopVerts;
@@ -438,7 +461,7 @@ Expected<std::optional<Fit>> fitBSpline( const Data& d, const Region& reg, const
     if ( std::adjacent_find( loopVerts.begin(), loopVerts.end() ) != loopVerts.end() )
         return std::optional<Fit>{};
     // the threshold is a root-mean-square distance, and the tolerance is the maximum one, which is about 3 times larger for noisy vertices
-    auto bs = fitBSplineSurfaceToMesh( { *d.mesh, &region }, { .tolerance = 3 * d.bsplineThreshold }, progress );
+    auto bs = fitBSplineSurfaceToMesh( part, { .tolerance = 3 * d.bsplineThreshold }, progress );
     if ( !bs )
     {
         if ( bs.error() == stringOperationCanceled() )
@@ -454,7 +477,7 @@ Expected<std::optional<Fit>> fitBSpline( const Data& d, const Region& reg, const
 /// adds B-spline surface to the candidates and selects again if the selected surface is farther than the threshold
 Expected<void> improveByBSpline( const Data& d, const Region& reg, Candidates& cands, Fit& selected, const ProgressCallback& progress )
 {
-    if ( !( selected.rms > d.bsplineThreshold ) )
+    if ( !( selected.rms > d.bsplineThreshold ) || passesExactly( d, selected ) )
         return {};
     auto bs = fitBSpline( d, reg, progress );
     if ( !bs )
@@ -571,6 +594,7 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
         completeRegion( *d, regs[r], [&]( FaceId f ) { return getAt( face2region, f ) == r; } );
         cands[r] = fitAnalytic( *d, regs[r] );
         fits[r] = select( *d, cands[r] );
+        regs[r].releaseAnalyticData();
     }, subprogress( progress, 0.0f, 0.5f ) ) )
         return unexpectedOperationCanceled();
 

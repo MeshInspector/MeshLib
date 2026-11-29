@@ -184,7 +184,7 @@ void forEachSubsampledIndex( size_t size, size_t maxNum, F && f )
     std::uint64_t state = 0x9E3779B97F4A7C15ull;
     for ( size_t i = 0; i < maxNum; ++i )
     {
-        const size_t begin = i * size / maxNum, end = ( i + 1 ) * size / maxNum;
+        const auto begin = size_t( std::uint64_t( i ) * size / maxNum ), end = size_t( std::uint64_t( i + 1 ) * size / maxNum );
         state = state * 6364136223846793005ull + 1442695040888963407ull;
         f( begin + size_t( state >> 33 ) % ( end - begin ) );
     }

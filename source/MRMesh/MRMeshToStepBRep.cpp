@@ -4,7 +4,9 @@
 #include "MRBSpline.h"
 #include "MRFittedBSplineSurface.h"
 #include "MRMatrix3.h"
-#include "MRSymMatrix3.h"
+#include "MRMeshComponents.h"
+#include "MRRegionBoundary.h"
+#include "MRRingIterator.h"
 #include "MRTimer.h"
 #include "MRPch/MRFmt.h"
 
@@ -22,14 +24,6 @@ namespace MeshToStep
 namespace
 {
 
-V3 centroid( const Vector<V3>& pts )
-{
-    V3 res;
-    for ( const auto& p : pts )
-        res += p;
-    return pts.empty() ? res : res / double( pts.size() );
-}
-
 /// a curve of the boundary between two regions
 struct Curve
 {
@@ -45,7 +39,7 @@ struct Curve
 /// a part of the boundary between two regions: one curve between two vertices
 struct BRepEdge
 {
-    Vector<int> verts; ///< the chain of mesh vertices
+    Vector<VertId> verts; ///< the chain of mesh vertices
     Curve curve;
 };
 
@@ -58,7 +52,6 @@ public:
 
 private:
     using Surfs = Vector<const SmoothSurface*>;
-    using DirEdge = std::pair<int, int>;
     struct EdgeUse
     {
         int edge = -1;
@@ -67,32 +60,31 @@ private:
     };
 
     double curveTol_( const Surfs& ss ) const;
-    double chainTol_( const Vector<int>& ids ) const;
+    double chainTol_( const Vector<VertId>& ids ) const;
     double onSurfs_( const Vector<V3>& pts, const Surfs& ss ) const;
-    Vector<V3> pointsOf_( const Vector<int>& ids ) const;
+    Vector<V3> pointsOf_( const Vector<VertId>& ids ) const;
     std::optional<Curve> tryLine_( const Vector<V3>& p, const Surfs& ss ) const;
     std::optional<Curve> circleFrom_( const Vector<V3>& p, const V3& ctr, V3 n, double r, const Surfs& ss, bool closed ) const;
     std::optional<Curve> axisCircle_( const Vector<V3>& p, const Surfs& ss, bool closed ) const;
     std::optional<Curve> tryCircle_( const Vector<V3>& p, const Surfs& ss, bool closed ) const;
     Curve spline_( const Vector<V3>& p, const Surfs& ss ) const;
-    void splitFit_( const Vector<int>& ids, const Surfs& ss );
+    void splitFit_( const Vector<VertId>& ids, const Surfs& ss );
     void findEdges_();
-    void findLoops_();
+    void findLoops_( const Vector<Vector<FaceId>, RegionId>& regFaces );
 
     std::string add_( std::string s );
     std::string point_( const V3& p );
     std::string dir_( const V3& d );
     std::string axis2_( const V3& p, const V3& z, const V3* x = nullptr );
-    std::string vertex_( int v );
+    std::string vertex_( VertId v );
 
     const Data& d_;
     std::string name_;
-    std::map<DirEdge, std::pair<int, int>> bnd_; ///< boundary mesh edge (u,v) -> its left face and the index of the edge in it
     Vector<BRepEdge> edges_;
-    std::map<DirEdge, EdgeUse> edgeOf_;
-    Vector<Vector<Vector<std::pair<int, bool>>>> loops_; ///< region -> loops -> (edge, forward)
+    Vector<EdgeUse, EdgeId> edgeOf_; ///< by boundary mesh edge
+    Vector<Vector<Vector<std::pair<int, bool>>>, RegionId> loops_; ///< region -> loops -> (edge, forward)
     Vector<std::string> lines_;
-    std::map<int, std::string> vertexIds_;
+    std::map<VertId, std::string> vertexIds_;
     double tol_ = 0; ///< the precision of the chain being approximated by curves
     double endTol_ = 0; ///< the maximum distance from the end vertices of the chain to its curves
 };
@@ -107,10 +99,10 @@ double BRepWriter::curveTol_( const Surfs& ss ) const
 }
 
 /// the vertices of the chain are not exactly on the surfaces where these are nearly tangent: twice the largest distance is allowed
-double BRepWriter::chainTol_( const Vector<int>& ids ) const
+double BRepWriter::chainTol_( const Vector<VertId>& ids ) const
 {
     double res = d_.edgeTol;
-    for ( int v : ids )
+    for ( VertId v : ids )
         res = std::max( res, 2 * d_.snapErr[v] );
     return res;
 }
@@ -124,11 +116,11 @@ double BRepWriter::onSurfs_( const Vector<V3>& pts, const Surfs& ss ) const
     return res;
 }
 
-Vector<V3> BRepWriter::pointsOf_( const Vector<int>& ids ) const
+Vector<V3> BRepWriter::pointsOf_( const Vector<VertId>& ids ) const
 {
     Vector<V3> res;
     res.reserve( ids.size() );
-    for ( int v : ids )
+    for ( VertId v : ids )
         res.push_back( d_.pts[v] );
     return res;
 }
@@ -249,13 +241,12 @@ std::optional<Curve> BRepWriter::tryCircle_( const Vector<V3>& p, const Surfs& s
     Vector<V3> q( p.begin(), closed ? p.end() - 1 : p.end() );
     if ( q.size() < 3 )
         return {};
-    const V3 c0 = centroid( q );
-    SymMatrix3d cov;
+    PointAccumulator acc;
     for ( const auto& pt : q )
-        cov += outerSquare( pt - c0 );
+        acc.addPoint( pt );
+    V3 c0, vals;
     Matrix3d vecs;
-    const V3 vals = cov.eigens( &vecs );
-    if ( std::sqrt( std::max( vals[1], 0.0 ) ) < 1e-6 * std::sqrt( std::max( vals[2], 1e-24 ) ) )
+    if ( !acc.getCenteredCovarianceEigen( c0, vecs, vals ) || std::sqrt( std::max( vals[1], 0.0 ) ) < 1e-6 * std::sqrt( std::max( vals[2], 1e-24 ) ) )
         return {};
     const V3 n = vecs.x, u = vecs.z, v = vecs.y;
     // only the circles orthogonal to the axis lie on a surface of revolution, and also the meridians of a torus
@@ -364,7 +355,7 @@ Curve BRepWriter::spline_( const Vector<V3>& p, const Surfs& ss ) const
 }
 
 /// approximates the chain of mesh vertices by a line or a circle if possible, otherwise splits it in the corners and approximates by splines
-void BRepWriter::splitFit_( const Vector<int>& ids, const Surfs& ss )
+void BRepWriter::splitFit_( const Vector<VertId>& ids, const Surfs& ss )
 {
     const auto p = pointsOf_( ids );
     const bool closed = ids.front() == ids.back();
@@ -384,7 +375,7 @@ void BRepWriter::splitFit_( const Vector<int>& ids, const Surfs& ss )
     }
     static const double cCorner = 22 * PI / 180;
     const int n = (int)ids.size();
-    auto sub = [&]( int from, int to ) { return Vector<int>( ids.begin() + from, ids.begin() + to + 1 ); };
+    auto sub = [&]( int from, int to ) { return Vector<VertId>( ids.begin() + from, ids.begin() + to + 1 ); };
     if ( n > 2 )
     {
         Vector<V3> dirs;
@@ -405,7 +396,7 @@ void BRepWriter::splitFit_( const Vector<int>& ids, const Surfs& ss )
             if ( bestAng > cCorner && best != 0 )
             {
                 // restart the closed chain in its sharpest corner
-                Vector<int> rotated( ids.begin() + best, ids.end() - 1 );
+                Vector<VertId> rotated( ids.begin() + best, ids.end() - 1 );
                 rotated.insert( rotated.end(), ids.begin(), ids.begin() + best + 1 );
                 return splitFit_( rotated, ss );
             }
@@ -451,98 +442,90 @@ void BRepWriter::splitFit_( const Vector<int>& ids, const Surfs& ss )
 void BRepWriter::findEdges_()
 {
     MR_TIMER;
-    const auto& d = d_;
-    std::map<int, std::set<int>> adj;
-    for ( int f = 0; f < d.nf; ++f )
+    const auto& t = d_.topology();
+    edgeOf_.resize( t.edgeSize(), EdgeUse{} );
+    // the boundary edges from the vertex in the order of their destinations
+    auto bdEdges = [&]( VertId v )
     {
-        if ( !d.valid( f ) )
-            continue;
-        for ( int i = 0; i < 3; ++i )
-        {
-            const int g = d.nbr[f][i];
-            if ( g >= 0 && d.sub[g] == d.sub[f] )
-                continue;
-            const int u = d.tris[f][i], v = d.tris[f][( i + 1 ) % 3];
-            bnd_[{ u, v }] = { f, i };
-            adj[u].insert( v );
-            adj[v].insert( u );
-        }
-    }
-    auto isNode = [&]( int v ) { return adj[v].size() != 2; };
-    std::set<DirEdge> visited;
-    auto walk = [&]( int u, int v )
+        Vector<EdgeId> res;
+        for ( EdgeId e : orgRing( t, v ) )
+            if ( d_.isBoundary( e ) )
+                res.push_back( e );
+        std::sort( res.begin(), res.end(), [&]( EdgeId a, EdgeId b ) { return t.dest( a ) < t.dest( b ); } );
+        return res;
+    };
+    UndirectedEdgeBitSet visited( t.undirectedEdgeSize() );
+    auto walk = [&]( EdgeId e0 )
     {
-        Vector<int> vs{ u, v };
-        while ( !isNode( vs.back() ) && vs.back() != vs.front() )
+        Vector<VertId> vs{ t.org( e0 ), t.dest( e0 ) };
+        visited.set( e0.undirected() );
+        for ( EdgeId e = e0; vs.back() != vs.front(); )
         {
-            const auto& s = adj[vs.back()];
-            const int prev = vs[vs.size() - 2];
-            vs.push_back( *s.begin() == prev ? *s.rbegin() : *s.begin() );
-        }
-        for ( size_t i = 0; i + 1 < vs.size(); ++i )
-        {
-            visited.insert( { vs[i], vs[i + 1] } );
-            visited.insert( { vs[i + 1], vs[i] } );
+            const auto next = bdEdges( vs.back() );
+            if ( next.size() != 2 )
+                break; // a node
+            e = next[0] == e.sym() ? next[1] : next[0];
+            visited.set( e.undirected() );
+            vs.push_back( t.dest( e ) );
         }
         // the surfaces on both sides of the chain
         Surfs ss;
-        for ( const DirEdge& de : { DirEdge{ u, v }, DirEdge{ v, u } } )
-            if ( auto it = bnd_.find( de ); it != bnd_.end() )
-                ss.push_back( &d.regions[d.sub[it->second.first]].surf );
+        for ( FaceId f : { t.left( e0 ), t.right( e0 ) } )
+            if ( f )
+                ss.push_back( &d_.regions[d_.sub[f]].surf );
         const size_t first = edges_.size();
         splitFit_( vs, ss );
-        for ( size_t e = first; e < edges_.size(); ++e )
+        for ( size_t i = first; i < edges_.size(); ++i )
         {
-            const auto& ids = edges_[e].verts;
-            for ( size_t i = 0; i + 1 < ids.size(); ++i )
+            const auto& ids = edges_[i].verts;
+            for ( size_t j = 0; j + 1 < ids.size(); ++j )
             {
-                edgeOf_[{ ids[i], ids[i + 1] }] = { (int)e, true, i == 0 };
-                edgeOf_[{ ids[i + 1], ids[i] }] = { (int)e, false, i + 2 == ids.size() };
+                const EdgeId e = t.findEdge( ids[j], ids[j + 1] );
+                edgeOf_[e] = { (int)i, true, j == 0 };
+                edgeOf_[e.sym()] = { (int)i, false, j + 2 == ids.size() };
             }
         }
     };
-    for ( const auto& [u, s] : adj )
-        if ( s.size() != 2 )
-            for ( int v : Vector<int>( s.begin(), s.end() ) )
-                if ( !visited.count( { u, v } ) )
-                    walk( u, v );
-    // closed chains without nodes
-    for ( const auto& [de, fi] : std::map<DirEdge, std::pair<int, int>>( bnd_ ) )
-        if ( !visited.count( de ) )
-            walk( de.first, de.second );
+    // first the chains between the nodes, then the closed chains without nodes
+    for ( bool nodes : { true, false } )
+        for ( VertId v : t.getValidVerts() )
+        {
+            const auto es = bdEdges( v );
+            if ( nodes && es.size() == 2 )
+                continue;
+            for ( EdgeId e : es )
+                if ( !visited.test( e.undirected() ) && ( nodes || t.left( e ) ) )
+                    walk( e );
+        }
 }
 
-void BRepWriter::findLoops_()
+/// the loops of BRep edges around every region
+void BRepWriter::findLoops_( const Vector<Vector<FaceId>, RegionId>& regFaces )
 {
-    const auto& d = d_;
-    loops_.resize( d.regions.size() );
-    std::set<DirEdge> done;
-    for ( const auto& [start, fi] : bnd_ )
+    const auto& t = d_.topology();
+    loops_.resize( d_.regions.size() );
+    FaceBitSet inRegion( t.faceSize() );
+    EdgeBitSet done( t.edgeSize() );
+    for ( RegionId r( 0 ); r < regFaces.endId(); ++r )
     {
-        if ( done.count( start ) )
-            continue;
-        const int r = d.sub[fi.first];
-        Vector<std::pair<int, bool>> loop;
-        for ( DirEdge cur = start; done.insert( cur ).second; )
-        {
-            const auto& use = edgeOf_.at( cur );
-            if ( use.first )
-                loop.push_back( { use.edge, use.forward } );
-            // the next boundary edge of the same region: rotate around the destination vertex
-            int f = bnd_.at( cur ).first;
-            for ( ;; )
+        for ( FaceId f : regFaces[r] )
+            inRegion.set( f );
+        for ( FaceId f : regFaces[r] )
+            for ( EdgeId e : leftRing( t, f ) )
             {
-                const int i = int( std::find( d.tris[f].begin(), d.tris[f].end(), cur.second ) - d.tris[f].begin() );
-                const int g = d.nbr[f][i];
-                if ( g < 0 || d.sub[g] != r )
+                if ( done.test( e ) || !d_.isBoundary( e ) )
+                    continue;
+                Vector<std::pair<int, bool>> loop;
+                for ( EdgeId x : trackLeftBoundaryLoop( t, e, &inRegion ) )
                 {
-                    cur = { cur.second, d.tris[f][( i + 1 ) % 3] };
-                    break;
+                    done.set( x );
+                    if ( edgeOf_[x].first )
+                        loop.push_back( { edgeOf_[x].edge, edgeOf_[x].forward } );
                 }
-                f = g;
+                loops_[r].push_back( std::move( loop ) );
             }
-        }
-        loops_[r].push_back( std::move( loop ) );
+        for ( FaceId f : regFaces[r] )
+            inRegion.reset( f );
     }
 }
 
@@ -610,7 +593,7 @@ std::string BRepWriter::axis2_( const V3& p, const V3& z0, const V3* x0 )
     return add_( fmt::format( "AXIS2_PLACEMENT_3D('',{},{},{})", ps, zs, dir_( x ) ) );
 }
 
-std::string BRepWriter::vertex_( int v )
+std::string BRepWriter::vertex_( VertId v )
 {
     auto [it, inserted] = vertexIds_.insert( { v, {} } );
     if ( inserted )
@@ -663,8 +646,9 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
 {
     MR_TIMER;
     const auto& d = d_;
+    const auto regFaces = d.facesOfRegions();
     findEdges_();
-    findLoops_();
+    findLoops_( regFaces );
 
     const auto app = add_( "APPLICATION_CONTEXT('automotive design')" );
     add_( fmt::format( "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2010,{})", app ) );
@@ -714,9 +698,8 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
     }
 
     MeshToStepStats stats;
-    const auto regFaces = d.facesOfRegions();
-    Vector<std::string> faceIds( d.regions.size() );
-    for ( size_t r = 0; r < d.regions.size(); ++r )
+    Vector<std::string, RegionId> faceIds( d.regions.size() );
+    for ( RegionId r( 0 ); r < d.regions.endId(); ++r )
     {
         const SmoothSurface& s = d.regions[r].surf;
         const auto& fs = regFaces[r];
@@ -727,7 +710,7 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
         // the range of the vertices along the axis of a surface of revolution
         double minH = DBL_MAX, maxH = -DBL_MAX;
         if ( const auto axis = revolutionAxis( s ) )
-            for ( int v : verts )
+            for ( VertId v : verts )
             {
                 const double h = dot( d.pts[v] - axis->p, axis->d );
                 minH = std::min( minH, h );
@@ -783,18 +766,21 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
                 bs.degreeU, joined( rows ), mu, mv, ku, kv ) );
         }
         double sense = 0;
-        for ( int f : fs )
-            sense += dot( surfaceNormal( s, d.centers[f] ), d.normals[f] ) * d.areas[f];
+        for ( FaceId f : fs )
+        {
+            const auto tri = d.triData( f );
+            sense += dot( surfaceNormal( s, tri.center ), tri.normal ) * tri.area;
+        }
 
         // the loop with the largest bounding box is the outer one
         const auto& loops = loops_[r];
         Vector<double> extent;
-        std::set<int> loopVerts;
+        std::set<VertId> loopVerts;
         for ( const auto& loop : loops )
         {
             Box3d box;
             for ( const auto& [e, fwd] : loop )
-                for ( int v : edges_[e].verts )
+                for ( VertId v : edges_[e].verts )
                 {
                     box.include( d.pts[v] );
                     loopVerts.insert( v );
@@ -813,7 +799,7 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
             const auto el = add_( fmt::format( "EDGE_LOOP('',({}))", joined( oes ) ) );
             bounds.push_back( add_( fmt::format( "{}('',{},.T.)", bounds.empty() && std::holds_alternative<Plane3d>( s ) ? "FACE_OUTER_BOUND" : "FACE_BOUND", el ) ) );
         }
-        auto addVertexLoop = [&]( int v )
+        auto addVertexLoop = [&]( VertId v )
         {
             const auto vl = add_( fmt::format( "VERTEX_LOOP('',{})", vertex_( v ) ) );
             bounds.push_back( add_( fmt::format( "FACE_BOUND('',{},.T.)", vl ) ) );
@@ -822,8 +808,8 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
         {
             // the apex inside the face
             const V3 apex = cone->center();
-            int best = verts[0];
-            for ( int v : verts )
+            VertId best = verts[0];
+            for ( VertId v : verts )
                 if ( ( d.pts[v] - apex ).lengthSq() < ( d.pts[best] - apex ).lengthSq() )
                     best = v;
             if ( ( d.pts[best] - apex ).length() < 5 * d.edgeTol && !loopVerts.count( best ) )
@@ -835,38 +821,17 @@ MeshToStepStats BRepWriter::write( std::ostream& out )
     }
 
     // every connected component of the mesh makes its own shell
-    Vector<int> comp( d.nf, -1 );
     Vector<std::string> shells;
     bool allClosed = true;
-    Vector<int> stack;
-    for ( int f0 = 0; f0 < d.nf; ++f0 )
+    for ( const auto& comp : MeshComponents::getAllComponents( *d.mesh ) )
     {
-        if ( !d.valid( f0 ) || comp[f0] >= 0 )
-            continue;
-        const int id = (int)shells.size();
-        std::set<int> regs;
-        bool closed = true;
-        comp[f0] = id;
-        stack.push_back( f0 );
-        while ( !stack.empty() )
-        {
-            const int f = stack.back();
-            stack.pop_back();
+        std::set<RegionId> regs;
+        for ( FaceId f : comp )
             regs.insert( d.sub[f] );
-            for ( int g : d.nbr[f] )
-            {
-                if ( g < 0 )
-                    closed = false;
-                else if ( comp[g] < 0 )
-                {
-                    comp[g] = id;
-                    stack.push_back( g );
-                }
-            }
-        }
         Vector<std::string> fids;
-        for ( int r : regs )
+        for ( RegionId r : regs )
             fids.push_back( faceIds[r] );
+        const bool closed = d.topology().isClosed( &comp );
         shells.push_back( add_( fmt::format( "{}('',({}))", closed ? "CLOSED_SHELL" : "OPEN_SHELL", joined( fids ) ) ) );
         allClosed = allClosed && closed;
     }

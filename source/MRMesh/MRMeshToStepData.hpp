@@ -5,13 +5,13 @@
 #include "MRFittedBSplineSurface.h"
 #include "MRLine3.h"
 #include "MRMesh.h"
+#include "MRMeshTopology.h"
 #include "MRMeshSmoothSurfaces.h"
 #include "MRVector2.h"
 #include "MRVector3.h"
 #include "MRProgressCallback.h"
 
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -24,7 +24,6 @@ namespace MeshToStep
 
 using V3 = Vector3d;
 using V2 = Vector2d;
-using Tri = std::array<int, 3>;
 
 const double cMaxFacetAngle = 35 * PI / 180;
 
@@ -59,44 +58,64 @@ struct Region
     SmoothSurface surf;
     double rms = 0;     ///< root-mean-square distance from the vertices of the region to its surface
     double maxDist = 0; ///< maximum distance from the vertices of the region to its surface
-    int facetOf = -1;   ///< if not negative, the region is this one triangle, and its plane passes through the vertices wherever they are moved
+    FaceId facetOf;     ///< if valid, the region is this one triangle, and its plane passes through the vertices wherever they are moved
 };
 
-/// the mesh in the form convenient for the algorithms below, and its subdivision on regions
+/// the unit normal (zero for a degenerate triangle), the center and the area of a triangle
+struct TriData
+{
+    V3 normal, center;
+    double area = 0;
+};
+
+/// the mesh with the positions of its vertices on the surfaces, and its subdivision on regions
 struct Data
 {
     const Mesh* mesh = nullptr;
-    int nf = 0;
-    Vector<V3> pts;       ///< by vertex; the vertices on the boundaries of regions are moved on the surfaces of all regions around them
-    Vector<Tri> tris;     ///< by face; {-1,-1,-1} for invalid faces
-    Vector<Tri> nbr;      ///< faces across the edges (v0v1, v1v2, v2v0), -1 if no face there
-    Vector<V3> normals, centers;
-    Vector<double> areas;
-    Vector<int> sub;      ///< region by face, -1 for invalid faces
-    Vector<Region> regions;
-    double tol = 0;       ///< root-mean-square distance from the vertices to an analytic surface, above which a B-spline surface is tried (FitSmoothSurfacesSettings::bsplineThreshold)
-    Vector<double> snapErr; ///< by vertex: the maximum distance from a vertex on the boundaries of regions to their surfaces
-    double edgeTol = 0;   ///< the precision of the curves and the vertices of the result, where all surfaces meet exactly
+    Vector<V3, VertId> pts;     ///< the vertices on the boundaries of regions are moved on the surfaces of all regions around them
+    Face2RegionMap sub;         ///< region by face
+    Vector<Region, RegionId> regions;
+    double tol = 0;             ///< root-mean-square distance from the vertices to an analytic surface, above which a B-spline surface is tried (FitSmoothSurfacesSettings::bsplineThreshold)
+    Vector<double, VertId> snapErr; ///< the maximum distance from a vertex on the boundaries of regions to their surfaces
+    double edgeTol = 0;         ///< the precision of the curves and the vertices of the result, where all surfaces meet exactly
     double diag = 0;
 
-    bool valid( int f ) const { return tris[f][0] >= 0; }
+    const MeshTopology& topology() const { return mesh->topology; }
 
-    Vector<Vector<int>> facesOfRegions() const
+    RegionId regionOf( FaceId f ) const { return getAt( sub, f ); }
+
+    /// the edge separates two regions, or a region from a hole of the mesh
+    bool isBoundary( EdgeId e ) const
     {
-        Vector<Vector<int>> res( regions.size() );
-        for ( int f = 0; f < nf; ++f )
-            if ( valid( f ) )
-                res[sub[f]].push_back( f );
+        const FaceId l = topology().left( e ), r = topology().right( e );
+        return ( l || r ) && regionOf( l ) != regionOf( r );
+    }
+
+    /// the triangle by the initial positions of its vertices
+    TriData triData( FaceId f ) const
+    {
+        const auto vs = topology().getTriVerts( f );
+        const V3 a( mesh->points[vs[0]] ), b( mesh->points[vs[1]] ), c( mesh->points[vs[2]] );
+        const V3 n = cross( b - a, c - a );
+        const double len = n.length();
+        return { .normal = len > 0 ? n / len : V3(), .center = ( a + b + c ) / 3.0, .area = len / 2 };
+    }
+
+    Vector<Vector<FaceId>, RegionId> facesOfRegions() const
+    {
+        Vector<Vector<FaceId>, RegionId> res( regions.size() );
+        for ( FaceId f : topology().getValidFaces() )
+            res[sub[f]].push_back( f );
         return res;
     }
 
     /// distinct vertices of given faces
-    Vector<int> vertsOf( const Vector<int>& faces ) const
+    Vector<VertId> vertsOf( const Vector<FaceId>& faces ) const
     {
-        Vector<int> res;
+        Vector<VertId> res;
         res.reserve( faces.size() * 3 );
-        for ( int f : faces )
-            for ( int v : tris[f] )
+        for ( FaceId f : faces )
+            for ( VertId v : topology().getTriVerts( f ) )
                 res.push_back( v );
         std::sort( res.begin(), res.end() );
         res.erase( std::unique( res.begin(), res.end() ), res.end() );

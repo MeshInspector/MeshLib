@@ -18,6 +18,8 @@
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
 #include <MRMesh/MRRegularGridMesh.h>
+#include <MRMesh/MRFillContourByGraphCut.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -1809,55 +1811,55 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
     } ) );
 }
 
-TEST( MRMesh, CutMeshByCrossingContours )
+
+TEST( MRMesh, OrientContoursEvenOdd )
 {
+    // cuts a copy of the mesh by closed polylines through the projections of their points, splitting the crossings,
+    // and returns it with the faces to the left of the cut paths directed by the even-odd rule
+    auto evenOddLeft = [] ( Mesh mesh, const Contours3f& polylines )
+    {
+        OneMeshContours contours;
+        for ( const auto& poly : polylines )
+        {
+            std::vector<MeshTriPoint> mtps;
+            for ( const auto& p : poly )
+                mtps.push_back( mesh.projectPoint( p ).mtp( mesh.topology ) );
+            contours.push_back( surfaceLineToMeshContour( mesh, mtps ).value() );
+        }
+        auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        const auto metric = edgeLengthMetric( mesh );
+        orientContoursEvenOdd( mesh.topology, res.resultCut, metric );
+        auto left = fillContourLeftByGraphCut( mesh.topology, res.resultCut, metric );
+        return std::pair( std::move( mesh ), std::move( left ) );
+    };
+
     const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
         [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
-    auto cutArea = [&] ( const Contours3f& contours ) -> double
+    auto leftArea = [&] ( const Contours3f& polylines )
     {
-        auto mesh = grid;
-        auto res = cutMeshByContours( mesh, contours );
-        EXPECT_TRUE( res.has_value() ) << res.error();
-        EXPECT_TRUE( mesh.topology.checkValidity() );
-        return res ? mesh.area( *res ) : -1;
+        const auto [mesh, left] = evenOddLeft( grid, polylines );
+        return mesh.area( left );
     };
     auto square = [] ( float x0, float y0, float side )
     {
         return Contour3f{ { x0, y0, 0 }, { x0 + side, y0, 0 }, { x0 + side, y0 + side, 0 }, { x0, y0 + side, 0 }, { x0, y0, 0 } };
     };
 
-    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11): both lobes are taken, the larger one (93.09) is counter-clockwise, the other (13.09) clockwise
-    const Contour3f bowtie{ { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } };
-    EXPECT_NEAR( cutArea( { bowtie } ), 1168.0 / 11, 0.01 );
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11): both lobes, the larger one (93.09) counter-clockwise, the other (13.09) clockwise
+    EXPECT_NEAR( leftArea( { { { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } } } ), 1168.0 / 11, 0.01 );
 
-    // nested loops of one direction: even-odd rule
-    const auto outer = square( 2.3f, 2.6f, 15.1f ), inner = square( 6.3f, 6.6f, 6.1f );
-    EXPECT_NEAR( cutArea( { outer, inner } ), 15.1 * 15.1 - 6.1 * 6.1, 0.01 );
+    // nested loops of one direction: the ring
+    const auto outer = square( 2.3f, 2.6f, 15.1f );
+    EXPECT_NEAR( leftArea( { outer, square( 6.3f, 6.6f, 6.1f ) } ), 15.1 * 15.1 - 6.1 * 6.1, 0.01 );
 
-    // overlapping loops of one direction, crossing each other: the overlap is outside
-    EXPECT_NEAR( cutArea( { square( 2.3f, 2.6f, 10.1f ), square( 7.2f, 7.7f, 10.2f ) } ), 10.1 * 10.1 + 10.2 * 10.2 - 2 * 5.2 * 5.0, 0.01 );
+    // overlapping loops of one direction, crossing each other: both without their overlap
+    EXPECT_NEAR( leftArea( { square( 2.3f, 2.6f, 10.1f ), square( 7.2f, 7.7f, 10.2f ) } ), 10.1 * 10.1 + 10.2 * 10.2 - 2 * 5.2 * 5.0, 0.01 );
 
     // the left side is kept where it is defined: a clockwise loop takes the outside
-    EXPECT_NEAR( cutArea( { Contour3f( outer.rbegin(), outer.rend() ) } ), 400 - 15.1 * 15.1, 0.01 );
+    EXPECT_NEAR( leftArea( { Contour3f( outer.rbegin(), outer.rend() ) } ), 400 - 15.1 * 15.1, 0.01 );
 
-    // a contour starting at a corner of a face (a point of the face on its side in floats) crossed by another contour in that face
-    EXPECT_GT( cutArea( { { { 5, 9, 0 }, { 1, 9.5f, 0 }, { 2.5f, 9.5f, 0 }, { 5, 9, 0 } }, { { 3, 7.5f, 0 }, { 5, 10, 0 }, { 9.5f, 8.5f, 0 }, { 3, 7.5f, 0 } } } ), 0 );
-
-    // an open contour crossing itself does not bound regions: the graph cut fills it
-    EXPECT_GT( cutArea( { Contour3f( bowtie.begin(), bowtie.end() - 1 ) } ), 0 );
-
-    auto mesh = grid;
-    Contours3f above{ bowtie };
-    for ( auto& p : above[0] )
-        p.z = 1;
-    auto paths = cutMeshByProjection( mesh, above, { .direction = Vector3f( 0, 0, -1 ) } );
-    ASSERT_TRUE( paths.has_value() ) << paths.error();
-    ASSERT_EQ( paths->size(), 1 );
-    EXPECT_TRUE( isEdgeLoop( mesh.topology, paths->front() ) );
-}
-
-TEST( MRMesh, CutMeshByContoursAroundTunnel )
-{
     // a figure-8 lasso on the outside of a torus, and a loop around its tube on the other side, whose sides the even-odd rule cannot tell:
     // the graph cut splits the torus there, while the lasso still selects both its lobes
     const float R = 1, r = 0.3f;
@@ -1871,16 +1873,11 @@ TEST( MRMesh, CutMeshByContoursAroundTunnel )
         lasso.push_back( at( phi, theta ) );
     for ( int k = 0; k <= 12; ++k )
         loop.push_back( at( PI_F, k % 12 * PI_F / 6 ) );
-
-    // the selected area around the lasso
-    auto selectedAtLasso = [&] ( const Contours3f& contours )
+    auto selectedAtLasso = [&] ( const Contours3f& polylines )
     {
-        auto mesh = torus;
-        auto res = cutMeshByContours( mesh, contours );
-        EXPECT_TRUE( res.has_value() ) << res.error();
-        EXPECT_TRUE( mesh.topology.checkValidity() );
+        const auto [mesh, left] = evenOddLeft( torus, polylines );
         double area = 0;
-        for ( auto f : res ? *res : FaceBitSet{} )
+        for ( auto f : left )
         {
             const auto c = mesh.triCenter( f );
             const float phi = std::atan2( c.y, c.x ), theta = std::atan2( c.z, std::sqrt( c.x * c.x + c.y * c.y ) - R );

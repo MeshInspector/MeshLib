@@ -782,9 +782,47 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         const auto normal = cornersNormal( mesh, cf.verts );
         if ( normal == Vector3f() )
             return;
-        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
         auto inside = [&] ( EdgeId e ) { return e.undirected() >= firstNewEdge && edgeCuts.contains( e.undirected() ); };
-        if ( res && std::all_of( res->begin(), res->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } ) )
+        auto insideOnly = [&] ( const std::optional<Vector<EdgePair>>& r )
+        {
+            return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
+        };
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
+        if ( !insideOnly( res ) )
+        {
+            // a contour point on a side in floats (as a point of the face given on its side) can be outside the face for the sweep, whose exact
+            // predicates tell it from the side by the ids, and then its edge crosses the side: once more with the vertices of the sides (the ends
+            // of the edges of the loops but the inner ones) moved away from the center of the face, every side by more than a few float ulps
+            // of the coordinates, so that the contour points inside the face or on its sides are strictly inside
+            Vector<VertId> sideVerts;
+            for ( const auto& loop : loops )
+            {
+                for ( auto e : loop )
+                {
+                    if ( inside( e ) )
+                        continue;
+                    sideVerts.push_back( tp.org( e ) );
+                    sideVerts.push_back( tp.dest( e ) );
+                }
+            }
+            std::sort( sideVerts.begin(), sideVerts.end() );
+            const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
+            const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
+            double maxSide = 0, maxAbs = 0;
+            for ( int i = 0; i < 3; ++i )
+            {
+                maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
+                maxAbs = std::max( { maxAbs, std::abs( t[i].x ), std::abs( t[i].y ), std::abs( t[i].z ) } );
+            }
+            const double minCenterToSide = dirDblArea( t ).length() / ( 3 * maxSide );
+            const double scale = std::clamp( 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide, 1.0 / 1024, 0.25 );
+            res = PlanarTriangulation::findCrossings( mesh, loops, normal, [&] ( VertId v )
+            {
+                const Vector3d p( mesh.points[v] );
+                return std::binary_search( sideVerts.begin(), sideVerts.end(), v ) ? p + ( p - center ) * scale : p;
+            } );
+        }
+        if ( insideOnly( res ) )
             crossings[k] = std::move( res );
     } );
 

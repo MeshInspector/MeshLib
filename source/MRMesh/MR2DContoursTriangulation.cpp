@@ -156,15 +156,21 @@ static Vector2i projectionAxes( const Vector3f& normal )
 // predicates via setPts2Predicates). point() restores each output vertex's exact original mesh position
 // through `patchToInEdges`, the patch->input edge map (no separate coordinate copy, no projection round-trip).
 // `mesh`, `loops` and `patchToInEdges` only need to outlive the run; the map may be filled after construction.
+// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
-    Vector<Vector2i, VertId>* pts2 ) // storage for the dominant-axis projection that drives every predicate
+    Vector<Vector2i, VertId>* pts2, // storage for the dominant-axis projection that drives every predicate
+    std::function<Vector3d( VertId )> pointOf = {} )
 {
-    Box3f box;
+    auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
+    {
+        return pointOf ? pointOf( mesh.topology.org( e ) ) : Vector3d( mesh.orgPnt( e ) );
+    };
+    Box3d box;
     int pointsSize = 0;
     for ( const auto& loop : loops )
     {
         for ( EdgeId e : loop )
-            box.include( mesh.orgPnt( e ) );
+            box.include( pnt( e ) );
         if ( loop.size() >= 3 )
             pointsSize += int( loop.size() );
     }
@@ -172,13 +178,13 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
     const auto axes = projectionAxes( normal );
     pts2->clear();
     pts2->reserve( pointsSize );
-    auto toInt = getToIntConverter( Box3d( box ) ); // Vector3f -> Vector3i
+    auto toInt = getToIntConverter( box );
 
     SweepLinePredicates p;
     setPts2Predicates( p, pts2 );
-    p.addInputPoint = [&mesh, &loops, pts2, toInt, axes] ( VertId v, int contourId, int pointId )
+    p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
     {
-        const Vector3i q = toInt( mesh.orgPnt( loops[contourId][pointId] ) );
+        const Vector3i q = toInt( pnt( loops[contourId][pointId] ) );
         pts2->autoResizeSet( v, Vector2i( q[axes.x], q[axes.y] ) );
     };
     p.addIntersectionPoint = [pts2] ( VertId v, VertId a, VertId b, VertId c, VertId d )
@@ -2061,11 +2067,12 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
     } );
 }
 
-std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf )
 {
     return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
 }
 

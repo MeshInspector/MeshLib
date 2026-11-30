@@ -4,6 +4,7 @@
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
 #include "MRTimer.h"
+#include <algorithm>
 #include <cfloat>
 #include <deque>
 
@@ -361,6 +362,89 @@ FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, const std::
     for ( auto & contour : contours )
         filler.addContour( contour );
     return filler.fillLeft( progress );
+}
+
+std::optional<FaceBitSet> fillContoursEvenOdd( const MeshTopology & topology, const std::vector<EdgePath> & contours, const EdgeMetric & metric )
+{
+    MR_TIMER;
+    if ( contours.size() == 1 )
+    {
+        // one contour without repeated vertices has the left side defined or does not bound regions
+        VertBitSet passed( topology.vertSize() );
+        if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return passed.test_set( topology.org( e ) ); } ) )
+            return {};
+    }
+    UndirectedEdgeBitSet bd( topology.undirectedEdgeSize() ); // the edges passed an odd number of times
+    for ( const auto & contour : contours )
+        for ( auto e : contour )
+            bd.flip( e.undirected() );
+
+    // 2 * (connected component) + (parity of the boundary edges crossed from its first face)
+    Vector<int, FaceId> label( topology.faceSize(), -1 );
+    int numComps = 0;
+    std::vector<FaceId> stack;
+    for ( const auto & contour : contours )
+    {
+        for ( auto e : contour )
+        {
+            for ( auto f : { topology.left( e ), topology.right( e ) } )
+            {
+                if ( !f || label[f] >= 0 )
+                    continue;
+                label[f] = 2 * numComps++;
+                stack.push_back( f );
+                while ( !stack.empty() )
+                {
+                    const auto g = stack.back();
+                    stack.pop_back();
+                    for ( auto ge : leftRing( topology, g ) )
+                    {
+                        const auto h = topology.right( ge );
+                        if ( !h )
+                            continue;
+                        const int lh = label[g] ^ int( bd.test( ge.undirected() ) );
+                        if ( label[h] < 0 )
+                        {
+                            label[h] = lh;
+                            stack.push_back( h );
+                        }
+                        else if ( label[h] != lh )
+                            return {}; // the contours do not bound regions
+                    }
+                }
+            }
+        }
+    }
+
+    // the length of the boundary edges with faces of each label to their right, negative if none
+    std::vector<double> rightLength( 2 * numComps, -1 );
+    for ( const auto & contour : contours )
+    {
+        for ( auto e : contour )
+        {
+            if ( !bd.test( e.undirected() ) )
+                continue;
+            if ( auto r = topology.right( e ) )
+            {
+                auto & len = rightLength[label[r]];
+                len = std::max( len, 0.0 ) + metric( e );
+            }
+        }
+    }
+    bool leftDefined = true;
+    for ( int i = 0; i < numComps; ++i )
+        leftDefined = leftDefined && ( rightLength[2 * i] < 0 || rightLength[2 * i + 1] < 0 );
+    if ( leftDefined )
+        return {};
+
+    FaceBitSet res( topology.faceSize() );
+    for ( auto f = label.beginId(); f < label.endId(); ++f )
+    {
+        const int l = label[f];
+        if ( l >= 0 && ( l & 1 ) == int( rightLength[l & ~1] > rightLength[l | 1] ) )
+            res.set( f );
+    }
+    return res;
 }
 
 FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& source, const FaceBitSet& sink, const EdgeMetric& metric, const ProgressCallback& progress )

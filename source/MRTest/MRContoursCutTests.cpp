@@ -17,6 +17,7 @@
 #include <MRMesh/MR2DContoursTriangulation.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
+#include <MRMesh/MRRegularGridMesh.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -1806,6 +1807,53 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
         for ( auto f : cut.topology.getValidFaces() )
             EXPECT_TRUE( cut.topology.isLeftTri( cut.topology.edgeWithLeft( f ) ) ) << "face " << f;
     } ) );
+}
+
+TEST( MRMesh, CutMeshByCrossingContours )
+{
+    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
+    auto cutArea = [&] ( const Contours3f& contours ) -> double
+    {
+        auto mesh = grid;
+        auto res = cutMeshByContours( mesh, contours );
+        EXPECT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        return res ? mesh.area( *res ) : -1;
+    };
+    auto square = [] ( float x0, float y0, float side )
+    {
+        return Contour3f{ { x0, y0, 0 }, { x0 + side, y0, 0 }, { x0 + side, y0 + side, 0 }, { x0, y0 + side, 0 }, { x0, y0, 0 } };
+    };
+
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11): both lobes are taken, the larger one (93.09) is counter-clockwise, the other (13.09) clockwise
+    const Contour3f bowtie{ { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } };
+    EXPECT_NEAR( cutArea( { bowtie } ), 1168.0 / 11, 0.01 );
+
+    // nested loops of one direction: even-odd rule
+    const auto outer = square( 2.3f, 2.6f, 15.1f ), inner = square( 6.3f, 6.6f, 6.1f );
+    EXPECT_NEAR( cutArea( { outer, inner } ), 15.1 * 15.1 - 6.1 * 6.1, 0.01 );
+
+    // overlapping loops of one direction, crossing each other: the overlap is outside
+    EXPECT_NEAR( cutArea( { square( 2.3f, 2.6f, 10.1f ), square( 7.2f, 7.7f, 10.2f ) } ), 10.1 * 10.1 + 10.2 * 10.2 - 2 * 5.2 * 5.0, 0.01 );
+
+    // the left side is kept where it is defined: a clockwise loop takes the outside
+    EXPECT_NEAR( cutArea( { Contour3f( outer.rbegin(), outer.rend() ) } ), 400 - 15.1 * 15.1, 0.01 );
+
+    // a contour starting at a corner of a face (a point of the face on its side in floats) crossed by another contour in that face
+    EXPECT_GT( cutArea( { { { 5, 9, 0 }, { 1, 9.5f, 0 }, { 2.5f, 9.5f, 0 }, { 5, 9, 0 } }, { { 3, 7.5f, 0 }, { 5, 10, 0 }, { 9.5f, 8.5f, 0 }, { 3, 7.5f, 0 } } } ), 0 );
+
+    // an open contour crossing itself does not bound regions: the graph cut fills it
+    EXPECT_GT( cutArea( { Contour3f( bowtie.begin(), bowtie.end() - 1 ) } ), 0 );
+
+    auto mesh = grid;
+    Contours3f above{ bowtie };
+    for ( auto& p : above[0] )
+        p.z = 1;
+    auto paths = cutMeshByProjection( mesh, above, { .direction = Vector3f( 0, 0, -1 ) } );
+    ASSERT_TRUE( paths.has_value() ) << paths.error();
+    ASSERT_EQ( paths->size(), 1 );
+    EXPECT_TRUE( isEdgeLoop( mesh.topology, paths->front() ) );
 }
 
 } //namespace MR

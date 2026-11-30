@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MREdgePaths.h"
+#include <optional>
 #include <vector>
 
 namespace MR
@@ -37,6 +38,17 @@ MRMESH_API FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, 
  */
 MRMESH_API FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, const std::vector<EdgePath> & contours,
     const EdgeMetric & metric, const ProgressCallback& progress = {} );
+
+/**
+ * \brief Fills the faces inside an odd number of loops of given closed contours (even-odd rule) when their left side is not defined:
+ * a region between the contours has faces both to the left and to the right of them, as after \ref cutMesh splits crossing contours
+ * at the crossings, or with nested loops of one direction; in each connected component of the mesh, the faces to the right
+ * of the most of the contours' length (by \p metric) are outside
+ * \return std::nullopt if the left side is defined (see \ref fillContourLeftByGraphCut) or the contours do not bound regions (e.g. open contours)
+ * \ingroup MeshSegmentationGroup
+ */
+[[nodiscard]] MRMESH_API std::optional<FaceBitSet> fillContoursEvenOdd( const MeshTopology & topology, const std::vector<EdgePath> & contours,
+    const EdgeMetric & metric );
 
 /**
  * \brief Finds segment that divide mesh on source and sink (source included, sink excluded), by minimizing the sum of metric over the boundary

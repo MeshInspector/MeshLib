@@ -185,7 +185,7 @@ PolylinePolylineDistanceResult findMaxDistanceInsideSegments( const Polyline3& a
                             continue;
                         const float t = 0.5f * ( s[0].t + s[1].t );
                         // not the middle of s[0].p and s[1].p, where rounding errors would accumulate with the depth of subdivision
-                        const auto p = ( 1 - t ) * root[0].p + t * root[1].p;
+                        const auto p = lerp( root[0].p, root[1].p, t );
                         if ( p == s[0].p || p == s[1].p )
                             continue; // cannot be halved in floats
                         const auto m = projectCorner( p, t, a, maxDistanceSq );

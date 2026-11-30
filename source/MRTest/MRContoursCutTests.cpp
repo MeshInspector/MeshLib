@@ -1893,6 +1893,16 @@ TEST( MRMesh, OrientContoursEvenOdd )
     EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 16 ), gridSquare( 6, 2, 6 ) } ), 16 * 16 - 6 * 6, 1e-9 );
     EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 6 ), gridSquare( 8, 2, 6 ) } ), 2 * 6 * 6, 1e-9 );
 
+    // an outer loop and two holes of one direction, longer than it together: the longest contour decides, and the ring is selected
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 1, 1, 18 ), gridPath( { { 2, 2 }, { 9, 2 }, { 9, 18 }, { 2, 18 }, { 2, 2 } } ),
+        gridPath( { { 11, 2 }, { 18, 2 }, { 18, 18 }, { 11, 18 }, { 11, 2 } } ) } ), 18 * 18 - 2 * 7 * 16, 1e-9 );
+
+    // the same loop twice: nothing is left of it, and nothing is selected
+    std::vector twice{ gridSquare( 4, 4, 6 ), gridSquare( 4, 4, 6 ) };
+    EXPECT_EQ( gridLeftArea( twice ), 0.0 );
+    orientContoursEvenOdd( grid.topology, twice, edgeLengthMetric( grid ) );
+    EXPECT_EQ( twice, std::vector<EdgePath>( 2 ) );
+
     // contours stay as they are where the left side is defined, also on the border of the mesh, and a stroke out of a clockwise loop does not turn it
     auto inner = gridSquare( 6, 6, 8 );
     reverse( inner );
@@ -1903,6 +1913,14 @@ TEST( MRMesh, OrientContoursEvenOdd )
         orientContoursEvenOdd( grid.topology, oriented, edgeLengthMetric( grid ) );
         EXPECT_EQ( oriented, contours );
     }
+
+    // strokes from (12,10) to the left, right and bottom borders, three regions around: by the longest the top is outside, the bottom one turns, the right one stays
+    std::vector strokes{ gridPath( { { 12, 10 }, { 0, 10 } } ), gridPath( { { 12, 10 }, { 20, 10 } } ), gridPath( { { 12, 10 }, { 12, 0 } } ) };
+    auto expected = strokes;
+    for ( auto& e : expected[2] )
+        e = e.sym();
+    orientContoursEvenOdd( grid.topology, strokes, edgeLengthMetric( grid ) );
+    EXPECT_EQ( strokes, expected );
 
     // a figure-8 lasso on the outside of a torus, and a loop around its tube on the other side between the vertices of the mesh, whose sides
     // the even-odd rule cannot tell: the graph cut splits the torus there, while the lasso still selects both its lobes

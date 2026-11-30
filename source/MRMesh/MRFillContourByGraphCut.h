@@ -43,10 +43,12 @@ MRMESH_API FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, 
  * where the left side is not defined: a region between the contours has faces both to the left and to the right of them, as after
  * \ref cutMesh splits crossing contours at the crossings, or with nested loops of one direction;
  * removes the edges passed an even number of times (a contour may become empty); the regions (the faces connected across other edges)
- * are inside and outside in turn across the remaining edges, and in each connected set of them the side to the right of the most of
- * the contours' length (by \p metric, which must be positive) is outside, where the side beyond the mesh border is opposite to the face on the edge;
+ * are inside and outside in turn across the remaining edges, and in each connected set of them the side to the right of the most of the length
+ * of its longest contour there (by \p metric, which must be positive; the first of equal ones) is outside, where the side beyond the mesh border
+ * is opposite to the face on the edge; on a tie, the region of the first face on the remaining edges (left of an edge before right) is inside;
  * an edge with one region on both sides (as a loop around a tunnel) or between two regions that cannot alternate keeps its direction and does not count,
- * so that the graph cut splits such a region; apart from the removed edges, contours whose every region is only to the left or only to the right of them stay as they are
+ * so that the graph cut splits such a region; apart from the removed edges, contours whose every region is only to the left or only to the right of them stay as they are,
+ * and one contour without repeated vertices and edges on the mesh border is returned as is
  * \note the result contours are no longer continuous paths where edges turned or were removed, which the graph cut does not need
  * \ingroup MeshSegmentationGroup
  */

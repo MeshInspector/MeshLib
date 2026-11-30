@@ -1813,23 +1813,31 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
 TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 {
     // a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take
-    // the point as outside the face, so that its edge crosses a side, and only a search with the sides moved a little outward splits the crossing
-    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
-        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
-    OneMeshContours contours;
-    for ( const auto& poly : { Contour3f{ { 5, 9, 0 }, { 1, 9.5f, 0 }, { 2.5f, 9.5f, 0 }, { 5, 9, 0 } },
-        Contour3f{ { 3, 7.5f, 0 }, { 5, 10, 0 }, { 9.5f, 8.5f, 0 }, { 3, 7.5f, 0 } } } )
+    // the point as outside the face, so that its edge crosses a side, and only a search with the sides moved a little outward splits the crossing;
+    // also on the grid moved to 1000, where the larger float ulps of the coordinates move the sides about 100 times farther
+    for ( float shift : { 0.f, 1000.f } )
     {
-        std::vector<MeshTriPoint> mtps;
-        for ( const auto& p : poly )
-            mtps.push_back( grid.projectPoint( p ).mtp( grid.topology ) );
-        contours.push_back( surfaceLineToMeshContour( grid, mtps ).value() );
+        const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+            [shift] ( size_t x, size_t y ) { return Vector3f( shift + float( x ), shift + float( y ), 0 ); } ).value();
+        OneMeshContours contours;
+        for ( const auto& poly : { Contour3f{ { 5, 9, 0 }, { 1, 9.5f, 0 }, { 2.5f, 9.5f, 0 }, { 5, 9, 0 } },
+            Contour3f{ { 3, 7.5f, 0 }, { 5, 10, 0 }, { 9.5f, 8.5f, 0 }, { 3, 7.5f, 0 } } } )
+        {
+            std::vector<MeshTriPoint> mtps;
+            for ( const auto& p : poly )
+                mtps.push_back( grid.projectPoint( p + Vector3f( shift, shift, 0 ) ).mtp( grid.topology ) );
+            contours.push_back( surfaceLineToMeshContour( grid, mtps ).value() );
+        }
+        auto mesh = grid;
+        const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
+        // the grid is counterclockwise around z, and no face of the cut turns over, as one split at wrong crossings could;
+        // the faces at the contour points on mesh vertices have no area
+        for ( auto f : mesh.topology.getValidFaces() )
+            EXPECT_GE( mesh.dirDblArea( f ).z, 0 ) << "face " << f;
     }
-    auto mesh = grid;
-    const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
-    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
-    EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
 }
 
 } //namespace MR

@@ -378,6 +378,9 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
     for ( const auto & contour : contours )
         for ( auto e : contour )
             bd.flip( e.undirected() );
+    // the other edges separate nothing, and the graph cut would get seeds on both their sides in one region
+    for ( auto & contour : contours )
+        std::erase_if( contour, [&] ( EdgeId e ) { return !bd.test( e.undirected() ); } );
 
     // the regions between the contours: the faces connected across other edges
     Vector<int, FaceId> region( topology.faceSize(), -1 );
@@ -412,14 +415,14 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
         }
     }
 
-    // the pairs of different regions on both sides of the edges passed an odd number of times, both ways
+    // the pairs of different regions on both sides of the edges, both ways
     Vector<std::pair<int, int>> links;
     for ( const auto & contour : contours )
     {
         for ( auto e : contour )
         {
             const auto l = topology.left( e ), r = topology.right( e );
-            if ( bd.test( e.undirected() ) && l && r && region[l] != region[r] )
+            if ( l && r && region[l] != region[r] )
             {
                 links.push_back( { region[l], region[r] } );
                 links.push_back( { region[r], region[l] } );
@@ -431,47 +434,50 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
     // 2 * (connected set of regions) + parity, alternating across the links of a spanning tree of the set
     Vector<int> color( size_t( numRegions ), -1 );
     int numSets = 0;
-    Vector<int> regions;
+    Vector<int> todo;
     for ( int r = 0; r < numRegions; ++r )
     {
         if ( color[r] >= 0 )
             continue;
         color[r] = 2 * numSets++;
-        regions.push_back( r );
-        while ( !regions.empty() )
+        todo.push_back( r );
+        while ( !todo.empty() )
         {
-            const int a = regions.back();
-            regions.pop_back();
+            const int a = todo.back();
+            todo.pop_back();
             for ( auto it = std::lower_bound( links.begin(), links.end(), std::pair( a, -1 ) ); it != links.end() && it->first == a; ++it )
             {
                 if ( color[it->second] >= 0 )
                     continue;
                 color[it->second] = color[a] ^ 1;
-                regions.push_back( it->second );
+                todo.push_back( it->second );
             }
         }
     }
+
+    // the colors to the left and to the right of an edge, beyond the mesh border the other parity than the face on the edge;
+    // equal colors for an edge that separates nothing: it neither counts nor turns
+    auto colors = [&] ( EdgeId e )
+    {
+        const auto l = topology.left( e ), r = topology.right( e );
+        if ( !l && !r )
+            return std::pair( 0, 0 );
+        const int cl = l ? color[region[l]] : color[region[r]] ^ 1;
+        return std::pair( cl, r ? color[region[r]] : cl ^ 1 );
+    };
 
     // in every set, the parity to the right of the most of the contours' length is outside
     Vector<double> rightLength( size_t( 2 * numSets ), 0.0 );
     for ( const auto & contour : contours )
         for ( auto e : contour )
-            if ( const auto r = topology.right( e ); r && bd.test( e.undirected() ) )
-                rightLength[color[region[r]]] += metric( e );
+            if ( const auto [cl, cr] = colors( e ); cl != cr )
+                rightLength[cr] += metric( e );
 
     // an edge with the outside on its left goes the other way
     for ( auto & contour : contours )
-    {
         for ( auto & e : contour )
-        {
-            const auto l = topology.left( e ), r = topology.right( e );
-            if ( !l || !r || !bd.test( e.undirected() ) )
-                continue;
-            const int cl = color[region[l]];
-            if ( cl != color[region[r]] && ( cl & 1 ) == int( rightLength[cl | 1] >= rightLength[cl & ~1] ) )
+            if ( const auto [cl, cr] = colors( e ); cl != cr && ( cl & 1 ) == int( rightLength[cl | 1] >= rightLength[cl & ~1] ) )
                 e = e.sym();
-        }
-    }
 }
 
 FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& source, const FaceBitSet& sink, const EdgeMetric& metric, const ProgressCallback& progress )

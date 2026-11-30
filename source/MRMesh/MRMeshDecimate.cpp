@@ -1910,19 +1910,25 @@ FaceBitSet findVanishingFaces( const Mesh & mesh, float maxEdgeLen )
 {
     MR_TIMER;
     Mesh copy = mesh;
+    // packed mesh is necessary for good performance of decimation in parts
+    const auto map = copy.packOptimally( false );
     BaseUnionFind<FaceId> delReplaceFaces;
     decimateMesh( copy, DecimateSettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
         .maxError = maxEdgeLen,
+        .subdivideParts = 64,
         .delReplaceFaces = &delReplaceFaces
     } );
 
-    const FaceBitSet deleted = mesh.topology.getValidFaces() - copy.topology.getValidFaces();
-    FaceBitSet res( deleted.size() );
-    for ( auto f : deleted )
-        if ( !copy.topology.hasFace( delReplaceFaces.find( f ) ) )
+    // the root of a remaining face is the face itself, and the root of a deleted face is its final replacement if any
+    const auto & roots = delReplaceFaces.roots();
+    FaceBitSet res( mesh.topology.faceSize() );
+    BitSetParallelFor( mesh.topology.getValidFaces(), [&]( FaceId f )
+    {
+        if ( !copy.topology.hasFace( roots[map.f.b[f]] ) )
             res.set( f );
+    } );
     return res;
 }
 

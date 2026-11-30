@@ -824,20 +824,21 @@ VertId MeshDecimator::forceCollapse_( EdgeId edgeToCollapse, const Vector3f & co
     }
     if ( settings_.delReplaceFaces )
     {
-        // a neighbor of deleted face across one of its two other edges, but not the other deleted face
-        auto findReplace = [&]( EdgeId e, FaceId other )
+        // a neighbor of deleted face across one of its two other edges, but not the other deleted face;
+        // with subdivideParts > 1, all faces around both ends of the collapsing edge belong to the same part, so the threads write different elements
+        auto replaceBy = [&]( FaceId f, EdgeId e, FaceId other )
         {
             auto replace = topology.left( topology.next( e ) );
             if ( !replace || replace == other )
                 replace = topology.left( topology.prev( e.sym() ).sym() );
-            return replace != other ? replace : FaceId{};
+            if ( replace && replace != other )
+                settings_.delReplaceFaces->uniteUnbalanced( f, replace );
         };
         if ( l )
-            settings_.delReplaceFaces->emplace_back( l, findReplace( edgeToCollapse, r ) );
+            replaceBy( l, edgeToCollapse, r );
         if ( r )
-            settings_.delReplaceFaces->emplace_back( r, findReplace( edgeToCollapse.sym(), l ) );
+            replaceBy( r, edgeToCollapse.sym(), l );
     }
-
     auto eo = topology.collapseEdge( edgeToCollapse, onEdgeDel_ );
     if ( !eo )
         return {};
@@ -922,8 +923,6 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     {
         if ( settings_.region )
             settings_.region->reset( f );
-        if ( settings_.delReplaceFaces )
-            settings_.delReplaceFaces->emplace_back( f, FaceId{} );
         tp.deleteFace( f );
     }
     res_.facesDeleted += 4;
@@ -1251,9 +1250,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         UndirectedEdgeBitSet regionEdges;
 
         DecimateResult decimRes;
-
-        /// deleted faces and their replacements in this node, if settings.delReplaceFaces
-        Vector<FaceFace> delReplaceFaces;
 
         /// this node covers subdivision parts [beginPart, endPart)
         int beginPart = 0, endPart = 0;
@@ -1626,7 +1622,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
             subSeqSettings.bdVerts = &node.bdVerts;
             subSeqSettings.regionEdges = &node.regionEdges;
             subSeqSettings.region = &node.region;
-            subSeqSettings.delReplaceFaces = settings.delReplaceFaces ? &node.delReplaceFaces : nullptr;
             if ( reportProgressFromThisThread )
                 subSeqSettings.progressCallback = [reportThreadProgress]( float p ) { return reportThreadProgress( p ); };
             else if ( settings.progressCallback )
@@ -1655,15 +1650,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 break;
         }
     } );
-
-    if ( settings.delReplaceFaces )
-    {
-        for ( auto & node : parts )
-        {
-            settings.delReplaceFaces->vec.insert( settings.delReplaceFaces->vec.end(), node.delReplaceFaces.vec.begin(), node.delReplaceFaces.vec.end() );
-            node.delReplaceFaces = {};
-        }
-    }
 
     if ( settings.region )
     {
@@ -1758,47 +1744,14 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     return res;
 }
 
-/// replaces in each record the remaining face, which was deleted later, on the face that took its place in the end
-static void resolveDelReplaceFaces( Vector<FaceFace> & recs )
-{
-    MR_TIMER;
-    if ( recs.empty() )
-        return;
-    FaceId maxDel( 0 );
-    for ( const auto & r : recs )
-        maxDel = std::max( maxDel, r.aFace );
-    FaceBitSet deleted( size_t( maxDel ) + 1 );
-    FaceMap replace( size_t( maxDel ) + 1 );
-    for ( const auto & r : recs )
-    {
-        deleted.set( r.aFace );
-        replace[r.aFace] = r.bFace;
-    }
-    std::vector<FaceId> path;
-    for ( auto & r : recs )
-    {
-        auto f = r.bFace;
-        while ( contains( deleted, f ) )
-        {
-            path.push_back( f );
-            f = replace[f];
-        }
-        for ( auto p : path )
-            replace[p] = f; // shorten the chains for next records
-        path.clear();
-        r.bFace = f;
-    }
-}
-
 DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
 {
     auto settings = settings0;
-    // the records must be resolved before packing
-    const bool finalPack = settings.delReplaceFaces && settings.packMesh;
-    if ( finalPack )
-        settings.packMesh = false;
     if ( settings.delReplaceFaces )
-        settings.delReplaceFaces->clear();
+    {
+        assert( !settings.packMesh ); // face ids in delReplaceFaces would not match packed mesh
+        settings.delReplaceFaces->reset( mesh.topology.faceSize() );
+    }
     if ( settings.maxError >= FLT_MAX &&
          settings.maxEdgeLen >= FLT_MAX &&
          settings.maxDeletedFaces >= INT_MAX &&
@@ -1824,16 +1777,6 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
         res = decimateMeshSerial( mesh, settings );
     else
         res = decimateMeshParallelInplace( mesh, settings, treeParts.empty() ? nullptr : &treeParts );
-    if ( settings.delReplaceFaces )
-        resolveDelReplaceFaces( *settings.delReplaceFaces );
-    if ( finalPack && !res.cancelled )
-    {
-        FaceMap fmap;
-        packMesh( mesh, settings, &fmap );
-        for ( auto & r : *settings.delReplaceFaces )
-            if ( r.bFace )
-                r.bFace = fmap[r.bFace];
-    }
     assert ( !mesh.getAABBTreeNotCreate() ); // make sure that nobody created the tree by mistake
     assert ( mesh.topology.checkValidity() );
     return res;
@@ -1850,6 +1793,8 @@ DecimateResult decimateObjectMeshData( ObjectMeshData & data, const DecimateSett
     }
 
     DecimateSettings settings = set0;
+    // face ids in delReplaceFaces would not match packed mesh
+    assert( !settings.delReplaceFaces || ( !settings.packMesh && ( settings.subdivideParts <= 1 || settings.partsMode == DecimatePartsMode::AABBTree ) ) );
 
     const bool finalMeshPack = settings.packMesh;
     settings.packMesh = false;
@@ -1874,17 +1819,9 @@ DecimateResult decimateObjectMeshData( ObjectMeshData & data, const DecimateSett
     }
 
     std::shared_ptr<UndirectedEdgeBMap> emap;
-    FaceMap packedToInputFace; // to report deleted faces with input ids
     if ( settings.subdivideParts > 1 && settings.partsMode != DecimatePartsMode::AABBTree )
     {
         auto packMapping = data.mesh->packOptimally( false );
-        if ( settings.delReplaceFaces )
-        {
-            packedToInputFace.resize( packMapping.f.tsize );
-            for ( FaceId f( 0 ); f < packMapping.f.b.size(); ++f )
-                if ( auto pf = packMapping.f.b[f] )
-                    packedToInputFace[pf] = f;
-        }
         if ( updateUV )
             data.uvCoordinates = rearrangeVectorByMap( data.uvCoordinates, packMapping.v );
         if ( updateColorMap )
@@ -1903,9 +1840,6 @@ DecimateResult decimateObjectMeshData( ObjectMeshData & data, const DecimateSett
     }
 
     res = decimateMesh( *data.mesh, settings );
-    if ( settings.delReplaceFaces && !packedToInputFace.empty() )
-        for ( auto & r : *settings.delReplaceFaces )
-            r.aFace = packedToInputFace[r.aFace];
     if ( res.cancelled )
         return res;
 
@@ -1924,10 +1858,6 @@ DecimateResult decimateObjectMeshData( ObjectMeshData & data, const DecimateSett
             data.selectedFaces = data.selectedFaces.getMapping( packMapping.f );
         if ( settings.region )
             *settings.region = settings.region->getMapping( packMapping.f );
-        if ( settings.delReplaceFaces )
-            for ( auto & r : *settings.delReplaceFaces )
-                if ( r.bFace )
-                    r.bFace = packMapping.f.b[r.bFace];
         if ( emap )
             *emap = compose( packMapping.e, *emap );
         else

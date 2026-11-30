@@ -2,7 +2,7 @@
 
 #include "MRPch/MRBindingMacros.h"
 #include "MRMeshFwd.h"
-#include "MRFaceFace.h"
+#include "MRUnionFind.h"
 #include "MRProgressCallback.h"
 #include "MRConstants.h"
 #include <cfloat>
@@ -184,10 +184,11 @@ struct DecimateSettings
     /// minimum number of faces in one subdivision part for ( subdivideParts > 1 ) mode
     int minFacesInPart = 0;
 
-    /// if not null, then on output it receives a record (deleted face, remaining face that took its place) for each face deleted by decimation;
-    /// the remaining face is valid in the output mesh (after packing if packMesh=true) or invalid if no neighbor face survived;
-    /// deleted faces have the ids of the input mesh
-    Vector<FaceFace> * delReplaceFaces = nullptr;
+    /// if not null, then it is reset to mesh.topology.faceSize() elements, and each face deleted by an edge collapse is united
+    /// with its neighbor face that took its place (as the new root of the set); so after decimation find(f) returns
+    /// the remaining face that replaced f, or a deleted face if no neighbor survived;
+    /// not compatible with packMesh=true and with packing in decimateObjectMeshData (subdivideParts > 1 and partsMode=PackedMesh)
+    BaseUnionFind<FaceId> * delReplaceFaces = nullptr;
 };
 
 /**

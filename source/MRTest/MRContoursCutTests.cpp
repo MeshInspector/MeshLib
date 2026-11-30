@@ -1809,7 +1809,6 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
     } ) );
 }
 
-
 TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 {
     // a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take
@@ -1838,6 +1837,30 @@ TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
         for ( auto f : mesh.topology.getValidFaces() )
             EXPECT_GE( mesh.dirDblArea( f ).z, 0 ) << "face " << f;
     }
+}
+
+// a thin face, where moving the sides outward would also slide the edge points along them by hundreds of float ulps: a contour from
+// the bottom side through two points inside, crossed on its first edge by a chord, which the slide moves to its second edge, and a contour
+// through a face point on the bottom side, which the float sweep takes as outside the face; a split at the moved crossing would leave
+// the real one, so the face stays reported instead
+TEST( MRMesh, ForceFillCrossingsElongatedFace )
+{
+    const auto thin = Mesh::fromTriangles( { Vector3f( 100, 0, 0 ), Vector3f( 103, 0, 0 ), Vector3f( 102.9f, 0.05f, 0 ) }, { { 0_v, 1_v, 2_v } } );
+    // the point at t from a to b on side ab, which the contour crosses from the right of ab to its left
+    auto side = [&] ( VertId a, VertId b, float t )
+    {
+        const auto e = thin.topology.findEdge( a, b );
+        return OneMeshIntersection{ e, thin.edgePoint( e, t ) };
+    };
+    auto in = [] ( float x, float y ) { return OneMeshIntersection{ 0_f, Vector3f( x, y, 0 ) }; };
+    const OneMeshContours contours{
+        { .intersections = { side( 0_v, 1_v, 2.8f / 3 ), in( 102.803f, 0.01f ), in( 102.81f, 0.02f ), side( 2_v, 1_v, 0.5f ) } },
+        { .intersections = { side( 0_v, 1_v, 2.802f / 3 ), side( 0_v, 2_v, 2.8025f / 2.9f ) } },
+        { .intersections = { side( 2_v, 0_v, 2.4f / 2.9f ), in( 101, 0 ), side( 0_v, 2_v, 1.5f / 2.9f ) } } };
+    auto mesh = thin;
+    const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    EXPECT_TRUE( res.fbsWithContourIntersections.test( 0_f ) );
 }
 
 } //namespace MR

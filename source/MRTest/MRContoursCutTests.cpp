@@ -1893,9 +1893,8 @@ TEST( MRMesh, OrientContoursEvenOdd )
     EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 16 ), gridSquare( 6, 2, 6 ) } ), 16 * 16 - 6 * 6, 1e-9 );
     EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 6 ), gridSquare( 8, 2, 6 ) } ), 2 * 6 * 6, 1e-9 );
 
-    // an outer loop and two holes of one direction, longer than it together: the longest contour decides, and the ring is selected
-    EXPECT_NEAR( gridLeftArea( { gridSquare( 1, 1, 18 ), gridPath( { { 2, 2 }, { 9, 2 }, { 9, 18 }, { 2, 18 }, { 2, 2 } } ),
-        gridPath( { { 11, 2 }, { 18, 2 }, { 18, 18 }, { 11, 18 }, { 11, 2 } } ) } ), 18 * 18 - 2 * 7 * 16, 1e-9 );
+    // crossing loops of one direction, the longer one mostly inside the other: both without their overlap
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 10 ), gridPath( { { 3, 3 }, { 11, 3 }, { 11, 16 }, { 3, 16 }, { 3, 3 } } ) } ), 10 * 10 + 8 * 13 - 2 * 8 * 9, 1e-9 );
 
     // the same loop twice: nothing is left of it, and nothing is selected
     std::vector twice{ gridSquare( 4, 4, 6 ), gridSquare( 4, 4, 6 ) };
@@ -1914,7 +1913,7 @@ TEST( MRMesh, OrientContoursEvenOdd )
         EXPECT_EQ( oriented, contours );
     }
 
-    // strokes from (12,10) to the left, right and bottom borders, three regions around: by the longest the top is outside, the bottom one turns, the right one stays
+    // strokes from (12,10) to the left, right and bottom borders, three regions around: the top is outside by 12 to 10, the bottom one turns, the right one stays
     std::vector strokes{ gridPath( { { 12, 10 }, { 0, 10 } } ), gridPath( { { 12, 10 }, { 20, 10 } } ), gridPath( { { 12, 10 }, { 12, 0 } } ) };
     auto expected = strokes;
     for ( auto& e : expected[2] )
@@ -1935,27 +1934,29 @@ TEST( MRMesh, OrientContoursEvenOdd )
         lasso.push_back( at( phi, theta ) );
     for ( int k = 0; k <= 12; ++k )
         loop.push_back( at( PI_F + 0.03f, k % 12 * PI_F / 6 + PI_F / 32 ) );
-    auto selectedAtLasso = [&] ( const Contours3f& polylines )
+    // the number of the selected faces (of all faces with all) in a box around the lasso
+    auto selectedAtLasso = [&] ( const Contours3f& polylines, bool all = false )
     {
         const auto [mesh, left] = evenOddLeft( torus, polylines );
-        double area = 0;
-        for ( auto f : left )
+        int num = 0;
+        for ( auto f : all ? mesh.topology.getValidFaces() : left )
         {
             const auto c = mesh.triCenter( f );
             const float phi = std::atan2( c.y, c.x ), theta = std::atan2( c.z, std::sqrt( c.x * c.x + c.y * c.y ) - R );
             if ( phi > -0.45f && phi < 0.4f && theta > -0.5f && theta < 0.52f )
-                area += mesh.area( f );
+                ++num;
         }
-        return area;
+        return num;
     };
-    const double lobes = selectedAtLasso( { lasso } );
-    EXPECT_GT( lobes, 0.1 );
-    EXPECT_NEAR( selectedAtLasso( { lasso, loop } ), lobes, 1e-6 );
+    const int lobes = selectedAtLasso( { lasso } );
+    EXPECT_GT( lobes, 50 );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), lobes );
 
-    // the reversed lasso, its larger lobe clockwise, selects the faces around it; the loop with one region on both sides does not vote
+    // the reversed lasso, its larger lobe clockwise, selects exactly the other faces in the box; the loop with one region on both sides does not vote
     std::reverse( lasso.begin(), lasso.end() );
-    const double around = selectedAtLasso( { lasso } );
-    EXPECT_NEAR( selectedAtLasso( { lasso, loop } ), around, 1e-6 );
+    const int around = selectedAtLasso( { lasso } );
+    EXPECT_EQ( around + lobes, selectedAtLasso( { lasso }, true ) );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), around );
 }
 
 } //namespace MR

@@ -370,7 +370,7 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
     MR_TIMER;
     if ( contours.size() == 1 )
     {
-        // one contour without repeated vertices and off the mesh border has the left side defined, or one region on both sides
+        // one contour whose edges start at distinct vertices and without edges on the mesh border has the left side defined, or one region on both sides
         VertBitSet passed( topology.vertSize() );
         if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return topology.isBdEdge( e ) || passed.test_set( topology.org( e ) ); } ) )
             return;
@@ -447,23 +447,12 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
         return std::pair( cl, r ? color[region( r )] : cl ^ 1 );
     };
 
-    // in every set, the parity to the right of the most of the length of its longest contour (the first of equal ones) is outside, on a tie parity 1
-    Vector<double> rightLength( size_t( 2 * numSets ), 0.0 ), contourRightLength( size_t( 2 * numSets ), 0.0 );
+    // in every set, the parity to the right of the most of the contours' length is outside, on a tie parity 1
+    Vector<double> rightLength( size_t( 2 * numSets ), 0.0 );
     for ( const auto & contour : contours )
-    {
         for ( auto e : contour )
             if ( const auto [cl, cr] = colors( e ); cl != cr )
-                contourRightLength[cr] += metric( e );
-        // the lengths of the contour replace those of the sets where it is longer than all before, and are cleared
-        for ( auto e : contour )
-            if ( const auto [cl, cr] = colors( e ); cl != cr )
-            {
-                const int s = cr & ~1;
-                if ( contourRightLength[s] + contourRightLength[s | 1] > rightLength[s] + rightLength[s | 1] )
-                    std::copy_n( &contourRightLength[s], 2, &rightLength[s] );
-                contourRightLength[s] = contourRightLength[s | 1] = 0;
-            }
-    }
+                rightLength[cr] += metric( e );
 
     // an edge with the outside on its left goes the other way
     for ( auto & contour : contours )

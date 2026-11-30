@@ -1915,4 +1915,35 @@ TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 }
 
 
+
+TEST( MRMesh, CutMeshByCrossingContours )
+{
+    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11), with lobes of 93.09 and 13.09
+    const Contour3f bowtie{ { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } };
+
+    // both lobes, by the even-odd seeds of the graph cut
+    auto mesh = grid;
+    auto left = cutMeshByContours( mesh, { bowtie } );
+    ASSERT_TRUE( left.has_value() ) << left.error();
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    EXPECT_NEAR( mesh.area( *left ), 1168.0 / 11, 0.01 );
+
+    // an open contour crossing itself bounds no regions, and the graph cut fills it
+    mesh = grid;
+    left = cutMeshByContours( mesh, { Contour3f( bowtie.begin(), bowtie.end() - 1 ) } );
+    ASSERT_TRUE( left.has_value() ) << left.error();
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+
+    mesh = grid;
+    Contours3f above{ bowtie };
+    for ( auto& p : above[0] )
+        p.z = 1;
+    auto paths = cutMeshByProjection( mesh, above, { .direction = Vector3f( 0, 0, -1 ) } );
+    ASSERT_TRUE( paths.has_value() ) << paths.error();
+    ASSERT_EQ( paths->size(), 1 );
+    EXPECT_TRUE( isEdgeLoop( mesh.topology, paths->front() ) );
+}
+
 } //namespace MR

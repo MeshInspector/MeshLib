@@ -599,6 +599,7 @@ Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float
             td.reachedList.push_back( u );
         }
 
+        // same as getInnerFaces( topology, td.reached ), but in time proportional to the region size and not to the mesh size
         for ( auto u : td.reachedList )
         {
             for ( auto e : orgRing( topology, u ) )

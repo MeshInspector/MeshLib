@@ -136,7 +136,7 @@ def main():
         if isinstance(port_names, list):
             curated_license.update(dict.fromkeys(port_names, comp["license"]))
 
-    ports = {p.parent.name: json.loads(p.read_text(encoding="utf-8")) for p in sorted(share.glob("*/vcpkg.spdx.json"))}
+    ports = {p.parent.name.lower(): json.loads(p.read_text(encoding="utf-8")) for p in sorted(share.glob("*/vcpkg.spdx.json"))}
     top = top_level_ports(args, ports)
 
     def licenses(pkg, fallback):

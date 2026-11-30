@@ -2,6 +2,7 @@
 
 #include "MRPch/MRBindingMacros.h"
 #include "MRMeshFwd.h"
+#include "MRFaceFace.h"
 #include "MRProgressCallback.h"
 #include "MRConstants.h"
 #include <cfloat>
@@ -183,6 +184,9 @@ struct DecimateSettings
     /// minimum number of faces in one subdivision part for ( subdivideParts > 1 ) mode
     int minFacesInPart = 0;
 
+    /// if not null, then on output it receives a record (deleted face, remaining face that took its place) for each face deleted by decimation;
+    /// the remaining face is valid in the output mesh (after packing if packMesh=true) or invalid if no neighbor face survived;
+    /// deleted faces have the ids of the input mesh
     Vector<FaceFace> * delReplaceFaces = nullptr;
 };
 

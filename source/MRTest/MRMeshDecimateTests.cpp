@@ -21,6 +21,22 @@
 namespace MR
 {
 
+TEST( MRMesh, FindVanishingFaces )
+{
+    Mesh mesh = makeSphere( { .radius = 1, .numMeshVertices = 2000 } );
+    const auto bigFaces = mesh.topology.getValidFaces();
+    mesh.addMesh( makeSphere( { .radius = 0.01f, .numMeshVertices = 100 } ) );
+    const auto smallFaces = mesh.topology.getValidFaces() - bigFaces;
+
+    // many faces of the big sphere are deleted too, but replaced by their neighbors; only the small sphere disappears
+    Mesh decimated = mesh;
+    decimateMesh( decimated, { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxError = 0.1f } );
+    EXPECT_GT( ( bigFaces - decimated.topology.getValidFaces() ).count(), bigFaces.count() / 4 );
+    EXPECT_EQ( findVanishingFaces( mesh, 0.1f ), smallFaces );
+    // nothing disappears if no edge is short enough
+    EXPECT_TRUE( findVanishingFaces( mesh, 1e-4f ).none() );
+}
+
 // check if Decimator updates region
 TEST( MRMesh, MeshDecimate )
 {

@@ -1906,6 +1906,26 @@ MRMESH_API std::optional<ObjectMeshData> makeDecimatedObjectMeshData( const Obje
     return data;
 }
 
+FaceBitSet findVanishingFaces( const Mesh & mesh, float maxEdgeLen )
+{
+    MR_TIMER;
+    Mesh copy = mesh;
+    BaseUnionFind<FaceId> delReplaceFaces;
+    decimateMesh( copy, DecimateSettings
+    {
+        .strategy = DecimateStrategy::ShortestEdgeFirst,
+        .maxError = maxEdgeLen,
+        .delReplaceFaces = &delReplaceFaces
+    } );
+
+    const FaceBitSet deleted = mesh.topology.getValidFaces() - copy.topology.getValidFaces();
+    FaceBitSet res( deleted.size() );
+    for ( auto f : deleted )
+        if ( !copy.topology.hasFace( delReplaceFaces.find( f ) ) )
+            res.set( f );
+    return res;
+}
+
 bool remesh( MR::Mesh& mesh, const RemeshSettings & settings )
 {
     MR_TIMER;

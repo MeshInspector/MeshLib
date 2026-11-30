@@ -235,6 +235,10 @@ MRMESH_API DecimateResult decimateObjectMeshData( ObjectMeshData & data, const D
 [[nodiscard]] MRMESH_API std::optional<ObjectMeshData> makeDecimatedObjectMeshData( const ObjectMesh & obj, const DecimateSettings & settings,
     DecimateResult * outRes = nullptr );
 
+/// decimates a copy of given mesh with ShortestEdgeFirst strategy till no collapsible edges not longer than maxEdgeLen remain,
+/// and returns the faces of given mesh that disappeared without a replacement (e.g. small connected components or thin features)
+[[nodiscard]] MRMESH_API FaceBitSet findVanishingFaces( const Mesh & mesh, float maxEdgeLen );
+
 
 /**
  * \brief Computes quadratic form at given vertex of the initial surface before decimation

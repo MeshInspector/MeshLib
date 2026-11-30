@@ -21,6 +21,7 @@
 #include "MRMapEdge.h"
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
+#include "MRFaceFace.h"
 
 namespace MR
 {
@@ -822,9 +823,28 @@ VertId MeshDecimator::forceCollapse_( EdgeId edgeToCollapse, const Vector3f & co
         if ( r )
             settings_.region->reset( r );
     }
+    if ( settings_.delReplaceFaces )
+    {
+        if ( l )
+        {
+            auto replace = topology.left( topology.next( edgeToCollapse ) );
+            if ( !replace )
+                replace = topology.left( topology.prev( edgeToCollapse.sym() ).sym() );
+            settings_.delReplaceFaces->emplace_back( l, replace );
+        }
+        if ( r )
+        {
+            auto replace = topology.left( topology.next( edgeToCollapse.sym() ) );
+            if ( !replace )
+                replace = topology.left( topology.prev( edgeToCollapse ).sym() );
+            settings_.delReplaceFaces->emplace_back( r, replace );
+        }
+    }
+
     auto eo = topology.collapseEdge( edgeToCollapse, onEdgeDel_ );
     if ( !eo )
         return {};
+
 
     if ( vo )
     {

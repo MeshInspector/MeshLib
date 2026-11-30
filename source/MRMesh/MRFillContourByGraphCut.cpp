@@ -1,5 +1,6 @@
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshTopology.h"
+#include "MRMeshComponents.h"
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
@@ -382,38 +383,16 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
     for ( auto & contour : contours )
         std::erase_if( contour, [&] ( EdgeId e ) { return !bd.test( e.undirected() ); } );
 
-    // the regions between the contours: the faces connected across other edges
-    Vector<int, FaceId> region( topology.faceSize(), -1 );
+    // the regions between the contours: the faces connected across other edges, numbered in the order of the contours
+    auto unionFind = MeshComponents::getUnionFindStructureFacesPerEdge( topology, nullptr, &bd );
+    Vector<int, FaceId> rootRegion( unionFind.size(), -1 );
     int numRegions = 0;
-    Vector<FaceId> stack;
     for ( const auto & contour : contours )
-    {
         for ( auto e : contour )
-        {
             for ( auto f : { topology.left( e ), topology.right( e ) } )
-            {
-                if ( !f || region[f] >= 0 )
-                    continue;
-                region[f] = numRegions;
-                stack.push_back( f );
-                while ( !stack.empty() )
-                {
-                    const auto g = stack.back();
-                    stack.pop_back();
-                    for ( auto ge : leftRing( topology, g ) )
-                    {
-                        const auto h = topology.right( ge );
-                        if ( h && region[h] < 0 && !bd.test( ge.undirected() ) )
-                        {
-                            region[h] = numRegions;
-                            stack.push_back( h );
-                        }
-                    }
-                }
-                ++numRegions;
-            }
-        }
-    }
+                if ( f && rootRegion[unionFind.find( f )] < 0 )
+                    rootRegion[unionFind.find( f )] = numRegions++;
+    auto region = [&] ( FaceId f ) { return rootRegion[unionFind.find( f )]; };
 
     // the pairs of different regions on both sides of the edges, both ways
     Vector<std::pair<int, int>> links;
@@ -422,10 +401,10 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
         for ( auto e : contour )
         {
             const auto l = topology.left( e ), r = topology.right( e );
-            if ( l && r && region[l] != region[r] )
+            if ( l && r && region( l ) != region( r ) )
             {
-                links.push_back( { region[l], region[r] } );
-                links.push_back( { region[r], region[l] } );
+                links.push_back( { region( l ), region( r ) } );
+                links.push_back( { region( r ), region( l ) } );
             }
         }
     }
@@ -462,8 +441,8 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
         const auto l = topology.left( e ), r = topology.right( e );
         if ( !l && !r )
             return std::pair( 0, 0 );
-        const int cl = l ? color[region[l]] : color[region[r]] ^ 1;
-        return std::pair( cl, r ? color[region[r]] : cl ^ 1 );
+        const int cl = l ? color[region( l )] : color[region( r )] ^ 1;
+        return std::pair( cl, r ? color[region( r )] : cl ^ 1 );
     };
 
     // in every set, the parity to the right of the most of the contours' length is outside

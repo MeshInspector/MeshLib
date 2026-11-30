@@ -131,7 +131,7 @@ MRMESH_API void reserveForCut( Mesh& mesh, const Mesh& sizeOf, const OneMeshCont
 /// \note \p mesh is modified, see \ref cutMesh for info
 /// \note it might be useful to subdivide mesh before cut, to avoid issues related to lone contours
 /// \note the contours are split where they cross (see \ref CutMeshParameters::ForceFill::SplitCrossings), fails if a crossing cannot be split
-/// \return Faces to the left of the polyline, or inside an odd number of its loops if the left side is not defined (see \ref fillContoursEvenOdd)
+/// \return Faces to the left of the polyline, or inside an odd number of its loops if the left side is not defined (see \ref orientContoursEvenOdd)
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> cutMeshByContours( Mesh& mesh, const Contours3f& contours, const AffineXf3f& xf = {} );
 
 

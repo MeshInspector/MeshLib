@@ -364,34 +364,34 @@ FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, const std::
     return filler.fillLeft( progress );
 }
 
-std::optional<FaceBitSet> fillContoursEvenOdd( const MeshTopology & topology, const std::vector<EdgePath> & contours, const EdgeMetric & metric )
+void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath> & contours, const EdgeMetric & metric )
 {
     MR_TIMER;
     if ( contours.size() == 1 )
     {
-        // one contour without repeated vertices has the left side defined or does not bound regions
+        // one contour without repeated vertices has the left side defined, or one region on both sides
         VertBitSet passed( topology.vertSize() );
         if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return passed.test_set( topology.org( e ) ); } ) )
-            return {};
+            return;
     }
     UndirectedEdgeBitSet bd( topology.undirectedEdgeSize() ); // the edges passed an odd number of times
     for ( const auto & contour : contours )
         for ( auto e : contour )
             bd.flip( e.undirected() );
 
-    // 2 * (connected component) + (parity of the boundary edges crossed from its first face)
-    Vector<int, FaceId> label( topology.faceSize(), -1 );
-    int numComps = 0;
-    std::vector<FaceId> stack;
+    // the regions between the contours: the faces connected across other edges
+    Vector<int, FaceId> region( topology.faceSize(), -1 );
+    int numRegions = 0;
+    Vector<FaceId> stack;
     for ( const auto & contour : contours )
     {
         for ( auto e : contour )
         {
             for ( auto f : { topology.left( e ), topology.right( e ) } )
             {
-                if ( !f || label[f] >= 0 )
+                if ( !f || region[f] >= 0 )
                     continue;
-                label[f] = 2 * numComps++;
+                region[f] = numRegions;
                 stack.push_back( f );
                 while ( !stack.empty() )
                 {
@@ -400,51 +400,78 @@ std::optional<FaceBitSet> fillContoursEvenOdd( const MeshTopology & topology, co
                     for ( auto ge : leftRing( topology, g ) )
                     {
                         const auto h = topology.right( ge );
-                        if ( !h )
-                            continue;
-                        const int lh = label[g] ^ int( bd.test( ge.undirected() ) );
-                        if ( label[h] < 0 )
+                        if ( h && region[h] < 0 && !bd.test( ge.undirected() ) )
                         {
-                            label[h] = lh;
+                            region[h] = numRegions;
                             stack.push_back( h );
                         }
-                        else if ( label[h] != lh )
-                            return {}; // the contours do not bound regions
                     }
                 }
+                ++numRegions;
             }
         }
     }
 
-    // the length of the boundary edges with faces of each label to their right, negative if none
-    std::vector<double> rightLength( 2 * numComps, -1 );
+    // the pairs of different regions on both sides of the edges passed an odd number of times, both ways
+    Vector<std::pair<int, int>> links;
     for ( const auto & contour : contours )
     {
         for ( auto e : contour )
         {
-            if ( !bd.test( e.undirected() ) )
-                continue;
-            if ( auto r = topology.right( e ) )
+            const auto l = topology.left( e ), r = topology.right( e );
+            if ( bd.test( e.undirected() ) && l && r && region[l] != region[r] )
             {
-                auto & len = rightLength[label[r]];
-                len = std::max( len, 0.0 ) + metric( e );
+                links.push_back( { region[l], region[r] } );
+                links.push_back( { region[r], region[l] } );
             }
         }
     }
-    bool leftDefined = true;
-    for ( int i = 0; i < numComps; ++i )
-        leftDefined = leftDefined && ( rightLength[2 * i] < 0 || rightLength[2 * i + 1] < 0 );
-    if ( leftDefined )
-        return {};
+    std::sort( links.begin(), links.end() );
 
-    FaceBitSet res( topology.faceSize() );
-    for ( auto f = label.beginId(); f < label.endId(); ++f )
+    // 2 * (connected set of regions) + parity, alternating across the links of a spanning tree of the set
+    Vector<int> color( size_t( numRegions ), -1 );
+    int numSets = 0;
+    Vector<int> regions;
+    for ( int r = 0; r < numRegions; ++r )
     {
-        const int l = label[f];
-        if ( l >= 0 && ( l & 1 ) == int( rightLength[l & ~1] > rightLength[l | 1] ) )
-            res.set( f );
+        if ( color[r] >= 0 )
+            continue;
+        color[r] = 2 * numSets++;
+        regions.push_back( r );
+        while ( !regions.empty() )
+        {
+            const int a = regions.back();
+            regions.pop_back();
+            for ( auto it = std::lower_bound( links.begin(), links.end(), std::pair( a, -1 ) ); it != links.end() && it->first == a; ++it )
+            {
+                if ( color[it->second] >= 0 )
+                    continue;
+                color[it->second] = color[a] ^ 1;
+                regions.push_back( it->second );
+            }
+        }
     }
-    return res;
+
+    // in every set, the parity to the right of the most of the contours' length is outside
+    Vector<double> rightLength( size_t( 2 * numSets ), 0.0 );
+    for ( const auto & contour : contours )
+        for ( auto e : contour )
+            if ( const auto r = topology.right( e ); r && bd.test( e.undirected() ) )
+                rightLength[color[region[r]]] += metric( e );
+
+    // an edge with the outside on its left goes the other way
+    for ( auto & contour : contours )
+    {
+        for ( auto & e : contour )
+        {
+            const auto l = topology.left( e ), r = topology.right( e );
+            if ( !l || !r || !bd.test( e.undirected() ) )
+                continue;
+            const int cl = color[region[l]];
+            if ( cl != color[region[r]] && ( cl & 1 ) == int( rightLength[cl | 1] >= rightLength[cl & ~1] ) )
+                e = e.sym();
+        }
+    }
 }
 
 FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& source, const FaceBitSet& sink, const EdgeMetric& metric, const ProgressCallback& progress )

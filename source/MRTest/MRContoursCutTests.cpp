@@ -1856,4 +1856,42 @@ TEST( MRMesh, CutMeshByCrossingContours )
     EXPECT_TRUE( isEdgeLoop( mesh.topology, paths->front() ) );
 }
 
+TEST( MRMesh, CutMeshByContoursAroundTunnel )
+{
+    // a figure-8 lasso on the outside of a torus, and a loop around its tube on the other side, whose sides the even-odd rule cannot tell:
+    // the graph cut splits the torus there, while the lasso still selects both its lobes
+    const float R = 1, r = 0.3f;
+    const auto torus = makeTorus( R, r, 64, 32 );
+    auto at = [&] ( float phi, float theta )
+    {
+        return Vector3f( ( R + r * std::cos( theta ) ) * std::cos( phi ), ( R + r * std::cos( theta ) ) * std::sin( phi ), r * std::sin( theta ) );
+    };
+    Contour3f lasso, loop;
+    for ( auto [phi, theta] : { std::pair{ -0.425f, -0.462f }, { 0.375f, 0.258f }, { 0.375f, -0.102f }, { -0.425f, 0.498f }, { -0.425f, -0.462f } } )
+        lasso.push_back( at( phi, theta ) );
+    for ( int k = 0; k <= 12; ++k )
+        loop.push_back( at( PI_F, k % 12 * PI_F / 6 ) );
+
+    // the selected area around the lasso
+    auto selectedAtLasso = [&] ( const Contours3f& contours )
+    {
+        auto mesh = torus;
+        auto res = cutMeshByContours( mesh, contours );
+        EXPECT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        double area = 0;
+        for ( auto f : res ? *res : FaceBitSet{} )
+        {
+            const auto c = mesh.triCenter( f );
+            const float phi = std::atan2( c.y, c.x ), theta = std::atan2( c.z, std::sqrt( c.x * c.x + c.y * c.y ) - R );
+            if ( phi > -0.45f && phi < 0.4f && theta > -0.5f && theta < 0.52f )
+                area += mesh.area( f );
+        }
+        return area;
+    };
+    const double lobes = selectedAtLasso( { lasso } );
+    EXPECT_GT( lobes, 0.1 );
+    EXPECT_NEAR( selectedAtLasso( { lasso, loop } ), lobes, 1e-6 );
+}
+
 } //namespace MR

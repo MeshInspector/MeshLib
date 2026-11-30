@@ -39,6 +39,19 @@ MRMESH_API FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, 
     const EdgeMetric & metric, const ProgressCallback& progress = {} );
 
 /**
+ * \brief Directs the edges of given contours so that the inside by the even-odd rule is on their left, for \ref fillContourLeftByGraphCut,
+ * where the left side is not defined: a region between the contours has faces both to the left and to the right of them, as after
+ * \ref cutMesh splits crossing contours at the crossings, or with nested loops of one direction;
+ * the regions (the faces connected across other edges) are inside and outside in turn across the edges passed an odd number of times,
+ * and in each connected set of them the side to the right of the most of the contours' length (by \p metric) is outside;
+ * an edge with one region on both sides (as a loop around a tunnel) or between two regions that cannot alternate keeps its direction,
+ * so that the graph cut splits such a region; contours whose every region is only to the left or only to the right of them stay as they are
+ * \note the directed contours are no paths where some of their edges turn, which the graph cut does not need
+ * \ingroup MeshSegmentationGroup
+ */
+MRMESH_API void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath> & contours, const EdgeMetric & metric );
+
+/**
  * \brief Finds segment that divide mesh on source and sink (source included, sink excluded), by minimizing the sum of metric over the boundary
  * If the computations are terminated by \p progress, then returns the best approximation found by the moment of termination
  * \ingroup MeshSegmentationGroup

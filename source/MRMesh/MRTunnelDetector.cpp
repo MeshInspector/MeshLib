@@ -33,9 +33,9 @@ class BasisTunnelsDetector
 {
 public:
     BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric );
-    Expected<void> prepare( ProgressCallback cb );
+    Expected<void> prepare( const ProgressCallback & cb );
     // after prepare(...) region can only shrink, not become larger
-    Expected<std::vector<EdgeLoop>> detect( ProgressCallback cb );
+    Expected<std::vector<EdgeLoop>> detect( const ProgressCallback & cb );
 
     // constructs spanning tree (forest) from inner edges of the region, preferring the edges with the smallest metric;
     // must be called after prepare(...)
@@ -59,7 +59,7 @@ BasisTunnelsDetector::BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metr
     assert( metric_ );
 }
 
-Expected<void> BasisTunnelsDetector::prepare( ProgressCallback cb )
+Expected<void> BasisTunnelsDetector::prepare( const ProgressCallback & cb )
 {
     MR_TIMER;
 
@@ -135,7 +135,7 @@ void BasisTunnelsDetector::buildPrimaryTree()
     }
 }
 
-Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( ProgressCallback cb )
+Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( const ProgressCallback & cb )
 {
     MR_TIMER;
 
@@ -220,7 +220,7 @@ Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( ProgressCallback c
 
 } //anonymous namespace
 
-Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart & mp, EdgeMetric metric, ProgressCallback cb )
+Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart & mp, EdgeMetric metric, const ProgressCallback & cb )
 {
     MR_TIMER;
     if ( !metric )

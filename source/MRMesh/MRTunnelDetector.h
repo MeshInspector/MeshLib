@@ -20,7 +20,7 @@ namespace MR
 /// detects all not-contractible-in-point and not-equivalent tunnel loops on the mesh;
 /// trying to include in the loops the edges with the smallest metric;
 /// if no metric is given then discreteMinusAbsMeanCurvatureMetric will be used
-MRMESH_API Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart& mp, EdgeMetric metric = {}, ProgressCallback progressCallback = {} );
+MRMESH_API Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart& mp, EdgeMetric metric = {}, const ProgressCallback& progressCallback = {} );
 
 /// given not-separating loop on input, finds the loop (also not-separation) that
 /// 1) goes from left side of input loop

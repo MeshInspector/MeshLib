@@ -273,7 +273,8 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     }
     Vector<EdgeId, PolyEdgeId> polyEdges( numPolyEdges );
     forEachPolyEdge( [&]( Poly & poly, EdgeId e ) { polyEdges[poly.edgesEnd++] = e; } );
-    auto edgesOf = [&]( const Poly & poly ) { return std::span<const EdgeId>( polyEdges.data() + poly.edgesBegin, polyEdges.data() + poly.edgesEnd ); };
+    // ( pointer, count ) constructor: old libc++ ( pointer, pointer ) one calls unqualified distance, which is ambiguous with MR::distance
+    auto edgesOf = [&]( const Poly & poly ) { return std::span<const EdgeId>( polyEdges.data() + poly.edgesBegin, size_t( poly.edgesEnd - poly.edgesBegin ) ); };
 
     // the edges with already known areas in both directions
     UndirectedEdgeBitSet known = treeEdges;

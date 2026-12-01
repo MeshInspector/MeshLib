@@ -42,10 +42,40 @@ TEST( MRIOExtras, SvgSemicircleArc )
     EXPECT_TRUE( image ) << image.error();
 }
 
+// an arc with identical endpoints is omitted, and an arc with a zero radius is a straight line
+TEST( MRIOExtras, SvgDegenerateArcs )
+{
+    for ( const std::string d : { "M1 1 A1 1 0 0 1 1 1", "M0 0 A0 1 0 0 1 2 0" } )
+    {
+        const auto svg = R"(<svg viewBox="0 0 2 2"><path stroke="black" d=")" + d + R"("/></svg>)";
+        const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+        ASSERT_TRUE( loaded ) << loaded.error();
+        for ( const auto& p : loaded->points )
+            EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
+        const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 2, 2 } );
+        EXPECT_TRUE( image ) << image.error();
+    }
+}
+
+// arc flags are single characters, so they need no separators
+TEST( MRIOExtras, SvgArcFlags )
+{
+    const std::string compact = R"(<svg viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>)";
+    const std::string spaced = R"(<svg viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0,1 18 0z"/></svg>)";
+    const auto loaded = LinesLoad::fromSvg( compact.data(), compact.size() );
+    ASSERT_TRUE( loaded ) << loaded.error();
+    const auto expected = LinesLoad::fromSvg( spaced.data(), spaced.size() );
+    ASSERT_TRUE( expected ) << expected.error();
+    EXPECT_EQ( loaded->topology.numValidVerts(), 68 );
+    EXPECT_TRUE( loaded->points == expected->points );
+    const auto image = ImageLoad::fromSvg( compact.data(), compact.size(), { 24, 24 } );
+    EXPECT_TRUE( image ) << image.error();
+}
+
 // shapes without their geometry attributes are empty
 TEST( MRIOExtras, SvgMissingAttributes )
 {
-    const std::string svg = R"(<svg viewBox="0 0 1 1"><path/><polygon/><polyline/></svg>)";
+    const std::string svg = R"(<svg viewBox="0 0 1 1"><path/><path d=""/><path d=" "/><polygon/><polyline/></svg>)";
     const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
     ASSERT_TRUE( loaded ) << loaded.error();
     EXPECT_EQ( loaded->topology.numValidVerts(), 0 );

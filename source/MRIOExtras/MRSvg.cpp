@@ -175,7 +175,7 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcCorrectionOutOfRangeRadii
     auto r = cmd.radii;
-    if ( r == Vector2f{} )
+    if ( r.x == 0.f || r.y == 0.f || p1 == p2 )
         return { p2 };
     if ( r.x < 0.f )
         r.x *= -1.f;
@@ -353,8 +353,9 @@ Expected<std::vector<Path::Command>> parsePath( std::string_view str )
     constexpr auto qscurveto = rule<class qscurveto, Path::QuadraticBezier>{ "qscurveto" }
                              = eps[_( cmd.shorthand = true )] >> point[_( cmd.end = val )];
 
+    // a flag is a single character, so "11" is two flags
     constexpr auto arc = rule<class arc, Path::EllipticalArc>{ "arc" }
-                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> int_[_( cmd.largeArc = (bool)val )] >> int_[_( cmd.sweep = (bool)val )] >> point[_( cmd.end = val )];
+                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> char_( '0', '1' )[_( cmd.largeArc = val == '1' )] >> char_( '0', '1' )[_( cmd.sweep = val == '1' )] >> point[_( cmd.end = val )];
 
 #undef _
 
@@ -883,8 +884,9 @@ private:
 
     Expected<Contours2f> parsePath_( XMLElement* elem ) const
     {
+        // an empty path is valid and draws nothing
         const char* d = elem->Attribute( "d" );
-        if ( !d )
+        if ( !d || trim( d ).empty() )
             return {};
         const auto commands = parser::parsePath( d );
         if ( !commands )

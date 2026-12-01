@@ -63,7 +63,7 @@ See [i18n](i18n.md) — markers (`_t` / `_tr` / `f_tr`), history scoping, ImGui 
 
 ## Tests and mesh edits
 
-- `Mesh::splitEdge` / `splitFace` / `topology.flipEdge` don't invalidate caches. Library code wraps such edits in `MR_WRITER( mesh );`; tests call `mesh.invalidateCaches()`. A stale AABB tree asserts in Debug and is silently used in Release.
+- `Mesh::splitEdge` / `splitFace` / `topology.flipEdge` don't invalidate caches. Call `mesh.invalidateCaches()` right before such edits, after the early returns that change nothing and the queries that use the caches, so the old trees are freed before the edit allocates. `MR_WRITER` invalidates only at scope exit and is deprecated. A stale AABB tree asserts in Debug and is silently used in Release.
 - `for ( auto x : f().value() )` iterates a destroyed temporary before C++23; store the result first.
 - A NaN cost makes decimation nondeterministic (heap order then depends on thread scheduling). Guard divisions in geometric helpers and repeat tests (`--gtest_repeat`) to catch it.
 

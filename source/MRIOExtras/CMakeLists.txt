@@ -34,7 +34,12 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 IF(NOT MRIOEXTRAS_NO_XML)
-  target_link_libraries(${PROJECT_NAME} PRIVATE tinyxml2)
+  # FreeType rasterizes SVG
+  IF(EMSCRIPTEN)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -s USE_FREETYPE=1")
+  ENDIF()
+  find_package(Freetype REQUIRED)
+  target_link_libraries(${PROJECT_NAME} PRIVATE tinyxml2 Freetype::Freetype)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_CTM)

@@ -5,6 +5,7 @@
 #include "exports.h"
 
 #include "MRMesh/MRExpected.h"
+#include "MRMesh/MRImage.h"
 #include "MRMesh/MRLinesLoadSettings.h"
 
 #include <filesystem>
@@ -18,4 +19,15 @@ MRIOEXTRAS_API Expected<Polyline3> fromSvg( std::istream& in, const LinesLoadSet
 MRIOEXTRAS_API Expected<Polyline3> fromSvg( const char* data, size_t size, const LinesLoadSettings& settings = {} );
 
 } // namespace MR::LinesLoad
+
+namespace MR::ImageLoad
+{
+
+/// rasterizes .SVG file into an image of given resolution, the view box is fitted in the center keeping its aspect ratio;
+/// draws the shapes loaded by LinesLoad::fromSvg with solid fill and stroke (color, opacity, fill-rule, stroke width, caps, joins, miter limit),
+/// group and element opacity; other elements and attributes are ignored, other paints (gradients, patterns) give an error
+MRIOEXTRAS_API Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& resolution );
+MRIOEXTRAS_API Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resolution );
+
+} // namespace MR::ImageLoad
 #endif

@@ -28,5 +28,53 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     EXPECT_TRUE( absent.error().starts_with( "Cannot open file for reading" ) ) << absent.error();
 }
 
+TEST( MRIOExtras, SvgRasterize )
+{
+    // red top-left quadrant, and blue horizontal line 1 wide at y = 3
+    const std::string svg = R"svg(<svg viewBox="0 0 4 4" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="2" height="2" fill="#000" style="stroke-width: 0; fill: #f00"/>
+<g transform="translate(0 1)"><line x1="0" y1="2" x2="4" y2="2" stroke="rgb(0, 0, 255)"/></g>
+</svg>)svg";
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 8, 8 } );
+    ASSERT_TRUE( image ) << image.error();
+    ASSERT_EQ( image->resolution, Vector2i( 8, 8 ) );
+    // image rows go from bottom to top
+    const Color transparent( 0, 0, 0, 0 );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 6 )], Color( 255, 0, 0 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 6, 6 )], transparent );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 3 )], transparent );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 2 )], Color( 0, 0, 255 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color( 0, 0, 255 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 0 )], transparent );
+}
+
+TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
+{
+    const auto ring = [] ( const std::string& rule )
+    {
+        const auto svg = R"(<svg width="4px" height="4px"><path fill-rule=")" + rule + R"(" d="M0 0H4V4H0Z M1 1H3V3H1Z"/></svg>)";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 4, 4 } );
+    };
+    const auto evenOdd = ring( "evenodd" );
+    ASSERT_TRUE( evenOdd ) << evenOdd.error();
+    EXPECT_EQ( ( *evenOdd )[Vector2i( 0, 0 )], Color::black() );
+    EXPECT_EQ( ( *evenOdd )[Vector2i( 1, 1 )], Color( 0, 0, 0, 0 ) );
+    const auto nonZero = ring( "nonzero" );
+    ASSERT_TRUE( nonZero ) << nonZero.error();
+    EXPECT_EQ( ( *nonZero )[Vector2i( 1, 1 )], Color::black() );
+
+    // group opacity applies to the group as a whole, so the overlap of its rectangles is not darker
+    const std::string group = R"(<svg viewBox="0 0 2 1"><g opacity="0.5"><rect width="2" height="1" fill="white"/><rect width="1" height="1" fill="white"/></g></svg>)";
+    const auto image = ImageLoad::fromSvg( group.data(), group.size(), { 2, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 255, 255, 128 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color( 255, 255, 255, 128 ) );
+
+    const std::string gradient = R"svg(<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="url(#g)"/></svg>)svg";
+    const auto unsupported = ImageLoad::fromSvg( gradient.data(), gradient.size(), { 1, 1 } );
+    ASSERT_FALSE( unsupported );
+    EXPECT_TRUE( unsupported.error().starts_with( "Unsupported paint" ) ) << unsupported.error();
+}
+
 } // namespace MR
 #endif

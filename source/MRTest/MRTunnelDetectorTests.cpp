@@ -230,7 +230,6 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
     EXPECT_GT( c.separating, 0 );
     EXPECT_GT( c.notSeparating, 0 );
     EXPECT_EQ( c.withoutLoop, 0 );
-
 }
 
 TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )

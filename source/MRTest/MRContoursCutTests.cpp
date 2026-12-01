@@ -18,6 +18,8 @@
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
 #include <MRMesh/MRRegularGridMesh.h>
+#include <MRMesh/MRFillContourByGraphCut.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -1849,6 +1851,159 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
         for ( auto f : cut.topology.getValidFaces() )
             EXPECT_TRUE( cut.topology.isLeftTri( cut.topology.edgeWithLeft( f ) ) ) << "face " << f;
     } ) );
+}
+
+TEST( MRMesh, OrientContoursEvenOdd )
+{
+    // cuts a copy of the mesh by closed polylines through the projections of their points, splitting the crossings,
+    // and returns it with the faces to the left of the cut paths directed by the even-odd rule
+    auto evenOddLeft = [] ( Mesh mesh, const Contours3f& polylines )
+    {
+        OneMeshContours contours;
+        for ( const auto& poly : polylines )
+        {
+            std::vector<MeshTriPoint> mtps;
+            for ( const auto& p : poly )
+                mtps.push_back( mesh.projectPoint( p ).mtp( mesh.topology ) );
+            contours.push_back( surfaceLineToMeshContour( mesh, mtps ).value() );
+        }
+        auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        const auto metric = edgeLengthMetric( mesh );
+        orientContoursEvenOdd( mesh.topology, res.resultCut, metric );
+        auto left = fillContourLeftByGraphCut( mesh.topology, res.resultCut, metric );
+        return std::pair( std::move( mesh ), std::move( left ) );
+    };
+
+    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
+    auto leftArea = [&] ( const Contours3f& polylines )
+    {
+        const auto [mesh, left] = evenOddLeft( grid, polylines );
+        return mesh.area( left );
+    };
+    auto square = [] ( float x0, float y0, float side )
+    {
+        return Contour3f{ { x0, y0, 0 }, { x0 + side, y0, 0 }, { x0 + side, y0 + side, 0 }, { x0, y0 + side, 0 }, { x0, y0, 0 } };
+    };
+
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11): both lobes, the larger one (93.09) counter-clockwise, the other (13.09) clockwise
+    EXPECT_NEAR( leftArea( { { { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } } } ), 1168.0 / 11, 0.01 );
+
+    // nested loops of one direction: the ring
+    const auto outer = square( 2.3f, 2.6f, 15.1f );
+    EXPECT_NEAR( leftArea( { outer, square( 6.3f, 6.6f, 6.1f ) } ), 15.1 * 15.1 - 6.1 * 6.1, 0.01 );
+
+    // overlapping loops of one direction, crossing each other: both without their overlap
+    EXPECT_NEAR( leftArea( { square( 2.3f, 2.6f, 10.1f ), square( 7.2f, 7.7f, 10.2f ) } ), 10.1 * 10.1 + 10.2 * 10.2 - 2 * 5.2 * 5.0, 0.01 );
+
+    // the left side is kept where it is defined: a clockwise loop takes the outside
+    EXPECT_NEAR( leftArea( { Contour3f( outer.rbegin(), outer.rend() ) } ), 400 - 15.1 * 15.1, 0.01 );
+
+    // contours along the grid lines through given points, without a cut
+    auto gridPath = [&] ( std::initializer_list<Vector2i> points )
+    {
+        EdgePath res;
+        for ( auto it = points.begin(); it + 1 != points.end(); ++it )
+        {
+            for ( auto p = *it; p != it[1]; )
+            {
+                const VertId v( p.x + 21 * p.y );
+                p += Vector2i( sgn( it[1].x - p.x ), sgn( it[1].y - p.y ) );
+                res.push_back( grid.topology.findEdge( v, VertId( p.x + 21 * p.y ) ) );
+            }
+        }
+        return res;
+    };
+    auto gridSquare = [&] ( int x0, int y0, int side )
+    {
+        return gridPath( { { x0, y0 }, { x0 + side, y0 }, { x0 + side, y0 + side }, { x0, y0 + side }, { x0, y0 } } );
+    };
+    auto gridLeftArea = [&] ( std::vector<EdgePath> contours )
+    {
+        const auto metric = edgeLengthMetric( grid );
+        orientContoursEvenOdd( grid.topology, contours, metric );
+        return grid.area( fillContourLeftByGraphCut( grid.topology, contours, metric ) );
+    };
+
+    // nested loops of one direction, the outer one along the border of the mesh: the ring
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 0, 0, 20 ), gridSquare( 6, 6, 8 ) } ), 400 - 8 * 8, 1e-9 );
+
+    // the edges passed twice separate nothing: nested loops of one direction sharing a part of a side select the ring,
+    // and two loops of one direction sharing a side select both
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 16 ), gridSquare( 6, 2, 6 ) } ), 16 * 16 - 6 * 6, 1e-9 );
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 6 ), gridSquare( 8, 2, 6 ) } ), 2 * 6 * 6, 1e-9 );
+
+    // crossing loops of one direction, the longer one mostly inside the other: both without their overlap
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 10 ), gridPath( { { 3, 3 }, { 11, 3 }, { 11, 16 }, { 3, 16 }, { 3, 3 } } ) } ), 10 * 10 + 8 * 13 - 2 * 8 * 9, 1e-9 );
+
+    // the same loop twice: nothing is left of it, and nothing is selected
+    std::vector twice{ gridSquare( 4, 4, 6 ), gridSquare( 4, 4, 6 ) };
+    EXPECT_EQ( gridLeftArea( twice ), 0.0 );
+    orientContoursEvenOdd( grid.topology, twice, edgeLengthMetric( grid ) );
+    EXPECT_EQ( twice, std::vector<EdgePath>( 2 ) );
+
+    // a stroke ending with an edge there and back: that edge is removed
+    std::vector<EdgePath> spike{ gridPath( { { 4, 4 }, { 8, 4 }, { 8, 5 }, { 8, 4 } } ) };
+    orientContoursEvenOdd( grid.topology, spike, edgeLengthMetric( grid ) );
+    EXPECT_EQ( spike[0], gridPath( { { 4, 4 }, { 8, 4 } } ) );
+
+    // contours stay as they are where the left side is defined, also on the border of the mesh, and a stroke out of a clockwise loop does not turn it
+    auto inner = gridSquare( 6, 6, 8 );
+    reverse( inner );
+    for ( const auto& contours : { std::vector{ gridSquare( 2, 2, 6 ), gridSquare( 10, 10, 6 ) }, std::vector{ gridSquare( 0, 0, 20 ), inner },
+        std::vector<EdgePath>{ gridPath( { { 4, 16 }, { 4, 19 }, { 7, 19 }, { 7, 16 }, { 4, 16 }, { 4, 1 } } ) } } )
+    {
+        auto oriented = contours;
+        orientContoursEvenOdd( grid.topology, oriented, edgeLengthMetric( grid ) );
+        EXPECT_EQ( oriented, contours );
+    }
+
+    // strokes from (12,10) to the left, right and bottom borders, three regions around: the top is outside by 12 to 10, the bottom one turns, the right one stays
+    std::vector strokes{ gridPath( { { 12, 10 }, { 0, 10 } } ), gridPath( { { 12, 10 }, { 20, 10 } } ), gridPath( { { 12, 10 }, { 12, 0 } } ) };
+    auto expected = strokes;
+    for ( auto& e : expected[2] )
+        e = e.sym();
+    orientContoursEvenOdd( grid.topology, strokes, edgeLengthMetric( grid ) );
+    EXPECT_EQ( strokes, expected );
+
+    // a figure-8 lasso on the outside of a torus, and a loop around its tube on the other side between the vertices of the mesh, whose sides
+    // the even-odd rule cannot tell: the graph cut splits the torus there, while the lasso still selects both its lobes
+    const float R = 1, r = 0.3f;
+    const auto torus = makeTorus( R, r, 64, 32 );
+    auto at = [&] ( float phi, float theta )
+    {
+        return Vector3f( ( R + r * std::cos( theta ) ) * std::cos( phi ), ( R + r * std::cos( theta ) ) * std::sin( phi ), r * std::sin( theta ) );
+    };
+    Contour3f lasso, loop;
+    for ( auto [phi, theta] : { std::pair{ -0.425f, -0.462f }, { 0.375f, 0.258f }, { 0.375f, -0.102f }, { -0.425f, 0.498f }, { -0.425f, -0.462f } } )
+        lasso.push_back( at( phi, theta ) );
+    for ( int k = 0; k <= 12; ++k )
+        loop.push_back( at( PI_F + 0.03f, k % 12 * PI_F / 6 + PI_F / 32 ) );
+    // the number of the selected faces (of all faces with all) in a box around the lasso
+    auto selectedAtLasso = [&] ( const Contours3f& polylines, bool all = false )
+    {
+        const auto [mesh, left] = evenOddLeft( torus, polylines );
+        int num = 0;
+        for ( auto f : all ? mesh.topology.getValidFaces() : left )
+        {
+            const auto c = mesh.triCenter( f );
+            const float phi = std::atan2( c.y, c.x ), theta = std::atan2( c.z, std::sqrt( c.x * c.x + c.y * c.y ) - R );
+            if ( phi > -0.45f && phi < 0.4f && theta > -0.5f && theta < 0.52f )
+                ++num;
+        }
+        return num;
+    };
+    const int lobes = selectedAtLasso( { lasso } );
+    EXPECT_GT( lobes, 50 );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), lobes );
+
+    // the reversed lasso, its larger lobe clockwise, selects exactly the other faces in the box; the loop with one region on both sides does not vote
+    std::reverse( lasso.begin(), lasso.end() );
+    const int around = selectedAtLasso( { lasso } );
+    EXPECT_EQ( around + lobes, selectedAtLasso( { lasso }, true ) );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), around );
 }
 
 // a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take

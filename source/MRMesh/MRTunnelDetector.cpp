@@ -37,6 +37,11 @@ public:
     // after prepare(...) region can only shrink, not become larger
     Expected<std::vector<EdgeLoop>> detect( ProgressCallback cb );
 
+    // constructs spanning tree (forest) from inner edges of the region, preferring the edges with the smallest metric;
+    // must be called after prepare(...)
+    void buildPrimaryTree();
+    UndirectedEdgeBitSet takePrimaryTree() { return std::move( primaryTree_ ); }
+
 private:
     std::vector<EdgeCurvature> innerEdges_; // sorted by metric
     const MeshPart & mp_;
@@ -98,14 +103,10 @@ Expected<void> BasisTunnelsDetector::prepare( ProgressCallback cb )
     return {};
 }
 
-Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( ProgressCallback cb )
+void BasisTunnelsDetector::buildPrimaryTree()
 {
     MR_TIMER;
-
-    if ( !reportProgress( cb, 0.0f ) )
-        return unexpectedOperationCanceled();
-
-    // construct maximal tree from the primary mesh edges
+    // construct spanning tree from the primary mesh edges
     primaryTree_.clear();
     primaryTree_.resize( mp_.mesh.topology.undirectedEdgeSize() );
     treeConnectedVertices_.reset( mp_.mesh.topology.lastValidVert() + 1 );
@@ -132,6 +133,16 @@ Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( ProgressCallback c
         // now o and d are united; add edge to the tree
         primaryTree_.set( ec.edge );
     }
+}
+
+Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( ProgressCallback cb )
+{
+    MR_TIMER;
+
+    if ( !reportProgress( cb, 0.0f ) )
+        return unexpectedOperationCanceled();
+
+    buildPrimaryTree();
 
     if ( !reportProgress( cb, 0.25f ) )
         return unexpectedOperationCanceled();
@@ -219,6 +230,21 @@ Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart & mp, EdgeMet
     if ( auto v = d.prepare( subprogress( cb, 0.0f, 0.25f ) ); !v.has_value() )
         return unexpected( std::move( v.error() ) );
     return d.detect( subprogress( cb, 0.25f, 1.0f ) );
+}
+
+Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart & mp, EdgeMetric metric, ProgressCallback cb )
+{
+    MR_TIMER;
+    if ( !metric )
+        metric = edgeLengthMetric( mp.mesh );
+
+    BasisTunnelsDetector d( mp, metric );
+    if ( auto v = d.prepare( subprogress( cb, 0.0f, 0.9f ) ); !v.has_value() )
+        return unexpected( std::move( v.error() ) );
+    d.buildPrimaryTree();
+    if ( !reportProgress( cb, 1.0f ) )
+        return unexpectedOperationCanceled();
+    return d.takePrimaryTree();
 }
 
 Expected<EdgeLoop> findSmallestMetricCoLoop( const MeshTopology& topology, const EdgeLoop& loop, const EdgeMetric& metric0, const FaceBitSet* region )

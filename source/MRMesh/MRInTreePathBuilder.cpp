@@ -136,6 +136,16 @@ EdgePath InTreePathBuilder::build( VertId start, VertId finish ) const
     return res;
 }
 
+namespace
+{
+
+class HoleTag;
+class PolyTag;
+using HoleId = Id<HoleTag>;
+using PolyId = Id<PolyTag>;
+
+} // anonymous namespace
+
 EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & treeEdges )
 {
     MR_TIMER;
@@ -143,7 +153,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 
     // total area of every connected component of the mesh
     const auto [face2comp, numComps] = MeshComponents::getAllComponentsMap( mesh );
-    std::vector<double> compArea( numComps, 0.0 );
+    Vector<double, RegionId> compArea( numComps, 0.0 );
     for ( auto f : topology.getValidFaces() )
         compArea[face2comp[f]] += mesh.area( f );
 
@@ -159,23 +169,24 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     // initial polygons are mesh triangles and holes (of zero area), each polygon is on the left of its edges;
     // hole #h gets id ( faceSize + h )
     const int numFaceIds = (int)topology.faceSize();
-    std::vector<EdgeLoop> holes;
-    HashMap<EdgeId, int> edge2hole;
+    Vector<EdgeLoop, HoleId> holes;
+    HashMap<EdgeId, HoleId> edge2hole;
     for ( auto e0 : topology.findHoleRepresentiveEdges() )
     {
-        const int h = (int)holes.size();
+        const auto h = holes.endId();
         auto loop = trackRightBoundaryLoop( topology, e0 );
         for ( auto e : loop )
             edge2hole[e] = h;
         holes.push_back( std::move( loop ) );
     }
+    auto holePolyId = [numFaceIds]( HoleId h ) { return FaceId( numFaceIds + (int)h ); };
     auto leftPolyId = [&]( EdgeId e )
     {
         if ( auto f = topology.left( e ) )
             return f;
         auto it = edge2hole.find( e );
         assert( it != edge2hole.end() );
-        return FaceId( numFaceIds + it->second );
+        return holePolyId( it->second );
     };
 
     // no loop passes through an edge without own loop, so the polygons on both its sides are merged
@@ -191,14 +202,14 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
         std::vector<EdgeId> edges;
         int numUnknown = 0; // the number of edges with unknown areas
     };
-    std::vector<Poly> polys;
-    Vector<int, FaceId> polyIndex( numFaceIds + holes.size(), -1 );
-    auto getPoly = [&]( FaceId id ) -> int
+    Vector<Poly, PolyId> polys;
+    Vector<PolyId, FaceId> polyIndex( numFaceIds + holes.size() );
+    auto getPoly = [&]( FaceId id )
     {
         auto & i = polyIndex[polyComps.find( id )];
-        if ( i < 0 )
+        if ( !i )
         {
-            i = (int)polys.size();
+            i = polys.endId();
             polys.emplace_back();
         }
         return i;
@@ -217,9 +228,9 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
         for ( auto e : es )
             addEdge( poly, e );
     }
-    for ( int h = 0; h < holes.size(); ++h )
+    for ( auto h = HoleId( 0 ); h < holes.size(); ++h )
     {
-        auto & poly = polys[getPoly( FaceId( numFaceIds + h ) )];
+        auto & poly = polys[getPoly( holePolyId( h ) )];
         for ( auto e : holes[h] )
             addEdge( poly, e );
     }
@@ -229,8 +240,8 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     known.resize( topology.undirectedEdgeSize() );
     Vector<double, EdgeId> leftArea( topology.edgeSize(), 0.0 ); // zero for tree edges
 
-    std::vector<int> queue; // polygons with exactly one unknown edge
-    for ( int i = 0; i < polys.size(); ++i )
+    std::vector<PolyId> queue; // polygons with exactly one unknown edge
+    for ( auto i = PolyId( 0 ); i < polys.size(); ++i )
     {
         auto & poly = polys[i];
         for ( auto e : poly.edges )
@@ -265,9 +276,9 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
         known.set( c.undirected() );
 
         --poly.numUnknown;
-        auto & otherPoly = polys[getPoly( leftPolyId( c.sym() ) )];
-        if ( --otherPoly.numUnknown == 1 )
-            queue.push_back( int( &otherPoly - polys.data() ) );
+        const auto otherId = getPoly( leftPolyId( c.sym() ) );
+        if ( --polys[otherId].numUnknown == 1 )
+            queue.push_back( otherId );
     }
 
     EdgeScalars res( topology.edgeSize(), FLT_MAX );

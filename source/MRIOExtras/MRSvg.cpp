@@ -551,6 +551,9 @@ Image toImage( const Canvas& canvas )
     return image;
 }
 
+// FreeType's limit of coordinates in pixels, 0x1000000 in 26.6 fixed-point format
+constexpr float cMaxPixelCoord = 262144.f;
+
 // point in 26.6 fixed-point format
 FT_Vector toFt( const Vector2f& p )
 {
@@ -616,12 +619,15 @@ Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOd
 // scale converts the stroke width to pixels
 Expected<void> stroke( FT_Library library, const Contours2f& contours, const Style& style, float scale, const Vector4f& color, Canvas& canvas )
 {
+    const auto width = style.strokeWidth * scale;
+    if ( !( std::abs( width ) <= cMaxPixelCoord ) )
+        return unexpected( "SVG coordinates out of range" );
     FT_Stroker stroker = nullptr;
     if ( FT_Stroker_New( library, &stroker ) )
         return unexpected( "Cannot create FreeType stroker" );
     MR_FINALLY { FT_Stroker_Done( stroker ); };
     // the radius is in 26.6 and the miter limit is in 16.16 fixed-point format
-    FT_Stroker_Set( stroker, FT_Fixed( std::lround( style.strokeWidth * scale * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( style.miterLimit * 65536.f ) ) );
+    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( style.miterLimit * 65536.f ) ) );
     const auto same = [] ( const FT_Vector& a, const FT_Vector& b ) { return a.x == b.x && a.y == b.y; };
     std::vector<FT_Vector> points;
     for ( const auto& contour : contours )
@@ -803,7 +809,12 @@ private:
         {
             for ( auto& contour : contours )
                 for ( auto& p : contour )
+                {
                     p = xf( p );
+                    // NaN fails the check too
+                    if ( !( std::abs( p.x ) <= cMaxPixelCoord && std::abs( p.y ) <= cMaxPixelCoord ) )
+                        return unexpected( "SVG coordinates out of range" );
+                }
             if ( const auto color = style.currentFill ? style.color : style.fill )
             {
                 if ( auto res = fill( library, contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )

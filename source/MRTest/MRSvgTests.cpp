@@ -18,11 +18,13 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     ASSERT_TRUE( bool( folder ) );
     const auto path = folder / std::filesystem::path( u8"\u0442\u0435\u0441\u0442 \u6587\u4ef6 \u00e9.svg" );
     std::ofstream( path, std::ofstream::binary )
-        << R"(<svg xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="10" y2="5"/></svg>)";
+        << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><line x1="0" y1="0" x2="10" y2="5"/></svg>)";
 
     const auto loaded = LinesLoad::fromSvg( path );
     ASSERT_TRUE( loaded ) << loaded.error();
     EXPECT_EQ( loaded->topology.numValidVerts(), 2 );
+    const auto image = ImageLoad::fromSvg( path, { 10, 5 } );
+    EXPECT_TRUE( image ) << image.error();
 
     const auto absent = LinesLoad::fromSvg( folder / "absent.svg" );
     ASSERT_FALSE( absent );
@@ -103,6 +105,13 @@ TEST( MRIOExtras, SvgRasterize )
     EXPECT_EQ( ( *image )[Vector2i( 5, 2 )], Color( 0, 0, 255 ) );
     EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color( 0, 0, 255 ) );
     EXPECT_EQ( ( *image )[Vector2i( 5, 0 )], Color::transparent() );
+
+    // the stroke width is scaled by the group transform, so the line at y = 4 is 2 pixels wide
+    const std::string scaled = R"svg(<svg viewBox="0 0 8 8"><g transform="scale(2)"><path d="M0 2h4" stroke="#000"/></g></svg>)svg";
+    const auto scaledImage = ImageLoad::fromSvg( scaled.data(), scaled.size(), { 8, 8 } );
+    ASSERT_TRUE( scaledImage ) << scaledImage.error();
+    for ( int y = 2; y <= 5; ++y )
+        EXPECT_EQ( ( *scaledImage )[Vector2i( 4, y )], y == 3 || y == 4 ? Color::black() : Color::transparent() ) << y;
 }
 
 TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
@@ -126,6 +135,12 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 255, 255, 128 ) );
     EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color( 255, 255, 255, 128 ) );
+
+    // element opacity applies to its fill and stroke together, so their overlap is not darker
+    const std::string element = R"(<svg viewBox="0 0 8 8"><rect x="2" y="2" width="4" height="4" fill="white" stroke="white" stroke-width="3" opacity="0.5"/></svg>)";
+    const auto elementImage = ImageLoad::fromSvg( element.data(), element.size(), { 8, 8 } );
+    ASSERT_TRUE( elementImage ) << elementImage.error();
+    EXPECT_EQ( ( *elementImage )[Vector2i( 2, 4 )], Color( 255, 255, 255, 128 ) );
 
     const std::string gradient = R"svg(<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="url(#g)"/></svg>)svg";
     const auto unsupported = ImageLoad::fromSvg( gradient.data(), gradient.size(), { 1, 1 } );
@@ -221,6 +236,9 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<g vector-effect="non-scaling-stroke"/>)", "Unsupported SVG attribute vector-effect" },
         { R"(<g mix-blend-mode="multiply"/>)", "Unsupported SVG attribute mix-blend-mode" },
         { R"(<g paint-order="stroke"/>)", "Unsupported SVG attribute paint-order" },
+        { R"(<path d="M0 0L3e7 0" stroke="#000"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0L1 0" stroke="#000" stroke-width="1e9"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0Lnan 0" stroke="#000"/>)", "SVG coordinates out of range" },
     };
     for ( const auto& [shapes, error] : errors )
     {

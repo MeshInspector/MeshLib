@@ -25,7 +25,7 @@ namespace MR::ImageLoad
 
 /// rasterizes .SVG file into an image of given resolution, the view box is fitted in the center keeping its aspect ratio;
 /// draws the shapes loaded by LinesLoad::fromSvg with solid fill and stroke (color, currentColor, opacity, fill-rule, stroke width, caps, joins, miter limit),
-/// group and element opacity, display none; other paints (gradients, patterns), drawn use, image, text, switch, nested svg elements, style sheets,
+/// group and element opacity, display none; other paints (gradients, patterns, named colors other than black and white), drawn use, image, text, switch, nested svg elements, style sheets,
 /// mask, filter, stroke-dasharray give an error, as well as markers, vector-effect, mix-blend-mode, paint-order not starting with fill, preserveAspectRatio other than xMidYMid meet;
 /// other elements and attributes (e.g. clip-path, visibility) are ignored
 MRIOEXTRAS_API Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& resolution );

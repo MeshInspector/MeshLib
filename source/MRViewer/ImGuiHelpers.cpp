@@ -639,7 +639,7 @@ void SaveWindowPosition( const char* label )
 bool BeginSavedWindowPos( const std::string& name, bool* open, const SavedWindowPosParams& params )
 {
     ImGuiWindow* window = ImGui::FindWindowByName( name.c_str() );
-    auto [initialWindowPos, haveSavedWindowPos] = LoadSavedWindowPos( name.c_str(), window, params.size.y, params.pos );
+    auto [initialWindowPos, haveSavedWindowPos] = LoadSavedWindowPos( name.c_str(), window, params.size.x, params.pos );
     UI::getDefaultWindowRectAllocator().setFreeNextWindowPos( name.c_str(), initialWindowPos, haveSavedWindowPos ? ImGuiCond_FirstUseEver : ImGuiCond_Appearing, ImVec2( 0, 0 ) );
     ImGui::SetNextWindowSize( params.size, ImGuiCond_Appearing );
     const bool res = Begin( name.c_str(), open, params.flags );

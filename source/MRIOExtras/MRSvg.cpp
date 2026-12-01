@@ -313,14 +313,6 @@ Expected<float> parseNumber( std::string_view str )
     return result;
 }
 
-Expected<std::vector<float>> parseNumbers( std::string_view str )
-{
-    std::vector<float> results;
-    if ( !phrase_parse( str.begin(), str.end(), float_ % -lit( ',' ), space, results ) )
-        return unexpected( "Failed to parse numbers " + std::string( str ) );
-    return results;
-}
-
 // parses rgb(r, g, b)
 Expected<std::vector<unsigned>> parseRgb( std::string_view str )
 {
@@ -414,7 +406,8 @@ Expected<std::optional<Color>> parseColor( std::string_view str )
     str = trim( str );
     if ( str == "none" )
         return std::optional<Color>{};
-    if ( str == "black" )
+    // currentColor is the color property, which is black by default
+    if ( str == "black" || str == "currentColor" )
         return Color::black();
     if ( str == "white" )
         return Color::white();
@@ -446,6 +439,8 @@ struct Style
     FT_Stroker_LineCap lineCap = FT_STROKER_LINECAP_BUTT;
     FT_Stroker_LineJoin lineJoin = FT_STROKER_LINEJOIN_MITER_FIXED;
     float miterLimit = 4.f;
+    // display none, which is not inherited, but children of a hidden element are not drawn either
+    bool hidden = false;
 };
 
 // applies a presentation attribute or a style declaration; opacity is not inherited so it is returned separately
@@ -460,6 +455,9 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
     {
         return parseColor( value ).transform( [&target] ( std::optional<Color> c ) { target = c; } );
     };
+    // ignoring them would give a wrong image
+    if ( ( name == "mask" || name == "filter" || name == "stroke-dasharray" ) && value != "none" )
+        return unexpected( "Unsupported SVG attribute " + std::string( name ) );
     if ( name == "fill" )
         return color( style.fill );
     if ( name == "stroke" )
@@ -480,6 +478,8 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
         style.lineCap = value == "round" ? FT_STROKER_LINECAP_ROUND : value == "square" ? FT_STROKER_LINECAP_SQUARE : FT_STROKER_LINECAP_BUTT;
     else if ( name == "stroke-linejoin" )
         style.lineJoin = value == "round" ? FT_STROKER_LINEJOIN_ROUND : value == "bevel" ? FT_STROKER_LINEJOIN_BEVEL : FT_STROKER_LINEJOIN_MITER_FIXED;
+    else if ( name == "display" )
+        style.hidden = value == "none";
     return {};
 }
 
@@ -536,7 +536,7 @@ Image toImage( const Canvas& canvas )
     image.resolution = canvas.resolution;
     image.pixels.reserve( canvas.pixels.size() );
     for ( const auto& p : canvas.pixels )
-        image.pixels.push_back( p.w > 0.f ? Color( byte( p.x / p.w ), byte( p.y / p.w ), byte( p.z / p.w ), byte( p.w ) ) : Color( 0, 0, 0, 0 ) );
+        image.pixels.push_back( p.w > 0.f ? Color( byte( p.x / p.w ), byte( p.y / p.w ), byte( p.z / p.w ), byte( p.w ) ) : Color::transparent() );
     return image;
 }
 
@@ -559,7 +559,7 @@ struct Outline
         using PointCount = decltype( FT_Outline::n_points );
         using ContourCount = decltype( FT_Outline::n_contours );
         if ( numPoints > size_t( std::numeric_limits<PointCount>::max() ) || numContours > size_t( std::numeric_limits<ContourCount>::max() ) )
-            return unexpected( "Too many points in SVG shape" );
+            return unexpected( "Too many points or contours in SVG shape" );
         points.resize( numPoints );
         tags.resize( numPoints, FT_CURVE_TAG_ON );
         contours.resize( numContours );
@@ -631,17 +631,29 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     MR_FINALLY { FT_Stroker_Done( stroker ); };
     // the radius is in 26.6 and the miter limit is in 16.16 fixed-point format
     FT_Stroker_Set( stroker, FT_Fixed( std::lround( style.strokeWidth * scale * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( style.miterLimit * 65536.f ) ) );
+    const auto same = [] ( const FT_Vector& a, const FT_Vector& b ) { return a.x == b.x && a.y == b.y; };
+    std::vector<FT_Vector> points;
     for ( const auto& contour : contours )
     {
+        // FreeType stroker crashes on a subpath without a segment of nonzero length
+        points.clear();
+        for ( const auto& p : contour )
+            if ( const auto q = toFt( p ); points.empty() || !same( q, points.back() ) )
+                points.push_back( q );
         // a closed contour repeats its first point in the end
-        const bool closed = contour.size() > 2 && contour.front() == contour.back();
-        auto p = toFt( contour.front() );
-        auto error = FT_Stroker_BeginSubPath( stroker, &p, !closed );
-        for ( size_t i = 1; !error && i + size_t( closed ) < contour.size(); ++i )
+        const bool closed = points.size() > 2 && same( points.front(), points.back() );
+        if ( closed )
+            points.pop_back();
+        if ( points.size() < 2 )
         {
-            p = toFt( contour[i] );
-            error = FT_Stroker_LineTo( stroker, &p );
+            // a zero-length subpath draws only its caps, nothing for butt caps
+            if ( style.lineCap == FT_STROKER_LINECAP_BUTT )
+                continue;
+            points.push_back( { points[0].x + 1, points[0].y } );
         }
+        auto error = FT_Stroker_BeginSubPath( stroker, &points[0], !closed );
+        for ( size_t i = 1; !error && i < points.size(); ++i )
+            error = FT_Stroker_LineTo( stroker, &points[i] );
         if ( error || FT_Stroker_EndSubPath( stroker ) )
             return unexpected( "FreeType stroking error" );
     }
@@ -691,20 +703,31 @@ public:
 
     Expected<Image> rasterize( const Vector2i& resolution )
     {
-        assert( resolution.x > 0 && resolution.y > 0 );
+        // FT_Span.x is short in older FreeType versions
+        assert( resolution.x > 0 && resolution.y > 0 && resolution.x <= 32767 && resolution.y <= 32767 );
         auto* svg = doc_.RootElement();
         if ( !svg || svg->Name() != std::string_view{ "svg" } )
             return unexpected( "Not an SVG document" );
 
+        // style sheets restyle the drawn elements, so ignoring them would give a wrong image
+        const auto hasStyleSheet = [] ( const auto& self, const XMLElement* elem ) -> bool
+        {
+            for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
+                if ( child->Name() == std::string_view{ "style" } || self( self, child ) )
+                    return true;
+            return false;
+        };
+        if ( hasStyleSheet( hasStyleSheet, svg ) )
+            return unexpected( "Unsupported SVG element style" );
+
         Box2f viewBox;
         if ( const char* attr = svg->Attribute( "viewBox" ) )
         {
-            const auto numbers = parser::parseNumbers( attr );
-            if ( !numbers )
-                return unexpected( numbers.error() );
-            if ( numbers->size() != 4 )
+            // min and size
+            const auto points = parser::parsePoints( attr );
+            if ( !points || points->size() != 2 )
                 return unexpected( "Invalid viewBox " + std::string( attr ) );
-            viewBox = Box2f::fromMinAndSize( { ( *numbers )[0], ( *numbers )[1] }, { ( *numbers )[2], ( *numbers )[3] } );
+            viewBox = Box2f::fromMinAndSize( ( *points )[0], ( *points )[1] );
         }
         else
         {
@@ -743,13 +766,12 @@ private:
     Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas ) const
     {
         const std::string_view name = elem->Name();
-        const bool group = elem == doc_.RootElement() || name == "g";
+        const bool group = elem == doc_.RootElement() || name == "g" || name == "a";
+        // drawing them is not supported, and omitting them would give a wrong image
+        const bool unsupported = !group && ( name == "use" || name == "image" || name == "text" || name == "svg" || name == "switch" );
         Contours2f contours;
-        if ( !group )
+        if ( !group && !unsupported )
         {
-            // drawing them is not supported, and omitting them would give a wrong image
-            if ( name == "use" || name == "image" || name == "text" )
-                return unexpected( "Unsupported SVG element " + std::string( name ) );
             auto shape = parseElement_( elem );
             if ( !shape )
                 return unexpected( std::move( shape.error() ) );
@@ -767,8 +789,10 @@ private:
             xf = xf * *elemXf;
         }
         float opacity = 1.f;
-        if ( auto res = applyStyle( elem, style, opacity ); !res )
+        if ( auto res = applyStyle( elem, style, opacity ); !res || style.hidden )
             return res;
+        if ( unsupported )
+            return unexpected( "Unsupported SVG element " + std::string( name ) );
 
         // an element with opacity is drawn in a separate layer
         opacity = std::clamp( opacity, 0.f, 1.f );

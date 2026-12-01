@@ -4,6 +4,7 @@
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -64,13 +65,12 @@ TEST( MRIOExtras, SvgRasterize )
     ASSERT_TRUE( image ) << image.error();
     ASSERT_EQ( image->resolution, Vector2i( 8, 8 ) );
     // image rows go from bottom to top
-    const Color transparent( 0, 0, 0, 0 );
     EXPECT_EQ( ( *image )[Vector2i( 1, 6 )], Color( 255, 0, 0 ) );
-    EXPECT_EQ( ( *image )[Vector2i( 6, 6 )], transparent );
-    EXPECT_EQ( ( *image )[Vector2i( 5, 3 )], transparent );
+    EXPECT_EQ( ( *image )[Vector2i( 6, 6 )], Color::transparent() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 3 )], Color::transparent() );
     EXPECT_EQ( ( *image )[Vector2i( 5, 2 )], Color( 0, 0, 255 ) );
     EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color( 0, 0, 255 ) );
-    EXPECT_EQ( ( *image )[Vector2i( 5, 0 )], transparent );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 0 )], Color::transparent() );
 }
 
 TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
@@ -83,7 +83,7 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     const auto evenOdd = ring( "evenodd" );
     ASSERT_TRUE( evenOdd ) << evenOdd.error();
     EXPECT_EQ( ( *evenOdd )[Vector2i( 0, 0 )], Color::black() );
-    EXPECT_EQ( ( *evenOdd )[Vector2i( 1, 1 )], Color( 0, 0, 0, 0 ) );
+    EXPECT_EQ( ( *evenOdd )[Vector2i( 1, 1 )], Color::transparent() );
     const auto nonZero = ring( "nonzero" );
     ASSERT_TRUE( nonZero ) << nonZero.error();
     EXPECT_EQ( ( *nonZero )[Vector2i( 1, 1 )], Color::black() );
@@ -107,6 +107,68 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     const auto unsupportedUse = ImageLoad::fromSvg( use.data(), use.size(), { 1, 1 } );
     ASSERT_FALSE( unsupportedUse );
     EXPECT_EQ( unsupportedUse.error(), "Unsupported SVG element use" );
+}
+
+// a zero-length subpath draws only its caps, which are nothing for butt caps
+TEST( MRIOExtras, SvgRasterizeDot )
+{
+    const auto dot = [] ( const std::string& cap )
+    {
+        const auto svg = R"(<svg viewBox="0 0 8 8"><path d="M4 4h0" stroke="black" stroke-width="5" stroke-linecap=")" + cap + R"("/></svg>)";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 8, 8 } );
+    };
+    const auto round = dot( "round" );
+    ASSERT_TRUE( round ) << round.error();
+    EXPECT_EQ( ( *round )[Vector2i( 3, 3 )], Color::black() );
+    EXPECT_EQ( ( *round )[Vector2i( 0, 0 )], Color::transparent() );
+    const auto square = dot( "square" );
+    ASSERT_TRUE( square ) << square.error();
+    EXPECT_EQ( ( *square )[Vector2i( 2, 2 )], Color::black() );
+    const auto butt = dot( "butt" );
+    ASSERT_TRUE( butt ) << butt.error();
+    EXPECT_EQ( std::count( butt->pixels.begin(), butt->pixels.end(), Color::transparent() ), 64 );
+}
+
+// a stroked circle is closed, so it has a join and no notch between two caps at its seam on the right
+TEST( MRIOExtras, SvgRasterizeCircleSeam )
+{
+    const std::string svg = R"(<svg viewBox="-32 -32 64 64"><circle cy="0.5" r="16" fill="none" stroke="black" stroke-width="24"/></svg>)";
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 64, 64 } );
+    ASSERT_TRUE( image ) << image.error();
+    // 8 pixels outward from the seam, and from the opposite point
+    EXPECT_EQ( ( *image )[Vector2i( 56, 31 )], ( *image )[Vector2i( 7, 31 )] );
+    EXPECT_EQ( ( *image )[Vector2i( 7, 31 )], Color::black() );
+}
+
+// elements and attributes that would be drawn wrong give errors
+TEST( MRIOExtras, SvgRasterizeUnsupported )
+{
+    const auto rasterize = [] ( const std::string& shapes )
+    {
+        const auto svg = R"(<svg viewBox="0 0 2 1">)" + shapes + "</svg>";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 2, 1 } );
+    };
+    const std::pair<std::string, std::string> errors[] = {
+        { "<g><svg/></g>", "Unsupported SVG element svg" },
+        { "<switch/>", "Unsupported SVG element switch" },
+        { "<defs><style>rect { fill: red }</style></defs>", "Unsupported SVG element style" },
+        { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
+        { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
+        { R"(<g stroke-dasharray="1 1"/>)", "Unsupported SVG attribute stroke-dasharray" },
+    };
+    for ( const auto& [shapes, error] : errors )
+    {
+        const auto image = rasterize( shapes );
+        ASSERT_FALSE( image ) << shapes;
+        EXPECT_EQ( image.error(), error );
+    }
+
+    // a is a group, currentColor is black, hidden elements are not drawn even if they are unsupported
+    const auto image = rasterize( R"(<a><rect width="1" height="1" fill="currentColor" style="stroke-dasharray: none; mask: none"/></a>)"
+        R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text/></g><use display="none"/>)" );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color::transparent() );
 }
 
 } // namespace MR

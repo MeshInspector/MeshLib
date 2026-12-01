@@ -821,6 +821,41 @@ TEST( MRMesh, CutMeshLoneContourInZeroAreaFace )
     }
 }
 
+// a lone contour with a point given in its triangle but just outside it in floats (0.2f + 0.8f > 1), so that the float sweep takes its edges
+// as crossing the hypotenuse: only the monotone split with the sides moved a little outward connects it with the triangle (and leaves a sliver
+// of negative area); a simple loop, in the plain cut and under SplitCrossings, and a bowtie, whose crossing SplitCrossings splits at a new vertex
+TEST( MRMesh, CutMeshLoneContourOffSide )
+{
+    for ( float z : { 0.f, 1000.f } )
+    {
+        const auto tri = Mesh::fromTriangles( { Vector3f( 0, 0, z ), Vector3f( 1, 0, z ), Vector3f( 0, 1, z ) }, { { 0_v, 1_v, 2_v } } );
+        auto loop = [z] ( std::initializer_list<Vector2f> pts )
+        {
+            OneMeshContour res;
+            for ( const auto& p : pts )
+                res.intersections.push_back( { 0_f, Vector3f( p.x, p.y, z ) } );
+            res.intersections.push_back( res.intersections.front() );
+            res.closed = true;
+            return res;
+        };
+        auto check = [&] ( const OneMeshContour& contour, CutMeshParameters::ForceFill mode, int numVerts )
+        {
+            SCOPED_TRACE( testing::Message() << "z " << z << ", points " << contour.intersections.size() - 1 << ", mode " << int( mode ) );
+            Mesh cut = tri;
+            const auto res = cutMesh( cut, { contour }, { .forceFillMode = mode } );
+            EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+            EXPECT_TRUE( cut.topology.checkValidity() );
+            EXPECT_EQ( cut.topology.findNumHoles(), 1 ); // the border: the contour is connected and filled on both sides
+            EXPECT_EQ( cut.topology.numValidVerts(), numVerts );
+        };
+        const auto simple = loop( { { 0.2f, 0.8f }, { 0.1f, 0.3f }, { 0.3f, 0.3f } } );
+        for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::SplitCrossings } )
+            check( simple, mode, 3 + 3 );
+        // edges 0-1 and 2-3 cross
+        check( loop( { { 0.2f, 0.8f }, { 0.15f, 0.2f }, { 0.35f, 0.4f }, { 0.05f, 0.4f } } ), CutMeshParameters::ForceFill::SplitCrossings, 3 + 4 + 1 );
+    }
+}
+
 // a small square pierces a big triangle of a cube without crossing its edges, so the cube is cut along an open lone contour (a slit)
 // of three points on one line, where the sides and the diagonal of the square cross the triangle; the steps of the boolean before its cut
 // (as in the terrain embedding) give the exact sorting data, with the square as mesh A, and as mesh B, whose vertex ids the predicates shift
@@ -2036,7 +2071,9 @@ TEST( MRMesh, ForceFillCrossingsFarPlane )
         EXPECT_TRUE( res.fbsWithContourIntersections.none() );
         EXPECT_TRUE( mesh.topology.checkValidity() );
         // the first edges of the contour and of the chord end at their crossing
-        ASSERT_EQ( res.resultCut.size(), 3 );
+        EXPECT_EQ( res.resultCut.size(), 3 );
+        if ( res.resultCut.size() != 3 )
+            continue;
         EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
     }
 }

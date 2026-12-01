@@ -84,7 +84,8 @@ struct CutMeshResult
     /// or, without sortData, where the corners of the triangle are on one line and more than three points of the contours are inside it;
     /// under \ref CutMeshParameters::ForceFill::SplitCrossings, not the triangles where the crossings were split, unless their cut or fill
     /// is bad otherwise (as a hole that passes a crossing twice and cannot be split in monotone parts); without sortData, a crossing that
-    /// the float rounding misses in a triangle where others are split is not reported either
+    /// the float rounding misses in a triangle where others are split is not reported either, nor is a triangle with a contour point given
+    /// in it but just outside it in floats (as one on a side), whose cut leaves a sliver of negative area there
     /// \sa \ref MR::CutMeshParameters
     FaceBitSet fbsWithContourIntersections;
 };

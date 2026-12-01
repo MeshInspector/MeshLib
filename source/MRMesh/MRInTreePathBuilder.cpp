@@ -159,21 +159,39 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     const auto [face2comp, numComps] = MeshComponents::getAllComponentsMap( mesh, MeshComponents::FaceIncidence::PerVertex );
     Vector<double, RegionId> compArea( numComps, 0.0 ); // filled together with the areas of polygons below
 
-    // an edge has a loop if both its ends belong to the same tree of the forest
-    auto treeComps = MeshComponents::getUnionFindStructureVerts( mesh, treeEdges );
-    UndirectedEdgeBitSet hasLoop( topology.undirectedEdgeSize() );
+    // a forest with ( number of vertices - number of components ) edges spans every component,
+    // then both ends of every edge belong to one tree, and every edge has a loop
+    // (it assumes that every vertex has a face, i.e. there are no edges without faces from both sides)
+    const bool spanning = treeEdges.count() + numComps == (size_t)topology.numValidVerts();
+
+    // otherwise an edge has a loop if both its ends belong to the same tree of the forest
+    UndirectedEdgeBitSet hasLoop;
     size_t numWithoutLoop = 0;
-    for ( UndirectedEdgeId ue{ 0 }; ue < hasLoop.size(); ++ue )
+    if ( !spanning )
     {
-        if ( topology.isLoneEdge( ue ) )
-            continue;
-        if ( treeComps.find( topology.org( ue ) ) == treeComps.find( topology.dest( ue ) ) )
-            hasLoop.set( ue );
-        else
-            ++numWithoutLoop;
+        auto treeComps = MeshComponents::getUnionFindStructureVerts( mesh, treeEdges );
+        hasLoop.resize( topology.undirectedEdgeSize() );
+        for ( UndirectedEdgeId ue{ 0 }; ue < hasLoop.size(); ++ue )
+        {
+            if ( topology.isLoneEdge( ue ) )
+                continue;
+            if ( treeComps.find( topology.org( ue ) ) == treeComps.find( topology.dest( ue ) ) )
+                hasLoop.set( ue );
+            else
+                ++numWithoutLoop;
+        }
     }
-    // fast path: if every edge has a loop (e.g. the tree spans all vertices), then no polygons are merged,
-    // and polygon ids are face and hole ids
+#ifndef NDEBUG
+    else
+    {
+        auto treeComps = MeshComponents::getUnionFindStructureVerts( mesh, treeEdges );
+        for ( UndirectedEdgeId ue{ 0 }; ue < topology.undirectedEdgeSize(); ++ue )
+            assert( topology.isLoneEdge( ue ) || treeComps.find( topology.org( ue ) ) == treeComps.find( topology.dest( ue ) ) );
+    }
+#endif
+    auto edgeHasLoop = [&]( UndirectedEdgeId ue ) { return spanning || hasLoop.test( ue ); };
+
+    // fast path: if every edge has a loop, then no polygons are merged, and polygon ids are face and hole ids
     const bool noMerge = numWithoutLoop == 0;
 
     // initial polygons are mesh triangles and holes (of zero area), each polygon is on the left of its edges;
@@ -243,14 +261,14 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
             EdgeId es[3];
             topology.getTriEdges( f, es );
             for ( auto e : es )
-                if ( hasLoop.test( e.undirected() ) )
+                if ( edgeHasLoop( e.undirected() ) )
                     callback( poly, e );
         }
         for ( auto h = HoleId( 0 ); h < holes.size(); ++h )
         {
             auto & poly = polys[getPoly( holePolyId( h ) )];
             for ( auto e : holes[h] )
-                if ( hasLoop.test( e.undirected() ) )
+                if ( edgeHasLoop( e.undirected() ) )
                     callback( poly, e );
         }
     };

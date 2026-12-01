@@ -180,6 +180,9 @@ MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const M
 MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
     const std::function<Vector3d( VertId )>& pointOf = {} );
 
+/// the axis that the projection of the float predicates above drops: of the largest square of the components of \p normal, the first of equal ones
+MR_BIND_IGNORE MRMESH_API int dominantAxis( const Vector3f& normal );
+
 /// \ref hasCrossing tests up to this many segments in pairs, which is faster for them than the sweep, the only user of its cache with the exact predicates
 constexpr size_t cMaxSegmentsInPairs = 32;
 

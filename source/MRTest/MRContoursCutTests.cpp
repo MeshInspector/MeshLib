@@ -1886,7 +1886,9 @@ TEST( MRMesh, ForceFillCrossingsFarPlane )
         EXPECT_TRUE( res.fbsWithContourIntersections.none() );
         EXPECT_TRUE( mesh.topology.checkValidity() );
         // the first edges of the contour and of the chord end at their crossing
-        ASSERT_EQ( res.resultCut.size(), 3 );
+        EXPECT_EQ( res.resultCut.size(), 3 );
+        if ( res.resultCut.size() != 3 )
+            continue;
         EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
     }
 }

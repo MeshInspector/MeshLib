@@ -798,11 +798,9 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             // scaled from the center of the corners, which moves every side out by at least 4 * FLT_EPSILON times the largest corner coordinate on the
             // axes that the predicates keep, and by at least 1/sqrt(3) of that in their projection, so that a face point up to about 1.5 ulps of that
             // coordinate off a side is strictly inside; every point moves by up to maxCenterToCorner / minCenterToSide times as much, also along the
-            // sides, which turns the inner edges, so a face where that ratio is above 8 stays as it is
-            int dropAx = 0; // the axis that the projection drops, as in projectionAxes
-            for ( int i = 1; i < 3; ++i )
-                if ( normal[i] * normal[i] > normal[dropAx] * normal[dropAx] )
-                    dropAx = i;
+            // sides, which turns the inner edges, so a face where that ratio is above 8 stays as it is, as does one where the scale is above 1/16
+            // (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
+            const int dropAx = PlanarTriangulation::dominantAxis( normal );
             const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
             const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
             double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
@@ -813,9 +811,9 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
                 maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
             }
             const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
-            if ( maxCenterToCorner > 8 * minCenterToSide )
-                return;
             const double scale = 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide;
+            if ( maxCenterToCorner > 8 * minCenterToSide || scale > 1.0 / 16 )
+                return;
             res = PlanarTriangulation::findCrossings( mesh, loops, normal, [&] ( VertId v )
             {
                 const Vector3d p( mesh.points[v] );

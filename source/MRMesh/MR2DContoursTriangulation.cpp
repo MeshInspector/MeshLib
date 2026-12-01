@@ -139,14 +139,20 @@ static const Vector<int>& getContourSizes( const Contours2f& contours, Vector<in
     return sizes;
 }
 
+int dominantAxis( const Vector3f& normal )
+{
+    int res = 0;
+    for ( int i = 1; i < 3; ++i )
+        if ( normal[i] * normal[i] > normal[res] * normal[res] )
+            res = i;
+    return res;
+}
+
 // the two axes kept by the projection along the axis most aligned with `normal`, ordered so that the 2D ccw
 // of the projection equals the 3D orientation around +normal (swapped when normal points the other way)
 static Vector2i projectionAxes( const Vector3f& normal )
 {
-    int dropAx = 0;
-    for ( int i = 1; i < 3; ++i )
-        if ( normal[i] * normal[i] > normal[dropAx] * normal[dropAx] )
-            dropAx = i;
+    const int dropAx = dominantAxis( normal );
     const Vector2i axes( ( dropAx + 1 ) % 3, ( dropAx + 2 ) % 3 );
     return normal[dropAx] < 0 ? Vector2i( axes.y, axes.x ) : axes;
 }

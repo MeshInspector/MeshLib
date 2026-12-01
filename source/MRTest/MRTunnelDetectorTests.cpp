@@ -78,7 +78,7 @@ TEST( MRMesh, FindMinimalSpanningTreeWithBoundary )
     EXPECT_LT( innerTree->count() + 1, numVerts );
 
     // with boundary edges: the tree spans all vertices
-    const auto fullTree = findMinimalSpanningTree( tube, edgeLengthMetric( tube ), {}, true );
+    const auto fullTree = findMinimalSpanningTree( tube, edgeLengthMetric( tube ), { .includeBoundaryEdges = true } );
     ASSERT_TRUE( fullTree.has_value() );
     checkForest( *fullTree );
     EXPECT_EQ( fullTree->count() + 1, numVerts );

@@ -241,14 +241,14 @@ Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart & mp, EdgeMet
     return d.detect( subprogress( cb, 0.25f, 1.0f ) );
 }
 
-Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart & mp, const EdgeMetric & metric, const ProgressCallback & cb, bool includeBoundaryEdges )
+Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart & mp, const EdgeMetric & metric, const MinimalSpanningTreeParams & params )
 {
     MR_TIMER;
-    BasisTunnelsDetector d( mp, metric, includeBoundaryEdges );
-    if ( auto v = d.prepare( subprogress( cb, 0.0f, 0.9f ) ); !v.has_value() )
+    BasisTunnelsDetector d( mp, metric, params.includeBoundaryEdges );
+    if ( auto v = d.prepare( subprogress( params.progress, 0.0f, 0.9f ) ); !v.has_value() )
         return unexpected( std::move( v.error() ) );
     d.buildPrimaryTree();
-    if ( !reportProgress( cb, 1.0f ) )
+    if ( !reportProgress( params.progress, 1.0f ) )
         return unexpectedOperationCanceled();
     return d.takePrimaryTree();
 }

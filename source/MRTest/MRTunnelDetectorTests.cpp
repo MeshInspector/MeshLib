@@ -57,8 +57,8 @@ namespace
 {
 
 // brute force: cuts the mesh along the loop of edge e and returns the area of the part to the left of the loop,
-// or FLT_MAX if the loop does not separate the mesh with its holes filled
-float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & builder, EdgeId e )
+// or FLT_MAX if the loop does not separate the mesh with its holes filled (or without filling if !fillHoles)
+float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & builder, EdgeId e, bool fillHoles = true )
 {
     const auto & topology = mesh.topology;
     auto loop = builder.build( topology.dest( e ), topology.org( e ) );
@@ -74,7 +74,7 @@ float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & build
     // every hole is filled by a node after the parts, joined with the parts along its edges not on the loop
     Vector<int, EdgeId> edge2node( topology.edgeSize(), -1 );
     int numNodes = numParts;
-    for ( auto e0 : topology.findHoleRepresentiveEdges() )
+    for ( auto e0 : fillHoles ? topology.findHoleRepresentiveEdges() : std::vector<EdgeId>{} )
     {
         const int hole = numNodes++;
         for ( auto he : leftRing( topology, e0 ) )
@@ -84,18 +84,20 @@ float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & build
     for ( EdgeId he{ 0 }; he < topology.edgeSize(); ++he )
         if ( edge2node[he] >= 0 && !cut.test( he.undirected() ) )
             nodes.unite( FaceId( edge2node[he] ), FaceId( (int)parts[topology.right( he )] ) );
-    auto leftNode = [&]( EdgeId le )
+    auto leftNode = [&]( EdgeId le ) // -1 for an unfilled hole
     {
         const int n = topology.left( le ) ? (int)parts[topology.left( le )] : edge2node[le];
-        return (int)nodes.find( FaceId( n ) );
+        return n < 0 ? -1 : (int)nodes.find( FaceId( n ) );
     };
 
     // the loop can split the mesh in more than two parts, each part is either to the left or to the right of the loop
     BitSet leftNodes( numNodes ), rightNodes( numNodes );
     for ( auto le : loop )
     {
-        leftNodes.set( leftNode( le ) );
-        rightNodes.set( leftNode( le.sym() ) );
+        if ( auto n = leftNode( le ); n >= 0 )
+            leftNodes.set( n );
+        if ( auto n = leftNode( le.sym() ); n >= 0 )
+            rightNodes.set( n );
     }
     if ( leftNodes.intersects( rightNodes ) )
         return FLT_MAX; // both sides of the loop are connected
@@ -112,6 +114,7 @@ struct LoopCounts
     int separating = 0;
     int notSeparating = 0;
     int withoutLoop = 0; // the ends of the edge are in different trees of the forest
+    int separatingOnlyWithHoles = 0; // not separating the mesh with its holes filled, but separating the mesh itself
 };
 
 // compares computeTreeLoopLeftAreas for given tree (forest) with brute force for every edge of the mesh
@@ -141,6 +144,8 @@ LoopCounts checkLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & t
         {
             EXPECT_EQ( leftArea[e], FLT_MAX );
             ++res.notSeparating;
+            if ( bruteForceLoopLeftArea( mesh, builder, e, false ) != FLT_MAX )
+                ++res.separatingOnlyWithHoles;
         }
         else
         {
@@ -230,6 +235,46 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
     EXPECT_GT( c.separating, 0 );
     EXPECT_GT( c.notSeparating, 0 );
     EXPECT_EQ( c.withoutLoop, 0 );
+}
+
+TEST( MRMesh, ComputeTreeLoopLeftAreasPinchedHole )
+{
+    // a 3x3 grid of quads with corner (0,0) glued to (3,3) as v and corner (3,0) glued to (0,3) as u:
+    // the only hole passes v, u, v, u, and filling it gives a torus;
+    // a loop through v with the hole's corners at v on its opposite sides separates the mesh in two parts sharing only u,
+    // but it does not separate the mesh with its hole filled, so the result is FLT_MAX
+    constexpr int n = 3;
+    VertCoords points;
+    VertId ids[n + 1][n + 1];
+    for ( int y = 0; y <= n; ++y )
+        for ( int x = 0; x <= n; ++x )
+        {
+            if ( x == n && y == n )
+                ids[x][y] = ids[0][0];
+            else if ( x == 0 && y == n )
+                ids[x][y] = ids[n][0];
+            else
+            {
+                ids[x][y] = points.endId();
+                points.push_back( Vector3f( float( x ), float( y ), 0.0f ) );
+            }
+        }
+    Triangulation t;
+    for ( int y = 0; y < n; ++y )
+        for ( int x = 0; x < n; ++x )
+        {
+            t.push_back( { ids[x][y], ids[x + 1][y], ids[x + 1][y + 1] } );
+            t.push_back( { ids[x][y], ids[x + 1][y + 1], ids[x][y + 1] } );
+        }
+    const auto mesh = Mesh::fromTriangles( points, t );
+    ASSERT_EQ( mesh.topology.numValidVerts(), 14 );
+    ASSERT_EQ( mesh.topology.numValidFaces(), 18 );
+    ASSERT_EQ( mesh.topology.findHoleRepresentiveEdges().size(), 1 );
+
+    const auto c = checkLoopLeftAreas( mesh );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_GT( c.notSeparating, 0 );
+    EXPECT_GT( c.separatingOnlyWithHoles, 0 );
 }
 
 TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )

@@ -130,7 +130,8 @@ Data makeData( const Mesh& mesh, const UndirectedEdgeBitSet& faceBoundaries, con
 /// the regions enclosed by another one, whose surfaces do not meet along their boundaries, are faceted
 Expected<void> fitRegions( Data& d, const ProgressCallback& cb );
 
-/// moves the vertices on the boundaries of regions to the closest points lying on the surfaces of all regions around them
+/// moves the vertices on the boundaries of regions to the closest points lying on the surfaces of all regions around them;
+/// if the surfaces do not meet in some vertices, then fits the surfaces again to make them meet there
 void snapBoundaries( Data& d );
 
 /// creates boundary representation of the regions, and writes it in STEP format

@@ -17,7 +17,7 @@ it.path_to_copyright_header = os.path.join(os.path.dirname(os.path.abspath(__fil
 path_to_imgui = os.path.join(os.path.join(it.base_path,'thirdparty'),'imgui')
 path_to_phmap = os.path.join(os.path.join(it.base_path,'thirdparty'),'parallel-hashmap')
 
-not_app_extentions = ['.lib','.obj','.pdb','.obj','.exp','.iobj','.ipdb']
+not_app_extentions = ['.lib','.obj','.pdb','.obj','.exp','.iobj','.ipdb','.spdx.json']
 
 def vcpkg_triplet_name():
 	if len(sys.argv) > 2:
@@ -131,6 +131,9 @@ def copy_lib():
 def copy_licenses():
 	src = os.path.join(it.base_path, 'thirdparty', 'licenses', 'THIRD-PARTY-NOTICES.txt')
 	shutil.copyfile(src, os.path.join(it.path_to_install_folder, 'THIRD-PARTY-NOTICES.txt'))
+	sbom = os.path.join(it.path_to_sources, target_arch(), 'Release', 'MeshLib.spdx.json')
+	if os.path.isfile(sbom):
+		shutil.copyfile(sbom, os.path.join(it.path_to_install_folder, 'MeshLib.spdx.json'))
 
 it.prepare_includes_list = prepare_includes_list
 it.copy_includes = copy_includes

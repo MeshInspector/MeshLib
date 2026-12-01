@@ -1902,6 +1902,11 @@ TEST( MRMesh, OrientContoursEvenOdd )
     orientContoursEvenOdd( grid.topology, twice, edgeLengthMetric( grid ) );
     EXPECT_EQ( twice, std::vector<EdgePath>( 2 ) );
 
+    // a stroke ending with an edge there and back: that edge is removed
+    std::vector<EdgePath> spike{ gridPath( { { 4, 4 }, { 8, 4 }, { 8, 5 }, { 8, 4 } } ) };
+    orientContoursEvenOdd( grid.topology, spike, edgeLengthMetric( grid ) );
+    EXPECT_EQ( spike[0], gridPath( { { 4, 4 }, { 8, 4 } } ) );
+
     // contours stay as they are where the left side is defined, also on the border of the mesh, and a stroke out of a clockwise loop does not turn it
     auto inner = gridSquare( 6, 6, 8 );
     reverse( inner );

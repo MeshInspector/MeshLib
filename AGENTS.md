@@ -27,8 +27,7 @@ Topical notes live in `.claude/*.md`. Read each when its area is in scope; they 
 |---|---|
 | MeshLib conventions — build files, CI-only failures, API shape, UI, scene graph, parallelism, tests | [.claude/meshlib-conventions.md](.claude/meshlib-conventions.md) |
 | C++ style — minimalism, naming, design-time choices | [.claude/cpp-style.md](.claude/cpp-style.md) |
-| Translations & i18n — `_t` / `_tr`, history scoping, `.po` reading discipline | [.claude/i18n.md](.claude/i18n.md) |
-| i18n architecture — Boost.Locale, domains, runtime, CMake | [.claude/i18n-architecture.md](.claude/i18n-architecture.md) |
-| Text display & UI widget API catalog | [.claude/text-display-reference.md](.claude/text-display-reference.md) |
+| Translations & i18n — `_t` / `_tr` / `s_tr`, history scoping, catalogs, where the code lives | [.claude/i18n.md](.claude/i18n.md) |
+| UI widgets and text display | the headers: `source/MRViewer/MRUIStyle.h`, `source/MRViewer/ImGuiHelpers.h` |
 | MCP tooling — handler pattern, server, LLM-facing output | [.claude/mcp-tooling.md](.claude/mcp-tooling.md) |
 | Output style — commits, comments, PR descriptions | [.claude/output-style.md](.claude/output-style.md) |

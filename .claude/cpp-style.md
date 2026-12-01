@@ -1,6 +1,6 @@
 # C++ code style
 
-Review-time and design-time conventions for C++ across MeshLib and MeshInspector.
+Review-time and design-time conventions for C++ in MeshLib.
 
 ## Trim the noise
 

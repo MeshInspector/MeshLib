@@ -32,29 +32,38 @@ struct EdgeCurvature
 class BasisTunnelsDetector
 {
 public:
-    BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric );
+    /// includeBoundaryEdges = true is only for building the primary tree, not for detect(...)
+    BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric, bool includeBoundaryEdges = false );
     Expected<void> prepare( const ProgressCallback & cb );
     // after prepare(...) region can only shrink, not become larger
     Expected<std::vector<EdgeLoop>> detect( const ProgressCallback & cb );
 
-    // constructs spanning tree (forest) from inner edges of the region, preferring the edges with the smallest metric;
+    // constructs spanning tree (forest) from inner (and optionally boundary) edges of the region, preferring the edges with the smallest metric;
     // must be called after prepare(...)
     void buildPrimaryTree();
     UndirectedEdgeBitSet takePrimaryTree() { return std::move( primaryTree_ ); }
 
 private:
-    std::vector<EdgeCurvature> innerEdges_; // sorted by metric
+    // whether given edge can be a part of the primary tree
+    bool isTreeCandidate_( EdgeId e ) const
+    {
+        return includeBoundaryEdges_ ? mp_.mesh.topology.isInnerOrBdEdge( e, mp_.region ) : mp_.mesh.topology.isInnerEdge( e, mp_.region );
+    }
+
+    std::vector<EdgeCurvature> innerEdges_; // sorted by metric, also contains boundary edges if includeBoundaryEdges_
     const MeshPart & mp_;
     EdgeMetric metric_;
+    bool includeBoundaryEdges_ = false;
 
     UndirectedEdgeBitSet primaryTree_;
     UnionFind<VertId> treeConnectedVertices_;
     UnionFind<FaceId> cotreeConnectedFace_;
 };
 
-BasisTunnelsDetector::BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric )
+BasisTunnelsDetector::BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric, bool includeBoundaryEdges )
     : mp_( mp )
     , metric_( std::move( metric ) )
+    , includeBoundaryEdges_( includeBoundaryEdges )
 {
     assert( metric_ );
 }
@@ -67,7 +76,7 @@ Expected<void> BasisTunnelsDetector::prepare( const ProgressCallback & cb )
     size_t numInnerEdges = 0;
     for ( EdgeId e{ 0 }; e < mp_.mesh.topology.edgeSize(); e += 2 )
     {
-        if ( mp_.mesh.topology.isLoneEdge( e ) || !mp_.mesh.topology.isInnerEdge( e, mp_.region ) )
+        if ( mp_.mesh.topology.isLoneEdge( e ) || !isTreeCandidate_( e ) )
             continue;
         ++numInnerEdges;
     }
@@ -80,7 +89,7 @@ Expected<void> BasisTunnelsDetector::prepare( const ProgressCallback & cb )
     innerEdges_.reserve( numInnerEdges );
     for ( EdgeId e{ 0 }; e < mp_.mesh.topology.edgeSize(); e += 2 )
     {
-        if ( mp_.mesh.topology.isLoneEdge( e ) || !mp_.mesh.topology.isInnerEdge( e, mp_.region ) )
+        if ( mp_.mesh.topology.isLoneEdge( e ) || !isTreeCandidate_( e ) )
             continue;
         innerEdges_.push_back( { e.undirected(), 0.0f } );
     }
@@ -115,7 +124,7 @@ void BasisTunnelsDetector::buildPrimaryTree()
         const auto& ec = innerEdges_[i];
         if ( !ec.edge )
             continue;
-        if ( !mp_.mesh.topology.isInnerEdge( ec.edge, mp_.region ) )
+        if ( !isTreeCandidate_( ec.edge ) )
         {
             // region can only shrink, so some more edges become not-inner
             innerEdges_[i] = {}; // invalidate such edges
@@ -232,10 +241,10 @@ Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart & mp, EdgeMet
     return d.detect( subprogress( cb, 0.25f, 1.0f ) );
 }
 
-Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart & mp, const EdgeMetric & metric, const ProgressCallback & cb )
+Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart & mp, bool includeBoundaryEdges, const EdgeMetric & metric, const ProgressCallback & cb )
 {
     MR_TIMER;
-    BasisTunnelsDetector d( mp, metric );
+    BasisTunnelsDetector d( mp, metric, includeBoundaryEdges );
     if ( auto v = d.prepare( subprogress( cb, 0.0f, 0.9f ) ); !v.has_value() )
         return unexpected( std::move( v.error() ) );
     d.buildPrimaryTree();

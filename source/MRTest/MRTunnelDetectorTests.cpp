@@ -34,7 +34,7 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoodVerts )
 TEST( MRMesh, FindMinimalSpanningTree )
 {
     const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
-    const auto tree = findMinimalSpanningTree( torus, edgeLengthMetric( torus ) );
+    const auto tree = findMinimalSpanningTree( torus, false, edgeLengthMetric( torus ) );
     ASSERT_TRUE( tree.has_value() );
 
     // spanning tree of a connected mesh has exactly (numVerts - 1) edges, and they form no cycle
@@ -49,13 +49,48 @@ TEST( MRMesh, FindMinimalSpanningTree )
     EXPECT_EQ( loops->size(), 2 );
 }
 
+TEST( MRMesh, FindMinimalSpanningTreeWithBoundary )
+{
+    // sphere with deleted polar caps: some remaining triangles hang on the holes,
+    // and their apex vertices have only boundary edges
+    auto tube = makeUVSphere( 1.0f, 16, 16 );
+    FaceBitSet polar( tube.topology.faceSize() );
+    for ( auto f : tube.topology.getValidFaces() )
+        if ( std::abs( tube.triCenter( f ).z ) > 0.8f )
+            polar.set( f );
+    tube.topology.deleteFaces( polar );
+    tube.pack();
+    const int numVerts = tube.topology.numValidVerts();
+
+    auto checkForest = [&]( const UndirectedEdgeBitSet & tree )
+    {
+        UnionFind<VertId> uf( tube.topology.vertSize() );
+        for ( UndirectedEdgeId ue : tree )
+            EXPECT_TRUE( uf.unite( tube.topology.org( ue ), tube.topology.dest( ue ) ).second );
+    };
+
+    // inner edges only: the apex vertices are not connected to the tree
+    const auto innerTree = findMinimalSpanningTree( tube, false, edgeLengthMetric( tube ) );
+    ASSERT_TRUE( innerTree.has_value() );
+    checkForest( *innerTree );
+    for ( UndirectedEdgeId ue : *innerTree )
+        EXPECT_FALSE( tube.topology.isBdEdge( ue ) );
+    EXPECT_LT( innerTree->count() + 1, numVerts );
+
+    // with boundary edges: the tree spans all vertices
+    const auto fullTree = findMinimalSpanningTree( tube, true, edgeLengthMetric( tube ) );
+    ASSERT_TRUE( fullTree.has_value() );
+    checkForest( *fullTree );
+    EXPECT_EQ( fullTree->count() + 1, numVerts );
+}
+
 TEST( MRMesh, InTreePathBuilder )
 {
     // two cubes: spanning forest consists of two trees
     auto mesh = makeCube();
     const auto numCubeVerts = mesh.topology.numValidVerts();
     mesh.addMesh( makeCube( Vector3f::diagonal( 1.0f ), Vector3f::diagonal( 2.0f ) ) );
-    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    const auto tree = findMinimalSpanningTree( mesh, false, edgeLengthMetric( mesh ) );
     ASSERT_TRUE( tree.has_value() );
     EXPECT_EQ( tree->count() + 2, mesh.topology.numValidVerts() );
 

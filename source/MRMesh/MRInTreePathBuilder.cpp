@@ -165,13 +165,15 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 
     // a forest with ( number of vertices - number of components ) edges spans every component,
     // then both ends of every edge belong to one tree, and every edge has a loop
-    // (every vertex has a face, since there are no edges with holes on both sides)
+    // (every vertex has a face, since there are no edges with holes on both sides);
+    // otherwise some component has several trees, and the edges between them have no loops
     const bool spanning = treeEdges.count() + numComps == (size_t)topology.numValidVerts();
 
-    // otherwise an edge has a loop if both its ends belong to the same tree of the forest
+    // an edge has a loop if both its ends belong to the same tree of the forest
     UndirectedEdgeBitSet hasLoop;
-    size_t numWithoutLoop = 0;
+#ifdef NDEBUG
     if ( !spanning )
+#endif
     {
         auto treeComps = MeshComponents::getUnionFindStructureVerts( mesh, treeEdges );
         hasLoop.resize( topology.undirectedEdgeSize() );
@@ -182,21 +184,10 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
             if ( treeComps.find( topology.org( ue ) ) == treeComps.find( topology.dest( ue ) ) )
                 hasLoop.set( ue );
             else
-                ++numWithoutLoop;
+                assert( !spanning );
         }
     }
-#ifndef NDEBUG
-    else
-    {
-        auto treeComps = MeshComponents::getUnionFindStructureVerts( mesh, treeEdges );
-        for ( UndirectedEdgeId ue{ 0 }; ue < topology.undirectedEdgeSize(); ++ue )
-            assert( topology.isLoneEdge( ue ) || treeComps.find( topology.org( ue ) ) == treeComps.find( topology.dest( ue ) ) );
-    }
-#endif
     auto edgeHasLoop = [&]( UndirectedEdgeId ue ) { return spanning || hasLoop.test( ue ); };
-
-    // fast path: if every edge has a loop, then no polygons are merged, and polygon ids are face and hole ids
-    const bool noMerge = numWithoutLoop == 0;
 
     // initial polygons are mesh triangles and holes (of zero area), each polygon is on the left of its edges;
     // hole #h gets id ( faceSize + h )
@@ -223,7 +214,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 
     // no loop passes through an edge without own loop, so the polygons on both its sides are merged
     UnionFind<FaceId> polyComps;
-    if ( !noMerge )
+    if ( !spanning )
     {
         polyComps.reset( numFaceIds + holes.size() );
         for ( UndirectedEdgeId ue{ 0 }; ue < hasLoop.size(); ++ue )
@@ -231,31 +222,17 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
                 polyComps.unite( leftPolyId( ue ), leftPolyId( EdgeId( ue ).sym() ) );
     }
 
-    // merged polygons: their areas and edges having loops
+    // polygons: their areas and edges having loops; a merged polygon is stored at the id of its root,
+    // and other entries (also for invalid faces) remain empty
     struct Poly
     {
         double area = 0;
         PolyEdgeId edgesBegin{ 0 }, edgesEnd{ 0 }; // range of polygon's edges in polyEdges
         int numUnknown = 0; // the number of edges with unknown areas
     };
-    Vector<Poly, PolyId> polys;
-    Vector<PolyId, FaceId> polyIndex;
-    if ( noMerge )
-        polys.resize( numFaceIds + holes.size() ); // one polygon per face id (empty for invalid faces) and per hole
-    else
-        polyIndex.resize( numFaceIds + holes.size() );
-    auto getPoly = [&]( FaceId id )
-    {
-        if ( noMerge )
-            return PolyId( (int)id );
-        auto & i = polyIndex[polyComps.find( id )];
-        if ( !i )
-        {
-            i = polys.endId();
-            polys.emplace_back();
-        }
-        return i;
-    };
+    Vector<Poly, PolyId> polys( numFaceIds + holes.size() );
+    auto getPoly = [&]( FaceId id ) { return PolyId( (int)( spanning ? id : polyComps.find( id ) ) ); };
+
     // calls callback( poly, e ) for every edge with a loop of every polygon
     auto forEachPolyEdge = [&]( auto && callback )
     {
@@ -277,15 +254,12 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
         }
     };
 
-    // create polygons (triangles before holes, so that polys does not reallocate inside forEachPolyEdge), compute areas
     for ( auto f : topology.getValidFaces() )
     {
         const auto a = mesh.area( f );
         polys[getPoly( f )].area += a;
         compArea[face2comp[f]] += a;
     }
-    for ( auto h = HoleId( 0 ); h < holes.size(); ++h )
-        (void)getPoly( holePolyId( h ) );
 
     // the edges of all polygons in one array to avoid an allocation per polygon
     forEachPolyEdge( []( Poly & poly, EdgeId ) { ++poly.edgesEnd; } );

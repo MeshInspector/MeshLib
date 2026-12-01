@@ -90,22 +90,28 @@ float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & build
     return float( res );
 }
 
-// compares computeTreeLoopLeftAreas with brute force for every edge of the mesh
-void checkLoopLeftAreas( const Mesh & mesh, int & numSeparating, int & numNotSeparating )
+// compares computeTreeLoopLeftAreas for given tree (forest) with brute force for every edge of the mesh;
+// the edges whose ends are not connected by the forest are counted in numNotSeparating
+void checkLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & tree, int & numSeparating, int & numNotSeparating )
 {
     numSeparating = numNotSeparating = 0;
-    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
-    ASSERT_TRUE( tree.has_value() );
-    const auto leftArea = computeTreeLoopLeftAreas( mesh, *tree );
-    const InTreePathBuilder builder( mesh.topology, *tree );
+    const auto leftArea = computeTreeLoopLeftAreas( mesh, tree );
+    const InTreePathBuilder builder( mesh.topology, tree );
     const float totalArea = (float)mesh.area();
     for ( EdgeId e{ 0 }; e < mesh.topology.edgeSize(); ++e )
     {
         if ( mesh.topology.isLoneEdge( e ) )
             continue;
-        if ( tree->test( e.undirected() ) )
+        if ( tree.test( e.undirected() ) )
         {
             EXPECT_EQ( leftArea[e], 0.0f );
+            continue;
+        }
+        if ( builder.build( mesh.topology.dest( e ), mesh.topology.org( e ) ).empty() )
+        {
+            // the ends of e are in different trees of the forest
+            EXPECT_EQ( leftArea[e], FLT_MAX );
+            ++numNotSeparating;
             continue;
         }
         const auto expected = bruteForceLoopLeftArea( mesh, builder, e );
@@ -120,6 +126,14 @@ void checkLoopLeftAreas( const Mesh & mesh, int & numSeparating, int & numNotSep
             ++numSeparating;
         }
     }
+}
+
+// the same for the minimal spanning tree of the mesh
+void checkLoopLeftAreas( const Mesh & mesh, int & numSeparating, int & numNotSeparating )
+{
+    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    ASSERT_TRUE( tree.has_value() );
+    checkLoopLeftAreas( mesh, *tree, numSeparating, numNotSeparating );
 }
 
 } //anonymous namespace
@@ -171,6 +185,17 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
     checkLoopLeftAreas( tube2, numSep, numNotSep );
     EXPECT_GT( numSep, 0 );
     EXPECT_GT( numNotSep, 0 );
+
+    // a forest of two trees on a closed mesh: the edges between the trees have no loops,
+    // and the triangles on both sides of them are merged
+    {
+        const auto sphere = makeUVSphere( 1.0f, 16, 16 );
+        auto forest = *findMinimalSpanningTree( sphere, edgeLengthMetric( sphere ) );
+        forest.reset( forest.find_first() );
+        checkLoopLeftAreas( sphere, forest, numSep, numNotSep );
+        EXPECT_GT( numSep, 0 );
+        EXPECT_GT( numNotSep, 0 );
+    }
 
     // two connected components of different areas
     auto two = makeUVSphere( 1.0f, 16, 16 );

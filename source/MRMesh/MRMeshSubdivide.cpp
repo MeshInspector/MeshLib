@@ -139,7 +139,7 @@ int subdivideMesh( Mesh & mesh, const SubdivideSettings & settings )
     if ( settings.progressCallback && !settings.progressCallback( 0.25f ) )
         return 0;
 
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
 
     int splitsDone = 0;
     int lastProgressSplitsDone = 0;

@@ -33,7 +33,8 @@ private:
 /// the areas are 0 for both directions of tree edges, and FLT_MAX if the loop does not separate the mesh in two parts
 /// or if the ends of e are not connected by the tree;
 /// other areas are found by propagation through the triangles (and the holes, considered as polygons of zero area)
-/// with all but one edge already known, so FLT_MAX is also returned for a separating loop if both parts have handles
+/// with all but one edge already known, so FLT_MAX is also returned for a separating loop if both parts have handles;
+/// a part of the mesh attached to the rest only at a vertex is counted on the side of the hole around that vertex
 [[nodiscard]] MRMESH_API EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & treeEdges );
 
 } //namespace MR

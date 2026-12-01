@@ -9,6 +9,7 @@
 #include <MRMesh/MREdgePaths.h>
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMeshComponents.h>
+#include <MRMesh/MRConstants.h>
 #include <cfloat>
 #include <gtest/gtest.h>
 
@@ -170,6 +171,66 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
     checkLoopLeftAreas( tube2, numSep, numNotSep );
     EXPECT_GT( numSep, 0 );
     EXPECT_GT( numNotSep, 0 );
+
+    // two connected components of different areas
+    auto two = makeUVSphere( 1.0f, 16, 16 );
+    two.addMesh( makeTorus( 1.0f, 0.3f, 16, 8 ) );
+    checkLoopLeftAreas( two, numSep, numNotSep );
+    EXPECT_GT( numSep, 0 );
+    EXPECT_GT( numNotSep, 0 );
+}
+
+TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )
+{
+    // two hexagonal fans sharing one ring vertex: one hole goes around both of them
+    VertCoords points;
+    Triangulation t;
+    auto addFan = [&]( Vector3f center, VertId shared, int sharedIndex )
+    {
+        const VertId c = points.endId();
+        points.push_back( center );
+        VertId ring[6];
+        for ( int i = 0; i < 6; ++i )
+        {
+            if ( i == sharedIndex )
+                ring[i] = shared;
+            else
+            {
+                ring[i] = points.endId();
+                const float a = float( i * PI / 3 );
+                points.push_back( center + Vector3f( std::cos( a ), std::sin( a ), 0.0f ) );
+            }
+        }
+        for ( int i = 0; i < 6; ++i )
+            t.push_back( { c, ring[i], ring[( i + 1 ) % 6] } );
+        return ring[0];
+    };
+    const auto shared = addFan( Vector3f(), VertId(), -1 ); // ring vertex (1,0,0)
+    addFan( Vector3f( 2.0f, 0.0f, 0.0f ), shared, 3 );      // its ring vertex #3 is (1,0,0) as well
+    const auto mesh = Mesh::fromTriangles( points, t );
+    ASSERT_EQ( mesh.topology.numValidVerts(), 13 );
+    ASSERT_EQ( mesh.topology.findHoleRepresentiveEdges().size(), 1 );
+
+    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    ASSERT_TRUE( tree.has_value() );
+    EXPECT_EQ( tree->count() + 1, mesh.topology.numValidVerts() );
+    const auto leftArea = computeTreeLoopLeftAreas( mesh, *tree );
+
+    // both fans are counted in every loop, so the areas of the two sides sum to the total area
+    const float totalArea = (float)mesh.area();
+    int numChecked = 0;
+    for ( EdgeId e{ 0 }; e < mesh.topology.edgeSize(); e += 2 )
+    {
+        if ( mesh.topology.isLoneEdge( e ) || tree->test( e.undirected() ) )
+            continue;
+        ASSERT_NE( leftArea[e], FLT_MAX );
+        ASSERT_NE( leftArea[e.sym()], FLT_MAX );
+        EXPECT_GT( leftArea[e], 0.0f );
+        EXPECT_GT( leftArea[e.sym()], 0.0f );
+        EXPECT_NEAR( leftArea[e] + leftArea[e.sym()], totalArea, 1e-5f * totalArea );
+        ++numChecked;
+    }
+    EXPECT_EQ( numChecked, 12 ); // all ring edges
 }
 
 TEST( MRMesh, InTreePathBuilder )

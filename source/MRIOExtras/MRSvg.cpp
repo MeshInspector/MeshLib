@@ -742,10 +742,14 @@ private:
     // draws the element with its children over the canvas
     Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas ) const
     {
-        const bool group = elem == doc_.RootElement() || elem->Name() == std::string_view{ "g" };
+        const std::string_view name = elem->Name();
+        const bool group = elem == doc_.RootElement() || name == "g";
         Contours2f contours;
         if ( !group )
         {
+            // drawing them is not supported, and omitting them would give a wrong image
+            if ( name == "use" || name == "image" || name == "text" )
+                return unexpected( "Unsupported SVG element " + std::string( name ) );
             auto shape = parseElement_( elem );
             if ( !shape )
                 return unexpected( std::move( shape.error() ) );

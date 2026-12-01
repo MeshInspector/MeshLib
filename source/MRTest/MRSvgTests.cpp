@@ -74,6 +74,14 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     const auto unsupported = ImageLoad::fromSvg( gradient.data(), gradient.size(), { 1, 1 } );
     ASSERT_FALSE( unsupported );
     EXPECT_TRUE( unsupported.error().starts_with( "Unsupported paint" ) ) << unsupported.error();
+
+    // use in defs is not drawn by itself
+    const std::string useInDefs = R"(<svg viewBox="0 0 1 1"><defs><use href="#a"/></defs></svg>)";
+    EXPECT_TRUE( ImageLoad::fromSvg( useInDefs.data(), useInDefs.size(), { 1, 1 } ) );
+    const std::string use = R"(<svg viewBox="0 0 1 1"><g><use href="#a"/></g></svg>)";
+    const auto unsupportedUse = ImageLoad::fromSvg( use.data(), use.size(), { 1, 1 } );
+    ASSERT_FALSE( unsupportedUse );
+    EXPECT_EQ( unsupportedUse.error(), "Unsupported SVG element use" );
 }
 
 } // namespace MR

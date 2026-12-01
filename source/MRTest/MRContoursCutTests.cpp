@@ -2083,8 +2083,6 @@ TEST( MRMesh, ForceFillCrossingsFarPlane )
     }
 }
 
-
-
 TEST( MRMesh, CutMeshByCrossingContours )
 {
     const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },

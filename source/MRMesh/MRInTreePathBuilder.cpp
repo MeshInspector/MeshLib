@@ -116,10 +116,7 @@ EdgePath InTreePathBuilder::build( VertId start, VertId finish ) const
     while ( start != finish )
     {
         if ( ds == 0 )
-        {
-            assert( false ); // no path exists
-            return res;
-        }
+            return res; // both roots are reached, so start and finish are in different trees
         oneStartStep();
         oneFinishStep();
         assert( ds == df );

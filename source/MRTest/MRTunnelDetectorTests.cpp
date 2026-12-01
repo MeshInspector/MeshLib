@@ -5,6 +5,9 @@
 #include <MRMesh/MRUnionFind.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MREdgeMetric.h>
+#include <MRMesh/MRInTreePathBuilder.h>
+#include <MRMesh/MREdgePaths.h>
+#include <MRMesh/MRCube.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -44,6 +47,31 @@ TEST( MRMesh, FindMinimalSpanningTree )
     const auto loops = detectBasisTunnels( torus );
     ASSERT_TRUE( loops.has_value() );
     EXPECT_EQ( loops->size(), 2 );
+}
+
+TEST( MRMesh, InTreePathBuilder )
+{
+    // two cubes: spanning forest consists of two trees
+    auto mesh = makeCube();
+    const auto numCubeVerts = mesh.topology.numValidVerts();
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1.0f ), Vector3f::diagonal( 2.0f ) ) );
+    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    ASSERT_TRUE( tree.has_value() );
+    EXPECT_EQ( tree->count() + 2, mesh.topology.numValidVerts() );
+
+    const InTreePathBuilder builder( mesh.topology, *tree );
+    const VertId a( 0 ), b( numCubeVerts - 1 ), c( numCubeVerts );
+
+    const auto path = builder.build( a, b );
+    ASSERT_FALSE( path.empty() );
+    EXPECT_TRUE( isEdgePath( mesh.topology, path ) );
+    EXPECT_EQ( mesh.topology.org( path.front() ), a );
+    EXPECT_EQ( mesh.topology.dest( path.back() ), b );
+    for ( auto e : path )
+        EXPECT_TRUE( tree->test( e.undirected() ) );
+
+    EXPECT_TRUE( builder.build( a, a ).empty() );
+    EXPECT_TRUE( builder.build( a, c ).empty() ); // different trees
 }
 
 } //namespace MR

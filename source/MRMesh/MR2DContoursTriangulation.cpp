@@ -1940,9 +1940,15 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
+    return getMonotonePlan( mesh, loops, normal, {} );
+}
+
+std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf )
+{
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
 }
 

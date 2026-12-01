@@ -37,7 +37,7 @@ def test_cut_by_spline_without_projection_self_intersects():
     """
     mesh = mm.loadMesh(input_folder / "toothex.ctm")
     spline = _make_spline(mesh)
-    with pytest.raises(RuntimeError, match="self intersections that cannot be split"):
+    with pytest.raises(RuntimeError, match="contours cross or touch where they cannot be split"):
         mm.cutMeshByContour(mesh, spline.contour)
 
 

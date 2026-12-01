@@ -175,7 +175,10 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcCorrectionOutOfRangeRadii
     auto r = cmd.radii;
-    if ( r.x == 0.f || r.y == 0.f || p1 == p2 )
+    // an arc with identical endpoints is omitted, and an arc with a zero radius is a straight line
+    if ( p1 == p2 )
+        return {};
+    if ( r.x == 0.f || r.y == 0.f )
         return { p2 };
     if ( r.x < 0.f )
         r.x *= -1.f;
@@ -1029,7 +1032,7 @@ private:
     Expected<Contours2f> parsePolygon_( XMLElement* elem ) const
     {
         const char* pointsStr = elem->Attribute( "points" );
-        if ( !pointsStr )
+        if ( !pointsStr || trim( pointsStr ).empty() )
             return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )
@@ -1041,7 +1044,7 @@ private:
     Expected<Contours2f> parsePolyline_( XMLElement* elem ) const
     {
         const char* pointsStr = elem->Attribute( "points" );
-        if ( !pointsStr )
+        if ( !pointsStr || trim( pointsStr ).empty() )
             return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )

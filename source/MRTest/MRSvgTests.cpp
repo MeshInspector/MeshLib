@@ -45,11 +45,13 @@ TEST( MRIOExtras, SvgSemicircleArc )
 // an arc with identical endpoints is omitted, and an arc with a zero radius is a straight line
 TEST( MRIOExtras, SvgDegenerateArcs )
 {
-    for ( const std::string d : { "M1 1 A1 1 0 0 1 1 1", "M0 0 A0 1 0 0 1 2 0" } )
+    const std::pair<std::string, int> paths[] = { { "M0 0 L1 1 A1 1 0 0 1 1 1 L2 0", 3 }, { "M0 0 A0 1 0 0 1 2 0", 2 } };
+    for ( const auto& [d, numVerts] : paths )
     {
         const auto svg = R"(<svg viewBox="0 0 2 2"><path stroke="black" d=")" + d + R"("/></svg>)";
         const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
         ASSERT_TRUE( loaded ) << loaded.error();
+        EXPECT_EQ( loaded->topology.numValidVerts(), numVerts ) << d;
         for ( const auto& p : loaded->points )
             EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
         const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 2, 2 } );
@@ -72,10 +74,10 @@ TEST( MRIOExtras, SvgArcFlags )
     EXPECT_TRUE( image ) << image.error();
 }
 
-// shapes without their geometry attributes are empty
+// shapes without their geometry attributes or with empty ones are empty
 TEST( MRIOExtras, SvgMissingAttributes )
 {
-    const std::string svg = R"(<svg viewBox="0 0 1 1"><path/><path d=""/><path d=" "/><polygon/><polyline/></svg>)";
+    const std::string svg = R"(<svg viewBox="0 0 1 1"><path/><path d=""/><path d=" "/><polygon/><polyline/><polygon points=""/><polyline points=" "/></svg>)";
     const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
     ASSERT_TRUE( loaded ) << loaded.error();
     EXPECT_EQ( loaded->topology.numValidVerts(), 0 );

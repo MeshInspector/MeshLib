@@ -12,7 +12,8 @@ class InTreePathBuilder
 public:
     MRMESH_API InTreePathBuilder( const MeshTopology & topology, const UndirectedEdgeBitSet & treeEdges );
 
-    /// finds the path in tree from start vertex to finish vertex
+    /// finds the path in tree from start vertex to finish vertex;
+    /// returns empty path if start == finish or if they belong to different trees of the forest
     [[nodiscard]] MRMESH_API EdgePath build( VertId start, VertId finish ) const;
 
 private:

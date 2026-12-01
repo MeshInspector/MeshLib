@@ -368,17 +368,17 @@ FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, const std::
 void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath> & contours, const EdgeMetric & metric )
 {
     MR_TIMER;
-    if ( contours.size() == 1 )
-    {
-        // one contour whose edges start at distinct vertices and without edges on the mesh border has the left side defined, or one region on both sides
-        VertBitSet passed( topology.vertSize() );
-        if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return topology.isBdEdge( e ) || passed.test_set( topology.org( e ) ); } ) )
-            return;
-    }
     UndirectedEdgeBitSet bd( topology.undirectedEdgeSize() ); // the edges passed an odd number of times
     for ( const auto & contour : contours )
         for ( auto e : contour )
             bd.flip( e.undirected() );
+    if ( contours.size() == 1 && bd.count() == contours[0].size() )
+    {
+        // one contour without repeated vertices or edges and off the mesh border has the left side defined, or one region on both sides
+        VertBitSet passed( topology.vertSize() );
+        if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return topology.isBdEdge( e ) || passed.test_set( topology.org( e ) ); } ) )
+            return;
+    }
     // the other edges separate nothing, and the graph cut would get seeds on both their sides in one region
     for ( auto & contour : contours )
         std::erase_if( contour, [&] ( EdgeId e ) { return !bd.test( e.undirected() ); } );
@@ -452,7 +452,10 @@ void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath>
     for ( const auto & contour : contours )
         for ( auto e : contour )
             if ( const auto [cl, cr] = colors( e ); cl != cr )
+            {
+                assert( metric( e ) >= 0 );
                 rightLength[cr] += metric( e );
+            }
 
     // an edge with the outside on its left goes the other way
     for ( auto & contour : contours )

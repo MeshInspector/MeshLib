@@ -8,6 +8,8 @@
 #include <MRMesh/MRInTreePathBuilder.h>
 #include <MRMesh/MREdgePaths.h>
 #include <MRMesh/MRCube.h>
+#include <MRMesh/MRMeshComponents.h>
+#include <cfloat>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -47,6 +49,127 @@ TEST( MRMesh, FindMinimalSpanningTree )
     const auto loops = detectBasisTunnels( torus );
     ASSERT_TRUE( loops.has_value() );
     EXPECT_EQ( loops->size(), 2 );
+}
+
+namespace
+{
+
+// brute force: cuts the mesh along the loop of edge e and returns the area of the part to the left of the loop,
+// or FLT_MAX if the loop does not separate the mesh
+float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & builder, EdgeId e )
+{
+    const auto & topology = mesh.topology;
+    auto loop = builder.build( topology.dest( e ), topology.org( e ) );
+    if ( loop.empty() )
+        return FLT_MAX;
+    loop.push_back( e );
+
+    UndirectedEdgeBitSet cut( topology.undirectedEdgeSize() );
+    for ( auto le : loop )
+        cut.set( le.undirected() );
+    const auto [parts, numParts] = MeshComponents::getAllComponentsMap( mesh, MeshComponents::FaceIncidence::PerEdge, &cut );
+
+    // the loop can split the mesh in more than two parts, each part is either to the left or to the right of the loop
+    std::vector<bool> leftParts( numParts, false ), rightParts( numParts, false );
+    for ( auto le : loop )
+    {
+        if ( auto l = topology.left( le ) )
+            leftParts[parts[l]] = true;
+        if ( auto r = topology.right( le ) )
+            rightParts[parts[r]] = true;
+    }
+    for ( int i = 0; i < numParts; ++i )
+        if ( leftParts[i] && rightParts[i] )
+            return FLT_MAX; // both sides of the loop are connected
+
+    double res = 0;
+    for ( auto f : topology.getValidFaces() )
+        if ( leftParts[parts[f]] )
+            res += mesh.area( f );
+    return float( res );
+}
+
+// compares computeTreeLoopLeftAreas with brute force for every edge of the mesh
+void checkLoopLeftAreas( const Mesh & mesh, int & numSeparating, int & numNotSeparating )
+{
+    numSeparating = numNotSeparating = 0;
+    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    ASSERT_TRUE( tree.has_value() );
+    const auto leftArea = computeTreeLoopLeftAreas( mesh, *tree );
+    const InTreePathBuilder builder( mesh.topology, *tree );
+    const float totalArea = (float)mesh.area();
+    for ( EdgeId e{ 0 }; e < mesh.topology.edgeSize(); ++e )
+    {
+        if ( mesh.topology.isLoneEdge( e ) )
+            continue;
+        if ( tree->test( e.undirected() ) )
+        {
+            EXPECT_EQ( leftArea[e], 0.0f );
+            continue;
+        }
+        const auto expected = bruteForceLoopLeftArea( mesh, builder, e );
+        if ( expected == FLT_MAX )
+        {
+            EXPECT_EQ( leftArea[e], FLT_MAX );
+            ++numNotSeparating;
+        }
+        else
+        {
+            EXPECT_NEAR( leftArea[e], expected, 1e-4f * totalArea );
+            ++numSeparating;
+        }
+    }
+}
+
+} //anonymous namespace
+
+TEST( MRMesh, ComputeTreeLoopLeftAreas )
+{
+    int numSep = 0, numNotSep = 0;
+
+    // genus 0: every loop separates
+    checkLoopLeftAreas( makeUVSphere( 1.0f, 16, 16 ), numSep, numNotSep );
+    EXPECT_GT( numSep, 0 );
+    EXPECT_EQ( numNotSep, 0 );
+
+    // genus 1: some loops do not separate
+    checkLoopLeftAreas( makeTorus( 1.0f, 0.3f, 16, 8 ), numSep, numNotSep );
+    EXPECT_GT( numSep, 0 );
+    EXPECT_GT( numNotSep, 0 );
+
+    // sphere with two holes (an open tube): every loop separates, including the ones around the tube
+    auto makeTube = []( bool simpleBoundaries )
+    {
+        auto tube = makeUVSphere( 1.0f, 16, 16 );
+        FaceBitSet polar( tube.topology.faceSize() );
+        for ( auto f : tube.topology.getValidFaces() )
+        {
+            VertId vs[3];
+            tube.topology.getTriVerts( f, vs );
+            const bool inCap = simpleBoundaries ?
+                // all vertices are in polar caps
+                std::abs( tube.points[vs[0]].z ) > 0.8f && std::abs( tube.points[vs[1]].z ) > 0.8f && std::abs( tube.points[vs[2]].z ) > 0.8f :
+                // the center is in polar caps, which leaves triangles with a vertex not connected to the tree by inner edges
+                std::abs( tube.triCenter( f ).z ) > 0.8f;
+            if ( inCap )
+                polar.set( f );
+        }
+        tube.topology.deleteFaces( polar );
+        return tube;
+    };
+
+    const auto tube = makeTube( true );
+    EXPECT_EQ( tube.topology.findHoleRepresentiveEdges().size(), 2 );
+    checkLoopLeftAreas( tube, numSep, numNotSep );
+    EXPECT_GT( numSep, 0 );
+    EXPECT_EQ( numNotSep, 0 );
+
+    // edges of the triangles hanging on the holes have no loops, but all other loops separate
+    const auto tube2 = makeTube( false );
+    EXPECT_EQ( tube2.topology.findHoleRepresentiveEdges().size(), 2 );
+    checkLoopLeftAreas( tube2, numSep, numNotSep );
+    EXPECT_GT( numSep, 0 );
+    EXPECT_GT( numNotSep, 0 );
 }
 
 TEST( MRMesh, InTreePathBuilder )

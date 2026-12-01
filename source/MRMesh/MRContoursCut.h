@@ -131,7 +131,9 @@ MRMESH_API void reserveForCut( Mesh& mesh, const Mesh& sizeOf, const OneMeshCont
 /// \param xf transformation from the CSYS of \p contour to the CSYS of \p mesh
 /// \note \p mesh is modified, see \ref cutMesh for info
 /// \note it might be useful to subdivide mesh before cut, to avoid issues related to lone contours
-/// \return Faces to the left of the polyline
+/// \note the contours are split where they cross (see \ref CutMeshParameters::ForceFill::SplitCrossings), fails if a crossing cannot be split
+/// \return Faces to the left of the polyline, or, where its left side is not defined, on the side by the even-odd rule
+/// that most of its length has on the left (see \ref orientContoursEvenOdd)
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> cutMeshByContours( Mesh& mesh, const Contours3f& contours, const AffineXf3f& xf = {} );
 
 
@@ -147,7 +149,8 @@ struct CutByProjectionSettings
 
 /// <summary>
 /// Performs orthographic projection with of given contours to mesh and cut result lines, 
-/// fails if any point of contours has missed mesh on projection stage or cut contours contains self-intersections
+/// fails if any point of contours has missed mesh on projection stage or cut contours cross where the crossing cannot be split
+/// (see \ref CutMeshParameters::ForceFill::SplitCrossings)
 /// \note it might be useful to subdivide mesh before cut, to avoid issues related to lone contours
 /// </summary>
 /// <param name="mesh"> for cutting, it will be changed</param>

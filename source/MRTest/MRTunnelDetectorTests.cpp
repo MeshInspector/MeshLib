@@ -10,6 +10,7 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRConstants.h>
+#include <MRMesh/MRRingIterator.h>
 #include <cfloat>
 #include <gtest/gtest.h>
 
@@ -56,7 +57,7 @@ namespace
 {
 
 // brute force: cuts the mesh along the loop of edge e and returns the area of the part to the left of the loop,
-// or FLT_MAX if the loop does not separate the mesh
+// or FLT_MAX if the loop does not separate the mesh with its holes filled
 float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & builder, EdgeId e )
 {
     const auto & topology = mesh.topology;
@@ -70,31 +71,53 @@ float bruteForceLoopLeftArea( const Mesh & mesh, const InTreePathBuilder & build
         cut.set( le.undirected() );
     const auto [parts, numParts] = MeshComponents::getAllComponentsMap( mesh, MeshComponents::FaceIncidence::PerEdge, &cut );
 
+    // every hole is filled by a node after the parts, joined with the parts along its edges not on the loop
+    Vector<int, EdgeId> edge2node( topology.edgeSize(), -1 );
+    int numNodes = numParts;
+    for ( auto e0 : topology.findHoleRepresentiveEdges() )
+    {
+        const int hole = numNodes++;
+        for ( auto he : leftRing( topology, e0 ) )
+            edge2node[he] = hole;
+    }
+    UnionFind<FaceId> nodes( numNodes );
+    for ( EdgeId he{ 0 }; he < topology.edgeSize(); ++he )
+        if ( edge2node[he] >= 0 && !cut.test( he.undirected() ) )
+            nodes.unite( FaceId( edge2node[he] ), FaceId( (int)parts[topology.right( he )] ) );
+    auto leftNode = [&]( EdgeId le )
+    {
+        const int n = topology.left( le ) ? (int)parts[topology.left( le )] : edge2node[le];
+        return (int)nodes.find( FaceId( n ) );
+    };
+
     // the loop can split the mesh in more than two parts, each part is either to the left or to the right of the loop
-    std::vector<bool> leftParts( numParts, false ), rightParts( numParts, false );
+    BitSet leftNodes( numNodes ), rightNodes( numNodes );
     for ( auto le : loop )
     {
-        if ( auto l = topology.left( le ) )
-            leftParts[parts[l]] = true;
-        if ( auto r = topology.right( le ) )
-            rightParts[parts[r]] = true;
+        leftNodes.set( leftNode( le ) );
+        rightNodes.set( leftNode( le.sym() ) );
     }
-    for ( int i = 0; i < numParts; ++i )
-        if ( leftParts[i] && rightParts[i] )
-            return FLT_MAX; // both sides of the loop are connected
+    if ( leftNodes.intersects( rightNodes ) )
+        return FLT_MAX; // both sides of the loop are connected
 
     double res = 0;
     for ( auto f : topology.getValidFaces() )
-        if ( leftParts[parts[f]] )
+        if ( leftNodes.test( nodes.find( FaceId( (int)parts[f] ) ) ) )
             res += mesh.area( f );
     return float( res );
 }
 
-// compares computeTreeLoopLeftAreas for given tree (forest) with brute force for every edge of the mesh;
-// the edges whose ends are not connected by the forest are counted in numNotSeparating
-void checkLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & tree, int & numSeparating, int & numNotSeparating )
+struct LoopCounts
 {
-    numSeparating = numNotSeparating = 0;
+    int separating = 0;
+    int notSeparating = 0;
+    int withoutLoop = 0; // the ends of the edge are in different trees of the forest
+};
+
+// compares computeTreeLoopLeftAreas for given tree (forest) with brute force for every edge of the mesh
+LoopCounts checkLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & tree )
+{
+    LoopCounts res;
     const auto leftArea = computeTreeLoopLeftAreas( mesh, tree );
     const InTreePathBuilder builder( mesh.topology, tree );
     const float totalArea = (float)mesh.area();
@@ -109,48 +132,48 @@ void checkLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & tree, i
         }
         if ( builder.build( mesh.topology.dest( e ), mesh.topology.org( e ) ).empty() )
         {
-            // the ends of e are in different trees of the forest
             EXPECT_EQ( leftArea[e], FLT_MAX );
-            ++numNotSeparating;
+            ++res.withoutLoop;
             continue;
         }
         const auto expected = bruteForceLoopLeftArea( mesh, builder, e );
         if ( expected == FLT_MAX )
         {
             EXPECT_EQ( leftArea[e], FLT_MAX );
-            ++numNotSeparating;
+            ++res.notSeparating;
         }
         else
         {
             EXPECT_NEAR( leftArea[e], expected, 1e-4f * totalArea );
-            ++numSeparating;
+            ++res.separating;
         }
     }
+    return res;
 }
 
 // the same for the minimal spanning tree of the mesh
-void checkLoopLeftAreas( const Mesh & mesh, int & numSeparating, int & numNotSeparating )
+LoopCounts checkLoopLeftAreas( const Mesh & mesh )
 {
     const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
-    ASSERT_TRUE( tree.has_value() );
-    checkLoopLeftAreas( mesh, *tree, numSeparating, numNotSeparating );
+    EXPECT_TRUE( tree.has_value() );
+    return tree ? checkLoopLeftAreas( mesh, *tree ) : LoopCounts{};
 }
 
 } //anonymous namespace
 
 TEST( MRMesh, ComputeTreeLoopLeftAreas )
 {
-    int numSep = 0, numNotSep = 0;
-
     // genus 0: every loop separates
-    checkLoopLeftAreas( makeUVSphere( 1.0f, 16, 16 ), numSep, numNotSep );
-    EXPECT_GT( numSep, 0 );
-    EXPECT_EQ( numNotSep, 0 );
+    auto c = checkLoopLeftAreas( makeUVSphere( 1.0f, 16, 16 ) );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_EQ( c.notSeparating, 0 );
+    EXPECT_EQ( c.withoutLoop, 0 );
 
     // genus 1: some loops do not separate
-    checkLoopLeftAreas( makeTorus( 1.0f, 0.3f, 16, 8 ), numSep, numNotSep );
-    EXPECT_GT( numSep, 0 );
-    EXPECT_GT( numNotSep, 0 );
+    c = checkLoopLeftAreas( makeTorus( 1.0f, 0.3f, 16, 8 ) );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_GT( c.notSeparating, 0 );
+    EXPECT_EQ( c.withoutLoop, 0 );
 
     // sphere with two holes (an open tube): every loop separates, including the ones around the tube
     auto makeTube = []( bool simpleBoundaries )
@@ -175,16 +198,18 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
 
     const auto tube = makeTube( true );
     EXPECT_EQ( tube.topology.findHoleRepresentiveEdges().size(), 2 );
-    checkLoopLeftAreas( tube, numSep, numNotSep );
-    EXPECT_GT( numSep, 0 );
-    EXPECT_EQ( numNotSep, 0 );
+    c = checkLoopLeftAreas( tube );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_EQ( c.notSeparating, 0 );
+    EXPECT_EQ( c.withoutLoop, 0 );
 
     // edges of the triangles hanging on the holes have no loops, but all other loops separate
     const auto tube2 = makeTube( false );
     EXPECT_EQ( tube2.topology.findHoleRepresentiveEdges().size(), 2 );
-    checkLoopLeftAreas( tube2, numSep, numNotSep );
-    EXPECT_GT( numSep, 0 );
-    EXPECT_GT( numNotSep, 0 );
+    c = checkLoopLeftAreas( tube2 );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_EQ( c.notSeparating, 0 );
+    EXPECT_GT( c.withoutLoop, 0 );
 
     // a forest of two trees on a closed mesh: the edges between the trees have no loops,
     // and the triangles on both sides of them are merged
@@ -192,17 +217,20 @@ TEST( MRMesh, ComputeTreeLoopLeftAreas )
         const auto sphere = makeUVSphere( 1.0f, 16, 16 );
         auto forest = *findMinimalSpanningTree( sphere, edgeLengthMetric( sphere ) );
         forest.reset( forest.find_first() );
-        checkLoopLeftAreas( sphere, forest, numSep, numNotSep );
-        EXPECT_GT( numSep, 0 );
-        EXPECT_GT( numNotSep, 0 );
+        c = checkLoopLeftAreas( sphere, forest );
+        EXPECT_GT( c.separating, 0 );
+        EXPECT_EQ( c.notSeparating, 0 );
+        EXPECT_GT( c.withoutLoop, 0 );
     }
 
     // two connected components of different areas
     auto two = makeUVSphere( 1.0f, 16, 16 );
     two.addMesh( makeTorus( 1.0f, 0.3f, 16, 8 ) );
-    checkLoopLeftAreas( two, numSep, numNotSep );
-    EXPECT_GT( numSep, 0 );
-    EXPECT_GT( numNotSep, 0 );
+    c = checkLoopLeftAreas( two );
+    EXPECT_GT( c.separating, 0 );
+    EXPECT_GT( c.notSeparating, 0 );
+    EXPECT_EQ( c.withoutLoop, 0 );
+
 }
 
 TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )

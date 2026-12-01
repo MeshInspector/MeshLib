@@ -5,7 +5,6 @@
 #include "MRTimer.h"
 #include "MRMesh.h"
 #include "MRMeshComponents.h"
-#include "MRRegionBoundary.h"
 #include "MRUnionFind.h"
 #include <cfloat>
 #include <span>
@@ -197,10 +196,12 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     for ( auto e0 : topology.findHoleRepresentiveEdges() )
     {
         const auto h = holes.endId();
-        auto loop = trackRightBoundaryLoop( topology, e0 );
-        for ( auto e : loop )
+        auto & loop = holes.emplace_back();
+        for ( auto e : leftRing( topology, e0 ) )
+        {
             edge2hole[e] = h;
-        holes.push_back( std::move( loop ) );
+            loop.push_back( e );
+        }
     }
     auto holePolyId = [numFaceIds]( HoleId h ) { return FaceId( numFaceIds + (int)h ); };
     auto leftPolyId = [&]( EdgeId e )

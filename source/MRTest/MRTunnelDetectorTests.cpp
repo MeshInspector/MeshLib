@@ -216,7 +216,8 @@ TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )
     EXPECT_EQ( tree->count() + 1, mesh.topology.numValidVerts() );
     const auto leftArea = computeTreeLoopLeftAreas( mesh, *tree );
 
-    // both fans are counted in every loop, so the areas of the two sides sum to the total area
+    // both fans are counted in every loop, so the areas of the two sides sum to the total area;
+    // the tree consists of the spokes, so every loop goes around one triangle, and the side with that triangle has exactly its area
     const float totalArea = (float)mesh.area();
     int numChecked = 0;
     for ( EdgeId e{ 0 }; e < mesh.topology.edgeSize(); e += 2 )
@@ -228,6 +229,8 @@ TEST( MRMesh, ComputeTreeLoopLeftAreasVertexTouching )
         EXPECT_GT( leftArea[e], 0.0f );
         EXPECT_GT( leftArea[e.sym()], 0.0f );
         EXPECT_NEAR( leftArea[e] + leftArea[e.sym()], totalArea, 1e-5f * totalArea );
+        const EdgeId withFace = mesh.topology.left( e ) ? e : e.sym();
+        EXPECT_NEAR( leftArea[withFace], mesh.area( mesh.topology.left( withFace ) ), 1e-5f * totalArea );
         ++numChecked;
     }
     EXPECT_EQ( numChecked, 12 ); // all ring edges

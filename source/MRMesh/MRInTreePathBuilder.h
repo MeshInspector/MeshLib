@@ -30,11 +30,12 @@ private:
 /// given a spanning tree of edges in the mesh (or forest in case of several connected components), e.g. from findMinimalSpanningTree,
 /// returns for every edge e the area of the mesh part to the left of the loop formed by e (from org to dest)
 /// and the path in the tree from dest(e) back to org(e) (as built by InTreePathBuilder);
-/// the areas are 0 for both directions of tree edges, and FLT_MAX if the loop does not separate the mesh in two parts
+/// the areas are 0 for both directions of tree edges, and FLT_MAX if the loop does not separate the mesh with its holes filled in two parts
 /// or if the ends of e are not connected by the tree;
 /// other areas are found by propagation through the triangles (and the holes, considered as polygons of zero area)
 /// with all but one edge already known, so FLT_MAX is also returned for a separating loop if both parts have handles;
-/// a part of the mesh attached to the rest only at a vertex is counted on the side of the hole around that vertex
+/// a part of the mesh attached to the rest only at a vertex is counted on the side of the hole around that vertex;
+/// the mesh must not have edges with holes on both sides (e.g. left by deleteFacesKeepEdges or makeBridgeEdge)
 [[nodiscard]] MRMESH_API EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBitSet & treeEdges );
 
 } //namespace MR

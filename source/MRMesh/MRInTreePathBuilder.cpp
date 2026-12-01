@@ -153,6 +153,10 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 {
     MR_TIMER;
     const auto & topology = mesh.topology;
+#ifndef NDEBUG
+    for ( UndirectedEdgeId ue{ 0 }; ue < topology.undirectedEdgeSize(); ++ue )
+        assert( topology.isLoneEdge( ue ) || topology.left( ue ) || topology.right( ue ) ); // no edges with holes on both sides
+#endif
 
     // connected components of the mesh: faces and holes are connected the same way as faces sharing a vertex,
     // so a part attached only at a vertex belongs to the same component (and is counted on the side of the shared hole)
@@ -161,7 +165,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 
     // a forest with ( number of vertices - number of components ) edges spans every component,
     // then both ends of every edge belong to one tree, and every edge has a loop
-    // (it assumes that every vertex has a face, i.e. there are no edges without faces from both sides)
+    // (every vertex has a face, since there are no edges with holes on both sides)
     const bool spanning = treeEdges.count() + numComps == (size_t)topology.numValidVerts();
 
     // otherwise an edge has a loop if both its ends belong to the same tree of the forest

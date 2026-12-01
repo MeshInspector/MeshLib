@@ -1841,8 +1841,8 @@ TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 
 // a thin face, where moving the sides outward would also slide the edge points along them by hundreds of float ulps: a contour from
 // the bottom side through two points inside, crossed on its first edge by a chord, which the slide moves to its second edge, and a contour
-// through a face point on the bottom side, which the float sweep takes as outside the face; a split at the moved crossing would leave
-// the real one, so the face stays reported instead
+// through a face point on the bottom side, which the float sweep can take as outside the face (by the ids); a split at the moved crossing
+// would leave the real one and turn a face over, so the face stays reported, or the first search splits the real crossing
 TEST( MRMesh, ForceFillCrossingsElongatedFace )
 {
     const auto thin = Mesh::fromTriangles( { Vector3f( 100, 0, 0 ), Vector3f( 103, 0, 0 ), Vector3f( 102.9f, 0.05f, 0 ) }, { { 0_v, 1_v, 2_v } } );
@@ -1860,7 +1860,36 @@ TEST( MRMesh, ForceFillCrossingsElongatedFace )
     auto mesh = thin;
     const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     EXPECT_TRUE( mesh.topology.checkValidity() );
-    EXPECT_TRUE( res.fbsWithContourIntersections.test( 0_f ) );
+    // the face stays reported, or no face of the cut turns over (the triangle is counterclockwise around z)
+    if ( !res.fbsWithContourIntersections.test( 0_f ) )
+        for ( auto f : mesh.topology.getValidFaces() )
+            EXPECT_GE( mesh.dirDblArea( f ).z, 0 ) << "face " << f;
+}
+
+// a face in the plane z = 1000, which the projection of the float sweep drops: the sides move out by a few float ulps of x and y, while
+// a few of z would move the edge points by about 1e-3 and take the crossing of a chord with the first edge of a contour to its second edge;
+// a face point on a side, outside the face in floats (0.2f + 0.8f > 1), makes the first search find a crossing with that side (and leaves
+// a sliver of negative area in the cut)
+TEST( MRMesh, ForceFillCrossingsFarPlane )
+{
+    const auto tri = Mesh::fromTriangles( { Vector3f( 0, 0, 1000 ), Vector3f( 1, 0, 1000 ), Vector3f( 0, 1, 1000 ) }, { { 0_v, 1_v, 2_v } } );
+    auto side = [&] ( VertId a, VertId b, float t )
+    {
+        const auto e = tri.topology.findEdge( a, b );
+        return OneMeshIntersection{ e, tri.edgePoint( e, t ) };
+    };
+    auto in = [] ( float x, float y ) { return OneMeshIntersection{ 0_f, Vector3f( x, y, 1000 ) }; };
+    const OneMeshContours contours{
+        { .intersections = { side( 0_v, 1_v, 0.8f ), in( 0.8015f, 0.003f ), in( 0.81f, 0.02f ), side( 2_v, 1_v, 0.9f ) } },
+        { .intersections = { side( 0_v, 1_v, 0.801f ), side( 2_v, 1_v, 0.801f ) } },
+        { .intersections = { side( 0_v, 1_v, 0.3f ), in( 0.2f, 0.8f ), side( 0_v, 2_v, 0.5f ) } } };
+    auto mesh = tri;
+    const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    // the first edges of the contour and of the chord end at their crossing
+    ASSERT_EQ( res.resultCut.size(), 3 );
+    EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
 }
 
 } //namespace MR

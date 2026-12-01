@@ -795,16 +795,21 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
                 return;
             // a face point on a side in floats can be outside the face for the sweep, whose exact predicates tell it from the side by the ids, and then
             // its edge crosses the side: once more with the other vertices of the loops (the corners and the contour points on the sides, see isPointOf)
-            // scaled from the center of the corners, so that every side moves out by at least 4 * FLT_EPSILON times the largest coordinate (in 3D)
-            // and such face points are strictly inside; that moves every point by up to maxCenterToCorner / minCenterToSide times as much, also
-            // along the sides, which turns the inner edges, so a face where that ratio is above 8 (3.2 on a right isosceles triangle) stays as it is
+            // scaled from the center of the corners, which moves every side out by at least 4 * FLT_EPSILON times the largest corner coordinate on the
+            // axes that the predicates keep, and by at least 1/sqrt(3) of that in their projection, so that a face point up to about 1.5 ulps of that
+            // coordinate off a side is strictly inside; every point moves by up to maxCenterToCorner / minCenterToSide times as much, also along the
+            // sides, which turns the inner edges, so a face where that ratio is above 8 stays as it is
+            int dropAx = 0; // the axis that the projection drops, as in projectionAxes
+            for ( int i = 1; i < 3; ++i )
+                if ( normal[i] * normal[i] > normal[dropAx] * normal[dropAx] )
+                    dropAx = i;
             const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
             const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
             double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
             for ( int i = 0; i < 3; ++i )
             {
                 maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-                maxAbs = std::max( { maxAbs, std::abs( t[i].x ), std::abs( t[i].y ), std::abs( t[i].z ) } );
+                maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
                 maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
             }
             const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );

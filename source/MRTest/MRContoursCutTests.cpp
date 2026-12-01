@@ -881,6 +881,13 @@ OneMeshIntersection onSquareSide( const Mesh& square, VertId a, VertId b, const 
     return { square.topology.findEdge( a, b ), p };
 }
 
+// the point at t from a to b on side ab of the mesh, which the contour crosses from the right of ab to its left
+OneMeshIntersection onSide( const Mesh& mesh, VertId a, VertId b, float t )
+{
+    const auto e = mesh.topology.findEdge( a, b );
+    return { e, mesh.edgePoint( e, t ) };
+}
+
 // cuts the square by the contours, which cross none of one another, and checks that the cut is valid without bad faces and keeps
 // the area, every island is connected, and the maps take every new face, and every new edge inside a triangle, to the triangle it is in
 void checkSquareCut( const Mesh& square, const OneMeshContours& contours )
@@ -1809,11 +1816,11 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
     } ) );
 }
 
+// a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take
+// the point as outside the face, so that its edge crosses a side, and only a search with the sides moved a little outward splits the crossing;
+// also on the grid moved to 1000, where the larger float ulps of the coordinates move the sides about 100 times farther
 TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 {
-    // a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take
-    // the point as outside the face, so that its edge crosses a side, and only a search with the sides moved a little outward splits the crossing;
-    // also on the grid moved to 1000, where the larger float ulps of the coordinates move the sides about 100 times farther
     for ( float shift : { 0.f, 1000.f } )
     {
         const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
@@ -1841,55 +1848,47 @@ TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
 
 // a thin face, where moving the sides outward would also slide the edge points along them by hundreds of float ulps: a contour from
 // the bottom side through two points inside, crossed on its first edge by a chord, which the slide moves to its second edge, and a contour
-// through a face point on the bottom side, which the float sweep can take as outside the face (by the ids); a split at the moved crossing
-// would leave the real one and turn a face over, so the face stays reported, or the first search splits the real crossing
+// through a face point just below the bottom side, outside the face in floats, so that the first search finds a crossing with that side;
+// the moved bottom side would clear the face point, but a split at the moved crossing would leave the real one, so the face stays reported
 TEST( MRMesh, ForceFillCrossingsElongatedFace )
 {
     const auto thin = Mesh::fromTriangles( { Vector3f( 100, 0, 0 ), Vector3f( 103, 0, 0 ), Vector3f( 102.9f, 0.05f, 0 ) }, { { 0_v, 1_v, 2_v } } );
-    // the point at t from a to b on side ab, which the contour crosses from the right of ab to its left
-    auto side = [&] ( VertId a, VertId b, float t )
-    {
-        const auto e = thin.topology.findEdge( a, b );
-        return OneMeshIntersection{ e, thin.edgePoint( e, t ) };
-    };
     auto in = [] ( float x, float y ) { return OneMeshIntersection{ 0_f, Vector3f( x, y, 0 ) }; };
     const OneMeshContours contours{
-        { .intersections = { side( 0_v, 1_v, 2.8f / 3 ), in( 102.803f, 0.01f ), in( 102.81f, 0.02f ), side( 2_v, 1_v, 0.5f ) } },
-        { .intersections = { side( 0_v, 1_v, 2.802f / 3 ), side( 0_v, 2_v, 2.8025f / 2.9f ) } },
-        { .intersections = { side( 2_v, 0_v, 2.4f / 2.9f ), in( 101, 0 ), side( 0_v, 2_v, 1.5f / 2.9f ) } } };
+        { .intersections = { onSide( thin, 0_v, 1_v, 2.8f / 3 ), in( 102.803f, 0.01f ), in( 102.81f, 0.02f ), onSide( thin, 2_v, 1_v, 0.5f ) } },
+        { .intersections = { onSide( thin, 0_v, 1_v, 2.802f / 3 ), onSide( thin, 0_v, 2_v, 2.8025f / 2.9f ) } },
+        { .intersections = { onSide( thin, 2_v, 0_v, 2.4f / 2.9f ), in( 101, -1e-5f ), onSide( thin, 0_v, 2_v, 1.5f / 2.9f ) } } };
     auto mesh = thin;
     const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     EXPECT_TRUE( mesh.topology.checkValidity() );
-    // the face stays reported, or no face of the cut turns over (the triangle is counterclockwise around z)
-    if ( !res.fbsWithContourIntersections.test( 0_f ) )
-        for ( auto f : mesh.topology.getValidFaces() )
-            EXPECT_GE( mesh.dirDblArea( f ).z, 0 ) << "face " << f;
+    EXPECT_TRUE( res.fbsWithContourIntersections.test( 0_f ) );
 }
 
-// a face in the plane z = 1000, which the projection of the float sweep drops: the sides move out by a few float ulps of x and y, while
-// a few of z would move the edge points by about 1e-3 and take the crossing of a chord with the first edge of a contour to its second edge;
-// a face point on a side, outside the face in floats (0.2f + 0.8f > 1), makes the first search find a crossing with that side (and leaves
-// a sliver of negative area in the cut)
+// a face in the plane x, y or z = 1000, which the projection of the float sweep drops: the sides move out by a few float ulps of the two other
+// coordinates, while a few of 1000 would move the edge points by about 1e-3 and take the crossing of a chord with the first edge of a contour
+// to its second edge; a face point on a side, outside the face in floats (0.2f + 0.8f > 1), makes the first search find a crossing with that side
+// (and leaves a sliver of negative area in the cut)
 TEST( MRMesh, ForceFillCrossingsFarPlane )
 {
-    const auto tri = Mesh::fromTriangles( { Vector3f( 0, 0, 1000 ), Vector3f( 1, 0, 1000 ), Vector3f( 0, 1, 1000 ) }, { { 0_v, 1_v, 2_v } } );
-    auto side = [&] ( VertId a, VertId b, float t )
+    for ( int k = 0; k < 3; ++k )
     {
-        const auto e = tri.topology.findEdge( a, b );
-        return OneMeshIntersection{ e, tri.edgePoint( e, t ) };
-    };
-    auto in = [] ( float x, float y ) { return OneMeshIntersection{ 0_f, Vector3f( x, y, 1000 ) }; };
-    const OneMeshContours contours{
-        { .intersections = { side( 0_v, 1_v, 0.8f ), in( 0.8015f, 0.003f ), in( 0.81f, 0.02f ), side( 2_v, 1_v, 0.9f ) } },
-        { .intersections = { side( 0_v, 1_v, 0.801f ), side( 2_v, 1_v, 0.801f ) } },
-        { .intersections = { side( 0_v, 1_v, 0.3f ), in( 0.2f, 0.8f ), side( 0_v, 2_v, 0.5f ) } } };
-    auto mesh = tri;
-    const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
-    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
-    // the first edges of the contour and of the chord end at their crossing
-    ASSERT_EQ( res.resultCut.size(), 3 );
-    EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
+        SCOPED_TRACE( testing::Message() << "plane axis " << k );
+        // the coordinates moved cyclically (which keeps the orientation) so that z goes to axis k
+        auto perm = [k] ( const Vector3f& p ) { return Vector3f( p[2 - k], p[( 3 - k ) % 3], p[( 4 - k ) % 3] ); };
+        const auto tri = Mesh::fromTriangles( { perm( { 0, 0, 1000 } ), perm( { 1, 0, 1000 } ), perm( { 0, 1, 1000 } ) }, { { 0_v, 1_v, 2_v } } );
+        auto in = [&] ( float x, float y ) { return OneMeshIntersection{ 0_f, perm( { x, y, 1000 } ) }; };
+        const OneMeshContours contours{
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.8f ), in( 0.8015f, 0.003f ), in( 0.81f, 0.02f ), onSide( tri, 2_v, 1_v, 0.9f ) } },
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.801f ), onSide( tri, 2_v, 1_v, 0.801f ) } },
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.3f ), in( 0.2f, 0.8f ), onSide( tri, 0_v, 2_v, 0.5f ) } } };
+        auto mesh = tri;
+        const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        // the first edges of the contour and of the chord end at their crossing
+        ASSERT_EQ( res.resultCut.size(), 3 );
+        EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
+    }
 }
 
 } //namespace MR

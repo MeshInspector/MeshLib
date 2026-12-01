@@ -12,10 +12,13 @@ namespace MR
 /// \{
 
 /// builds a spanning tree (or a forest, one tree per connected component) of the vertices of given mesh part
-/// using only the edges inner to the region (having region faces from both sides);
+/// using only the edges inner to the region (having region faces from both sides),
+/// or also the boundary edges of the region (having a region face from one side) if includeBoundaryEdges is true;
+/// without boundary edges, some boundary vertices (e.g. having only boundary edges) can remain outside of the tree;
 /// among all such trees, the one with the minimal sum of the given metric for its edges is returned (Kruskal's algorithm);
-/// this is the primary tree used internally by \ref detectBasisTunnels
-[[nodiscard]] MRMESH_API Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart& mp, const EdgeMetric& metric, const ProgressCallback& progressCallback = {} );
+/// with includeBoundaryEdges = false, this is the primary tree used internally by \ref detectBasisTunnels
+[[nodiscard]] MRMESH_API Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart& mp, const EdgeMetric& metric,
+    const ProgressCallback& progressCallback = {}, bool includeBoundaryEdges = false );
 
 /// detects all not-contractible-in-point and not-equivalent tunnel loops on the mesh;
 /// trying to include in the loops the edges with the smallest metric;

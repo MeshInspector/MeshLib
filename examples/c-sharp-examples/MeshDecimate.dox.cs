@@ -2,10 +2,6 @@ public static class MeshDecimateExample
 {
     public static void Main(string[] args)
     {
-        // This example needs an input mesh; create one if you do not have it already
-        if (!File.Exists("mesh.stl"))
-            MR.MeshSave.toAnySupportedFormat(MR.makeUVSphere(1.0f, 64, 64), "mesh.stl");
-
         // Load mesh
         var mesh = MR.MeshLoad.fromAnySupportedFormat("mesh.stl");
 

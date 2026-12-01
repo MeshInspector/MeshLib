@@ -790,40 +790,43 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
         if ( !insideOnly( res ) )
         {
-            // a contour point on a side in floats (as a point of the face given on its side) can be outside the face for the sweep, whose exact
-            // predicates tell it from the side by the ids, and then its edge crosses the side: once more with the vertices of the sides (the ends
-            // of the edges of the loops but the inner ones) moved away from the center of the face, every side by more than a few float ulps
-            // of the coordinates, so that the contour points inside the face or on its sides are strictly inside
-            Vector<VertId> sideVerts;
-            for ( const auto& loop : loops )
-            {
-                for ( auto e : loop )
-                {
-                    if ( inside( e ) )
-                        continue;
-                    sideVerts.push_back( tp.org( e ) );
-                    sideVerts.push_back( tp.dest( e ) );
-                }
-            }
-            std::sort( sideVerts.begin(), sideVerts.end() );
+            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
+            if ( !res )
+                return;
+            // a face point on a side in floats can be outside the face for the sweep, whose exact predicates tell it from the side by the ids, and then
+            // its edge crosses the side: once more with the other vertices of the loops (the corners and the contour points on the sides, see isPointOf)
+            // scaled from the center of the corners, which moves every side out by at least 4 * FLT_EPSILON times the largest corner coordinate on the
+            // axes that the predicates keep, and by at least 1/sqrt(3) of that in their projection, so that a face point up to about 1.5 ulps of that
+            // coordinate off a side is strictly inside; every point moves by up to maxCenterToCorner / minCenterToSide times as much, also along the
+            // sides, which turns the inner edges, so a face where that ratio is above 8 stays as it is
+            int dropAx = 0; // the axis that the projection drops, as in projectionAxes
+            for ( int i = 1; i < 3; ++i )
+                if ( normal[i] * normal[i] > normal[dropAx] * normal[dropAx] )
+                    dropAx = i;
             const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
             const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
-            double maxSide = 0, maxAbs = 0;
+            double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
             for ( int i = 0; i < 3; ++i )
             {
                 maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-                maxAbs = std::max( { maxAbs, std::abs( t[i].x ), std::abs( t[i].y ), std::abs( t[i].z ) } );
+                maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
+                maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
             }
-            const double minCenterToSide = dirDblArea( t ).length() / ( 3 * maxSide );
-            const double scale = std::clamp( 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide, 1.0 / 1024, 0.25 );
+            const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
+            if ( maxCenterToCorner > 8 * minCenterToSide )
+                return;
+            const double scale = 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide;
             res = PlanarTriangulation::findCrossings( mesh, loops, normal, [&] ( VertId v )
             {
                 const Vector3d p( mesh.points[v] );
-                return std::binary_search( sideVerts.begin(), sideVerts.end(), v ) ? p + ( p - center ) * scale : p;
+                const auto it = exact.vertInters.find( v );
+                const bool facePoint = it != exact.vertInters.end() && exact.contours.intersection( it->second.first, it->second.second ).isFace();
+                return facePoint ? p : p + ( p - center ) * scale;
             } );
+            if ( !insideOnly( res ) )
+                return;
         }
-        if ( insideOnly( res ) )
-            crossings[k] = std::move( res );
+        crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;

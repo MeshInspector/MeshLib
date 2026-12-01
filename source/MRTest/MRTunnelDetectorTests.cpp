@@ -2,6 +2,9 @@
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTorus.h>
+#include <MRMesh/MRUnionFind.h>
+#include <MRMesh/MRBitSet.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -23,6 +26,24 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoodVerts )
     const auto sphereRes = findMultiBoundaryNeighborhoodVerts( sphere, 0.5f );
     ASSERT_TRUE( sphereRes.has_value() );
     EXPECT_TRUE( sphereRes->none() );
+}
+
+TEST( MRMesh, FindMinimalSpanningTree )
+{
+    const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
+    const auto tree = findMinimalSpanningTree( torus, edgeLengthMetric( torus ) );
+    ASSERT_TRUE( tree.has_value() );
+
+    // spanning tree of a connected mesh has exactly (numVerts - 1) edges, and they form no cycle
+    EXPECT_EQ( tree->count() + 1, torus.topology.numValidVerts() );
+    UnionFind<VertId> uf( torus.topology.vertSize() );
+    for ( UndirectedEdgeId ue : *tree )
+        EXPECT_TRUE( uf.unite( torus.topology.org( ue ), torus.topology.dest( ue ) ).second );
+
+    // closed genus-1 surface has exactly two basis tunnel loops
+    const auto loops = detectBasisTunnels( torus );
+    ASSERT_TRUE( loops.has_value() );
+    EXPECT_EQ( loops->size(), 2 );
 }
 
 } //namespace MR

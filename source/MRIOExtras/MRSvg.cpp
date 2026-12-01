@@ -407,8 +407,7 @@ Expected<std::optional<Color>> parseColor( std::string_view str )
     str = trim( str );
     if ( str == "none" )
         return std::optional<Color>{};
-    // currentColor is the color property, which is black by default
-    if ( str == "black" || str == "currentColor" )
+    if ( str == "black" )
         return Color::black();
     if ( str == "white" )
         return Color::white();
@@ -440,6 +439,9 @@ struct Style
     FT_Stroker_LineCap lineCap = FT_STROKER_LINECAP_BUTT;
     FT_Stroker_LineJoin lineJoin = FT_STROKER_LINEJOIN_MITER_FIXED;
     float miterLimit = 4.f;
+    // the color property, and whether fill and stroke are currentColor, which is resolved with the color of the drawn element
+    Color color = Color::black();
+    bool currentFill = false, currentStroke = false;
     // display none, which is not inherited, but children of a hidden element are not drawn either
     bool hidden = false;
 };
@@ -452,17 +454,22 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
     {
         return parser::parseNumber( value ).transform( [&target] ( float v ) { target = v; } );
     };
-    const auto color = [value] ( std::optional<Color>& target )
+    const auto color = [value] ( std::optional<Color>& target, bool& current )
     {
-        return parseColor( value ).transform( [&target] ( std::optional<Color> c ) { target = c; } );
+        current = value == "currentColor";
+        return current ? Expected<void>{} : parseColor( value ).transform( [&target] ( std::optional<Color> c ) { target = c; } );
     };
     // ignoring them would give a wrong image
-    if ( ( name == "mask" || name == "filter" || name == "stroke-dasharray" ) && value != "none" )
+    if ( ( ( name == "mask" || name == "filter" || name == "stroke-dasharray" || name == "marker" || name.starts_with( "marker-" ) || name == "vector-effect" ) && value != "none" )
+        || ( name == "mix-blend-mode" && value != "normal" ) || ( name == "paint-order" && value != "normal" && !value.starts_with( "fill" ) ) )
         return unexpected( "Unsupported SVG attribute " + std::string( name ) );
     if ( name == "fill" )
-        return color( style.fill );
+        return color( style.fill, style.currentFill );
     if ( name == "stroke" )
-        return color( style.stroke );
+        return color( style.stroke, style.currentStroke );
+    // currentColor keeps the inherited color
+    if ( name == "color" && value != "currentColor" )
+        return parseColor( value ).transform( [&style] ( std::optional<Color> c ) { style.color = c.value_or( style.color ); } );
     if ( name == "fill-opacity" )
         return number( style.fillOpacity );
     if ( name == "stroke-opacity" )
@@ -547,32 +554,6 @@ FT_Vector toFt( const Vector2f& p )
     return { FT_Pos( std::lround( p.x * 64.f ) ), FT_Pos( std::lround( p.y * 64.f ) ) };
 }
 
-// FreeType outline with own storage; the types of FT_Outline fields differ between FreeType versions
-struct Outline
-{
-    std::vector<FT_Vector> points;
-    std::vector<std::remove_pointer_t<decltype( FT_Outline::tags )>> tags;
-    std::vector<std::remove_pointer_t<decltype( FT_Outline::contours )>> contours;
-    FT_Outline ft{};
-
-    Expected<void> resize( size_t numPoints, size_t numContours )
-    {
-        using PointCount = decltype( FT_Outline::n_points );
-        using ContourCount = decltype( FT_Outline::n_contours );
-        if ( numPoints > size_t( std::numeric_limits<PointCount>::max() ) || numContours > size_t( std::numeric_limits<ContourCount>::max() ) )
-            return unexpected( "Too many points or contours in SVG shape" );
-        points.resize( numPoints );
-        tags.resize( numPoints, FT_CURVE_TAG_ON );
-        contours.resize( numContours );
-        ft.n_points = PointCount( numPoints );
-        ft.n_contours = ContourCount( numContours );
-        ft.points = points.data();
-        ft.tags = tags.data();
-        ft.contours = contours.data();
-        return {};
-    }
-};
-
 struct SpanPaint
 {
     Canvas& canvas;
@@ -609,18 +590,24 @@ Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOd
     size_t numPoints = 0;
     for ( const auto& contour : contours )
         numPoints += contour.size();
-    Outline outline;
-    if ( auto res = outline.resize( numPoints, contours.size() ); !res )
-        return res;
+    // FreeType checks the limits of point and contour counts, whose types differ between its versions
+    FT_Outline outline;
+    if ( FT_Outline_New( library, FT_UInt( numPoints ), FT_Int( contours.size() ), &outline ) )
+        return unexpected( "Too many points or contours in SVG shape" );
+    MR_FINALLY { FT_Outline_Done( library, &outline ); };
     size_t n = 0;
     for ( size_t i = 0; i < contours.size(); ++i )
     {
         for ( const auto& p : contours[i] )
+        {
+            // zero tags of a new outline are off-curve points
+            outline.tags[n] = FT_CURVE_TAG_ON;
             outline.points[n++] = toFt( p );
-        outline.contours[i] = decltype( outline.contours )::value_type( n - 1 );
+        }
+        outline.contours[i] = std::remove_pointer_t<decltype( outline.contours )>( n - 1 );
     }
-    outline.ft.flags = evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
-    return render( library, outline.ft, color, canvas );
+    outline.flags |= evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
+    return render( library, outline, color, canvas );
 }
 
 // scale converts the stroke width to pixels
@@ -661,14 +648,15 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     FT_UInt numPoints = 0, numContours = 0;
     if ( FT_Stroker_GetCounts( stroker, &numPoints, &numContours ) )
         return unexpected( "FreeType stroking error" );
-    Outline outline;
-    if ( auto res = outline.resize( numPoints, numContours ); !res )
-        return res;
+    FT_Outline outline;
+    if ( FT_Outline_New( library, numPoints, FT_Int( numContours ), &outline ) )
+        return unexpected( "Too many points or contours in SVG shape" );
+    MR_FINALLY { FT_Outline_Done( library, &outline ); };
     // export appends to the outline
-    outline.ft.n_points = 0;
-    outline.ft.n_contours = 0;
-    FT_Stroker_Export( stroker, &outline.ft );
-    return render( library, outline.ft, color, canvas );
+    outline.n_points = 0;
+    outline.n_contours = 0;
+    FT_Stroker_Export( stroker, &outline );
+    return render( library, outline, color, canvas );
 }
 
 class SvgLoader
@@ -720,6 +708,9 @@ public:
         };
         if ( hasStyleSheet( hasStyleSheet, svg ) )
             return unexpected( "Unsupported SVG element style" );
+        // the view box is always fitted uniformly in the center
+        if ( const char* aspect = svg->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
+            return unexpected( "Unsupported SVG attribute preserveAspectRatio" );
 
         Box2f viewBox;
         if ( const char* attr = svg->Attribute( "viewBox" ) )
@@ -810,15 +801,15 @@ private:
             for ( auto& contour : contours )
                 for ( auto& p : contour )
                     p = xf( p );
-            if ( style.fill )
+            if ( const auto color = style.currentFill ? style.color : style.fill )
             {
-                if ( auto res = fill( library, contours, style.evenOdd, premultiplied( *style.fill, style.fillOpacity ), target ); !res )
+                if ( auto res = fill( library, contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
                     return res;
             }
-            if ( style.stroke )
+            if ( const auto color = style.currentStroke ? style.color : style.stroke )
             {
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
-                if ( auto res = stroke( library, contours, style, pixelScale, premultiplied( *style.stroke, style.strokeOpacity ), target ); !res )
+                if ( auto res = stroke( library, contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;
             }
         }

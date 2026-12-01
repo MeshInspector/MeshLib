@@ -170,6 +170,33 @@ TEST( MRIOExtras, SvgRasterizeCircleSeam )
     EXPECT_EQ( ( *image )[Vector2i( 7, 31 )], Color::black() );
 }
 
+// the view box is fitted uniformly in the center of a non-square image
+TEST( MRIOExtras, SvgRasterizeAspectRatio )
+{
+    const std::string svg = R"(<svg viewBox="0 0 2 2" preserveAspectRatio="xMidYMid meet"><rect width="2" height="2"/></svg>)";
+    for ( const auto& res : { Vector2i( 4, 2 ), Vector2i( 2, 4 ) } )
+    {
+        const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), res );
+        ASSERT_TRUE( image ) << image.error();
+        // columns or rows 0 and 3 are empty
+        for ( int y = 0; y < res.y; ++y )
+            for ( int x = 0; x < res.x; ++x )
+                EXPECT_EQ( ( *image )[Vector2i( x, y )], ( res.x > res.y ? x : y ) % 3 == 0 ? Color::transparent() : Color::black() ) << x << ' ' << y;
+    }
+}
+
+// currentColor is the color property of the drawn element even if it is inherited or set after it
+TEST( MRIOExtras, SvgRasterizeCurrentColor )
+{
+    const std::string svg = R"(<svg viewBox="0 0 3 1"><rect width="1" height="1" fill="currentColor" color="#f00"/>)"
+        R"(<g style="color: #f00"><path d="M1 0.5h1" fill="none" stroke="currentColor"/></g>)"
+        R"(<g fill="currentColor"><rect x="2" width="1" height="1" color="#f00"/></g></svg>)";
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 9, 3 } );
+    ASSERT_TRUE( image ) << image.error();
+    for ( int x : { 1, 4, 7 } )
+        EXPECT_EQ( ( *image )[Vector2i( x, 1 )], Color( 255, 0, 0 ) ) << x;
+}
+
 // elements and attributes that would be drawn wrong give errors
 TEST( MRIOExtras, SvgRasterizeUnsupported )
 {
@@ -185,6 +212,13 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
         { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
         { R"(<g stroke-dasharray="1 1"/>)", "Unsupported SVG attribute stroke-dasharray" },
+        { R"svg(<g marker="url(#m)"/>)svg", "Unsupported SVG attribute marker" },
+        { R"svg(<g marker-start="url(#m)"/>)svg", "Unsupported SVG attribute marker-start" },
+        { R"svg(<g marker-mid="url(#m)"/>)svg", "Unsupported SVG attribute marker-mid" },
+        { R"svg(<g style="marker-end: url(#m)"/>)svg", "Unsupported SVG attribute marker-end" },
+        { R"(<g vector-effect="non-scaling-stroke"/>)", "Unsupported SVG attribute vector-effect" },
+        { R"(<g mix-blend-mode="multiply"/>)", "Unsupported SVG attribute mix-blend-mode" },
+        { R"(<g paint-order="stroke"/>)", "Unsupported SVG attribute paint-order" },
     };
     for ( const auto& [shapes, error] : errors )
     {
@@ -193,8 +227,14 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         EXPECT_EQ( image.error(), error );
     }
 
-    // a is a group, currentColor is black, hidden elements are not drawn even if they are unsupported
-    const auto image = rasterize( R"(<a><rect width="1" height="1" fill="currentColor" style="stroke-dasharray: none; mask: none"/></a>)"
+    const std::string stretched = R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)";
+    const auto unsupportedAspect = ImageLoad::fromSvg( stretched.data(), stretched.size(), { 2, 2 } );
+    ASSERT_FALSE( unsupportedAspect );
+    EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
+
+    // a is a group, currentColor is black, default values are supported, hidden elements are not drawn even if they are unsupported
+    const auto image = rasterize( R"(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="1" fill="currentColor")"
+        R"( style="stroke-dasharray: none; mask: none; marker: none; vector-effect: none"/></a>)"
         R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text/></g><use display="none"/>)" );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );

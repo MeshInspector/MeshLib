@@ -2097,11 +2097,19 @@ TEST( MRMesh, CutMeshByCrossingContours )
     EXPECT_TRUE( mesh.topology.checkValidity() );
     EXPECT_NEAR( mesh.area( *left ), 1168.0 / 11, 0.01 );
 
-    // an open contour crossing itself bounds no regions, and the graph cut fills it
-    mesh = grid;
-    left = cutMeshByContours( mesh, { Contour3f( bowtie.begin(), bowtie.end() - 1 ) } );
-    ASSERT_TRUE( left.has_value() ) << left.error();
-    EXPECT_TRUE( mesh.topology.checkValidity() );
+    // an open contour crossing itself: its tail has one region on both sides and does not vote, so the closed lobe X-p1-p2
+    // is filled only if it goes counterclockwise, as in the reversed contour; the graph cut splits the rest along the tail
+    for ( bool reversed : { false, true } )
+    {
+        mesh = grid;
+        Contour3f open( bowtie.begin(), bowtie.end() - 1 );
+        if ( reversed )
+            std::reverse( open.begin(), open.end() );
+        left = cutMeshByContours( mesh, { open } );
+        ASSERT_TRUE( left.has_value() ) << left.error();
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_EQ( left->test( mesh.projectPoint( Vector3f( 16, 11.2f, 0 ) ).proj.face ), reversed );
+    }
 
     mesh = grid;
     Contours3f above{ bowtie };

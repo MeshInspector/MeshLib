@@ -21,7 +21,7 @@ InTreePathBuilder::InTreePathBuilder( const MeshTopology & topology, const Undir
     vertDistance_.resize( topology_.vertSize(), -1 );
 
     VertBitSet unvisited = topology_.getValidVerts();
-    Vector<VertId, int> active; // stack of vertices to visit
+    Vector<VertId> active; // stack of vertices to visit
     for ( auto vRoot : unvisited )
     {
         unvisited.reset( vRoot );
@@ -263,7 +263,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     known.resize( topology.undirectedEdgeSize() );
     Vector<double, EdgeId> leftArea( topology.edgeSize(), 0.0 ); // zero for tree edges
 
-    Vector<PolyId, int> queue; // stack of polygons with exactly one unknown edge
+    Vector<PolyId> queue; // stack of polygons with exactly one unknown edge
     for ( auto i = PolyId( 0 ); i < polys.size(); ++i )
     {
         auto & poly = polys[i];

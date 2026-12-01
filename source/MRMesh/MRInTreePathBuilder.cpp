@@ -21,7 +21,7 @@ InTreePathBuilder::InTreePathBuilder( const MeshTopology & topology, const Undir
     vertDistance_.resize( topology_.vertSize(), -1 );
 
     VertBitSet unvisited = topology_.getValidVerts();
-    std::vector<VertId> active;
+    Vector<VertId, int> active; // stack of vertices to visit
     for ( auto vRoot : unvisited )
     {
         unvisited.reset( vRoot );
@@ -142,8 +142,10 @@ namespace
 
 class HoleTag;
 class PolyTag;
+class PolyEdgeTag;
 using HoleId = Id<HoleTag>;
 using PolyId = Id<PolyTag>;
+using PolyEdgeId = Id<PolyEdgeTag>;
 
 } // anonymous namespace
 
@@ -197,7 +199,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     struct Poly
     {
         double area = 0;
-        int edgesBegin = 0, edgesEnd = 0; // range of polygon's edges in polyEdges
+        PolyEdgeId edgesBegin{ 0 }, edgesEnd{ 0 }; // range of polygon's edges in polyEdges
         int numUnknown = 0; // the number of edges with unknown areas
     };
     Vector<Poly, PolyId> polys;
@@ -245,14 +247,14 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
 
     // the edges of all polygons in one array to avoid an allocation per polygon
     forEachPolyEdge( []( Poly & poly, EdgeId ) { ++poly.edgesEnd; } );
-    int numPolyEdges = 0;
+    PolyEdgeId numPolyEdges{ 0 };
     for ( auto & poly : polys )
     {
-        poly.edgesBegin = numPolyEdges;
-        numPolyEdges += poly.edgesEnd;
-        poly.edgesEnd = poly.edgesBegin;
+        const int numEdges = poly.edgesEnd; // counted above
+        poly.edgesBegin = poly.edgesEnd = numPolyEdges;
+        numPolyEdges += numEdges;
     }
-    std::vector<EdgeId> polyEdges( numPolyEdges );
+    Vector<EdgeId, PolyEdgeId> polyEdges( numPolyEdges );
     forEachPolyEdge( [&]( Poly & poly, EdgeId e ) { polyEdges[poly.edgesEnd++] = e; } );
     auto edgesOf = [&]( const Poly & poly ) { return std::span<const EdgeId>( polyEdges.data() + poly.edgesBegin, polyEdges.data() + poly.edgesEnd ); };
 
@@ -261,7 +263,7 @@ EdgeScalars computeTreeLoopLeftAreas( const Mesh & mesh, const UndirectedEdgeBit
     known.resize( topology.undirectedEdgeSize() );
     Vector<double, EdgeId> leftArea( topology.edgeSize(), 0.0 ); // zero for tree edges
 
-    std::vector<PolyId> queue; // polygons with exactly one unknown edge
+    Vector<PolyId, int> queue; // stack of polygons with exactly one unknown edge
     for ( auto i = PolyId( 0 ); i < polys.size(); ++i )
     {
         auto & poly = polys[i];

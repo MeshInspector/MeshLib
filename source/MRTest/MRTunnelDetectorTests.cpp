@@ -34,7 +34,7 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoodVerts )
 TEST( MRMesh, FindMinimalSpanningTree )
 {
     const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
-    const auto tree = findMinimalSpanningTree( torus, edgeLengthMetric( torus ) );
+    const auto tree = findMinimalSpanningTree( torus, false, edgeLengthMetric( torus ) );
     ASSERT_TRUE( tree.has_value() );
 
     // spanning tree of a connected mesh has exactly (numVerts - 1) edges, and they form no cycle
@@ -70,7 +70,7 @@ TEST( MRMesh, FindMinimalSpanningTreeWithBoundary )
     };
 
     // inner edges only: the apex vertices are not connected to the tree
-    const auto innerTree = findMinimalSpanningTree( tube, edgeLengthMetric( tube ) );
+    const auto innerTree = findMinimalSpanningTree( tube, false, edgeLengthMetric( tube ) );
     ASSERT_TRUE( innerTree.has_value() );
     checkForest( *innerTree );
     for ( UndirectedEdgeId ue : *innerTree )
@@ -78,7 +78,7 @@ TEST( MRMesh, FindMinimalSpanningTreeWithBoundary )
     EXPECT_LT( innerTree->count() + 1, numVerts );
 
     // with boundary edges: the tree spans all vertices
-    const auto fullTree = findMinimalSpanningTree( tube, edgeLengthMetric( tube ), { .includeBoundaryEdges = true } );
+    const auto fullTree = findMinimalSpanningTree( tube, true, edgeLengthMetric( tube ) );
     ASSERT_TRUE( fullTree.has_value() );
     checkForest( *fullTree );
     EXPECT_EQ( fullTree->count() + 1, numVerts );
@@ -90,7 +90,7 @@ TEST( MRMesh, InTreePathBuilder )
     auto mesh = makeCube();
     const auto numCubeVerts = mesh.topology.numValidVerts();
     mesh.addMesh( makeCube( Vector3f::diagonal( 1.0f ), Vector3f::diagonal( 2.0f ) ) );
-    const auto tree = findMinimalSpanningTree( mesh, edgeLengthMetric( mesh ) );
+    const auto tree = findMinimalSpanningTree( mesh, false, edgeLengthMetric( mesh ) );
     ASSERT_TRUE( tree.has_value() );
     EXPECT_EQ( tree->count() + 2, mesh.topology.numValidVerts() );
 

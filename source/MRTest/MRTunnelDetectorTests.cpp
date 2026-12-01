@@ -4,6 +4,7 @@
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRUnionFind.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -30,7 +31,7 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoodVerts )
 TEST( MRMesh, FindMinimalSpanningTree )
 {
     const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
-    const auto tree = findMinimalSpanningTree( torus );
+    const auto tree = findMinimalSpanningTree( torus, edgeLengthMetric( torus ) );
     ASSERT_TRUE( tree.has_value() );
 
     // spanning tree of a connected mesh has exactly (numVerts - 1) edges, and they form no cycle

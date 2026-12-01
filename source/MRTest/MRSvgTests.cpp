@@ -28,6 +28,31 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     EXPECT_TRUE( absent.error().starts_with( "Cannot open file for reading" ) ) << absent.error();
 }
 
+// the radius of this arc is almost exactly half of its chord
+TEST( MRIOExtras, SvgSemicircleArc )
+{
+    const std::string svg = R"(<svg viewBox="0 0 8 8"><path d="M2.37 3.29 A2.6 2.6 0 0 1 6.5 6.46"/></svg>)";
+    const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+    ASSERT_TRUE( loaded ) << loaded.error();
+    EXPECT_EQ( loaded->topology.numValidVerts(), 33 );
+    for ( const auto& p : loaded->points )
+        EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) );
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 8, 8 } );
+    EXPECT_TRUE( image ) << image.error();
+}
+
+// shapes without their geometry attributes are empty
+TEST( MRIOExtras, SvgMissingAttributes )
+{
+    const std::string svg = R"(<svg viewBox="0 0 1 1"><path/><polygon/><polyline/></svg>)";
+    const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+    ASSERT_TRUE( loaded ) << loaded.error();
+    EXPECT_EQ( loaded->topology.numValidVerts(), 0 );
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 1, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::transparent() );
+}
+
 TEST( MRIOExtras, SvgRasterize )
 {
     // red top-left quadrant, and blue horizontal line 1 wide at y = 3

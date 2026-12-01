@@ -188,8 +188,8 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };
     assert( rp_.lengthSq() != 0.f );
-    const auto k1Sq = sqr( r.x * r.y ) / rp_.lengthSq() - 1;
-    assert( k1Sq >= 0.f );
+    // slightly negative from rounding errors if the radius is half of the chord
+    const auto k1Sq = std::max( 0.f, sqr( r.x * r.y ) / rp_.lengthSq() - 1 );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
     assert( std::isfinite( k1 ) );
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
@@ -859,7 +859,9 @@ private:
 
     Expected<Contours2f> parsePath_( XMLElement* elem ) const
     {
-        const std::string_view d = elem->Attribute( "d" );
+        const char* d = elem->Attribute( "d" );
+        if ( !d )
+            return {};
         const auto commands = parser::parsePath( d );
         if ( !commands )
             return unexpected( std::move( commands.error() ) );
@@ -1009,7 +1011,9 @@ private:
 
     Expected<Contours2f> parsePolygon_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
+        const char* pointsStr = elem->Attribute( "points" );
+        if ( !pointsStr )
+            return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )
             return unexpected( std::move( points.error() ) );
@@ -1019,7 +1023,9 @@ private:
 
     Expected<Contours2f> parsePolyline_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
+        const char* pointsStr = elem->Attribute( "points" );
+        if ( !pointsStr )
+            return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )
             return unexpected( std::move( points.error() ) );

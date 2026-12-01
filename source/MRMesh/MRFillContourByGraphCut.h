@@ -40,13 +40,20 @@ MRMESH_API FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, 
 
 /**
  * \brief Directs the edges of given contours so that the inside by the even-odd rule is on their left, for \ref fillContourLeftByGraphCut,
- * where the left side is not defined: a region between the contours has faces both to the left and to the right of them, as after
- * \ref cutMesh splits crossing contours at the crossings, or with nested loops of one direction;
- * the regions (the faces connected across other edges) are inside and outside in turn across the edges passed an odd number of times,
- * and in each connected set of them the side to the right of the most of the contours' length (by \p metric) is outside;
- * an edge with one region on both sides (as a loop around a tunnel) or between two regions that cannot alternate keeps its direction,
- * so that the graph cut splits such a region; contours whose every region is only to the left or only to the right of them stay as they are
- * \note the directed contours are no paths where some of their edges turn, which the graph cut does not need
+ * where the left side is not defined, e.g. after \ref cutMesh splits crossing contours at the crossings, or with nested loops of one direction.
+ *
+ * - The edges passed an even number of times are removed (a contour may become empty).
+ * - The regions, the faces connected across the remaining edges, are inside and outside in turn across them,
+ *   and the side beyond the mesh border is opposite to the face on the edge.
+ * - In each connected set of regions, the side to the right of most of the contours' length there (by \p metric, which must be positive) is outside;
+ *   on a tie, the region of the set met first along the contours (left of an edge before right) is inside.
+ *   So holes drawn in the direction of their outer loop and longer than it in total are taken as the inside; draw holes the other way.
+ * - An edge with one region on both sides (as a loop around a tunnel) or between two regions that cannot alternate keeps its direction and does not count,
+ *   so the graph cut splits such a region; which link of an odd cycle of regions stops alternating depends on the order of the contours.
+ * - Where the left side is defined (every region, after the removal, only to the left or only to the right of the contours),
+ *   the contours stay as they are apart from the removed edges.
+ * - One contour whose edges start at distinct vertices and with no edge on the mesh border is returned as is.
+ * \note the result contours are no longer continuous paths where edges turned or were removed, which the graph cut does not need
  * \ingroup MeshSegmentationGroup
  */
 MRMESH_API void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath> & contours, const EdgeMetric & metric );

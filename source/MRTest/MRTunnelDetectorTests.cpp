@@ -391,6 +391,16 @@ TEST( MRMesh, InTreePathBuilder )
 
     EXPECT_TRUE( builder.build( a, a ).empty() );
     EXPECT_TRUE( builder.build( a, c ).empty() ); // different trees
+
+    EXPECT_EQ( builder.pathLength( a, a ), 0 );
+    EXPECT_EQ( builder.pathLength( a, c ), -1 );
+    for ( auto u : mesh.topology.getValidVerts() )
+        for ( auto v : mesh.topology.getValidVerts() )
+        {
+            const auto p = builder.build( u, v );
+            const int expected = p.empty() && u != v ? -1 : (int)p.size();
+            EXPECT_EQ( builder.pathLength( u, v ), expected );
+        }
 }
 
 } //namespace MR

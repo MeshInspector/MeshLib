@@ -64,6 +64,40 @@ EdgeId InTreePathBuilder::getEdgeBack_( VertId v0 ) const
     return {};
 }
 
+int InTreePathBuilder::pathLength( VertId start, VertId finish ) const
+{
+    auto ds = vertDistance_[start];
+    auto df = vertDistance_[finish];
+    if ( ds < 0 || df < 0 )
+    {
+        assert( false );
+        return -1;
+    }
+    const auto sum = ds + df;
+
+    auto stepBack = [&]( VertId & v )
+    {
+        const auto e = getEdgeBack_( v );
+        assert( e );
+        v = topology_.dest( e );
+    };
+
+    for ( ; ds > df; --ds )
+        stepBack( start );
+    for ( ; df > ds; --df )
+        stepBack( finish );
+
+    while ( start != finish )
+    {
+        if ( ds == 0 )
+            return -1; // both roots are reached, so start and finish are in different trees
+        stepBack( start );
+        stepBack( finish );
+        --ds;
+    }
+    return sum - 2 * ds;
+}
+
 EdgePath InTreePathBuilder::build( VertId start, VertId finish ) const
 {
     MR_TIMER;

@@ -16,6 +16,10 @@ public:
     /// returns empty path if start == finish or if they belong to different trees of the forest
     [[nodiscard]] MRMESH_API EdgePath build( VertId start, VertId finish ) const;
 
+    /// returns the number of edges in the path in tree from start vertex to finish vertex without building the path;
+    /// returns 0 if start == finish and -1 if they belong to different trees of the forest
+    [[nodiscard]] MRMESH_API int pathLength( VertId start, VertId finish ) const;
+
 private:
     /// given a vertex, returns the edge from it toward the root
     /// or invalid edge if v is a root

@@ -572,22 +572,10 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
         return res;
 
     // left boundary edges: region face on the left, not-region face or hole on the right
-    EdgeBitSet leftBd( topology.edgeSize() );
-    std::atomic<int> numUndirectedEdges{ 0 }, numBdEdges{ 0 };
-    BitSetParallelForAll( leftBd, [&]( EdgeId e )
-    {
-        const bool l = contains( region, topology.left( e ) );
-        const bool r = contains( region, topology.right( e ) );
-        if ( e.even() && ( l || r ) )
-            numUndirectedEdges.fetch_add( 1, std::memory_order_relaxed );
-        if ( l && !r )
-        {
-            numBdEdges.fetch_add( 1, std::memory_order_relaxed );
-            leftBd.set( e );
-        }
-    } );
-    res.numUndirectedEdges = numUndirectedEdges;
-    res.numBdEdges = numBdEdges;
+    EdgeBitSet leftBd = findAllLeftBdEdges( topology, &region );
+    res.numBdEdges = int( leftBd.count() );
+    // each triangle has 3 edges, inner edges are shared by two region triangles
+    res.numUndirectedEdges = ( 3 * res.numFaces + res.numBdEdges ) / 2;
 
     std::atomic<int> numVerts{ 0 }, numVertFans{ 0 }, numNonManifoldVerts{ 0 };
     BitSetParallelFor( topology.getValidVerts(), [&]( VertId v )

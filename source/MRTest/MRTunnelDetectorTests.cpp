@@ -402,6 +402,11 @@ TEST( MRMesh, InTreePathBuilder )
             const auto p = builder.build( u, v );
             const double expected = p.empty() && u != v ? DBL_MAX : calcPathMetric( p, metric );
             EXPECT_NEAR( builder.calcPathMetric( u, v, metric ), expected, 1e-6 );
+            if ( expected == DBL_MAX )
+                continue;
+            EXPECT_NEAR( builder.calcPathMetric( u, v, metric, expected + 1e-3 ), expected, 1e-6 );
+            if ( expected > 0 )
+                EXPECT_GT( builder.calcPathMetric( u, v, metric, expected / 2 ), expected / 2 );
         }
 }
 

@@ -64,7 +64,7 @@ EdgeId InTreePathBuilder::getEdgeBack_( VertId v0 ) const
     return {};
 }
 
-double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric ) const
+double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric, double maxPathMetric ) const
 {
     auto ds = vertDistance_[start];
     auto df = vertDistance_[finish];
@@ -94,9 +94,17 @@ double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const Edg
     };
 
     while ( ds > df )
+    {
         oneStartStep();
+        if ( res > maxPathMetric )
+            return res;
+    }
     while ( df > ds )
+    {
         oneFinishStep();
+        if ( res > maxPathMetric )
+            return res;
+    }
 
     while ( start != finish )
     {
@@ -104,6 +112,8 @@ double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const Edg
             return DBL_MAX; // both roots are reached, so start and finish are in different trees
         oneStartStep();
         oneFinishStep();
+        if ( res > maxPathMetric )
+            return res;
     }
     return res;
 }

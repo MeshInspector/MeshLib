@@ -23,6 +23,7 @@
 
 #include <charconv>
 #include <fstream>
+#include <numeric>
 
 #include <variant>
 
@@ -316,6 +317,14 @@ Expected<float> parseNumber( std::string_view str )
     return result;
 }
 
+Expected<std::vector<float>> parseNumbers( std::string_view str )
+{
+    std::vector<float> results;
+    if ( !phrase_parse( str.begin(), str.end(), float_ % -lit( ',' ), space, results ) )
+        return unexpected( "Failed to parse numbers " + std::string( str ) );
+    return results;
+}
+
 // parses rgb(r, g, b)
 Expected<std::vector<unsigned>> parseRgb( std::string_view str )
 {
@@ -442,6 +451,9 @@ struct Style
     FT_Stroker_LineCap lineCap = FT_STROKER_LINECAP_BUTT;
     FT_Stroker_LineJoin lineJoin = FT_STROKER_LINEJOIN_MITER_FIXED;
     float miterLimit = 4.f;
+    // lengths of dashes and gaps, empty for a solid line
+    std::vector<float> dashes;
+    float dashOffset = 0.f;
     // the color property, and whether fill and stroke are currentColor, which is resolved with the color of the drawn element
     Color color = Color::black();
     bool currentFill = false, currentStroke = false;
@@ -463,7 +475,7 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
         return current ? Expected<void>{} : parseColor( value ).transform( [&target] ( std::optional<Color> c ) { target = c; } );
     };
     // ignoring them would give a wrong image
-    if ( ( ( name == "mask" || name == "filter" || name == "stroke-dasharray" || name == "marker" || name.starts_with( "marker-" ) || name == "vector-effect" ) && value != "none" )
+    if ( ( ( name == "mask" || name == "filter" || name == "marker" || name.starts_with( "marker-" ) || name == "vector-effect" ) && value != "none" )
         || ( name == "mix-blend-mode" && value != "normal" ) || ( name == "paint-order" && value != "normal" && !value.starts_with( "fill" ) ) )
         return unexpected( "Unsupported SVG attribute " + std::string( name ) );
     if ( name == "fill" )
@@ -483,6 +495,25 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
         return number( style.strokeWidth );
     if ( name == "stroke-miterlimit" )
         return number( style.miterLimit );
+    if ( name == "stroke-dashoffset" )
+        return number( style.dashOffset );
+    if ( name == "stroke-dasharray" )
+    {
+        style.dashes.clear();
+        if ( value == "none" )
+            return {};
+        const auto dashes = parser::parseNumbers( value );
+        if ( !dashes || std::any_of( dashes->begin(), dashes->end(), [] ( float d ) { return !( d >= 0.f ); } ) )
+            return unexpected( "Invalid stroke-dasharray " + std::string( value ) );
+        // all zeros give a solid line, and a list of odd length is repeated
+        if ( std::accumulate( dashes->begin(), dashes->end(), 0.f ) > 0.f )
+        {
+            style.dashes = *dashes;
+            if ( dashes->size() % 2 == 1 )
+                style.dashes.insert( style.dashes.end(), dashes->begin(), dashes->end() );
+        }
+        return {};
+    }
     if ( name == "fill-rule" )
         style.evenOdd = value == "evenodd";
     else if ( name == "stroke-linecap" )
@@ -616,12 +647,55 @@ Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOd
     return render( library, outline, color, canvas );
 }
 
-// scale converts the stroke width to pixels
+// splits the contours into dashes by the pattern of dash and gap lengths, multiplied by scale; each contour starts the pattern at the offset
+Contours2f dash( const Contours2f& contours, const std::vector<float>& pattern, float offset, float scale )
+{
+    // in double, so that adding short dashes to long distances makes progress
+    const auto length = [&] ( size_t i ) { return double( pattern[i] ) * scale; };
+    const auto period = std::accumulate( pattern.begin(), pattern.end(), 0. ) * scale;
+    Contours2f res;
+    for ( const auto& contour : contours )
+    {
+        size_t i = 0;
+        auto pos = std::fmod( double( offset ) * scale, period );
+        if ( pos < 0 )
+            pos += period;
+        for ( ; pos >= length( i ); i = ( i + 1 ) % pattern.size() )
+            pos -= length( i );
+        // where the current dash or gap ends from the start of the current segment, dashes have even indices
+        auto end = length( i ) - pos;
+        if ( i % 2 == 0 )
+            res.push_back( { contour.front() } );
+        for ( size_t j = 1; j < contour.size(); ++j )
+        {
+            const auto a = contour[j - 1], b = contour[j];
+            const double segment = ( b - a ).length();
+            for ( ; end <= segment; end += length( i ) )
+            {
+                const auto p = a + ( b - a ) * float( segment > 0 ? end / segment : 0 );
+                if ( i % 2 == 0 )
+                    res.back().push_back( p );
+                i = ( i + 1 ) % pattern.size();
+                if ( i % 2 == 0 )
+                    res.push_back( { p } );
+            }
+            end -= segment;
+            if ( i % 2 == 0 )
+                res.back().push_back( b );
+        }
+    }
+    return res;
+}
+
+// scale converts the stroke width and dash lengths to pixels
 Expected<void> stroke( FT_Library library, const Contours2f& contours, const Style& style, float scale, const Vector4f& color, Canvas& canvas )
 {
     const auto width = style.strokeWidth * scale;
     if ( !( std::abs( width ) <= cMaxPixelCoord ) )
         return unexpected( "SVG coordinates out of range" );
+    // FreeType does not resolve finer dash patterns, and there would be too many dashes
+    if ( !style.dashes.empty() && !( std::accumulate( style.dashes.begin(), style.dashes.end(), 0.f ) * scale >= 1.f / 64 ) )
+        return unexpected( "SVG dash pattern is too fine" );
     FT_Stroker stroker = nullptr;
     if ( FT_Stroker_New( library, &stroker ) )
         return unexpected( "Cannot create FreeType stroker" );
@@ -630,7 +704,8 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( style.miterLimit * 65536.f ) ) );
     const auto same = [] ( const FT_Vector& a, const FT_Vector& b ) { return a.x == b.x && a.y == b.y; };
     std::vector<FT_Vector> points;
-    for ( const auto& contour : contours )
+    const auto dashed = style.dashes.empty() ? Contours2f{} : dash( contours, style.dashes, style.dashOffset, scale );
+    for ( const auto& contour : style.dashes.empty() ? contours : dashed )
     {
         // FreeType stroker crashes on a subpath without a segment of nonzero length
         points.clear();

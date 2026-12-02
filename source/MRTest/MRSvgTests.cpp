@@ -228,7 +228,8 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { "<defs><style>rect { fill: red }</style></defs>", "Unsupported SVG element style" },
         { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
         { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
-        { R"(<g stroke-dasharray="1 1"/>)", "Unsupported SVG attribute stroke-dasharray" },
+        { R"(<g stroke-dasharray="1 -1"/>)", "Invalid stroke-dasharray 1 -1" },
+        { R"(<path d="M0 0L1 0" stroke="#000" stroke-dasharray="0.001"/>)", "SVG dash pattern is too fine" },
         { R"svg(<g marker="url(#m)"/>)svg", "Unsupported SVG attribute marker" },
         { R"svg(<g marker-start="url(#m)"/>)svg", "Unsupported SVG attribute marker-start" },
         { R"svg(<g marker-mid="url(#m)"/>)svg", "Unsupported SVG attribute marker-mid" },
@@ -259,6 +260,35 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );
     EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color::transparent() );
+}
+
+TEST( MRIOExtras, SvgRasterizeDashes )
+{
+    // a line through the only row of pixels, with dash ends on pixel borders
+    const auto row = [] ( const std::string& dashes )
+    {
+        const auto svg = R"svg(<svg viewBox="0 0 8 1"><path d="M0 0.5H8" stroke="#000" )svg" + dashes + "/></svg>";
+        const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 8, 1 } );
+        if ( !image )
+            return image.error();
+        std::string res;
+        for ( const auto& c : image->pixels )
+            res += c.a == 255 ? '#' : c.a == 0 ? '.' : '?';
+        return res;
+    };
+    EXPECT_EQ( row( R"(stroke-dasharray="2")" ), "##..##.." );
+    EXPECT_EQ( row( R"(stroke-dasharray="2 2" stroke-dashoffset="1")" ), "#..##..#" );
+    EXPECT_EQ( row( R"(stroke-dasharray="2,2" stroke-dashoffset="-1")" ), ".##..##." );
+    EXPECT_EQ( row( R"(style="stroke-dasharray: 1, 2, 3")" ), "#..###.#" );
+    EXPECT_EQ( row( R"(stroke-dasharray="0 0")" ), "########" );
+    // the pattern goes on through the vertices of a polyline, and its lengths are transformed as the stroke width
+    const std::string polyline = R"svg(<svg viewBox="0 0 16 2"><g transform="scale(2)"><polyline points="0 0.5 3 0.5 3 0.5 8 0.5" stroke="#000" stroke-dasharray="1"/></g></svg>)svg";
+    const auto image = ImageLoad::fromSvg( polyline.data(), polyline.size(), { 16, 2 } );
+    ASSERT_TRUE( image ) << image.error();
+    for ( int x = 0; x < 16; ++x )
+    {
+        EXPECT_EQ( ( *image )[Vector2i( x, 1 )].a, x % 4 < 2 ? 255 : 0 ) << x;
+    }
 }
 
 } // namespace MR

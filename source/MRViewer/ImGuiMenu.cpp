@@ -1674,9 +1674,9 @@ float ImGuiMenu::drawSelectionInformation_()
     textColor.w *= 0.5f;
     const ImVec4 selectedTextColor { 0.886f, 0.267f, 0.267f, 1.0f };
 
-    auto drawPrimitivesInfo = [&] ( const char* label, size_t value, size_t selected = 0 )
+    auto drawPrimitivesInfo = [&] ( const char* label, size_t value, size_t selected = 0, bool showZero = false )
     {
-        if ( value )
+        if ( value || showZero )
         {
             std::string valueStr;
             if ( selected )
@@ -1801,7 +1801,7 @@ float ImGuiMenu::drawSelectionInformation_()
         UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
     }
 
-    drawPrimitivesInfo( _tr( "Holes" ), holes );
+    drawPrimitivesInfo( _tr( "Holes" ), holes, 0, totalFaces > 0 ); // zero holes of a mesh means it is closed
     drawPrimitivesInfo( _tr( "Components" ), components );
 
 #ifndef MRVIEWER_NO_VOXELS

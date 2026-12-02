@@ -254,11 +254,13 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     const std::pair<std::string, std::string> errors[] = {
         { "<g><svg/></g>", "Unsupported SVG element svg" },
         { "<switch/>", "Unsupported SVG element switch" },
+        { "<foreignObject/>", "Unsupported SVG element foreignObject" },
         { "<defs><style>rect { fill: red }</style></defs>", "Unsupported SVG element style" },
         { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
         { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
         { R"(<g stroke-dasharray="1 -1"/>)", "Invalid stroke-dasharray 1 -1" },
-        { R"(<path d="M0 0L1 0" stroke="#000" stroke-dasharray="0.001"/>)", "SVG dash pattern is too fine" },
+        { R"(<path d="M0 0L1e5 0" stroke="#000" stroke-dasharray="0.01"/>)", "Too many points or contours in SVG shape" },
+        { R"(<path pathLength="2" d="M0 0L1 0" style="stroke: #000; stroke-dasharray: 1"/>)", "Unsupported SVG attribute pathLength" },
         { R"svg(<g marker="url(#m)"/>)svg", "Unsupported SVG attribute marker" },
         { R"svg(<g marker-start="url(#m)"/>)svg", "Unsupported SVG attribute marker-start" },
         { R"svg(<g marker-mid="url(#m)"/>)svg", "Unsupported SVG attribute marker-mid" },
@@ -318,6 +320,48 @@ TEST( MRIOExtras, SvgRasterizeDashes )
     {
         EXPECT_EQ( ( *image )[Vector2i( x, 1 )].a, x % 4 < 2 ? 255 : 0 ) << x;
     }
+
+    // a zero-length dash at the start is a dot of round caps, and no dash starts at the end of a path
+    const auto roundRow = [] ( const std::string& d, const std::string& dashes )
+    {
+        const auto svg = R"(<svg viewBox="0 0 10 1"><path d=")" + d + R"(" stroke="#000" stroke-linecap="round" stroke-dasharray=")" + dashes + R"("/></svg>)";
+        const auto roundImage = ImageLoad::fromSvg( svg.data(), svg.size(), { 10, 1 } );
+        if ( !roundImage )
+            return roundImage.error();
+        std::string res;
+        for ( const auto& c : roundImage->pixels )
+            res += c.a > 128 ? '#' : c.a < 16 ? '.' : '?';
+        return res;
+    };
+    EXPECT_EQ( roundRow( "M0.5 .5H9.5", "0 3" ), "#..#..#..." );
+    EXPECT_EQ( roundRow( "M1 .5H9", "2" ), "?##??##?.." );
+
+    // a dash through the start of a closed path has a join there instead of two caps, so the outer corner is filled
+    const std::string closed = R"(<svg viewBox="0 0 12 8"><path d="M1 1H11V7H1Z" fill="none" stroke="#000" stroke-width="2" stroke-dasharray="3 2"/></svg>)";
+    const auto closedImage = ImageLoad::fromSvg( closed.data(), closed.size(), { 12, 8 } );
+    ASSERT_TRUE( closedImage ) << closedImage.error();
+    EXPECT_EQ( ( *closedImage )[Vector2i( 0, 7 )], Color::black() );
+}
+
+// a miter limit beyond the range of FreeType's fixed-point format still gives miter joins
+TEST( MRIOExtras, SvgRasterizeMiterLimit )
+{
+    const std::string svg = R"(<svg viewBox="0 0 8 8"><path d="M1 7V1H7" fill="none" stroke="#000" stroke-width="2" stroke-miterlimit="1e30"/></svg>)";
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 8, 8 } );
+    ASSERT_TRUE( image ) << image.error();
+    // the tip of the miter at the top-left corner
+    EXPECT_EQ( ( *image )[Vector2i( 0, 7 )], Color::black() );
+}
+
+// an icon as exported from Figma, whose clip path covers the whole icon
+TEST( MRIOExtras, SvgRasterizeFigmaIcon )
+{
+    const std::string svg = R"svg(<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#clip0)"><path d="M4 4H20V20H4Z" fill="#1C9C01"/></g>)svg"
+        R"(<defs><clipPath id="clip0"><rect width="24" height="24" fill="white"/></clipPath></defs></svg>)";
+    const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 24, 24 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 12, 12 )], Color( 0x1C, 0x9C, 0x01 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::transparent() );
 }
 
 } // namespace MR

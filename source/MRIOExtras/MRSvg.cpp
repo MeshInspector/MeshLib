@@ -3,6 +3,7 @@
 
 #include "MRMesh/MRBezier.h"
 #include "MRMesh/MRBox.h"
+#include "MRMesh/MRContour.h"
 #include "MRMesh/MRFinally.h"
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
@@ -591,6 +592,11 @@ FT_Vector toFt( const Vector2f& p )
     return { FT_Pos( std::lround( p.x * 64.f ) ), FT_Pos( std::lround( p.y * 64.f ) ) };
 }
 
+bool same( const FT_Vector& a, const FT_Vector& b )
+{
+    return a.x == b.x && a.y == b.y;
+}
+
 struct SpanPaint
 {
     Canvas& canvas;
@@ -660,19 +666,23 @@ Contours2f dash( const Contours2f& contours, const std::vector<float>& pattern, 
         auto pos = std::fmod( double( offset ) * scale, period );
         if ( pos < 0 )
             pos += period;
-        for ( ; pos >= length( i ); i = ( i + 1 ) % pattern.size() )
+        // a zero-length dash at the offset is not skipped
+        for ( ; pos > length( i ) || ( pos == length( i ) && pos > 0 ); i = ( i + 1 ) % pattern.size() )
             pos -= length( i );
         // where the current dash or gap ends from the start of the current segment, dashes have even indices
         auto end = length( i ) - pos;
-        if ( i % 2 == 0 )
+        const auto first = res.size();
+        const bool startsWithDash = i % 2 == 0;
+        if ( startsWithDash )
             res.push_back( { contour.front() } );
         for ( size_t j = 1; j < contour.size(); ++j )
         {
             const auto a = contour[j - 1], b = contour[j];
             const double segment = ( b - a ).length();
-            for ( ; end <= segment; end += length( i ) )
+            // what ends at b is cut at the start of the next segment, so no dash starts at the end of the contour
+            for ( ; end < segment; end += length( i ) )
             {
-                const auto p = a + ( b - a ) * float( segment > 0 ? end / segment : 0 );
+                const auto p = a + ( b - a ) * float( end / segment );
                 if ( i % 2 == 0 )
                     res.back().push_back( p );
                 i = ( i + 1 ) % pattern.size();
@@ -682,6 +692,12 @@ Contours2f dash( const Contours2f& contours, const std::vector<float>& pattern, 
             end -= segment;
             if ( i % 2 == 0 )
                 res.back().push_back( b );
+        }
+        // a dash through the start of a closed contour is one dash with a join there
+        if ( startsWithDash && i % 2 == 0 && res.size() > first + 1 && same( toFt( contour.front() ), toFt( contour.back() ) ) )
+        {
+            res.back().insert( res.back().end(), res[first].begin() + 1, res[first].end() );
+            res.erase( res.begin() + first );
         }
     }
     return res;
@@ -693,16 +709,21 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     const auto width = style.strokeWidth * scale;
     if ( !( std::abs( width ) <= cMaxPixelCoord ) )
         return unexpected( "SVG coordinates out of range" );
-    // FreeType does not resolve finer dash patterns, and there would be too many dashes
-    if ( !style.dashes.empty() && !( std::accumulate( style.dashes.begin(), style.dashes.end(), 0.f ) * scale >= 1.f / 64 ) )
-        return unexpected( "SVG dash pattern is too fine" );
+    if ( !style.dashes.empty() )
+    {
+        double length = 0;
+        for ( const auto& contour : contours )
+            length += calcLength<Vector2f, double>( contour );
+        // fails early if the dashes would exceed 65535 outline points, estimating 4 points for each of length / period * size / 2 dashes
+        if ( !( length / ( std::accumulate( style.dashes.begin(), style.dashes.end(), 0. ) * scale ) * double( style.dashes.size() / 2 * 4 ) <= 65535 ) )
+            return unexpected( "Too many points or contours in SVG shape" );
+    }
     FT_Stroker stroker = nullptr;
     if ( FT_Stroker_New( library, &stroker ) )
         return unexpected( "Cannot create FreeType stroker" );
     MR_FINALLY { FT_Stroker_Done( stroker ); };
-    // the radius is in 26.6 and the miter limit is in 16.16 fixed-point format
-    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( style.miterLimit * 65536.f ) ) );
-    const auto same = [] ( const FT_Vector& a, const FT_Vector& b ) { return a.x == b.x && a.y == b.y; };
+    // the radius is in 26.6 and the miter limit, which SVG requires to be at least 1, is in 16.16 fixed-point format of 32 bits
+    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( std::clamp( style.miterLimit, 1.f, 32767.f ) * 65536.f ) ) );
     std::vector<FT_Vector> points;
     const auto dashed = style.dashes.empty() ? Contours2f{} : dash( contours, style.dashes, style.dashOffset, scale );
     for ( const auto& contour : style.dashes.empty() ? contours : dashed )
@@ -844,7 +865,7 @@ private:
         const std::string_view name = elem->Name();
         const bool group = elem == doc_.RootElement() || name == "g" || name == "a";
         // drawing them is not supported, and omitting them would give a wrong image
-        const bool unsupported = !group && ( name == "use" || name == "image" || name == "text" || name == "svg" || name == "switch" );
+        const bool unsupported = !group && ( name == "use" || name == "image" || name == "text" || name == "svg" || name == "switch" || name == "foreignObject" );
         Contours2f contours;
         if ( !group && !unsupported )
         {
@@ -897,6 +918,9 @@ private:
             }
             if ( const auto color = style.currentStroke ? style.color : style.stroke )
             {
+                // pathLength rescales the dashes
+                if ( !style.dashes.empty() && elem->Attribute( "pathLength" ) )
+                    return unexpected( "Unsupported SVG attribute pathLength" );
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
                 if ( auto res = stroke( library, contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;

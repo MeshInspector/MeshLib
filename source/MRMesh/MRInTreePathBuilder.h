@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MRVector.h"
+#include <cfloat>
 
 namespace MR
 {
@@ -15,6 +16,12 @@ public:
     /// finds the path in tree from start vertex to finish vertex;
     /// returns empty path if start == finish or if they belong to different trees of the forest
     [[nodiscard]] MRMESH_API EdgePath build( VertId start, VertId finish ) const;
+
+    /// returns the sum of given metric over the edges of the path in tree from start vertex to finish vertex
+    /// (the same as calcPathMetric( build( start, finish ), metric ), but without building the path and any memory allocations);
+    /// returns 0 if start == finish and DBL_MAX if they belong to different trees of the forest;
+    /// for a non-negative metric, returns immediately as soon as the sum exceeds maxPathMetric (then the returned value is greater than maxPathMetric, but can be less than the full sum)
+    [[nodiscard]] MRMESH_API double calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric, double maxPathMetric = DBL_MAX ) const;
 
 private:
     /// given a vertex, returns the edge from it toward the root

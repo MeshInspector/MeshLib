@@ -391,6 +391,25 @@ TEST( MRMesh, InTreePathBuilder )
 
     EXPECT_TRUE( builder.build( a, a ).empty() );
     EXPECT_TRUE( builder.build( a, c ).empty() ); // different trees
+
+    // direction-dependent metric to check that the edges are taken in the direction of the path
+    const EdgeMetric metric = [&]( EdgeId e ) { return mesh.edgeLength( e.undirected() ) + ( e.odd() ? 1.0f : 0.0f ); };
+    EXPECT_EQ( builder.calcPathMetric( a, a, metric ), 0.0 );
+    EXPECT_EQ( builder.calcPathMetric( a, c, metric ), DBL_MAX );
+    for ( auto u : mesh.topology.getValidVerts() )
+        for ( auto v : mesh.topology.getValidVerts() )
+        {
+            const auto p = builder.build( u, v );
+            const double expected = p.empty() && u != v ? DBL_MAX : calcPathMetric( p, metric );
+            EXPECT_NEAR( builder.calcPathMetric( u, v, metric ), expected, 1e-6 );
+            if ( expected == DBL_MAX )
+                continue;
+            EXPECT_NEAR( builder.calcPathMetric( u, v, metric, expected + 1e-3 ), expected, 1e-6 );
+            if ( expected > 0 )
+            {
+                EXPECT_GT( builder.calcPathMetric( u, v, metric, expected / 2 ), expected / 2 );
+            }
+        }
 }
 
 } //namespace MR

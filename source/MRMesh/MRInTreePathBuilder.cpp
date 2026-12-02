@@ -64,6 +64,60 @@ EdgeId InTreePathBuilder::getEdgeBack_( VertId v0 ) const
     return {};
 }
 
+double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric, double maxPathMetric ) const
+{
+    auto ds = vertDistance_[start];
+    auto df = vertDistance_[finish];
+    if ( ds < 0 || df < 0 )
+    {
+        assert( false );
+        return DBL_MAX;
+    }
+
+    double res = 0;
+    // the path goes from start toward the branch vertex along edges back, and then from the branch vertex to finish along symmetric edges
+    auto oneStartStep = [&]()
+    {
+        const auto e = getEdgeBack_( start );
+        assert( e );
+        res += metric( e );
+        start = topology_.dest( e );
+        --ds;
+    };
+    auto oneFinishStep = [&]()
+    {
+        const auto e = getEdgeBack_( finish );
+        assert( e );
+        res += metric( e.sym() );
+        finish = topology_.dest( e );
+        --df;
+    };
+
+    while ( ds > df )
+    {
+        oneStartStep();
+        if ( res > maxPathMetric )
+            return res;
+    }
+    while ( df > ds )
+    {
+        oneFinishStep();
+        if ( res > maxPathMetric )
+            return res;
+    }
+
+    while ( start != finish )
+    {
+        if ( ds == 0 )
+            return DBL_MAX; // both roots are reached, so start and finish are in different trees
+        oneStartStep();
+        oneFinishStep();
+        if ( res > maxPathMetric )
+            return res;
+    }
+    return res;
+}
+
 EdgePath InTreePathBuilder::build( VertId start, VertId finish ) const
 {
     MR_TIMER;

@@ -34,6 +34,15 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
     const EdgeMetric& curvMetric, double maxNeckLength,
     const ProgressCallback& progress = {} );
 
+/// finds narrow necks as loops in the mesh, and returns the faces of the largest by area component bounded by them:
+/// 1) builds the minimal spanning tree of the mesh vertices with given metric (e.g. edgeLengthMetric),
+/// 2) for every edge not from the tree, considers the loop formed by the edge and the path in the tree between its ends,
+/// 3) cuts the mesh along all loops with euclidean length at most maxNeckLength and the area of the mesh on each side at least minSideArea
+///    (the area is considered infinite if the loop does not separate the mesh, see computeTreeLoopLeftAreas)
+[[nodiscard]] MRMESH_API Expected<FaceBitSet> findLargestSegmentByNarrowLoops( const Mesh& mesh,
+    const EdgeMetric& metric, double maxNeckLength, double minSideArea,
+    const ProgressCallback& progress = {} );
+
 /// executes grouping of segments till desired number of segments is reached,
 /// then returns for each face the root face of its segment (all faces of one segment share the same root);
 /// call getUniqueRootIds( roots, topology.getValidFaces() ) to convert it into Face2RegionMap

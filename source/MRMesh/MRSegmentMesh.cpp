@@ -8,6 +8,9 @@
 #include "MRUnionFind.h"
 #include "MRColor.h"
 #include "MRHexPalette.h"
+#include "MRTunnelDetector.h"
+#include "MRInTreePathBuilder.h"
+#include "MREdgeMetric.h"
 #include "MRTimer.h"
 
 namespace MR
@@ -36,6 +39,56 @@ Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeM
     const auto segmentBds = findSegmentBoundaries( mesh.topology, findSegmentRoots( mesh.topology, *maybeOrder,
         mesh.topology.numValidFaces() - (int)maybeOrder->size() ) );
     auto res = MeshComponents::getLargestComponent( mesh, MeshComponents::PerEdge, &segmentBds );
+
+    if ( !reportProgress( progress, 1.0f ) )
+        return unexpectedOperationCanceled();
+    return res;
+}
+
+Expected<FaceBitSet> findLargestSegmentByNarrowLoops( const Mesh& mesh, const EdgeMetric& metric, double maxNeckLength, double minSideArea, const ProgressCallback& progress )
+{
+    MR_TIMER;
+    if ( !metric )
+        return unexpected( "no metric given" );
+    const auto& topology = mesh.topology;
+
+    auto maybeTree = findMinimalSpanningTree( mesh, true, metric, subprogress( progress, 0.0f, 0.4f ) );
+    if ( !maybeTree )
+        return unexpected( std::move( maybeTree.error() ) );
+    const auto& tree = *maybeTree;
+
+    const auto leftArea = computeTreeLoopLeftAreas( mesh, tree );
+    if ( !reportProgress( progress, 0.6f ) )
+        return unexpectedOperationCanceled();
+
+    // not-tree edges forming narrow loops with large areas on both sides
+    const InTreePathBuilder builder( topology, tree );
+    const auto lengthMetric = edgeLengthMetric( mesh );
+    UndirectedEdgeBitSet loopEdges( topology.undirectedEdgeSize() );
+    if ( !BitSetParallelForAll( loopEdges, [&]( UndirectedEdgeId ue )
+    {
+        if ( topology.isLoneEdge( ue ) || tree.test( ue ) )
+            return;
+        const EdgeId e = ue;
+        if ( leftArea[e] < minSideArea || leftArea[e.sym()] < minSideArea )
+            return;
+        const double maxPathLength = maxNeckLength - lengthMetric( e );
+        if ( maxPathLength < 0 || builder.calcPathMetric( topology.dest( e ), topology.org( e ), lengthMetric, maxPathLength ) > maxPathLength )
+            return;
+        loopEdges.set( ue );
+    }, subprogress( progress, 0.6f, 0.9f ) ) )
+        return unexpectedOperationCanceled();
+
+    // add the tree edges of all found loops
+    UndirectedEdgeBitSet cutEdges = loopEdges;
+    for ( auto ue : loopEdges )
+    {
+        const EdgeId e = ue;
+        for ( auto pe : builder.build( topology.dest( e ), topology.org( e ) ) )
+            cutEdges.set( pe.undirected() );
+    }
+
+    auto res = MeshComponents::getLargestComponent( mesh, MeshComponents::PerEdge, &cutEdges );
 
     if ( !reportProgress( progress, 1.0f ) )
         return unexpectedOperationCanceled();

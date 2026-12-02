@@ -101,6 +101,7 @@
     <ClCompile Include="MRTriangleIntersectionTests.cpp" />
     <ClCompile Include="MRMeshVoxelsConverter.cpp" />
     <ClCompile Include="MRTorusTests.cpp" />
+    <ClCompile Include="MRGridPlateTests.cpp" />
     <ClCompile Include="MRTriMathTests.cpp" />
     <ClCompile Include="MRTunnelDetectorTests.cpp" />
     <ClCompile Include="MRVolumeToMeshByPartsTests.cpp" />

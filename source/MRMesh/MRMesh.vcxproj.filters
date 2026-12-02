@@ -744,6 +744,9 @@
     <ClInclude Include="MRPrism.h">
       <Filter>Source Files\Primitives</Filter>
     </ClInclude>
+    <ClInclude Include="MRGridPlate.h">
+      <Filter>Source Files\Primitives</Filter>
+    </ClInclude>
     <ClInclude Include="MRChangeLabelAction.h">
       <Filter>Source Files\History</Filter>
     </ClInclude>
@@ -2007,6 +2010,9 @@
       <Filter>Source Files\Algorithms</Filter>
     </ClCompile>
     <ClCompile Include="MRPrism.cpp">
+      <Filter>Source Files\Primitives</Filter>
+    </ClCompile>
+    <ClCompile Include="MRGridPlate.cpp">
       <Filter>Source Files\Primitives</Filter>
     </ClCompile>
     <ClCompile Include="MRProgressReadWrite.cpp">

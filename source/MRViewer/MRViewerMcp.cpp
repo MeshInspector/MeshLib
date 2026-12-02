@@ -388,7 +388,7 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
     auto pause = [interval]
     {
         if ( interval > 0 )
-            std::this_thread::sleep_for( std::chrono::duration<float>( interval ) );
+            std::this_thread::sleep_for( std::chrono::microseconds( std::lround( interval * 1e6f ) ) ); // not duration<float>: it rounds away when added to now()
     };
 
     // mouseMove between hover-resolve and click matters for many plugins; follow the pattern used

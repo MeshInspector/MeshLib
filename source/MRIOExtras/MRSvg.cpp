@@ -1148,13 +1148,14 @@ private:
         auto ry = elem->FloatAttribute( "ry", 0.f );
         if ( width == 0.f || height == 0.f )
             return {};
+        // like its equivalent path in SVG, which sets the dash pattern, the rect starts at ( x + rx, y ) and goes in +x direction
         if ( rx == 0.f && ry == 0.f )
         {
             Contour2f rect {
                 { x, y },
-                { x, y + height },
-                { x + width, y + height },
                 { x + width, y },
+                { x + width, y + height },
+                { x, y + height },
                 { x, y },
             };
             return { { std::move( rect ) } };
@@ -1171,7 +1172,7 @@ private:
             if ( height / 2.f < ry )
                 ry = height / 2.f;
 
-            Contour2f points;
+            Contour2f points{ Vector2f{ x + rx, y } };
             for ( auto p : getEllipsePoints( {
                 .cx = x + width - rx,
                 .cy = y + ry,
@@ -1208,7 +1209,8 @@ private:
                 .a1 = -PI2_F,
             } ) )
                 points.emplace_back( p );
-            close( points );
+            // the last arc ends at the start up to rounding errors
+            points.back() = points.front();
             return { { std::move( points ) } };
         }
     }

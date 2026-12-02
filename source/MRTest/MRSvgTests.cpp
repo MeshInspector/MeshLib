@@ -76,6 +76,35 @@ TEST( MRIOExtras, SvgArcFlags )
     EXPECT_TRUE( image ) << image.error();
 }
 
+// a rect starts at ( x + rx, y ) and goes in +x direction as its equivalent path in SVG, which sets its dash pattern
+TEST( MRIOExtras, SvgRectDirection )
+{
+    const std::pair<std::string, float> rects[] = { { "0", 1.f }, { "2", 3.f } };
+    for ( const auto& [rx, startX] : rects )
+    {
+        const auto svg = R"(<svg viewBox="0 0 12 8"><rect x="1" y="1" width="10" height="6" rx=")" + rx + R"("/></svg>)";
+        const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+        ASSERT_TRUE( loaded ) << loaded.error();
+        EXPECT_TRUE( loaded->topology.isClosed() ) << rx;
+        EXPECT_EQ( loaded->topology.numValidVerts(), rx == "0" ? 4 : 132 ) << rx;
+        // Y axis is flipped
+        EXPECT_EQ( loaded->points[0_v], Vector3f( startX, -1.f, 0.f ) ) << rx;
+        EXPECT_EQ( loaded->points[1_v].y, -1.f ) << rx;
+        EXPECT_GT( loaded->points[1_v].x, startX ) << rx;
+    }
+
+    const auto draw = [] ( const std::string& shape )
+    {
+        const auto svg = R"(<svg viewBox="0 0 12 8"><)" + shape + R"( fill="none" stroke="#000" stroke-width="2" stroke-dasharray="3 2"/></svg>)";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 24, 16 } );
+    };
+    const auto rect = draw( R"(rect x="1" y="1" width="10" height="6")" );
+    ASSERT_TRUE( rect ) << rect.error();
+    const auto path = draw( R"(path d="M1 1H11V7H1Z")" );
+    ASSERT_TRUE( path ) << path.error();
+    EXPECT_TRUE( rect->pixels == path->pixels );
+}
+
 // shapes without their geometry attributes or with empty ones are empty
 TEST( MRIOExtras, SvgMissingAttributes )
 {

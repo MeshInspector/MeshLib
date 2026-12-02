@@ -577,30 +577,18 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
     // each triangle has 3 edges, inner edges are shared by two region triangles
     res.numUndirectedEdges = ( 3 * res.numFaces + res.numBdEdges ) / 2;
 
-    std::atomic<int> numVerts{ 0 }, numVertFans{ 0 }, numNonManifoldVerts{ 0 };
-    BitSetParallelFor( topology.getValidVerts(), [&]( VertId v )
+    res.numVerts = int( getIncidentVerts( topology, region ).count() );
+
+    // the number of fans around a vertex is the number of left boundary edges originating in it, or 1 if there are none
+    VertBitSet bdVerts( topology.vertSize() ), nonManifoldVerts( topology.vertSize() );
+    for ( EdgeId e : leftBd )
     {
-        bool incident = false;
-        int fans = 0; // the number of left boundary edges originating in v
-        for ( EdgeId e : orgRing( topology, v ) )
-        {
-            if ( !contains( region, topology.left( e ) ) )
-                continue;
-            incident = true;
-            if ( leftBd.test( e ) )
-                ++fans;
-        }
-        if ( !incident )
-            return;
-        fans = std::max( fans, 1 ); // all faces around v are in region
-        numVerts.fetch_add( 1, std::memory_order_relaxed );
-        numVertFans.fetch_add( fans, std::memory_order_relaxed );
-        if ( fans > 1 )
-            numNonManifoldVerts.fetch_add( 1, std::memory_order_relaxed );
-    } );
-    res.numVerts = numVerts;
-    res.numVertFans = numVertFans;
-    res.numNonManifoldVerts = numNonManifoldVerts;
+        const auto v = topology.org( e );
+        if ( bdVerts.test_set( v ) )
+            nonManifoldVerts.set( v );
+    }
+    res.numVertFans = res.numVerts - int( bdVerts.count() ) + res.numBdEdges;
+    res.numNonManifoldVerts = int( nonManifoldVerts.count() );
 
     // count boundary loops, continuing each loop inside the same fan of region faces in every vertex
     for ( EdgeId e0 : leftBd )

@@ -2015,7 +2015,7 @@ bool inputTextCentered( const char* label, std::string& str, float width /*= 0.0
     return inputText( label, str, flags, callback, user_data );
 }
 
-void inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/ )
+void inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/, const std::string& tooltip /*= {}*/ )
 {
     const auto& style = ImGui::GetStyle();
     const auto estimatedSize = ImGui::CalcTextSize( str.c_str() );
@@ -2043,6 +2043,8 @@ void inputTextCenteredReadOnly( const char* label, const std::string& str, float
         // non-selectable variant: LabelText draws its value at pos + FramePadding, so the centering trick above carries over
         ImGui::LabelText( ( std::string( "##" ) + label ).c_str(), "%s", str.c_str() );
     ImGui::PopStyleColor();
+    if ( !tooltip.empty() )
+        setTooltipIfHovered( tooltip );
 
     std::size_t endOfLabel = std::string_view( label ).find( "##" );
 
@@ -2155,6 +2157,28 @@ void notificationFrame( NotificationType type, const std::string& str )
 
     ImGui::SetCursorPos( pos );
     ImGui::Dummy( ImVec2( width, textSize.y + 2 * StyleConsts::Notification::cTextFramePadding.y * UI::scale() ) );
+}
+
+namespace detail
+{
+
+bool textFits( const std::string& text, float width )
+{
+    return ImGui::CalcTextSize( text.c_str() ).x <= width;
+}
+
+void rightAlignedText( const std::string& text, const std::string& tooltip )
+{
+    const ImVec2 textSize = ImGui::CalcTextSize( text.c_str() );
+    const ImVec2 cursorPos = ImGui::GetCursorPos();
+    // keeps the item size independent of the alignment
+    ImGui::Dummy( textSize );
+    ImGui::SetCursorPos( { cursorPos.x + ImGui::GetContentRegionAvail().x - textSize.x, cursorPos.y } );
+    ImGui::TextUnformatted( text.c_str() );
+    if ( !tooltip.empty() )
+        setTooltipIfHovered( tooltip );
+}
+
 }
 
 void setTooltipIfHovered( const std::string& text )

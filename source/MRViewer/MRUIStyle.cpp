@@ -2015,7 +2015,7 @@ bool inputTextCentered( const char* label, std::string& str, float width /*= 0.0
     return inputText( label, str, flags, callback, user_data );
 }
 
-void inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/, const std::string& tooltip /*= {}*/ )
+bool inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/, const std::string& tooltip /*= {}*/ )
 {
     const auto& style = ImGui::GetStyle();
     const auto estimatedSize = ImGui::CalcTextSize( str.c_str() );
@@ -2043,7 +2043,9 @@ void inputTextCenteredReadOnly( const char* label, const std::string& str, float
         // non-selectable variant: LabelText draws its value at pos + FramePadding, so the centering trick above carries over
         ImGui::LabelText( ( std::string( "##" ) + label ).c_str(), "%s", str.c_str() );
     ImGui::PopStyleColor();
-    if ( !tooltip.empty() )
+    // the same condition as in setTooltipIfHovered
+    const bool tooltipShown = !tooltip.empty() && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) && !ImGui::IsItemActive();
+    if ( tooltipShown )
         setTooltipIfHovered( tooltip );
 
     std::size_t endOfLabel = std::string_view( label ).find( "##" );
@@ -2057,6 +2059,7 @@ void inputTextCenteredReadOnly( const char* label, const std::string& str, float
         if ( labelColor )
             ImGui::PopStyleColor();
     }
+    return tooltipShown;
 }
 
 const std::pair<const char*, ImU32>& notificationChar( NotificationType type )
@@ -2164,16 +2167,13 @@ namespace detail
 
 bool textFits( const std::string& text, float width )
 {
-    return ImGui::CalcTextSize( text.c_str() ).x <= width;
+    return ImGui::CalcTextSize( text.c_str() ).x < width;
 }
 
 void rightAlignedText( const std::string& text, const std::string& tooltip )
 {
-    const ImVec2 textSize = ImGui::CalcTextSize( text.c_str() );
-    const ImVec2 cursorPos = ImGui::GetCursorPos();
-    // keeps the item size independent of the alignment
-    ImGui::Dummy( textSize );
-    ImGui::SetCursorPos( { cursorPos.x + ImGui::GetContentRegionAvail().x - textSize.x, cursorPos.y } );
+    const float textWidth = ImGui::CalcTextSize( text.c_str() ).x;
+    ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, ImGui::GetContentRegionAvail().x - textWidth ) );
     ImGui::TextUnformatted( text.c_str() );
     if ( !tooltip.empty() )
         setTooltipIfHovered( tooltip );

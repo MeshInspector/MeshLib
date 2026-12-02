@@ -1692,13 +1692,13 @@ float ImGuiMenu::drawSelectionInformation_()
     auto drawUnitInfo = [&] <class Units> ( const char* label, auto&& value, Units )
     {
         ImGui::SetNextItemWidth( itemWidth );
-        UI::readOnlyValue<Units>( label, value, textColor, {}, labelColor );
+        return UI::readOnlyValue<Units>( label, value, textColor, {}, labelColor );
     };
 
     auto drawDimensionsVec3 = [&] <class Units> ( const char* label, auto&& value, Units, std::optional<ImVec4> valueColor = {} )
     {
         ImGui::SetNextItemWidth( getSceneInfoItemWidth_() );
-        UI::readOnlyValue<Units>( label, value, valueColor ? *valueColor : textColor, {}, labelColor );
+        return UI::readOnlyValue<Units>( label, value, valueColor ? *valueColor : textColor, {}, labelColor );
     };
 
     if ( selectedObjs.size() == 1 )
@@ -1724,29 +1724,31 @@ float ImGuiMenu::drawSelectionInformation_()
             if ( showLocalBox )
             {
                 boldFont.pushFont();
-                drawDimensionsVec3( _tr( "Local Box Size" ), selectionLocalBox_.size(), LengthUnit{}, labelColor );
+                const bool valueTooltip = drawDimensionsVec3( _tr( "Local Box Size" ), selectionLocalBox_.size(), LengthUnit{}, labelColor );
                 boldFont.popFont();
-                UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !valueTooltip )
+                    UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the local object space." ) );
 
-                drawDimensionsVec3( _tr( "Local Box Min" ), selectionLocalBox_.min, LengthUnit{} );
-                UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !drawDimensionsVec3( _tr( "Local Box Min" ), selectionLocalBox_.min, LengthUnit{} ) )
+                    UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the local object space." ) );
 
-                drawDimensionsVec3( _tr( "Local Box Max" ), selectionLocalBox_.max, LengthUnit{} );
-                UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !drawDimensionsVec3( _tr( "Local Box Max" ), selectionLocalBox_.max, LengthUnit{} ) )
+                    UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the local object space." ) );
             }
             break;
 
         case CoordType::World:
             boldFont.pushFont();
-            drawDimensionsVec3( _tr( "World Box Size" ), selectionWorldBox_.size(), LengthUnit{}, labelColor );
+            const bool valueTooltip = drawDimensionsVec3( _tr( "World Box Size" ), selectionWorldBox_.size(), LengthUnit{}, labelColor );
             boldFont.popFont();
-            UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the world space." ) );
+            if ( !valueTooltip )
+                UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the world space." ) );
 
-            drawDimensionsVec3( _tr( "World Box Min" ), selectionWorldBox_.min, LengthUnit{} );
-            UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the world space." ) );
+            if ( !drawDimensionsVec3( _tr( "World Box Min" ), selectionWorldBox_.min, LengthUnit{} ) )
+                UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the world space." ) );
 
-            drawDimensionsVec3( _tr( "World Box Max" ), selectionWorldBox_.max, LengthUnit{} );
-            UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the world space." ) );
+            if ( !drawDimensionsVec3( _tr( "World Box Max" ), selectionWorldBox_.max, LengthUnit{} ) )
+                UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the world space." ) );
 
             break;
         }
@@ -1768,33 +1770,33 @@ float ImGuiMenu::drawSelectionInformation_()
 
     if ( totalFaces )
     {
-        drawUnitInfo( _tr( "Volume" ), totalVolume, VolumeUnit{} );
-        UI::setTooltipIfHovered( _tr( "The volume surrounded by the mesh(es) in the world space." ) );
+        if ( !drawUnitInfo( _tr( "Volume" ), totalVolume, VolumeUnit{} ) )
+            UI::setTooltipIfHovered( _tr( "The volume surrounded by the mesh(es) in the world space." ) );
 
         ImGui::SetNextItemWidth( itemWidth );
         if ( totalSelectedArea > 0 )
         {
             UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, selectedTextColor,
-                { .decorationFormatString = valueToString<AreaUnit>( totalSelectedArea ) + " / {}" }, labelColor );
+                { .decorationFormatString = valueToString<AreaUnit>( totalSelectedArea ) + " / {}" }, labelColor, false );
             UI::setTooltipIfHovered( _tr( "Selected / Total surface area in the world space." ) );
         }
         else
         {
-            UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, textColor, {}, labelColor );
-            UI::setTooltipIfHovered( _tr( "Total surface area in the world space." ) );
+            if ( !UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, textColor, {}, labelColor ) )
+                UI::setTooltipIfHovered( _tr( "Total surface area in the world space." ) );
         }
     }
 
     if ( totalLength > 0 )
     {
-        drawUnitInfo( _tr( "Length" ), totalLength, LengthUnit{} );
-        UI::setTooltipIfHovered( _tr( "The length of the lines in the world space." ) );
+        if ( !drawUnitInfo( _tr( "Length" ), totalLength, LengthUnit{} ) )
+            UI::setTooltipIfHovered( _tr( "The length of the lines in the world space." ) );
     }
 
     if ( selectedObjs.size() == 1 && avgEdgeLen > 0 )
     {
-        drawUnitInfo( _tr( "Avg Edge Length" ), avgEdgeLen, LengthUnit{} );
-        UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
+        if ( !drawUnitInfo( _tr( "Avg Edge Length" ), avgEdgeLen, LengthUnit{} ) )
+            UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
     }
 
     drawPrimitivesInfo( _tr( "Holes" ), holes );

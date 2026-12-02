@@ -237,9 +237,11 @@ void WindowRectAllocator::setFreeNextWindowPos( const char* expectedWindowName, 
 
         FindFreeRectResult result{ .rect = windowBox, .ok = false };
         // with multi-viewport, a window outside the application window (e.g. restored on another monitor) stays on its monitor,
-        // and a window inside it goes out to the monitor only if the application window has no free place for it
-        if ( !multiViewport || appWindowBox.contains( windowBox ) )
+        // and a window inside it is placed within the part of the application window on that monitor, or anywhere on the monitor if there is no free place there
+        if ( !multiViewport )
             result = findFreeRectIn( appWindowBox );
+        else if ( const auto visibleAppWindowBox = appWindowBox.intersection( monitorBox ); visibleAppWindowBox.valid() && appWindowBox.contains( windowBox ) )
+            result = findFreeRectIn( visibleAppWindowBox );
         if ( multiViewport && !result.ok )
             result = findFreeRectIn( monitorBox );
 

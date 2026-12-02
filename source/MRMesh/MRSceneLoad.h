@@ -10,9 +10,7 @@ namespace MR::SceneLoad
 struct Settings
 {
     /// if both targetUnit and loadedObject.lengthUnit are not nullopt,
-    /// then adjusts transformations of the loaded objects to match target units;
-    /// if both targetUnit and loadedObject.dataLengthUnit are not nullopt,
-    /// then rescales the data of the loaded objects (e.g. voxel size) to match target units
+    /// then converts the loaded objects to target units by Object::changeLengthUnits
     std::optional<LengthUnit> targetUnit;
 
     /// to report loading progress and allow the user to cancel it

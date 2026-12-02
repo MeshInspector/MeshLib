@@ -70,15 +70,7 @@ public:
             if ( obj )
             {
                 if ( targetUnit_ && res->lengthUnit && *targetUnit_ != *res->lengthUnit )
-                {
-                    const auto s = getUnitInfo( *res->lengthUnit ).conversionFactor / getUnitInfo( *targetUnit_ ).conversionFactor;
-                    auto xf = obj->xf();
-                    xf.A *= s;
-                    xf.b *= s;
-                    obj->setXf( xf );
-                }
-                if ( targetUnit_ && res->dataLengthUnit && *targetUnit_ != *res->dataLengthUnit )
-                    obj->applyScale( convertUnits( *res->dataLengthUnit, *targetUnit_, 1.f ) );
+                    obj->changeLengthUnits( getUnitInfo( *res->lengthUnit ).conversionFactor / getUnitInfo( *targetUnit_ ).conversionFactor );
                 loadedObjects_.emplace_back( std::move( obj ) );
             }
         if ( prevObjectCount != loadedObjects_.size() )

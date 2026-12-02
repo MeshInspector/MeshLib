@@ -621,6 +621,14 @@ void ObjectVoxels::applyScale( float scaleFactor )
     ObjectMeshHolder::applyScale( scaleFactor );
 }
 
+void ObjectVoxels::changeLengthUnits( float scaleFactor )
+{
+    applyScale( scaleFactor );
+    auto xf = this->xf();
+    xf.b *= scaleFactor;
+    setXf( xf );
+}
+
 void ObjectVoxels::serializeFields_( Json::Value& root ) const
 {
     VisualObject::serializeFields_( root );

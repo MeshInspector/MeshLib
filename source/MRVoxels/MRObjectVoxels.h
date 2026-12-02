@@ -32,6 +32,9 @@ public:
 
     MRVOXELS_API virtual void applyScale( float scaleFactor ) override;
 
+    /// rescales voxel size and translation, so the voxel size is in new units
+    MRVOXELS_API virtual void changeLengthUnits( float scaleFactor ) override;
+
     /// Returns iso surface, empty if iso value is not set
     const std::shared_ptr<Mesh>& surface() const { return data_.mesh; }
 

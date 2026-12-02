@@ -175,13 +175,12 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
                     nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
             }
             #endif
-            // e.g. DICOM voxel size is in meters
-            if ( auto& res = nodeAndRes.result; res && targetUnit && res->dataLengthUnit && *targetUnit != *res->dataLengthUnit )
+            if ( auto& res = nodeAndRes.result; res && targetUnit && res->lengthUnit && *targetUnit != *res->lengthUnit )
             {
-                const auto s = convertUnits( *res->dataLengthUnit, *targetUnit, 1.f );
+                const auto s = convertUnits( *res->lengthUnit, *targetUnit, 1.f );
                 for ( auto& obj : res->objs )
-                    obj->applyScale( s );
-                res->dataLengthUnit = targetUnit;
+                    obj->changeLengthUnits( s );
+                res->lengthUnit = targetUnit;
             }
             completed += 1;
         } );

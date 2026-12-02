@@ -1016,11 +1016,17 @@ Expected<LoadedObjects> makeObjectVoxelsFromDicomFolder( const std::filesystem::
     for ( size_t i = 0; i < loaded.size(); ++i )
     {
         if ( auto obj = loaded[i].and_then( [] ( const DicomVolumeAsVdb& vdb ) { return createObjectVoxels( vdb ); } ) )
+        {
+            // image position is in millimeters, convert it in meters as voxel size
+            auto xf = ( *obj )->xf();
+            xf.b /= 1000.f;
+            ( *obj )->setXf( xf );
             res.objs.push_back( std::move( *obj ) );
+        }
         else
             res.warnings += fmt::format( "Failed to load some voxel objects: {}\n", obj.error() );
     }
-    res.dataLengthUnit = LengthUnit::meters;
+    res.lengthUnit = LengthUnit::meters;
 
     return res;
 }
@@ -1029,7 +1035,7 @@ static Expected<LoadedObjects> makeObjectVoxelsFromDicomFile( const std::filesys
 {
     return makeObjectFromVoxelsFile( file, callback ).transform( [] ( LoadedObjects&& res )
     {
-        res.dataLengthUnit = LengthUnit::meters;
+        res.lengthUnit = LengthUnit::meters;
         return std::move( res );
     } );
 }

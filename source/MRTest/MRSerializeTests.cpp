@@ -3,8 +3,6 @@
 #include "MRMesh/MRObjectSave.h"
 #include "MRMesh/MRObjectLoad.h"
 #include "MRMesh/MRObjectMesh.h"
-#include "MRMesh/MRObjectCAD.h"
-#include "MRMesh/MRFittedBSplineSurface.h"
 #include "MRMesh/MRObjectPoints.h"
 #include "MRMesh/MRDistanceMeasurementObject.h"
 #include "MRMesh/MRPointMeasurementObject.h"
@@ -66,60 +64,6 @@ TEST( MRMesh, SerializeObjectMesh )
     // meshes are equal but not shared
     EXPECT_EQ( *m0->meshPtr(), *m1->meshPtr() );
     EXPECT_NE( m0->meshPtr(), m1->meshPtr() );
-}
-
-// the CAD faces of the mesh faces and the surfaces of all types must survive saving and loading a scene
-TEST( MRMesh, SerializeObjectCAD )
-{
-    auto mesh = std::make_shared<Mesh>( makeCube() );
-    Face2CadFaceMap faceMap( mesh->topology.faceSize() );
-    for ( auto f = faceMap.beginId(); f < faceMap.endId(); ++f )
-        faceMap[f] = CadFaceId( f / 2 );
-
-    auto bspline = std::make_shared<FittedBSplineSurface>();
-    bspline->surface = { .degreeU = 1, .degreeV = 1, .knotsU = { 0., 0., 1., 1. }, .knotsV = { 0., 0., 1., 1. },
-        .controlPoints = { Vector3d( 0, 0, 0 ), Vector3d( 0, 1, 0 ), Vector3d( 1, 0, 0 ), Vector3d( 1, 1, 1 ) } };
-    bspline->maxError = 0.25;
-    bspline->buildGrid( 3 );
-    const Vector<SmoothSurface, CadFaceId> surfaces = {
-        Plane3d( Vector3d( 0, 0, 1 ), 0.5 ),
-        Cylinder3d( Vector3d( 1, 2, 3 ), Vector3d( 0, 1, 0 ), 0.1, 2 ),
-        Cone3d( Line3d( Vector3d( 1, 2, 3 ), Vector3d( 1, 0, 0 ) ), 0.3, 4 ),
-        Sphere3d( Vector3d( 1, 2, 3 ), 1.0 / 3 ),
-        Torus3d( Vector3d( 1, 2, 3 ), Vector3d( 0, 0, 1 ), 2, 0.5 ),
-        bspline
-    };
-
-    Object o;
-    o.setName( "root" );
-    auto cad = std::make_shared<ObjectCAD>();
-    cad->setName( "cad" );
-    cad->setCad( mesh, faceMap, surfaces );
-    o.addChild( cad );
-    UniqueTemporaryFolder f;
-    auto mruPath = f / "cad.mru";
-    auto s = serializeObjectTree( o, mruPath );
-    EXPECT_TRUE( s.has_value() ) << ( s.has_value() ? "" : s.error() );
-    auto l = loadSceneFromAnySupportedFormat( mruPath );
-    ASSERT_TRUE( l.has_value() ) << l.error();
-    ASSERT_TRUE( l->obj );
-    ASSERT_EQ( l->obj->children().size(), 1 );
-    auto loaded = l->obj->children()[0]->asType<ObjectCAD>();
-    ASSERT_TRUE( loaded );
-    ASSERT_TRUE( loaded->meshPtr() );
-    EXPECT_EQ( loaded->meshPtr()->topology.faceSize(), mesh->topology.faceSize() );
-    EXPECT_EQ( loaded->faceMap(), faceMap );
-    ASSERT_EQ( loaded->surfaces().size(), surfaces.size() );
-    for ( auto i = surfaces.beginId(); i + 1 < surfaces.endId(); ++i )
-        EXPECT_TRUE( loaded->surfaces()[i] == surfaces[i] );
-    auto loadedBSpline = std::get<std::shared_ptr<const FittedBSplineSurface>>( loaded->surfaces().back() );
-    EXPECT_EQ( loadedBSpline->surface.degreeU, 1 );
-    EXPECT_EQ( loadedBSpline->surface.degreeV, 1 );
-    EXPECT_EQ( loadedBSpline->surface.knotsU, bspline->surface.knotsU );
-    EXPECT_EQ( loadedBSpline->surface.knotsV, bspline->surface.knotsV );
-    EXPECT_EQ( loadedBSpline->surface.controlPoints, bspline->surface.controlPoints );
-    EXPECT_EQ( loadedBSpline->maxError, bspline->maxError );
-    EXPECT_EQ( loadedBSpline->grid, bspline->grid );
 }
 
 // writing a scene in .mru file must not report any telemetry about the models saved inside it

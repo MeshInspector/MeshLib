@@ -733,7 +733,6 @@ class ObjectPoints;
 class ObjectLinesHolder;
 class ObjectLines;
 class ObjectDistanceMap;
-class ObjectCAD;
 class ObjectLabel;
 class ObjectGcode;
 class PointObject;

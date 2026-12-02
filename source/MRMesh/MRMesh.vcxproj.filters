@@ -468,9 +468,6 @@
     <ClInclude Include="MRObjectDistanceMap.h">
       <Filter>Source Files\DataModel</Filter>
     </ClInclude>
-    <ClInclude Include="MRObjectCAD.h">
-      <Filter>Source Files\DataModel</Filter>
-    </ClInclude>
     <ClInclude Include="MRDistanceMapSave.h">
       <Filter>Source Files\IO</Filter>
     </ClInclude>
@@ -1806,9 +1803,6 @@
       <Filter>Source Files\Components</Filter>
     </ClCompile>
     <ClCompile Include="MRObjectDistanceMap.cpp">
-      <Filter>Source Files\DataModel</Filter>
-    </ClCompile>
-    <ClCompile Include="MRObjectCAD.cpp">
       <Filter>Source Files\DataModel</Filter>
     </ClCompile>
     <ClCompile Include="MRDistanceMapSave.cpp">

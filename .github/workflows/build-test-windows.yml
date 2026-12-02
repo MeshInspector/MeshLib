@@ -383,7 +383,16 @@ jobs:
             --requirements requirements/windows.txt \
             --version "${APP_VERSION#v}" \
             ${CUDA_VERSION:+--cuda-version "$CUDA_VERSION"} \
-            --output "source/$MR_ARCH/Release/MeshLib.spdx.json"
+            --output "MeshLibDist$VS_TAG.spdx.json"
+          cp "MeshLibDist$VS_TAG.spdx.json" "source/$MR_ARCH/Release/MeshLib.spdx.json"
+
+      - name: Upload SBOM
+        if: ${{ env.job_upload_artifact == 'true' && matrix.config == 'Release' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: SBOM_MeshLibDist${{ env.VS_TAG }}
+          path: MeshLibDist${{ env.VS_TAG }}.spdx.json
+          retention-days: 1
 
       # clang-cl ships the `cmake --install` prefix (with the vcpkg dependencies) as its distributive,
       # so it carries the CMake package config; the MeshLib .pdb files go next to their binaries.

@@ -309,7 +309,17 @@ jobs:
             --triplet "$VCPKG_TRIPLET" \
             --manifest thirdparty/vcpkg/vcpkg.json \
             --version "${APP_VERSION#v}" \
-            --output build/Release/MeshLib.spdx.json
+            --output macos-${{ matrix.arch }}.spdx.json
+          cp macos-${{ matrix.arch }}.spdx.json build/Release/MeshLib.spdx.json
+
+      - name: Upload SBOM
+        if: ${{ inputs.upload_artifacts && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: SBOM_macos-${{ matrix.arch }}
+          path: macos-${{ matrix.arch }}.spdx.json
+          retention-days: 1
+          overwrite: true
 
       - name: Create Pkg
         if: ${{ matrix.config == 'Release' }}

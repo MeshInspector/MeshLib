@@ -461,6 +461,7 @@
     <ClInclude Include="MRPointOnFace.h" />
     <ClInclude Include="MRUniqueThreadSafeOwner.h" />
     <ClInclude Include="MRObjectDistanceMap.h" />
+    <ClInclude Include="MRObjectCAD.h" />
     <ClInclude Include="MRWatershedGraph.h" />
     <ClInclude Include="MRWriter.h" />
     <ClInclude Include="MRXfBasedCache.h" />
@@ -814,6 +815,7 @@
     <ClCompile Include="MRPositionVertsSmoothly.cpp" />
     <ClCompile Include="MRTorus.cpp" />
     <ClCompile Include="MRObjectDistanceMap.cpp" />
+    <ClCompile Include="MRObjectCAD.cpp" />
     <ClCompile Include="MRPolylineRelax.cpp" />
     <ClCompile Include="MRUniteManyMeshes.cpp" />
     <ClCompile Include="MRWatershedGraph.cpp" />

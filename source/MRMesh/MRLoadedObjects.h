@@ -37,8 +37,10 @@ struct LoadedObjects
     /// units of object coordinates and transformations (if known)
     std::optional<LengthUnit> lengthUnit;
 
-    /// units of object data (e.g. voxel size) if known and different from the units of transformations;
-    /// SceneLoad converts such data in its target units by Object::applyScale
+    /// units of object data if known and different from the units of transformations,
+    /// e.g. DICOM voxel size is in meters while the volume position is in millimeters;
+    /// SceneLoad converts lengthUnit by scaling transformations (data stay in file units),
+    /// and dataLengthUnit by rescaling the data with Object::applyScale (transformations stay)
     std::optional<LengthUnit> dataLengthUnit;
 };
 

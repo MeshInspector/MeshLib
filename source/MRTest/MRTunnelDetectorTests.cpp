@@ -406,7 +406,9 @@ TEST( MRMesh, InTreePathBuilder )
                 continue;
             EXPECT_NEAR( builder.calcPathMetric( u, v, metric, expected + 1e-3 ), expected, 1e-6 );
             if ( expected > 0 )
+            {
                 EXPECT_GT( builder.calcPathMetric( u, v, metric, expected / 2 ), expected / 2 );
+            }
         }
 }
 

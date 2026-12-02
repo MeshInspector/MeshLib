@@ -366,8 +366,9 @@ namespace detail
     // Returns true if the text is narrower than the given width.
     MRVIEWER_API bool textFits( const std::string& text, float width );
 
-    // Draws the text aligned to the right edge of the available width (to the left one if the text is wider). If `tooltip` is not empty, it is shown on hover.
-    MRVIEWER_API void rightAlignedText( const std::string& text, const std::string& tooltip );
+    // Draws the text aligned to the right edge of the available width (to the left one if the text is wider).
+    // If `tooltip` is not empty, it is shown on hover; returns true if it was shown.
+    MRVIEWER_API bool rightAlignedText( const std::string& text, const std::string& tooltip );
 
     // Whether `T` is a scalar type that we can use with our widgets.
     template <typename T>
@@ -448,9 +449,11 @@ template <UnitEnum E, detail::VectorOrScalar T>
 bool readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textColor = {}, UnitToStringParams<E> unitParams = {}, std::optional<ImVec4> labelColor = {}, bool fit = true );
 
 // Draw a read-only value as plain text aligned to the right edge of the available width (e.g. of a table cell).
-// `fit` works as in `readOnlyValue()`.
+// `fit` and the returned value work as in `readOnlyValue()`.
+// With `fit`, the available width must not depend on the text itself: in a table use a stretch column or a column with a set width,
+//   since a column sized to its content would keep the width of the shortened value.
 template <UnitEnum E, detail::Scalar T>
-void readOnlyValueText( const T& v, UnitToStringParams<E> unitParams = {}, bool fit = true );
+bool readOnlyValueText( const T& v, UnitToStringParams<E> unitParams = {}, bool fit = true );
 
 
 // A generic wrapper for drawing plus-minus drags/inputs/etc that can be toggled between symmetric and asymmetric mode.
@@ -487,8 +490,8 @@ MRVIEWER_API void transparentTextWrapped( const char* fmt, ... );
 /// similar to ImGui::TextWrapped but also have styled background and notification type indicator
 MRVIEWER_API void notificationFrame( NotificationType type, const std::string& str );
 
-/// draw tooltip only if current item is hovered
-MRVIEWER_API void setTooltipIfHovered( const std::string& text );
+/// draw tooltip only if current item is hovered; returns true if the tooltip was drawn
+MRVIEWER_API bool setTooltipIfHovered( const std::string& text );
 
 /// Parameters for drawing custom separator
 struct SeparatorParams

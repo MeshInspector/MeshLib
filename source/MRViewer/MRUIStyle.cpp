@@ -2043,10 +2043,7 @@ bool inputTextCenteredReadOnly( const char* label, const std::string& str, float
         // non-selectable variant: LabelText draws its value at pos + FramePadding, so the centering trick above carries over
         ImGui::LabelText( ( std::string( "##" ) + label ).c_str(), "%s", str.c_str() );
     ImGui::PopStyleColor();
-    // the same condition as in setTooltipIfHovered
-    const bool tooltipShown = !tooltip.empty() && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) && !ImGui::IsItemActive();
-    if ( tooltipShown )
-        setTooltipIfHovered( tooltip );
+    const bool tooltipShown = !tooltip.empty() && setTooltipIfHovered( tooltip );
 
     std::size_t endOfLabel = std::string_view( label ).find( "##" );
 
@@ -2170,21 +2167,20 @@ bool textFits( const std::string& text, float width )
     return ImGui::CalcTextSize( text.c_str() ).x < width;
 }
 
-void rightAlignedText( const std::string& text, const std::string& tooltip )
+bool rightAlignedText( const std::string& text, const std::string& tooltip )
 {
     const float textWidth = ImGui::CalcTextSize( text.c_str() ).x;
     ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, ImGui::GetContentRegionAvail().x - textWidth ) );
     ImGui::TextUnformatted( text.c_str() );
-    if ( !tooltip.empty() )
-        setTooltipIfHovered( tooltip );
+    return !tooltip.empty() && setTooltipIfHovered( tooltip );
 }
 
 }
 
-void setTooltipIfHovered( const std::string& text )
+bool setTooltipIfHovered( const std::string& text )
 {
     if ( !ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) || ImGui::IsItemActive() )
-        return;
+        return false;
 
     // default ImGui values
     StyleParamHolder sh;
@@ -2199,6 +2195,7 @@ void setTooltipIfHovered( const std::string& text )
     ImGui::BeginTooltip();
     ImGui::TextWrapped( "%s", text.c_str() );
     ImGui::EndTooltip();
+    return true;
 }
 
 void separator( const std::string& text /*= ""*/, int issueCount /*= -1 */ )

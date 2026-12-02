@@ -1738,6 +1738,7 @@ float ImGuiMenu::drawSelectionInformation_()
             break;
 
         case CoordType::World:
+        {
             boldFont.pushFont();
             const bool valueTooltip = drawDimensionsVec3( _tr( "World Box Size" ), selectionWorldBox_.size(), LengthUnit{}, labelColor );
             boldFont.popFont();
@@ -1751,6 +1752,7 @@ float ImGuiMenu::drawSelectionInformation_()
                 UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the world space." ) );
 
             break;
+        }
         }
     }
 
@@ -1770,8 +1772,8 @@ float ImGuiMenu::drawSelectionInformation_()
 
     if ( totalFaces )
     {
-        if ( !drawUnitInfo( _tr( "Volume" ), totalVolume, VolumeUnit{} ) )
-            UI::setTooltipIfHovered( _tr( "The volume surrounded by the mesh(es) in the world space." ) );
+        drawUnitInfo( _tr( "Volume" ), totalVolume, VolumeUnit{} );
+        UI::setTooltipIfHovered( _tr( "The volume surrounded by the mesh(es) in the world space." ) );
 
         ImGui::SetNextItemWidth( itemWidth );
         if ( totalSelectedArea > 0 )
@@ -1782,21 +1784,21 @@ float ImGuiMenu::drawSelectionInformation_()
         }
         else
         {
-            if ( !UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, textColor, {}, labelColor ) )
-                UI::setTooltipIfHovered( _tr( "Total surface area in the world space." ) );
+            UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, textColor, {}, labelColor );
+            UI::setTooltipIfHovered( _tr( "Total surface area in the world space." ) );
         }
     }
 
     if ( totalLength > 0 )
     {
-        if ( !drawUnitInfo( _tr( "Length" ), totalLength, LengthUnit{} ) )
-            UI::setTooltipIfHovered( _tr( "The length of the lines in the world space." ) );
+        drawUnitInfo( _tr( "Length" ), totalLength, LengthUnit{} );
+        UI::setTooltipIfHovered( _tr( "The length of the lines in the world space." ) );
     }
 
     if ( selectedObjs.size() == 1 && avgEdgeLen > 0 )
     {
-        if ( !drawUnitInfo( _tr( "Avg Edge Length" ), avgEdgeLen, LengthUnit{} ) )
-            UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
+        drawUnitInfo( _tr( "Avg Edge Length" ), avgEdgeLen, LengthUnit{} );
+        UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
     }
 
     drawPrimitivesInfo( _tr( "Holes" ), holes );

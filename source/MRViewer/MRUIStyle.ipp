@@ -455,7 +455,7 @@ bool input( const char* label, T& v, const U& vMin, const U& vMax, UnitToStringP
 namespace detail
 {
     // Converts the value to a string not wider than `width` if possible: first without the unit suffix, then with fewer digits of precision.
-    // `fullText` receives the unshortened string if the returned one differs from it or still does not fit, and is empty otherwise.
+    // `fullText` receives the full string if it does not fit, and is empty otherwise.
     template <UnitEnum E, typename T>
     std::string valueToFittedString( const T& v, UnitToStringParams<E> unitParams, float width, std::string& fullText )
     {
@@ -475,8 +475,7 @@ namespace detail
             --unitParams.precision;
             shortText = valueToString<E>( v, unitParams );
         }
-        if ( shortText != text || !textFits( shortText, width ) )
-            fullText = std::move( text );
+        fullText = std::move( text );
         return shortText;
     }
 }
@@ -500,11 +499,11 @@ bool readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textCol
 }
 
 template <UnitEnum E, detail::Scalar T>
-void readOnlyValueText( const T& v, UnitToStringParams<E> unitParams, bool fit )
+bool readOnlyValueText( const T& v, UnitToStringParams<E> unitParams, bool fit )
 {
     std::string fullText;
     const std::string text = fit ? detail::valueToFittedString<E>( v, unitParams, ImGui::GetContentRegionAvail().x, fullText ) : valueToString<E>( v, unitParams );
-    detail::rightAlignedText( text, fullText );
+    return detail::rightAlignedText( text, fullText );
 }
 
 template <UnitEnum E, detail::Scalar T, typename F>

@@ -462,6 +462,9 @@
     <ClInclude Include="MRMeshComponents.h">
       <Filter>Source Files\Components</Filter>
     </ClInclude>
+    <ClInclude Include="MRTopologyMetrics.h">
+      <Filter>Source Files\Mesh</Filter>
+    </ClInclude>
     <ClInclude Include="MRObjectDistanceMap.h">
       <Filter>Source Files\DataModel</Filter>
     </ClInclude>
@@ -1792,6 +1795,9 @@
     </ClCompile>
     <ClCompile Include="MRMeshComponents.cpp">
       <Filter>Source Files\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="MRTopologyMetrics.cpp">
+      <Filter>Source Files\Mesh</Filter>
     </ClCompile>
     <ClCompile Include="MRObjectDistanceMap.cpp">
       <Filter>Source Files\DataModel</Filter>

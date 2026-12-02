@@ -39,8 +39,8 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
 /// 1) builds the minimal spanning tree of the mesh vertices with given metric (e.g. edgeLengthMetric),
 /// 2) for every edge not from the tree, considers the loop formed by the edge and the path in the tree between its ends,
 /// 3) cuts the mesh along all loops with euclidean length at most maxNeckLength and the area of the mesh on each side at least minSideArea
-///    (the area is considered infinite if the loop does not separate the mesh, see computeTreeLoopLeftAreas,
-///    so e.g. a thin torus is cut along its meridians);
+///    (the area is considered infinite if the loop does not separate the mesh or has handles on both sides, see computeTreeLoopLeftAreas,
+///    so e.g. a thin torus is cut into small pieces);
 /// only closed tube-like necks are found: a strip-like neck ending on mesh holes is not a loop, see findLargestNarrowNeckSegment for it;
 /// loops tend to pass over the edges with LOW values of the metric (opposite to curvMetric in findLargestNarrowNeckSegment)
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> findLargestSegmentByNarrowLoops( const Mesh& mesh,

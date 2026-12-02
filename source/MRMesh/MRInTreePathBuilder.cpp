@@ -64,38 +64,48 @@ EdgeId InTreePathBuilder::getEdgeBack_( VertId v0 ) const
     return {};
 }
 
-int InTreePathBuilder::pathLength( VertId start, VertId finish ) const
+double InTreePathBuilder::calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric ) const
 {
     auto ds = vertDistance_[start];
     auto df = vertDistance_[finish];
     if ( ds < 0 || df < 0 )
     {
         assert( false );
-        return -1;
+        return DBL_MAX;
     }
-    const auto sum = ds + df;
 
-    auto stepBack = [&]( VertId & v )
+    double res = 0;
+    // the path goes from start toward the branch vertex along edges back, and then from the branch vertex to finish along symmetric edges
+    auto oneStartStep = [&]()
     {
-        const auto e = getEdgeBack_( v );
+        const auto e = getEdgeBack_( start );
         assert( e );
-        v = topology_.dest( e );
+        res += metric( e );
+        start = topology_.dest( e );
+        --ds;
+    };
+    auto oneFinishStep = [&]()
+    {
+        const auto e = getEdgeBack_( finish );
+        assert( e );
+        res += metric( e.sym() );
+        finish = topology_.dest( e );
+        --df;
     };
 
-    for ( ; ds > df; --ds )
-        stepBack( start );
-    for ( ; df > ds; --df )
-        stepBack( finish );
+    while ( ds > df )
+        oneStartStep();
+    while ( df > ds )
+        oneFinishStep();
 
     while ( start != finish )
     {
         if ( ds == 0 )
-            return -1; // both roots are reached, so start and finish are in different trees
-        stepBack( start );
-        stepBack( finish );
-        --ds;
+            return DBL_MAX; // both roots are reached, so start and finish are in different trees
+        oneStartStep();
+        oneFinishStep();
     }
-    return sum - 2 * ds;
+    return res;
 }
 
 EdgePath InTreePathBuilder::build( VertId start, VertId finish ) const

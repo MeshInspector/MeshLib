@@ -16,9 +16,10 @@ public:
     /// returns empty path if start == finish or if they belong to different trees of the forest
     [[nodiscard]] MRMESH_API EdgePath build( VertId start, VertId finish ) const;
 
-    /// returns the number of edges in the path in tree from start vertex to finish vertex without building the path;
-    /// returns 0 if start == finish and -1 if they belong to different trees of the forest
-    [[nodiscard]] MRMESH_API int pathLength( VertId start, VertId finish ) const;
+    /// returns the sum of given metric over the edges of the path in tree from start vertex to finish vertex
+    /// (the same as calcPathMetric( build( start, finish ), metric ), but without building the path and any memory allocations);
+    /// returns 0 if start == finish and DBL_MAX if they belong to different trees of the forest
+    [[nodiscard]] MRMESH_API double calcPathMetric( VertId start, VertId finish, const EdgeMetric & metric ) const;
 
 private:
     /// given a vertex, returns the edge from it toward the root

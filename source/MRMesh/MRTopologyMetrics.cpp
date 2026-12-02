@@ -13,8 +13,9 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
     MR_TIMER;
     const auto& topology = meshPart.mesh.topology;
     const FaceBitSet& region = topology.getFaceIds( meshPart.region );
+    const bool wholeMesh = !meshPart.region;
     MeshPartTopologyMetrics res;
-    res.numFaces = int( region.count() );
+    res.numFaces = wholeMesh ? topology.numValidFaces() : int( region.count() );
     if ( res.numFaces == 0 )
         return res;
 
@@ -24,7 +25,7 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
     // each triangle has 3 edges, inner edges are shared by two region triangles
     res.numUndirectedEdges = ( 3 * res.numFaces + res.numBdEdges ) / 2;
 
-    res.numVerts = int( getIncidentVerts( topology, region ).count() );
+    res.numVerts = wholeMesh ? topology.numValidVerts() : int( getIncidentVerts( topology, region ).count() );
 
     // the number of fans around a vertex is the number of left boundary edges originating in it, or 1 if there are none
     VertBitSet bdVerts( topology.vertSize() ), nonManifoldVerts( topology.vertSize() );

@@ -22,6 +22,26 @@ TEST( MRMesh, computeTopologyMetrics )
     EXPECT_EQ( m.eulerCharacteristic, 0 );
     EXPECT_EQ( m.numHandles, 1 );
 
+    // whole mesh with holes: the same result with null region and with all valid faces
+    {
+        auto holed = torus;
+        FaceBitSet del( holed.topology.faceSize() );
+        del.set( 0_f );
+        del.set( 100_f );
+        holed.topology.deleteFaces( del );
+        const auto a = computeTopologyMetrics( holed );
+        const auto b = computeTopologyMetrics( { holed, &holed.topology.getValidFaces() } );
+        EXPECT_EQ( a.numFaces, b.numFaces );
+        EXPECT_EQ( a.numUndirectedEdges, b.numUndirectedEdges );
+        EXPECT_EQ( a.numBdEdges, b.numBdEdges );
+        EXPECT_EQ( a.numVerts, b.numVerts );
+        EXPECT_EQ( a.numVertFans, b.numVertFans );
+        EXPECT_EQ( a.numHoles, 2 );
+        EXPECT_EQ( b.numHoles, 2 );
+        EXPECT_EQ( a.numHandles, 1 );
+        EXPECT_EQ( b.numHandles, 1 );
+    }
+
     // torus without one face
     FaceBitSet region = torus.topology.getValidFaces();
     region.reset( 0_f );

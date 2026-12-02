@@ -21,7 +21,8 @@ struct MeshPartTopologyMetrics
 };
 
 /// computes topological characteristics of given mesh part, where all not-region faces are considered missing;
-/// unlike ObjectMeshHolder::numHandles(), each vertex is counted as many times as it has separate fans of region faces around
+/// unlike ObjectMeshHolder::numHandles(), each vertex is counted as many times as it has separate fans of region faces around;
+/// if meshPart.region is null, then every valid vertex is assumed to have an incident face
 [[nodiscard]] MRMESH_API MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart );
 
 } // namespace MR

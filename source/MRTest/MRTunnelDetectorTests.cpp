@@ -53,31 +53,6 @@ TEST( MRMesh, FindMinimalSpanningTree )
     EXPECT_EQ( loops->size(), 2 );
 }
 
-TEST( MRMesh, DetectTunnelFacesMaxLength )
-{
-    const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
-    const auto metric = edgeLengthMetric( torus );
-    const auto loops = detectBasisTunnels( torus, metric );
-    ASSERT_TRUE( loops.has_value() );
-    ASSERT_EQ( loops->size(), 2 );
-    const auto minLen = (float)std::min( calcPathLength( ( *loops )[0], torus ), calcPathLength( ( *loops )[1], torus ) );
-
-    // without co-loops, too long basis loops are not built at all
-    DetectTunnelSettings settings;
-    settings.metric = metric;
-    settings.buildCoLoops = false;
-    auto detect = [&]( float maxLen )
-    {
-        settings.maxTunnelLength = maxLen;
-        auto faces = detectTunnelFaces( torus, settings );
-        EXPECT_TRUE( faces.has_value() );
-        return faces ? faces->count() : 0;
-    };
-    EXPECT_GT( detect( FLT_MAX ), 0 );
-    EXPECT_GT( detect( minLen * 1.001f ), 0 );
-    EXPECT_EQ( detect( minLen * 0.999f ), 0 );
-}
-
 namespace
 {
 

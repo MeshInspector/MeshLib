@@ -35,9 +35,8 @@ public:
     /// includeBoundaryEdges = true is only for building the primary tree, not for detect(...)
     BasisTunnelsDetector( const MeshPart & mp, EdgeMetric metric, bool includeBoundaryEdges = false );
     Expected<void> prepare( const ProgressCallback & cb );
-    // after prepare(...) region can only shrink, not become larger;
-    // the loops having the sum of lengthMetric above maxLoopLength are left empty
-    Expected<std::vector<EdgeLoop>> detect( const ProgressCallback & cb, const EdgeMetric & lengthMetric = {}, float maxLoopLength = FLT_MAX );
+    // after prepare(...) region can only shrink, not become larger
+    Expected<std::vector<EdgeLoop>> detect( const ProgressCallback & cb );
 
     // constructs spanning tree (forest) from inner (and optionally boundary) edges of the region, preferring the edges with the smallest metric;
     // must be called after prepare(...)
@@ -145,7 +144,7 @@ void BasisTunnelsDetector::buildPrimaryTree()
     }
 }
 
-Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( const ProgressCallback & cb, const EdgeMetric & lengthMetric, float maxLoopLength )
+Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( const ProgressCallback & cb )
 {
     MR_TIMER;
 
@@ -218,14 +217,6 @@ Expected<std::vector<EdgeLoop>> BasisTunnelsDetector::detect( const ProgressCall
         assert( o != d );
         assert( !primaryTree_.test( edge ) );
         assert( treeConnectedVertices_.find( o ) == treeConnectedVertices_.find( d ) );
-
-        if ( maxLoopLength < FLT_MAX )
-        {
-            assert( lengthMetric );
-            const double maxPathLength = maxLoopLength - double( lengthMetric( edge ) );
-            if ( maxPathLength < 0 || inTreePathBuilder.calcPathMetric( d, o, lengthMetric, maxPathLength ) > maxPathLength )
-                return; // too long loop, leave it empty
-        }
 
         auto tunnel = inTreePathBuilder.build( d, o );
         tunnel.push_back( edge );
@@ -497,19 +488,9 @@ Expected<FaceBitSet> detectTunnelFaces( const MeshPart & mp, const DetectTunnelS
     float initialProgress = 0.33f;
     float targetProgress = 0.66f;
 
-    // without co-loops, the basis loops are the result, so too long of them are not built at all;
-    // with co-loops, a long basis loop can still have short co-loops
-    EdgeMetric lengthMetric;
-    float maxBasisLoopLength = FLT_MAX;
-    if ( !settings.buildCoLoops && settings.maxTunnelLength < FLT_MAX )
-    {
-        lengthMetric = edgeLengthMetric( mp.mesh );
-        maxBasisLoopLength = settings.maxTunnelLength;
-    }
-
     for ( int iter = 0; iter < settings.maxIters; ++iter )
     {
-        auto basisTunnels = d.detect( MR::subprogress( settings.progress, initialProgress, targetProgress ), lengthMetric, maxBasisLoopLength );
+        auto basisTunnels = d.detect( MR::subprogress( settings.progress, initialProgress, targetProgress ) );
         if ( !basisTunnels.has_value() )
             return unexpected( basisTunnels.error() );
         auto& allLoops = *basisTunnels;
@@ -532,8 +513,8 @@ Expected<FaceBitSet> detectTunnelFaces( const MeshPart & mp, const DetectTunnelS
                 }
                 else assert( false );
             } );
+            std::erase_if( allLoops, [](const auto& v) { return v.empty(); } );
         }
-        std::erase_if( allLoops, [](const auto& v) { return v.empty(); } );
 
         // sort loops by the sum of the given metric in ascending order
         sortPathsByMetric( allLoops, metric );

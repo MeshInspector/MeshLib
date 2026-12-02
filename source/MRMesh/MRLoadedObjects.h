@@ -36,6 +36,10 @@ struct LoadedObjects
 
     /// units of object coordinates and transformations (if known)
     std::optional<LengthUnit> lengthUnit;
+
+    /// units of object data (e.g. voxel size) if known and different from the units of transformations;
+    /// SceneLoad converts such data in its target units by Object::applyScale
+    std::optional<LengthUnit> dataLengthUnit;
 };
 
 } //namespace MR

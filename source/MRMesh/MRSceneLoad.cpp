@@ -77,6 +77,8 @@ public:
                     xf.b *= s;
                     obj->setXf( xf );
                 }
+                if ( targetUnit_ && res->dataLengthUnit && *targetUnit_ != *res->dataLengthUnit )
+                    obj->applyScale( convertUnits( *res->dataLengthUnit, *targetUnit_, 1.f ) );
                 loadedObjects_.emplace_back( std::move( obj ) );
             }
         if ( prevObjectCount != loadedObjects_.size() )

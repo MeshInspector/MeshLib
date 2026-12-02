@@ -154,14 +154,11 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
     tbb::task_group group;
     std::atomic<int> completed{ 0 };
     std::atomic<bool> loadingCanceled{ false };
-    float dicomScaleFactor = 1.f;
-    // consider that all data inside DICOM is in meters, convert them in our internal units
-    if ( auto unit = UnitSettings::getActualModelLengthUnit(); unit && *unit != LengthUnit::meters )
-        dicomScaleFactor = getUnitInfo( LengthUnit::meters ).conversionFactor / getUnitInfo( *unit ).conversionFactor;
+    const auto targetUnit = UnitSettings::getActualModelLengthUnit();
 
     for ( auto& nodeAndRes : nodes )
     {
-        group.run( [&nodeAndRes, &completed, &loadingCanceled, dicomScaleFactor]
+        group.run( [&nodeAndRes, &completed, &loadingCanceled, targetUnit]
         {
             if ( loadingCanceled.load( std::memory_order_relaxed ) )
                 return;
@@ -175,16 +172,17 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
                 if ( !nodeAndRes.node.dicomStatus )
                     nodeAndRes.result = loadObjResultType( unexpected( fmt::format( "Unsupported DICOM folder: {}", nodeAndRes.node.dicomStatus.reason ) ) );
                 else
-                    nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb ).and_then(
-                        [&, dicomScaleFactor]( LoadedObjects && objs ) -> loadObjResultType
-                        {
-                            // dicom is always opened in meters, and we can use this information to convert them properly
-                            for ( auto& obj : objs.objs )
-                                obj->applyScale( dicomScaleFactor );
-                            return std::move( objs );
-                        } );
+                    nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
             }
             #endif
+            // e.g. DICOM voxel size is in meters
+            if ( auto& res = nodeAndRes.result; res && targetUnit && res->dataLengthUnit && *targetUnit != *res->dataLengthUnit )
+            {
+                const auto s = convertUnits( *res->dataLengthUnit, *targetUnit, 1.f );
+                for ( auto& obj : res->objs )
+                    obj->applyScale( s );
+                res->dataLengthUnit = targetUnit;
+            }
             completed += 1;
         } );
     }

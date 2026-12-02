@@ -81,12 +81,12 @@ Expected<FaceBitSet> findLargestSegmentByNarrowLoops( const Mesh& mesh, const Ed
 
     // add the tree edges of all found loops
     UndirectedEdgeBitSet cutEdges = loopEdges;
-    for ( auto ue : loopEdges )
+    BitSetWalk( loopEdges, cutEdges, true, [&]( UndirectedEdgeId ue, auto && add )
     {
         const EdgeId e = ue;
         for ( auto pe : builder.build( topology.dest( e ), topology.org( e ) ) )
-            cutEdges.set( pe.undirected() );
-    }
+            add( pe.undirected() );
+    } );
 
     auto res = MeshComponents::getLargestComponent( mesh, MeshComponents::PerEdge, &cutEdges );
 

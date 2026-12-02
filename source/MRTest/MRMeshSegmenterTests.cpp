@@ -13,6 +13,8 @@
 #include <MRMesh/MRMeshBoolean.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
+#include <MRMesh/MRMeshSubdivide.h>
+#include <MRMesh/MRTorus.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -132,36 +134,57 @@ TEST( MRMesh, NarrowNeckSegmentPolicy )
 
 TEST( MRMesh, FindLargestSegmentByNarrowLoops )
 {
-    // dumbbell: two unit spheres joined by a thin cylinder
-    auto sphere0 = makeUVSphere( 1.0f, 32, 32 );
-    auto sphere1 = sphere0;
-    sphere0.transform( AffineXf3f::translation( Vector3f( 0, 0, -2.5f ) ) );
-    sphere1.transform( AffineXf3f::translation( Vector3f( 0, 0, 2.5f ) ) );
-    auto bar = makeCylinder( 0.2f, 4.0f, 32 );
-    bar.transform( AffineXf3f::translation( -bar.computeBoundingBox().center() ) ); // from z = -2 to z = 2
-    auto spheres = boolean( sphere0, sphere1, BooleanOperation::Union );
-    ASSERT_TRUE( spheres.valid() );
-    auto dumbbell = boolean( *spheres, bar, BooleanOperation::Union );
+    // dumbbell: two unit spheres joined by a thin cylinder (bar)
+    auto makeDumbbell = []( Mesh bar )
+    {
+        auto spheres = makeUVSphere( 1.0f, 32, 32 );
+        auto sphere1 = spheres;
+        spheres.transform( AffineXf3f::translation( Vector3f( 0, 0, -2.5f ) ) );
+        sphere1.transform( AffineXf3f::translation( Vector3f( 0, 0, 2.5f ) ) );
+        spheres.addMesh( sphere1 );
+        bar.transform( AffineXf3f::translation( -bar.computeBoundingBox().center() ) ); // from z = -2 to z = 2
+        return boolean( spheres, bar, BooleanOperation::Union );
+    };
+
+    auto check = []( const Mesh& mesh )
+    {
+        const auto totalArea = mesh.area();
+        const auto metric = edgeLengthMetric( mesh );
+
+        // both neck ends are cut, and the largest part is one sphere without the bar
+        auto largest = findLargestSegmentByNarrowLoops( mesh, metric, 2.0, 1.0 );
+        ASSERT_TRUE( largest.has_value() );
+        const auto largestArea = mesh.area( *largest );
+        EXPECT_GT( largestArea, 0.4 * totalArea );
+        EXPECT_LT( largestArea, 0.5 * totalArea );
+
+        // too short neck length or too large side area: nothing is cut
+        largest = findLargestSegmentByNarrowLoops( mesh, metric, 0.1, 1.0 );
+        ASSERT_TRUE( largest.has_value() );
+        EXPECT_EQ( largest->count(), mesh.topology.numValidFaces() );
+
+        largest = findLargestSegmentByNarrowLoops( mesh, metric, 2.0, 0.5 * totalArea );
+        ASSERT_TRUE( largest.has_value() );
+        EXPECT_EQ( largest->count(), mesh.topology.numValidFaces() );
+    };
+
+    auto dumbbell = makeDumbbell( makeCylinder( 0.2f, 4.0f, 32 ) );
     ASSERT_TRUE( dumbbell.valid() );
-    const Mesh& mesh = *dumbbell;
-    const auto totalArea = mesh.area();
-    const auto metric = edgeLengthMetric( mesh );
+    check( *dumbbell );
 
-    // the neck is cut, and the largest part is about one sphere
-    auto largest = findLargestSegmentByNarrowLoops( mesh, metric, 2.0, 1.0 );
-    ASSERT_TRUE( largest.has_value() );
-    const auto largestArea = mesh.area( *largest );
-    EXPECT_GT( largestArea, 0.4 * totalArea );
-    EXPECT_LT( largestArea, 0.6 * totalArea );
+    // the bar with many length segments: axial edges (0.03..0.07) are shorter than circumferential ones (0.078)
+    auto bar = makeCylinder( 0.2f, 4.0f, 16 );
+    subdivideMesh( bar, { .maxEdgeLen = 0.07f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 0 } );
+    dumbbell = makeDumbbell( std::move( bar ) );
+    ASSERT_TRUE( dumbbell.valid() );
+    check( *dumbbell );
 
-    // too short neck length or too large side area: nothing is cut
-    largest = findLargestSegmentByNarrowLoops( mesh, metric, 0.1, 1.0 );
+    // the loops not separating the mesh have infinite areas on both sides and are cut too:
+    // a thin torus is cut along its meridians in 32 equal slices
+    const auto torus = makeTorus( 1.0f, 0.1f, 32, 16 );
+    const auto largest = findLargestSegmentByNarrowLoops( torus, edgeLengthMetric( torus ), 2.0, 0.01 );
     ASSERT_TRUE( largest.has_value() );
-    EXPECT_EQ( largest->count(), mesh.topology.numValidFaces() );
-
-    largest = findLargestSegmentByNarrowLoops( mesh, metric, 2.0, totalArea );
-    ASSERT_TRUE( largest.has_value() );
-    EXPECT_EQ( largest->count(), mesh.topology.numValidFaces() );
+    EXPECT_EQ( largest->count(), torus.topology.numValidFaces() / 32 );
 }
 
 } //namespace MR

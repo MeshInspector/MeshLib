@@ -10,12 +10,14 @@
 #include "MRMeshSubdivide.h"
 #include "MRMeshBoolean.h"
 #include "MRRingIterator.h"
+#include "MRUnionFind.h"
 #include "MRParallelFor.h"
 #include "MRTimer.h"
 #include "MRBox.h"
 #include "MRMapOrHashMap.h"
 #include "MRPch/MRSpdlog.h"
 #include <algorithm>
+#include <optional>
 
 namespace MR
 {
@@ -108,71 +110,117 @@ Expected<void> fixOld( Mesh& mesh, const Settings& settings )
     return {};
 }
 
-// fixes the self-intersections of one connected component by selfBoolean, which cuts only the contours not reaching a boundary: so the holes
-// that they can reach are filled first, and the fill faces are removed after the cut; of the parts of the result only the one with
-// the largest absolute volume is kept, measured with the fill faces, which close it; new2Old maps the faces of the result to the faces of comp
-static Expected<Mesh> fixComponentBySelfBoolean( Mesh comp, FaceMap& new2Old )
+// fixes the self-intersections of the mesh by selfBoolean, which cuts only the contours not reaching a boundary: so the holes
+// that they can reach are filled first, and the fill faces are removed after the cut; the connected components of the mesh
+// with faces in one part of the result are taken as one, and of all parts of the result made of its faces only the one
+// with the largest absolute volume is kept, measured with the fill faces, which close it
+static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
 {
-    auto bad = findSelfCollidingTrianglesBS( comp );
+    MR_TIMER;
+    auto bad = findSelfCollidingTrianglesBS( mesh, subprogress( settings.callback, 0.0f, 0.2f ) );
     if ( !bad )
         return unexpected( std::move( bad.error() ) );
+    if ( bad->none() )
+    {
+        if ( settings.new2Old )
+        {
+            settings.new2Old->resize( mesh.topology.faceSize() );
+            for ( auto f : mesh.topology.getValidFaces() )
+                ( *settings.new2Old )[f] = f;
+        }
+        return {};
+    }
 
     // only the holes with self-intersecting faces along them are filled, then the holes that the new fills reach, and so on;
     // a hole is filled with the triangles from its edges to a vertex away from it and from the faces along it (a fill towards them
     // would cut them off): where the intersecting parts of the mesh reach the holes,
     // the holes overlap or cross themselves, and such fills cross one another and themselves along lines, while the fills
-    // in the surfaces of the holes would overlap
+    // in the surfaces of the holes would overlap; the holes are filled in a copy made at the first fill, so that the mesh
+    // stays as it is on failure
+    std::optional<Mesh> filled;
     FaceBitSet fill;
-    for ( auto holes = comp.topology.findHoleRepresentiveEdges(); !holes.empty(); )
+    for ( auto holes = mesh.topology.findHoleRepresentiveEdges(); !holes.empty(); )
     {
         const auto numHoles = holes.size();
         std::erase_if( holes, [&] ( EdgeId e )
         {
+            const Mesh& m = filled ? *filled : mesh;
             bool reached = false;
             Vector3f away; // from the faces along the hole
-            for ( auto x : leftRing( comp.topology, e ) )
+            for ( auto x : leftRing( m.topology, e ) )
             {
-                const auto r = comp.topology.right( x );
+                const auto r = m.topology.right( x );
                 reached = reached || contains( *bad, r );
-                away += comp.edgeCenter( x ) - comp.triCenter( r );
+                away += m.edgeCenter( x ) - m.triCenter( r );
             }
             if ( reached )
             {
                 // as far from the hole as the radius of a circle with its perimeter, on the side without the faces
-                auto dir = comp.holeDirArea( e );
+                auto dir = m.holeDirArea( e );
                 if ( dir.lengthSq() == 0 ) // e.g. two edges between the same vertices
                     dir = Vector3d( away );
-                auto shift = Vector3f( dir.normalized() * ( comp.holePerimeter( e ) / ( 2 * PI ) ) );
+                auto shift = Vector3f( dir.normalized() * ( m.holePerimeter( e ) / ( 2 * PI ) ) );
                 if ( dot( shift, away ) < 0 )
                     shift = -shift;
-                comp.points[fillHoleTrivially( comp, e, &fill )] += shift;
+                if ( !filled )
+                    filled.emplace( mesh );
+                filled->points[fillHoleTrivially( *filled, e, &fill )] += shift;
             }
             return reached;
         } );
         if ( holes.size() == numHoles )
             break;
-        comp.invalidateCaches();
-        bad = findSelfCollidingTrianglesBS( comp );
+        filled->invalidateCaches();
+        bad = findSelfCollidingTrianglesBS( *filled, subprogress( settings.callback, 0.2f, 0.2f ) );
         if ( !bad )
             return unexpected( std::move( bad.error() ) );
     }
 
-    auto res = selfBoolean( comp, &new2Old );
+    const Mesh& cut = filled ? *filled : mesh;
+    const auto [before, numBefore] = MeshComponents::getAllComponentsMap( cut );
+    FaceMap new2Old;
+    auto res = selfBoolean( cut, &new2Old );
     if ( !res )
-        return res;
-    FaceBitSet largest;
-    (void)MeshComponents::getLargestComponentVolume( *res, MeshComponents::VolumeSelection::Abs, MeshComponents::FaceIncidence::PerEdge, nullptr, &largest );
-    FaceBitSet del = res->topology.getValidFaces() - largest;
-    for ( auto f : largest )
-        if ( fill.test( new2Old[f] ) )
+        return unexpected( std::move( res.error() ) );
+    if ( !reportProgress( settings.callback, 0.9f ) )
+        return unexpectedOperationCanceled();
+    const auto [after, numAfter] = MeshComponents::getAllComponentsMap( *res );
+    const auto& valid = res->topology.getValidFaces();
+
+    // a component of the mesh with faces in each part of the result, and the components with faces in one part united;
+    // the volumes (times 6) of the parts
+    UnionFind<RegionId> joined( numBefore );
+    Vector<RegionId, RegionId> origin( numAfter ), largest( numBefore );
+    Vector<double, RegionId> volumes( numAfter );
+    for ( auto f : valid )
+    {
+        const auto a = after[f];
+        if ( auto& o = origin[a]; o )
+            joined.unite( o, before[new2Old[f]] );
+        else
+            o = before[new2Old[f]];
+        const auto [p0, p1, p2] = res->getTriPoints( f );
+        volumes[a] += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
+    }
+    for ( RegionId a( 0 ); a < origin.endId(); ++a )
+        if ( auto& l = largest[joined.find( origin[a] )]; !l || std::abs( volumes[a] ) > std::abs( volumes[l] ) )
+            l = a;
+
+    FaceBitSet del( res->topology.faceSize() );
+    for ( auto f : valid )
+        if ( fill.test( new2Old[f] ) || largest[joined.find( origin[after[f]] )] != after[f] )
             del.set( f );
     res->deleteFaces( del );
-    return res;
+    mesh = std::move( *res );
+    if ( settings.new2Old )
+        *settings.new2Old = std::move( new2Old );
+    reportProgress( settings.callback, 1.0f );
+    return {};
 }
 
-// fixes every connected component with self-intersections in its own copy (see fixComponentBySelfBoolean) and replaces it with the result;
+// fixes every connected component with self-intersections in its own copy (see fixBySelfBoolean) and replaces it with the result;
 // the collisions between different components stay
-static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
+static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& settings )
 {
     MR_TIMER;
     const auto [compMap, numComps] = MeshComponents::getAllComponentsMap( mesh );
@@ -213,10 +261,9 @@ static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
     {
         FaceBitSet compFaces( mesh.topology.faceSize() );
         comps.setComponentBits( ids[i], compFaces );
-        auto res = fixComponentBySelfBoolean( mesh.cloneRegion( compFaces, false, { .tgt2srcFaces = &comp2orig[i] } ), fixed2comp[i] );
-        if ( res )
-            fixed[i] = std::move( *res );
-        else if ( bool expected = false; hadError.compare_exchange_strong( expected, true ) )
+        fixed[i] = mesh.cloneRegion( compFaces, false, { .tgt2srcFaces = &comp2orig[i] } );
+        auto res = fixBySelfBoolean( fixed[i], { .method = Settings::Method::SelfBoolean, .new2Old = &fixed2comp[i] } );
+        if ( bool expected = false; !res && hadError.compare_exchange_strong( expected, true ) )
             firstError = std::move( res.error() );
     }, subprogress( settings.callback, 0.2f, 0.9f ) );
     if ( !keepGoing )
@@ -252,7 +299,7 @@ Expected<void> fix( Mesh& mesh, const Settings& settings )
         return unexpectedOperationCanceled();
 
     if ( settings.method == Settings::Method::SelfBoolean )
-        return fixBySelfBoolean( mesh, settings );
+        return settings.perComponent ? fixComponentsBySelfBoolean( mesh, settings ) : fixBySelfBoolean( mesh, settings );
 
     if ( settings.touchIsIntersection )
     {

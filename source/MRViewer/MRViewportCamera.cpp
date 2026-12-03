@@ -138,15 +138,21 @@ void Viewport::setRotation( bool state )
         updateSceneBox_();
     }
 
+    using RCM = Parameters::RotationCenterMode;
     bool pickedSuccessfuly_{ false };
-    if ( params_.rotationMode != Parameters::RotationCenterMode::Static )
+    if ( params_.rotationMode != RCM::Static )
     {
         auto [obj, pick] = pick_render_object();
         pickedSuccessfuly_ = obj && pick.face.valid();
         if ( pickedSuccessfuly_ )
             setRotationPivot_( obj->worldXf()( pick.point ) );
+        else if ( params_.rotationMode == RCM::DynamicNearest )
+        {
+            if ( auto point = findVisiblePointClosestToMouse_() )
+                setRotationPivot_( *point );
+        }
     }
-    if ( params_.rotationMode != Parameters::RotationCenterMode::Dynamic && !pickedSuccessfuly_ )
+    if ( ( params_.rotationMode == RCM::Static || params_.rotationMode == RCM::DynamicStatic ) && !pickedSuccessfuly_ )
     {
         if ( !boxUpdated )
             updateSceneBox_(); // need update here anyway, but under flag, not to update twice

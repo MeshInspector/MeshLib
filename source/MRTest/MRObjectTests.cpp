@@ -33,4 +33,15 @@ TEST( MRMesh, DataModelRemoveChild )
     EXPECT_EQ( parent, nullptr );
 }
 
+TEST( MRMesh, ObjectChangeLengthUnits )
+{
+    Object obj;
+    const AffineXf3f xf( Matrix3f::rotation( Vector3f::plusZ(), 1.f ), Vector3f( 0.01f, 0.02f, 0.03f ) );
+    obj.setXf( xf );
+    obj.changeLengthUnits( 1000 );
+    EXPECT_NEAR( ( obj.xf().b - 1000.f * xf.b ).length(), 0, 1e-4f );
+    for ( int i = 0; i < 3; ++i )
+        EXPECT_NEAR( ( obj.xf().A[i] - 1000.f * xf.A[i] ).length(), 0, 1e-3f );
+}
+
 } //namespace MR

@@ -139,7 +139,7 @@ Launch the host application and inspect the log file:
 
 | Platform | Path |
 |---|---|
-| Windows | `%TEMP%\MeshInspector\Logs\MRLog_*.txt` (typically `C:\Users\<you>\AppData\Local\Temp\MeshInspector\Logs\`) |
+| Windows | `%%TEMP%\MeshInspector\Logs\MRLog_*.txt` (typically `C:\Users\<you>\AppData\Local\Temp\MeshInspector\Logs\`) |
 | Linux | `/tmp/MeshInspector/Logs/MRLog_*.txt` |
 | macOS | `$TMPDIR/MeshInspector/Logs/MRLog_*.txt` (resolves under `/var/folders/.../`; `ls -t $TMPDIR/MeshInspector/Logs/MRLog_*.txt | head -1` shows the latest) |
 

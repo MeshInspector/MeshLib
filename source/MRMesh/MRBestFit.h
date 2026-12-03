@@ -11,6 +11,7 @@
 #include "MRCone3.h"
 #include "MRTorus3.h"
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace MR
@@ -136,6 +137,11 @@ private:
 /// the result can have minorRadius > majorRadius (a spindle torus)
 [[nodiscard]] MRMESH_API std::optional<Torus3d> findBestTorusWithAxis( const Vector<Vector3d>& points, const Line3d& axis );
 
+/// minimizes the sum of squared distances from the points to the sphere by Levenberg-Marquardt method starting from given sphere,
+/// e.g. from the biased one of findBestSphere; the result is never worse than given sphere, which is returned for fewer than 5 points
+/// or if the minimization gives not finite values; more than maxPoints points are treated as in refineTorus (the minimization has 4 parameters here)
+[[nodiscard]] MRMESH_API Sphere3d refineSphere( const Vector<Vector3d>& points, const Sphere3d& sphere, size_t maxPoints = 10000 );
+
 /// minimizes the sum of squared distances from the points to the torus by Levenberg-Marquardt method starting from given torus;
 /// the result is never worse than given torus (with unit axis and non-negative radii), which is returned for fewer than 8 points;
 /// it can be degenerate, so check its radii: majorRadius is about zero if a sphere fits the points better than any torus,
@@ -163,5 +169,25 @@ private:
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)
 [[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000 );
+
+/// calls f( i ) for one index i from each of maxNum equal ranges of [0, size) if size > maxNum, otherwise for every index;
+/// the index in a range is pseudo-random, because indices with a constant step can take one row of a regular grid; the generator is the same on all platforms
+template <typename F>
+void forEachSubsampledIndex( size_t size, size_t maxNum, F && f )
+{
+    if ( size <= maxNum )
+    {
+        for ( size_t i = 0; i < size; ++i )
+            f( i );
+        return;
+    }
+    std::uint64_t state = 0x9E3779B97F4A7C15ull;
+    for ( size_t i = 0; i < maxNum; ++i )
+    {
+        const auto begin = size_t( std::uint64_t( i ) * size / maxNum ), end = size_t( std::uint64_t( i + 1 ) * size / maxNum );
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        f( begin + size_t( state >> 33 ) % ( end - begin ) );
+    }
+}
 
 } // namespace MR

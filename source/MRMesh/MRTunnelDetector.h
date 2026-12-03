@@ -11,10 +11,19 @@ namespace MR
 /// \ingroup SurfacePathGroup
 /// \{
 
+/// builds a spanning tree (or a forest, one tree per connected component) of the vertices of given mesh part;
+/// if includeBoundaryEdges is false, then only the edges inner to the region (having region faces from both sides) are used,
+/// and some boundary vertices (e.g. having only boundary edges) can remain outside of the tree;
+/// if includeBoundaryEdges is true, then also the boundary edges of the region (having a region face from one side) are used;
+/// among all such trees, the one with the minimal sum of the given metric for its edges is returned (Kruskal's algorithm);
+/// with includeBoundaryEdges = false, this is the primary tree used internally by \ref detectBasisTunnels
+[[nodiscard]] MRMESH_API Expected<UndirectedEdgeBitSet> findMinimalSpanningTree( const MeshPart& mp, bool includeBoundaryEdges,
+    const EdgeMetric& metric, const ProgressCallback& progressCallback = {} );
+
 /// detects all not-contractible-in-point and not-equivalent tunnel loops on the mesh;
 /// trying to include in the loops the edges with the smallest metric;
 /// if no metric is given then discreteMinusAbsMeanCurvatureMetric will be used
-MRMESH_API Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart& mp, EdgeMetric metric = {}, ProgressCallback progressCallback = {} );
+MRMESH_API Expected<std::vector<EdgeLoop>> detectBasisTunnels( const MeshPart& mp, EdgeMetric metric = {}, const ProgressCallback& progressCallback = {} );
 
 /// given not-separating loop on input, finds the loop (also not-separation) that
 /// 1) goes from left side of input loop
@@ -88,6 +97,10 @@ MRMESH_API Expected<FaceBitSet> detectTunnelFaces( const MeshPart& mp, const Det
 /// 1) detecting tunnels, 2) calling patchMesh, which 2a) deletes tunnel faces, and 2b) fills holes appeared
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region = {}, const DetectTunnelSettings& settings = {} );
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FillHoleNicelySettings& fillSettings, const FaceBitSet* region = {}, const DetectTunnelSettings& detectSettings = {} );
+
+/// for each vertex v, considers the region of all triangles having all their vertices within given edge-path distance from v,
+/// and returns the vertices where that region has more than one boundary loop (e.g. it wraps around a thin handle or tunnel, or surrounds a mesh hole)
+[[nodiscard]] MRMESH_API Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float radius, const ProgressCallback& cb = {} );
 
 /// \}
 

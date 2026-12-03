@@ -3,6 +3,9 @@ name: Build and test Windows
 on:
   workflow_call:
     inputs:
+      app_version:
+        required: true
+        type: string
       config_matrix:
         required: true
         type: string
@@ -368,6 +371,20 @@ jobs:
           py -3 scripts/junit_to_csv.py unit_tests_report.csv (get-item unit_tests_report_*.xml)
           cat unit_tests_report.csv
 
+      - name: Generate SBOM
+        if: ${{ matrix.config == 'Release' }}
+        shell: bash
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          py -3 scripts/sbom/generate_sbom.py \
+            --installed C:/vcpkg/installed \
+            --triplet "$VCPKG_DEFAULT_TRIPLET" \
+            --requirements requirements/windows.txt \
+            --version "${APP_VERSION#v}" \
+            ${CUDA_VERSION:+--cuda-version "$CUDA_VERSION"} \
+            --output "source/$MR_ARCH/Release/MeshLib.spdx.json"
+
       # clang-cl ships the `cmake --install` prefix (with the vcpkg dependencies) as its distributive,
       # so it carries the CMake package config; the MeshLib .pdb files go next to their binaries.
       - name: Install to a CMake prefix
@@ -375,6 +392,7 @@ jobs:
         run: |
           cmake --install source\TempOutput --prefix install
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "source\$env:MR_ARCH\Release\MeshLib.spdx.json" install\share\MeshLib\
           Get-ChildItem install\bin\*.dll, install\bin\*.exe | ForEach-Object {
             $pdb = "source\TempOutput\bin\$($_.BaseName).pdb"
             if (Test-Path $pdb) { Copy-Item $pdb install\bin\ }

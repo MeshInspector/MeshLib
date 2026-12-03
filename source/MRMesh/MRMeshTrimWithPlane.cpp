@@ -59,7 +59,7 @@ FaceBitSet subdivideWithPlane( Mesh & mesh, const Plane3f & plane, FaceHashMap *
             positiveFaces.set( f );
     } );
 
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const VertId firstNewVert( mesh.topology.vertSize() );
     auto isNewVert = [firstNewVert]( VertId v )
         { return v >= firstNewVert; };
@@ -148,7 +148,7 @@ void trimWithPlane( Mesh& mesh, const Plane3f & plane, std::vector<EdgeLoop> * o
 void trimWithPlane( Mesh& mesh, const TrimWithPlaneParams& params, const TrimOptionalOutput& optOut )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const auto posFaces = subdivideWithPlane( mesh, params.plane, optOut.new2Old, params.eps, params.onEdgeSplitCallback );
     if ( optOut.outCutEdges )
         *optOut.outCutEdges = findRegionBoundaryUndirectedEdgesInsideMesh( mesh.topology, posFaces );

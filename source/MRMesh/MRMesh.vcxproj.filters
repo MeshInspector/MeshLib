@@ -411,6 +411,9 @@
     <ClInclude Include="MRLineSegm3.h">
       <Filter>Source Files\Math</Filter>
     </ClInclude>
+    <ClInclude Include="MRPolylineDistance.h">
+      <Filter>Source Files\AABBTree</Filter>
+    </ClInclude>
     <ClInclude Include="MRPolylineProject.h">
       <Filter>Source Files\AABBTree</Filter>
     </ClInclude>
@@ -723,6 +726,9 @@
     <ClInclude Include="MRRelaxParams.h">
       <Filter>Source Files\Algorithms</Filter>
     </ClInclude>
+    <ClInclude Include="MRMeshSmoothSurfaces.h">
+      <Filter>Source Files\Algorithms</Filter>
+    </ClInclude>
     <ClInclude Include="MRMeshRelax.h">
       <Filter>Source Files\Algorithms</Filter>
     </ClInclude>
@@ -736,6 +742,9 @@
       <Filter>Source Files\Algorithms</Filter>
     </ClInclude>
     <ClInclude Include="MRPrism.h">
+      <Filter>Source Files\Primitives</Filter>
+    </ClInclude>
+    <ClInclude Include="MRGridPlate.h">
       <Filter>Source Files\Primitives</Filter>
     </ClInclude>
     <ClInclude Include="MRChangeLabelAction.h">
@@ -1757,6 +1766,9 @@
     <ClCompile Include="MRIOFormatsRegistry.cpp">
       <Filter>Source Files\IO</Filter>
     </ClCompile>
+    <ClCompile Include="MRPolylineDistance.cpp">
+      <Filter>Source Files\AABBTree</Filter>
+    </ClCompile>
     <ClCompile Include="MRPolylineProject.cpp">
       <Filter>Source Files\AABBTree</Filter>
     </ClCompile>
@@ -1982,6 +1994,9 @@
     <ClCompile Include="MRPolylineSubdivide.cpp">
       <Filter>Source Files\Polyline</Filter>
     </ClCompile>
+    <ClCompile Include="MRMeshSmoothSurfaces.cpp">
+      <Filter>Source Files\Algorithms</Filter>
+    </ClCompile>
     <ClCompile Include="MRMeshRelax.cpp">
       <Filter>Source Files\Algorithms</Filter>
     </ClCompile>
@@ -1995,6 +2010,9 @@
       <Filter>Source Files\Algorithms</Filter>
     </ClCompile>
     <ClCompile Include="MRPrism.cpp">
+      <Filter>Source Files\Primitives</Filter>
+    </ClCompile>
+    <ClCompile Include="MRGridPlate.cpp">
       <Filter>Source Files\Primitives</Filter>
     </ClCompile>
     <ClCompile Include="MRProgressReadWrite.cpp">

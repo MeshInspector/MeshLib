@@ -141,6 +141,8 @@ target_link_libraries(your_project_name PRIVATE MRViewer)
 target_link_libraries(your_project_name PRIVATE MeshLibC2)
 ```
 
+Unlike the CMake packages above (including `MeshLibDistClangCl`), no `MESHLIB_THIRDPARTY_INCLUDE_DIR` is needed here: these archives put the third-party headers (e.g. `parallel_hashmap/`) directly in `install/include`.
+
 Finally, copy the runtime libraries next to your executable, as described in the [C++ Setup Guide](\ref MeshLibCppSetupGuide).
 
 ### Iterator debug level

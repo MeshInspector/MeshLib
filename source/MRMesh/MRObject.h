@@ -121,6 +121,10 @@ public:
     /// scale object size (all point positions)
     MRMESH_API virtual void applyScale( float scaleFactor );
 
+    /// converts the object into other length units, scaleFactor = (old unit) / (new unit);
+    /// by default scales the transformation in the default viewport, keeping object data in the old units
+    MRMESH_API virtual void changeLengthUnits( float scaleFactor );
+
     /// returns all viewports where this object is visible together with all its parents
     MRMESH_API ViewportMask globalVisibilityMask() const;
     /// returns true if this object is visible together with all its parents in any of given viewports

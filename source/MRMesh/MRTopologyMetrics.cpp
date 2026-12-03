@@ -10,6 +10,7 @@
 #include <tbb/parallel_for.h>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 
 namespace MR
 {
@@ -17,11 +18,21 @@ namespace MR
 MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, const FaceBitSet* region )
 {
     MR_TIMER;
-    const FaceBitSet& faces = topology.getFaceIds( region );
     MeshPartBoundaryMetrics res;
 
     // left boundary edges: region face on the left, not-region face or hole on the right
-    EdgeBitSet leftBd = findAllLeftBdEdges( topology, &faces );
+    EdgeBitSet leftBd;
+    if ( region )
+        leftBd = findAllLeftBdEdges( topology, region );
+    else
+    {
+        leftBd.resize( topology.edgeSize() );
+        BitSetParallelForAll( leftBd, [&]( EdgeId e )
+        {
+            if ( topology.left( e ) && !topology.right( e ) )
+                leftBd.set( e );
+        } );
+    }
     res.numBdEdges = int( leftBd.count() );
     if ( res.numBdEdges == 0 )
         return res;
@@ -48,7 +59,7 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
     std::sort( res.nonManifoldVerts.begin(), res.nonManifoldVerts.end() );
 
     // the loops pass from one fan of region faces to the next one in every vertex, like the holes of whole mesh
-    auto nextBd = [&]( EdgeId e ) { return topology.nextLeftBd( e, &faces, Turn::Rightmost ); };
+    auto nextBd = [&]( EdgeId e ) { return topology.nextLeftBd( e, region, Turn::Rightmost ); };
 
     // each loop is counted by the block containing its smallest edge, like in MeshTopology::findNumHoles
     std::atomic<int> numHoles{ 0 };
@@ -58,24 +69,28 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
         int myHoles = 0;
         const EdgeId eBeg{ range.begin() * leftBd.bits_per_block };
         const EdgeId eEnd{ range.end() < endBlock ? range.end() * leftBd.bits_per_block : leftBd.size() };
-        for ( auto e = eBeg; e < eEnd; ++e )
+        // visit only set bits of our blocks, each block word is reread since the bits of traced loops are reset
+        for ( int block = range.begin(); block < range.end(); ++block )
         {
-            if ( !leftBd.test( e ) )
-                continue;
-            EdgeId smallestLoopEdge = e;
-            for ( EdgeId ei = nextBd( e ); ei != e; ei = nextBd( ei ) )
+            for ( auto word = leftBd.bits()[block]; word; word = leftBd.bits()[block] )
             {
-                if ( ei > e )
+                const EdgeId e( block * leftBd.bits_per_block + std::countr_zero( word ) );
+                leftBd.reset( e );
+                EdgeId smallestLoopEdge = e;
+                for ( EdgeId ei = nextBd( e ); ei != e; ei = nextBd( ei ) )
                 {
-                    // skip this loop when its edge is encountered again, only the bits of our range can be changed
-                    if ( ei < eEnd )
-                        leftBd.reset( ei );
+                    if ( ei > e )
+                    {
+                        // skip this loop when its edge is encountered again, only the bits of our range can be changed
+                        if ( ei < eEnd )
+                            leftBd.reset( ei );
+                    }
+                    else if ( ei < smallestLoopEdge )
+                        smallestLoopEdge = ei;
                 }
-                else if ( ei < smallestLoopEdge )
-                    smallestLoopEdge = ei;
+                if ( smallestLoopEdge >= eBeg )
+                    ++myHoles;
             }
-            if ( smallestLoopEdge >= eBeg )
-                ++myHoles;
         }
         numHoles.fetch_add( myHoles, std::memory_order_relaxed );
     } );
@@ -83,15 +98,35 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
     return res;
 }
 
-int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetrics& bd )
+int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetrics& bd, int* outNumEdgeComponents )
 {
     MR_TIMER;
-    if ( bd.nonManifoldVerts.empty() )
-        return int( MeshComponents::getNumComponents( meshPart, MeshComponents::PerEdge ) );
-
     const auto& topology = meshPart.mesh.topology;
     const FaceBitSet& region = topology.getFaceIds( meshPart.region );
     auto uf = MeshComponents::getUnionFindStructureFacesPerEdge( topology, meshPart.region );
+    auto countRoots = [&]
+    {
+        std::atomic<int> res{ 0 };
+        tbb::parallel_for( tbb::blocked_range<FaceId>( 0_f, FaceId( uf.size() ) ), [&]( const tbb::blocked_range<FaceId>& range )
+        {
+            int myRoots = 0;
+            for ( auto f = range.begin(); f < range.end(); ++f )
+                if ( region.test( f ) && f == uf.findUpdateRange( f, range.begin(), range.end() ) )
+                    ++myRoots;
+            res.fetch_add( myRoots, std::memory_order_relaxed );
+        } );
+        return int( res );
+    };
+
+    if ( outNumEdgeComponents || bd.nonManifoldVerts.empty() )
+    {
+        const int numEdgeComps = countRoots();
+        if ( outNumEdgeComponents )
+            *outNumEdgeComponents = numEdgeComps;
+        if ( bd.nonManifoldVerts.empty() )
+            return numEdgeComps;
+    }
+
     // unite the fans of region faces around each vertex
     for ( VertId v : bd.nonManifoldVerts )
     {
@@ -107,17 +142,7 @@ int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetric
                 f0 = f;
         }
     }
-
-    std::atomic<int> res{ 0 };
-    tbb::parallel_for( tbb::blocked_range<FaceId>( 0_f, FaceId( uf.size() ) ), [&]( const tbb::blocked_range<FaceId>& range )
-    {
-        int myRoots = 0;
-        for ( auto f = range.begin(); f < range.end(); ++f )
-            if ( region.test( f ) && f == uf.findUpdateRange( f, range.begin(), range.end() ) )
-                ++myRoots;
-        res.fetch_add( myRoots, std::memory_order_relaxed );
-    } );
-    return res;
+    return countRoots();
 }
 
 MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )

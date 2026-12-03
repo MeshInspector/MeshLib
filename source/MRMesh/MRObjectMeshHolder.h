@@ -300,6 +300,7 @@ protected:
 
     mutable std::optional<MeshPartBoundaryMetrics> boundaryMetricsCache_;
     mutable std::optional<size_t> numComponents_;
+    mutable std::optional<size_t> numComponentsViaVerts_; ///< two faces sharing only a vertex are in one component
     mutable std::optional<size_t> numUndirectedEdges_;
     mutable std::optional<size_t> numHandles_;
     mutable std::optional<bool> meshIsClosed_;
@@ -365,6 +366,9 @@ private:
 
     /// set default scene-related properties
     void setDefaultSceneProperties_();
+
+    /// computes numComponents_ and numComponentsViaVerts_
+    void computeNumComponents_() const;
 
     const char * serializeFormat_ = nullptr; // means use SceneSettings::get( SceneSettings::StringType::MeshSerializeFormat )
 };

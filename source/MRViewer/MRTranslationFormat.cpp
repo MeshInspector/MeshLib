@@ -129,30 +129,25 @@ std::optional<std::vector<std::string_view>> parsePrintfSpecs( std::string_view 
 
 } // anonymous namespace
 
-bool isFormatSafeTranslation( std::string_view original, std::string_view translation )
+bool isFmtSafeTranslation( std::string_view original, std::string_view translation )
 {
-    if ( translation == original )
+    if ( original.find_first_of( "{}" ) == std::string_view::npos )
         return true;
-    if ( original.find_first_of( "{}" ) != std::string_view::npos )
-    {
-        // the original with wrong braces is not a format string of fmt::format
-        if ( auto origFields = parseFmtFields( original ) )
-        {
-            auto fields = parseFmtFields( translation );
-            if ( !fields )
-                return false;
-            std::sort( origFields->begin(), origFields->end() );
-            std::sort( fields->begin(), fields->end() );
-            if ( *fields != *origFields )
-                return false;
-            // the original with fmt fields is not passed to printf, where its percent signs would need doubling
-            if ( !fields->empty() )
-                return true;
-        }
-    }
+    auto origFields = parseFmtFields( original );
+    if ( !origFields )
+        return true;
+    auto fields = parseFmtFields( translation );
+    if ( !fields )
+        return false;
+    std::sort( origFields->begin(), origFields->end() );
+    std::sort( fields->begin(), fields->end() );
+    return *fields == *origFields;
+}
+
+bool isPrintfSafeTranslation( std::string_view original, std::string_view translation )
+{
     if ( original.find( '%' ) == std::string_view::npos )
         return true;
-    // the original with a single percent sign is not a format string of printf
     const auto origSpecs = parsePrintfSpecs( original );
     return !origSpecs || parsePrintfSpecs( translation ) == origSpecs;
 }

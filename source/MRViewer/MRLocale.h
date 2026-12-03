@@ -4,6 +4,7 @@
 #ifndef MRVIEWER_NO_LOCALE
 #include "exports.h"
 
+#include "MRMesh/MRFlagOperators.h"
 #include "MRMesh/MRMeshFwd.h"
 
 #include <boost/signals2/connection.hpp>
@@ -35,21 +36,29 @@ MRVIEWER_API std::vector<std::string> getAvailableLocales();
 ///   `<locale name>/LC_MESSAGES/<domain name>.mo`
 /// The active locale is reloaded on every call.
 MRVIEWER_API void addCatalogPath( const std::filesystem::path& path );
+/// \brief Kinds of format strings, whose translations can be checked.
+enum class FormatStrings
+{
+    None = 0,
+    Printf = 1 << 0, ///< of printf-like calls, \ref isPrintfSafeTranslation
+    Fmt = 1 << 1,    ///< of fmt::format and std::format, \ref isFmtSafeTranslation
+};
+MR_MAKE_FLAG_OPERATORS( FormatStrings )
 /// \brief Adds a new domain.
 /// The active locale is reloaded on every call.
 /// \note This overload is meant to be used with string literals for faster lookups.
 /// \param generic - whether the domain is generic, i.e. should be used for cross-domain translations (false by default).
-/// \param validateFormatStrings - whether to ignore the translations of the domain that cannot replace their originals
-/// in fmt::format or printf-like calls; they are found when .mo files are loaded (false by default), \ref isFormatSafeTranslation
+/// \param validateFormatStrings - the kinds of format strings, whose translations in the domain are ignored if they cannot replace
+/// their originals; they are found when .mo files are loaded, the kinds from repeated calls are combined (none by default)
 /// \returns The id of the added domain.
-MRVIEWER_API LocaleDomainId addDomain( const char* domainName, bool generic = false, bool validateFormatStrings = false );
+MRVIEWER_API LocaleDomainId addDomain( const char* domainName, bool generic = false, FormatStrings validateFormatStrings = FormatStrings::None );
 /// \brief Adds a new domain.
 /// The active locale is reloaded on every call.
 /// \param generic - whether the domain is generic, i.e. should be used for cross-domain translations (false by default).
-/// \param validateFormatStrings - whether to ignore the translations of the domain that cannot replace their originals
-/// in fmt::format or printf-like calls; they are found when .mo files are loaded (false by default), \ref isFormatSafeTranslation
+/// \param validateFormatStrings - the kinds of format strings, whose translations in the domain are ignored if they cannot replace
+/// their originals; they are found when .mo files are loaded, the kinds from repeated calls are combined (none by default)
 /// \returns The id of the added domain.
-MRVIEWER_API LocaleDomainId addDomain( const std::string& domainName, bool generic = false, bool validateFormatStrings = false );
+MRVIEWER_API LocaleDomainId addDomain( const std::string& domainName, bool generic = false, FormatStrings validateFormatStrings = FormatStrings::None );
 /// \brief Find an id for the given domain that can be passed to the `translate` functions.
 /// \returns The domain id if the domain is previously added and invalid id otherwise.
 /// \note This overload is meant to be used with string literals for faster lookups.

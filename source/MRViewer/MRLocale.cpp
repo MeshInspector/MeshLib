@@ -50,7 +50,7 @@ std::string gLocaleName = "en";
 std::string gLocaleCanonicalName = "en.UTF-8";
 boost::signals2::signal<void ( const std::string& )> gLocaleNameChanged = {};
 std::vector<std::string> gLocaleDomains = {};
-std::vector<std::string> gValidatedDomains = {};
+std::map<std::string, Locale::FormatStrings, std::less<>> gValidatedDomains = {};
 std::vector<std::filesystem::path> gLocaleDirs = {};
 std::vector<LocaleDomainId> gGenericDomains = {};
 
@@ -126,10 +126,19 @@ std::optional<std::vector<MoEntry>> parseMoFile( std::string_view file )
     return entries;
 }
 
-/// returns the form of the translation that cannot replace its original in fmt::format or printf call, the plural original is empty if there is none
-std::optional<std::string_view> findInvalidForm( std::string_view original, std::string_view plural, std::string_view translation )
+/// returns the form of the translation that cannot replace its original in the calls with given kinds of format strings,
+/// the plural original is empty if there is none
+std::optional<std::string_view> findInvalidForm( std::string_view original, std::string_view plural, std::string_view translation,
+    Locale::FormatStrings formats )
 {
-    const auto isSafe = Locale::isFormatSafeTranslation;
+    const auto isSafe = [formats]( std::string_view source, std::string_view target )
+    {
+        if ( bool( formats & Locale::FormatStrings::Printf ) && !Locale::isPrintfSafeTranslation( source, target ) )
+            return false;
+        if ( bool( formats & Locale::FormatStrings::Fmt ) && !Locale::isFmtSafeTranslation( source, target ) )
+            return false;
+        return true;
+    };
     if ( plural.empty() )
         return isSafe( original, translation ) ? std::nullopt : std::optional( translation );
     for ( const auto form : split_view( translation, std::string_view( "\0", 1 ) ) )
@@ -141,8 +150,8 @@ std::optional<std::string_view> findInvalidForm( std::string_view original, std:
     return {};
 }
 
-/// makes not findable in the contents of .mo file the translations that cannot replace their originals in fmt::format or printf call
-void disableUnsafeTranslations( std::vector<char>& file, const std::string& fileName )
+/// makes not findable in the contents of .mo file the translations that cannot replace their originals in the calls with given kinds of format strings
+void disableUnsafeTranslations( std::vector<char>& file, const std::string& fileName, Locale::FormatStrings formats )
 {
     const auto entries = parseMoFile( { file.data(), file.size() } );
     if ( !entries )
@@ -161,7 +170,7 @@ void disableUnsafeTranslations( std::vector<char>& file, const std::string& file
         // the entry with empty original is the header of the catalog
         if ( original.empty() )
             continue;
-        if ( const auto invalidForm = findInvalidForm( original, plural, entry.value ) )
+        if ( const auto invalidForm = findInvalidForm( original, plural, entry.value, formats ) )
         {
             // the original can begin at the first character of the key, so it is formatted before the key is changed
             mismatches.push_back( fmt::format( "Original:     {}\nTranslation:  {}", original, *invalidForm ) );
@@ -191,8 +200,8 @@ std::vector<char> loadCatalog( const std::string& fileName, const std::string& )
     domain.remove_prefix( domain.find_last_of( "/\\" ) + 1 );
     if ( domain.ends_with( ".mo" ) )
         domain.remove_suffix( 3 );
-    if ( std::find( gValidatedDomains.begin(), gValidatedDomains.end(), domain ) != gValidatedDomains.end() )
-        disableUnsafeTranslations( res, fileName );
+    if ( const auto it = gValidatedDomains.find( domain ); it != gValidatedDomains.end() )
+        disableUnsafeTranslations( res, fileName, it->second );
     return res;
 }
 
@@ -219,14 +228,14 @@ std::locale generateLocale( const std::string& canonicalName )
 }
 
 /// adds new domain and updates the active locale
-void addLocaleDomain( const std::string& domainName, bool validateFormatStrings )
+void addLocaleDomain( const std::string& domainName, Locale::FormatStrings validateFormatStrings )
 {
     if ( std::find( gLocaleDomains.begin(), gLocaleDomains.end(), domainName ) == gLocaleDomains.end() )
         gLocaleDomains.push_back( domainName );
     // the name can be followed by the encoding of the original strings: "domain/encoding"
     const auto fileName = domainName.substr( 0, domainName.find( '/' ) );
-    if ( validateFormatStrings && std::find( gValidatedDomains.begin(), gValidatedDomains.end(), fileName ) == gValidatedDomains.end() )
-        gValidatedDomains.push_back( fileName );
+    if ( validateFormatStrings != Locale::FormatStrings::None )
+        gValidatedDomains[fileName] |= validateFormatStrings;
     gLocale = generateLocale( gLocaleCanonicalName );
 }
 
@@ -285,10 +294,10 @@ void Locale::addCatalogPath( const std::filesystem::path& path )
     gLocale = generateLocale( gLocaleCanonicalName );
 }
 
-LocaleDomainId Locale::addDomain( const char* domainName, bool generic, bool validateFormatStrings )
+LocaleDomainId Locale::addDomain( const char* domainName, bool generic, FormatStrings validateFormatStrings )
 {
     const auto it = gDomainCache.find( domainName );
-    if ( it != gDomainCache.end() && !validateFormatStrings )
+    if ( it != gDomainCache.end() && validateFormatStrings == FormatStrings::None )
         return it->second;
 
     addLocaleDomain( domainName, validateFormatStrings );
@@ -305,7 +314,7 @@ LocaleDomainId Locale::addDomain( const char* domainName, bool generic, bool val
     return id;
 }
 
-LocaleDomainId Locale::addDomain( const std::string& domainName, bool generic, bool validateFormatStrings )
+LocaleDomainId Locale::addDomain( const std::string& domainName, bool generic, FormatStrings validateFormatStrings )
 {
     addLocaleDomain( domainName, validateFormatStrings );
 

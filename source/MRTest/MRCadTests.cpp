@@ -257,10 +257,12 @@ TEST( MRCad, SerializeObjectCAD )
         EXPECT_EQ( ( *loadedBSpline )->surface.controlPoints, ( *bspline )->surface.controlPoints );
     }
 
-    // the restored shape gives the same tessellation
+    // the restored shape has the same CAD faces on the same surface types; .brep keeps 15 digits, so its triangles may differ slightly
     auto t = loaded->tessellate( loaded->tessellationParams() );
     ASSERT_TRUE( t.has_value() ) << t.error();
-    EXPECT_EQ( t->faceMap, obj->faceMap() );
+    ASSERT_EQ( t->surfaces.size(), obj->surfaces().size() );
+    for ( auto id = obj->surfaces().beginId(); id < obj->surfaces().endId(); ++id )
+        EXPECT_EQ( t->surfaces[id].index(), obj->surfaces()[id].index() );
 }
 
 // the shape and the surfaces are scaled with the mesh

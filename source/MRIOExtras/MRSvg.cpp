@@ -8,6 +8,7 @@
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
 #include "MRMesh/MRMatrix2.h"
+#include "MRMesh/MRphmap.h"
 #include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRVector4.h"
@@ -803,15 +804,20 @@ public:
         if ( !svg || svg->Name() != std::string_view{ "svg" } )
             return unexpected( "Not an SVG document" );
 
-        // style sheets restyle the drawn elements, so ignoring them would give a wrong image
-        const auto hasStyleSheet = [] ( const auto& self, const XMLElement* elem ) -> bool
+        // collects the elements that use can draw; style sheets restyle the drawn elements, so ignoring them would give a wrong image
+        bool styleSheet = false;
+        const auto collect = [&] ( const auto& self, XMLElement* elem ) -> void
         {
             for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
-                if ( child->Name() == std::string_view{ "style" } || self( self, child ) )
-                    return true;
-            return false;
+            {
+                styleSheet = styleSheet || child->Name() == std::string_view{ "style" };
+                if ( const char* id = child->Attribute( "id" ) )
+                    ids_.emplace( id, child );
+                self( self, child );
+            }
         };
-        if ( hasStyleSheet( hasStyleSheet, svg ) )
+        collect( collect, svg );
+        if ( styleSheet )
             return unexpected( "Unsupported SVG element style" );
         // the view box is always fitted uniformly in the center
         if ( const char* aspect = svg->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
@@ -860,12 +866,14 @@ public:
 
 private:
     // draws the element with its children over the canvas
-    Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas ) const
+    Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas )
     {
         const std::string_view name = elem->Name();
-        const bool group = elem == doc_.RootElement() || name == "g" || name == "a";
+        // use draws the element it references as its only child
+        const bool use = name == "use";
+        const bool group = elem == doc_.RootElement() || name == "g" || name == "a" || use;
         // drawing them is not supported, and omitting them would give a wrong image
-        const bool unsupported = !group && ( name == "use" || name == "image" || name == "text" || name == "svg" || name == "switch" || name == "foreignObject" );
+        const bool unsupported = !group && ( name == "image" || name == "text" || name == "svg" || name == "switch" || name == "foreignObject" || name == "symbol" );
         Contours2f contours;
         if ( !group && !unsupported )
         {
@@ -885,6 +893,8 @@ private:
                 return unexpected( std::move( elemXf.error() ) );
             xf = xf * *elemXf;
         }
+        if ( use )
+            xf = xf * AffineXf2f::translation( { elem->FloatAttribute( "x" ), elem->FloatAttribute( "y" ) } );
         float opacity = 1.f;
         if ( auto res = applyStyle( elem, style, opacity ); !res || style.hidden )
             return res;
@@ -895,7 +905,23 @@ private:
         opacity = std::clamp( opacity, 0.f, 1.f );
         std::optional<Canvas> layer;
         Canvas& target = opacity < 1.f ? layer.emplace( canvas.resolution ) : canvas;
-        if ( group )
+        if ( use )
+        {
+            const char* href = elem->Attribute( "href" ) ? elem->Attribute( "href" ) : elem->Attribute( "xlink:href" );
+            if ( href && *href != '#' )
+                return unexpected( "Unsupported SVG use reference " + std::string( href ) );
+            // a reference to a missing element draws nothing, as in browsers
+            if ( const auto it = href ? ids_.find( href + 1 ) : ids_.end(); it != ids_.end() )
+            {
+                if ( std::find( useTargets_.begin(), useTargets_.end(), it->second ) != useTargets_.end() )
+                    return unexpected( "SVG use references form a cycle" );
+                useTargets_.push_back( it->second );
+                MR_FINALLY { useTargets_.pop_back(); };
+                if ( auto res = render_( library, it->second, xf, style, target ); !res )
+                    return res;
+            }
+        }
+        else if ( group )
         {
             for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
                 if ( auto res = render_( library, child, xf, style, target ); !res )
@@ -1241,6 +1267,9 @@ private:
 
 private:
     tinyxml2::XMLDocument doc_;
+    // elements by their ids, and the elements being drawn by use to detect cycles
+    HashMap<std::string, XMLElement*> ids_;
+    std::vector<const XMLElement*> useTargets_;
 };
 
 } // namespace

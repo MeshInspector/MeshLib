@@ -176,13 +176,37 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     ASSERT_FALSE( unsupported );
     EXPECT_TRUE( unsupported.error().starts_with( "Unsupported paint" ) ) << unsupported.error();
 
-    // use in defs is not drawn by itself
-    const std::string useInDefs = R"(<svg viewBox="0 0 1 1"><defs><use href="#a"/></defs></svg>)";
-    EXPECT_TRUE( ImageLoad::fromSvg( useInDefs.data(), useInDefs.size(), { 1, 1 } ) );
-    const std::string use = R"(<svg viewBox="0 0 1 1"><g><use href="#a"/></g></svg>)";
-    const auto unsupportedUse = ImageLoad::fromSvg( use.data(), use.size(), { 1, 1 } );
-    ASSERT_FALSE( unsupportedUse );
-    EXPECT_EQ( unsupportedUse.error(), "Unsupported SVG element use" );
+}
+
+TEST( MRIOExtras, SvgRasterizeUse )
+{
+    const auto rasterize = [] ( const std::string& shapes )
+    {
+        const auto svg = R"(<svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 4 1">)" + shapes + "</svg>";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 4, 1 } );
+    };
+    // use draws the referenced element moved by x, y and its transform, which inherits the style of use but keeps its own;
+    // the elements in defs are not drawn by themselves, and a reference to a missing element draws nothing
+    const auto image = rasterize( R"svg(<defs><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1" fill="#0f0"/></defs>)svg"
+        R"svg(<use xlink:href="#a" fill="#f00"/><use href="#a" x="1" fill="#00f"/><use href="#b" transform="translate(2)" fill="#f00"/><use href="#missing"/>)svg" );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 0, 0 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color( 0, 0, 255 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 2, 0 )], Color( 0, 255, 0 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 3, 0 )], Color::transparent() );
+
+    const std::pair<std::string, std::string> errors[] = {
+        { R"svg(<g id="a"><use href="#a"/></g>)svg", "SVG use references form a cycle" },
+        { R"svg(<defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/>)svg", "SVG use references form a cycle" },
+        { R"svg(<defs><symbol id="a"><rect width="1" height="1"/></symbol></defs><use href="#a"/>)svg", "Unsupported SVG element symbol" },
+        { R"svg(<use href="other.svg#a"/>)svg", "Unsupported SVG use reference other.svg#a" },
+    };
+    for ( const auto& [shapes, error] : errors )
+    {
+        const auto res = rasterize( shapes );
+        ASSERT_FALSE( res ) << shapes;
+        EXPECT_EQ( res.error(), error );
+    }
 }
 
 // a zero-length subpath draws only its caps, which are nothing for butt caps

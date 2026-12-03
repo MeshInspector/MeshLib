@@ -113,7 +113,7 @@ Expected<void> fixOld( Mesh& mesh, const Settings& settings )
 // fixes the self-intersections of the mesh by selfBoolean, which cuts only the contours not reaching a boundary: so the holes
 // that they can reach are filled first, and the fill faces are removed after the cut; the connected components of the mesh
 // with faces in one part of the result are taken as one, and of all parts of the result made of its faces only the one
-// with the largest absolute volume is kept, measured with the fill faces, which close it
+// with the largest absolute volume is kept, measured with the fill faces and with the other holes closed
 static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
 {
     MR_TIMER;
@@ -202,6 +202,8 @@ static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
         const auto [p0, p1, p2] = res->getTriPoints( f );
         volumes[a] += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
     }
+    for ( auto e : res->topology.findHoleRepresentiveEdges() ) // closed by fans, so that the volumes do not depend on the origin
+        volumes[after[res->topology.right( e )]] += 2 * dot( Vector3d( res->orgPnt( e ) ), res->holeDirArea( e ) );
     for ( RegionId a( 0 ); a < origin.endId(); ++a )
         if ( auto& l = largest[joined.find( origin[a] )]; !l || std::abs( volumes[a] ) > std::abs( volumes[l] ) )
             l = a;

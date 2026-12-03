@@ -59,7 +59,7 @@ struct DicomVolumeT
 {
     T vol;
     std::string name;
-    AffineXf3f xf;
+    AffineXf3f xf; ///< the position in millimeters, unlike the voxel size in meters
 };
 
 /// Loads full volume from single DICOM file (not a slice file) as SimpleVolumeMinMax

@@ -1,6 +1,8 @@
 #include "MRVoxels/MRDicom.h"
 #ifndef MRVOXELS_NO_DICOM
 #include "MRMesh/MRUniqueTemporaryFolder.h"
+#include "MRMesh/MRSceneLoad.h"
+#include "MRMesh/MRSceneRoot.h"
 #include "MRVoxels/MRObjectVoxels.h"
 #include "MRViewer/MROpenObjects.h"
 #include "MRViewer/MRUnitSettings.h"
@@ -39,6 +41,17 @@ TEST( MRMesh, DicomSaveLoad )
     EXPECT_EQ( a.data.size(), b.data.size() );
     for ( VoxelId i = 0_vox; i < a.data.size(); ++i )
         EXPECT_EQ( a.data[i], b.data[i] );
+
+    // voxel size in meters is converted in millimeters
+    auto sceneRes = SceneLoad::fromAnySupportedFormat( { filename }, { .targetUnit = LengthUnit::millimeters } );
+    ASSERT_TRUE( sceneRes.scene ) << sceneRes.errorSummary;
+    ASSERT_EQ( sceneRes.scene->children().size(), 1 );
+    auto voxels = std::dynamic_pointer_cast<ObjectVoxels>( sceneRes.scene->children()[0] );
+    ASSERT_TRUE( voxels );
+    const auto voxelSize = voxels->vdbVolume().voxelSize;
+    EXPECT_NEAR( voxelSize.x, 1000 * a.voxelSize.x, 1e-3f );
+    EXPECT_NEAR( voxelSize.y, 1000 * a.voxelSize.y, 1e-3f );
+    EXPECT_NEAR( voxelSize.z, 1000 * a.voxelSize.z, 1e-3f );
 }
 
 namespace
@@ -174,7 +187,7 @@ TEST( MRMesh, DicomFolderWithUnsupportedFile )
     EXPECT_NEAR( voxelSize.x, 0.25f, 1e-5f );
     EXPECT_NEAR( voxelSize.y, 0.5f, 1e-5f );
     EXPECT_NEAR( voxelSize.z, 1, 1e-5f );
-    EXPECT_NEAR( voxels->xf().b.length(), Vector3f( 10, 20, 0 ).length(), 1e-3f );
+    EXPECT_NEAR( ( voxels->xf().b - Vector3f( -10, -20, 0 ) ).length(), 0, 1e-3f );
 }
 
 } //namespace MR

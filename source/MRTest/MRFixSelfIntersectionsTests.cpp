@@ -81,6 +81,7 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     auto mesh = closed;
     fixAndCheck( mesh );
     EXPECT_TRUE( mesh.topology.isClosed() );
+    EXPECT_EQ( mesh.topology.faceSize(), mesh.topology.numValidFaces() ); // the only component is fixed: no ids of deleted faces
     EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
     EXPECT_NEAR( mesh.volume(), ringVolume, 1e-3f );
 
@@ -127,6 +128,15 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     }
     EXPECT_TRUE( findSelfCollidingTrianglesBS( mesh )->any() );
     EXPECT_NEAR( mesh.volume(), part.volume() + ringVolume, 1e-2f );
+
+    // with the cap above z = 0.4 moved down by 1.2, the part with the largest area (8.6) has volume 0.2, and another part with volume 0.85 is kept
+    mesh = makeUVSphere( 1.0f, 32, 32 );
+    for ( auto& p : mesh.points )
+        if ( p.z > 0.4f )
+            p += Vector3f( 0.1f, 0.05f, -1.2f );
+    mesh.invalidateCaches();
+    fixAndCheck( mesh );
+    EXPECT_NEAR( mesh.volume(), 0.8515f, 1e-3f );
 }
 
 } //namespace MR

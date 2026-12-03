@@ -39,8 +39,8 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
 
     // the number of fans around a vertex is the number of left boundary edges originating in it;
     // each boundary vertex is counted by its smallest left boundary edge
-    tbb::enumerable_thread_specific<Vector<VertId>> nonManifoldVerts;
-    BitSetParallelFor( leftBd, nonManifoldVerts, [&]( EdgeId e, Vector<VertId>& vs )
+    tbb::enumerable_thread_specific<Vector<VertId>> multiHoleVerts;
+    BitSetParallelFor( leftBd, multiHoleVerts, [&]( EdgeId e, Vector<VertId>& vs )
     {
         int fans = 0;
         for ( EdgeId ei : orgRing( topology, e ) )
@@ -54,10 +54,10 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
         if ( fans > 1 )
             vs.push_back( topology.org( e ) );
     } );
-    for ( const auto& vs : nonManifoldVerts )
+    for ( const auto& vs : multiHoleVerts )
         for ( VertId v : vs )
-            res.nonManifoldVerts.push_back( v );
-    std::sort( res.nonManifoldVerts.begin(), res.nonManifoldVerts.end() );
+            res.multiHoleVerts.push_back( v );
+    std::sort( res.multiHoleVerts.begin(), res.multiHoleVerts.end() );
 
     // the loops pass from one fan of region faces to the next one in every vertex, like the holes of whole mesh
     auto nextBd = [&]( EdgeId e ) { return topology.nextLeftBd( e, region, Turn::Rightmost ); };
@@ -119,17 +119,17 @@ int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetric
         return int( res );
     };
 
-    if ( outNumEdgeComponents || bd.nonManifoldVerts.empty() )
+    if ( outNumEdgeComponents || bd.multiHoleVerts.empty() )
     {
         const int numEdgeComps = countRoots();
         if ( outNumEdgeComponents )
             *outNumEdgeComponents = numEdgeComps;
-        if ( bd.nonManifoldVerts.empty() )
+        if ( bd.multiHoleVerts.empty() )
             return numEdgeComps;
     }
 
     // unite the fans of region faces around each vertex
-    for ( VertId v : bd.nonManifoldVerts )
+    for ( VertId v : bd.multiHoleVerts )
     {
         FaceId f0;
         for ( EdgeId e : orgRing( topology, v ) )
@@ -158,7 +158,7 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
 
     const auto bd = computeBoundaryMetrics( topology, meshPart.region );
     res.numBdEdges = bd.numBdEdges;
-    res.numNonManifoldVerts = int( bd.nonManifoldVerts.size() );
+    res.numMultiHoleVerts = int( bd.multiHoleVerts.size() );
     res.numHoles = bd.numHoles;
     // each triangle has 3 edges, inner edges are shared by two region triangles
     res.numUndirectedEdges = ( 3 * res.numFaces + res.numBdEdges ) / 2;

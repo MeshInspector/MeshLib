@@ -249,7 +249,7 @@ public:
     /// returns cached information about the number of holes in the mesh
     [[nodiscard]] MRMESH_API size_t numHoles() const;
 
-    /// returns cached information about the boundary of the mesh: the number of boundary edges, holes and vertices with several fans of triangles
+    /// returns cached information about the boundary of the mesh: the number of boundary edges, holes and vertices with several holes around
     [[nodiscard]] MRMESH_API const MeshPartBoundaryMetrics & boundaryMetrics() const;
 
     /// returns cached information about the number of components in the mesh

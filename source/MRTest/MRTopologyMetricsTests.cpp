@@ -17,7 +17,7 @@ TEST( MRMesh, computeTopologyMetrics )
     auto m = computeTopologyMetrics( torus );
     EXPECT_EQ( m.numFaces, torus.topology.numValidFaces() );
     EXPECT_EQ( m.numVerts, torus.topology.numValidVerts() );
-    EXPECT_EQ( m.numNonManifoldVerts, 0 );
+    EXPECT_EQ( m.numMultiHoleVerts, 0 );
     EXPECT_EQ( m.numBdEdges, 0 );
     EXPECT_EQ( m.numHoles, 0 );
     EXPECT_EQ( m.numComponents, 1 );
@@ -90,7 +90,7 @@ TEST( MRMesh, computeTopologyMetrics )
     EXPECT_EQ( m.numUndirectedEdges, 6 );
     EXPECT_EQ( m.numBdEdges, 6 );
     EXPECT_EQ( m.numVerts, 5 );
-    EXPECT_EQ( m.numNonManifoldVerts, 1 );
+    EXPECT_EQ( m.numMultiHoleVerts, 1 );
     EXPECT_EQ( m.numHoles, 1 ); // one boundary loop passing the common vertex twice
     EXPECT_EQ( m.numComponents, 1 );
     EXPECT_EQ( m.eulerCharacteristic, 1 );
@@ -118,8 +118,8 @@ TEST( MRMesh, computeBoundaryMetrics )
     const auto bd = computeBoundaryMetrics( mesh.topology );
     EXPECT_EQ( bd.numHoles, mesh.topology.findNumHoles() );
     EXPECT_EQ( bd.numBdEdges, (int)mesh.topology.findLeftBdEdges().count() );
-    EXPECT_FALSE( bd.nonManifoldVerts.empty() );
-    EXPECT_TRUE( std::is_sorted( bd.nonManifoldVerts.begin(), bd.nonManifoldVerts.end() ) );
+    EXPECT_FALSE( bd.multiHoleVerts.empty() );
+    EXPECT_TRUE( std::is_sorted( bd.multiHoleVerts.begin(), bd.multiHoleVerts.end() ) );
     EXPECT_EQ( computeNumComponents( mesh, bd ), (int)MeshComponents::getNumComponents( mesh, MeshComponents::PerVertex ) );
 
     const auto m = computeTopologyMetrics( mesh );
@@ -130,7 +130,7 @@ TEST( MRMesh, computeBoundaryMetrics )
     obj.setMesh( std::make_shared<Mesh>( mesh ) );
     EXPECT_EQ( obj.numHoles(), (size_t)bd.numHoles );
     EXPECT_EQ( obj.boundaryMetrics().numBdEdges, bd.numBdEdges );
-    EXPECT_EQ( obj.boundaryMetrics().nonManifoldVerts, bd.nonManifoldVerts );
+    EXPECT_EQ( obj.boundaryMetrics().multiHoleVerts, bd.multiHoleVerts );
     EXPECT_EQ( obj.numHandles(), 1 );
 }
 

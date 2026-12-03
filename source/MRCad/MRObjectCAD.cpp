@@ -431,6 +431,9 @@ CadTessellation ObjectCAD::updateTessellation( CadTessellation tessellation )
 
 void ObjectCAD::applyScale( float scaleFactor )
 {
+    // the mesh can be shared with other objects, whose shapes and surfaces are not scaled
+    if ( data_.mesh )
+        data_.mesh = std::make_shared<Mesh>( *data_.mesh );
     ObjectMeshHolder::applyScale( scaleFactor );
     if ( shape_ )
     {

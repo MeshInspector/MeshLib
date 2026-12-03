@@ -271,8 +271,11 @@ TEST( MRCad, ObjectCADScale )
     ASSERT_TRUE( obj.setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = 0.05 } ) );
     const auto box = obj.meshPtr()->computeBoundingBox();
     const auto surfaces = obj.surfaces();
+    const auto clone = std::dynamic_pointer_cast<ObjectCAD>( obj.shallowClone() );
     obj.applyScale( 2 );
     EXPECT_EQ( obj.tessellationParams().linearDeflection, 0.1 );
+    // the mesh shared with the clone, whose shape and surfaces are not scaled, stays as is
+    EXPECT_EQ( clone->meshPtr()->computeBoundingBox(), box );
 
     // the vertices keep their distances to the surfaces, scaled
     const auto& mesh = *obj.meshPtr();

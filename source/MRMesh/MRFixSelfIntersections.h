@@ -29,7 +29,9 @@ struct Settings
         SelfBoolean
     };
     Method method = Method::Relax;
-    /// only for `Method::SelfBoolean`: cut every connected component alone, so the collisions between different components stay
+    /// only for `Method::SelfBoolean`: cut every connected component alone, so the collisions between different components stay;
+    /// the components without self-intersections keep their face and vertex ids and points, while the fixed ones are deleted, leaving gaps,
+    /// and appended, or the mesh is built anew if every component is fixed (by default, the faces that are not cut keep their ids)
     bool perComponent = false;
     /// Maximum relax iterations
     int relaxIterations = 5;

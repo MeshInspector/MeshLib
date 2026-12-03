@@ -113,7 +113,8 @@ Expected<void> fixOld( Mesh& mesh, const Settings& settings )
 // fixes the self-intersections of the mesh by selfBoolean, which cuts only the contours not reaching a boundary: so the holes
 // that they can reach are filled first, and the fill faces are removed after the cut; the connected components of the mesh
 // with faces in one part of the result are taken as one, and of all parts of the result made of its faces only the one
-// with the largest absolute volume is kept, measured with the fill faces and with the other holes closed
+// with the largest absolute volume is kept, measured with the fill faces, or the one with the largest area without them
+// if holes are left in its parts
 static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
 {
     MR_TIMER;
@@ -188,10 +189,10 @@ static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
     const auto& valid = res->topology.getValidFaces();
 
     // a component of the mesh with faces in each part of the result, and the components with faces in one part united;
-    // the volumes (times 6) of the parts
+    // the areas of the parts without the fill faces, and their volumes (times 6) with them
     UnionFind<RegionId> joined( numBefore );
     Vector<RegionId, RegionId> origin( numAfter ), largest( numBefore );
-    Vector<double, RegionId> volumes( numAfter );
+    Vector<double, RegionId> areas( numAfter ), volumes( numAfter );
     for ( auto f : valid )
     {
         const auto a = after[f];
@@ -199,14 +200,21 @@ static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
             joined.unite( o, before[new2Old[f]] );
         else
             o = before[new2Old[f]];
+        if ( !fill.test( new2Old[f] ) )
+            areas[a] += res->area( f );
         const auto [p0, p1, p2] = res->getTriPoints( f );
         volumes[a] += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
     }
-    for ( auto e : res->topology.findHoleRepresentiveEdges() ) // closed by fans, so that the volumes do not depend on the origin
-        volumes[after[res->topology.right( e )]] += 2 * dot( Vector3d( res->orgPnt( e ) ), res->holeDirArea( e ) );
+    RegionBitSet open( numBefore ); // the united components with holes: an open sheet has almost no volume, so their parts are compared by area
+    for ( auto e : res->topology.findHoleRepresentiveEdges() )
+        open.set( joined.find( origin[after[res->topology.right( e )]] ) );
     for ( RegionId a( 0 ); a < origin.endId(); ++a )
-        if ( auto& l = largest[joined.find( origin[a] )]; !l || std::abs( volumes[a] ) > std::abs( volumes[l] ) )
+    {
+        const auto j = joined.find( origin[a] );
+        const auto& size = open.test( j ) ? areas : volumes;
+        if ( auto& l = largest[j]; !l || std::abs( size[a] ) > std::abs( size[l] ) )
             l = a;
+    }
 
     FaceBitSet del( res->topology.faceSize() );
     for ( auto f : valid )

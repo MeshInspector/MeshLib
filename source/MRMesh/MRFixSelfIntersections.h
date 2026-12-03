@@ -22,8 +22,8 @@ struct Settings
         /// Cut and re-fill regions around self-intersections (may fall back to `Relax`)
         CutAndFill,
         /// Cut the mesh along the exact contours of its self-intersections (see selfBoolean) and keep only the part with the largest
-        /// absolute volume of every connected component; colliding components get united (see `perComponent`),
-        /// and the holes that the contours reach are closed for the cut.
+        /// absolute volume of every connected component, or the largest by area if the component has holes not closed for the cut;
+        /// colliding components get united (see `perComponent`), and the holes that the contours reach are closed for the cut.
         /// The cut is made once and can leave degenerate faces and tiny self-intersections: call fixMeshDegeneracies after it,
         /// and repeat both if needed. Of the other settings only `callback`, `new2Old` and `perComponent` are used
         SelfBoolean

@@ -28,8 +28,9 @@ struct CadTessellation
     Face2CadFaceMap faceMap;
     /// the surface of every CAD face, a plane with zero normal for the faces without triangles; the faces on other surfaces than plane, cylinder,
     /// cone, sphere, torus and non-rational B-spline up to degree 7 get surfaces fitted to their triangles by fitSmoothSurfaces, which only approximate them:
-    /// a B-spline surface within the linear deflection (the smallest one of these faces if it is relative) if the triangles of the face form a disk
-    /// with at least 35 vertices, otherwise the analytic surface selected by fitSmoothSurfaces at any distance (e.g. for closed and small faces)
+    /// a B-spline surface where the analytic surfaces are farther, within the linear deflection (with relative one, within the smallest over these faces
+    /// of half of it times the largest side of the box of the face), if the triangles of the face form a disk with at least 35 vertices,
+    /// otherwise an analytic surface at any distance (e.g. for closed and small faces)
     Vector<SmoothSurface, CadFaceId> surfaces;
 };
 

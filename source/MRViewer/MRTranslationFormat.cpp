@@ -129,13 +129,15 @@ std::optional<std::vector<std::string_view>> parsePrintfSpecs( std::string_view 
 
 } // anonymous namespace
 
-bool isFmtSafeTranslation( std::string_view original, std::string_view translation )
+bool isFmtSafeTranslation( std::string_view original, std::string_view translation, std::string_view plural )
 {
-    if ( original.find_first_of( "{}" ) == std::string_view::npos )
+    if ( plural.empty() && original.find_first_of( "{}" ) == std::string_view::npos )
+        return true;
+    if ( !plural.empty() && isFmtSafeTranslation( plural, translation ) )
         return true;
     auto origFields = parseFmtFields( original );
     if ( !origFields )
-        return true;
+        return plural.empty();
     auto fields = parseFmtFields( translation );
     if ( !fields )
         return false;
@@ -144,12 +146,16 @@ bool isFmtSafeTranslation( std::string_view original, std::string_view translati
     return *fields == *origFields;
 }
 
-bool isPrintfSafeTranslation( std::string_view original, std::string_view translation )
+bool isPrintfSafeTranslation( std::string_view original, std::string_view translation, std::string_view plural )
 {
-    if ( original.find( '%' ) == std::string_view::npos )
+    if ( plural.empty() && original.find( '%' ) == std::string_view::npos )
+        return true;
+    if ( !plural.empty() && isPrintfSafeTranslation( plural, translation ) )
         return true;
     const auto origSpecs = parsePrintfSpecs( original );
-    return !origSpecs || parsePrintfSpecs( translation ) == origSpecs;
+    if ( !origSpecs )
+        return plural.empty();
+    return parsePrintfSpecs( translation ) == origSpecs;
 }
 
 } // namespace MR::Locale

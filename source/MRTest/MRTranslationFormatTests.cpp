@@ -47,6 +47,15 @@ TEST( MRViewer, FormatSafeTranslationFmt )
     EXPECT_FALSE( isFmtSafeTranslation( "{} of {}", "{} von {1}" ) );
     EXPECT_FALSE( isFmtSafeTranslation( "{} files", "{ Dateien" ) );
     EXPECT_FALSE( isFmtSafeTranslation( "{} files", "{} Dateien }" ) );
+
+    // plural forms, the singular original is a format string if the plural one is
+    EXPECT_TRUE( isFmtSafeTranslation( "One file", "eine Datei", "{} files" ) );
+    EXPECT_TRUE( isFmtSafeTranslation( "One file", "{} Dateien", "{} files" ) );
+    EXPECT_TRUE( isFmtSafeTranslation( "{} file", "{} Datei", "{} files" ) );
+    EXPECT_TRUE( isFmtSafeTranslation( "One file", "eine {Datei", "files" ) );
+    EXPECT_FALSE( isFmtSafeTranslation( "One file", "eine {Datei", "{} files" ) );
+    EXPECT_FALSE( isFmtSafeTranslation( "One file", "{} {} Dateien", "{} files" ) );
+    EXPECT_FALSE( isFmtSafeTranslation( "One {file", "eine Datei", "{} files" ) );
 }
 
 TEST( MRViewer, FormatSafeTranslationPrintf )
@@ -78,6 +87,15 @@ TEST( MRViewer, FormatSafeTranslationPrintf )
     EXPECT_FALSE( isPrintfSafeTranslation( "Progress %d%%", "Fortschritt %d%" ) );
     EXPECT_FALSE( isPrintfSafeTranslation( "%d%% done", "%d% erledigt" ) );
     EXPECT_FALSE( isPrintfSafeTranslation( "100%% ready", "100% bereit" ) );
+
+    // plural forms, the singular original is a format string if the plural one is
+    EXPECT_TRUE( isPrintfSafeTranslation( "One file", "eine Datei", "%d files" ) );
+    EXPECT_TRUE( isPrintfSafeTranslation( "One file", "%d Dateien", "%d files" ) );
+    EXPECT_TRUE( isPrintfSafeTranslation( "%d file", "%d Datei", "%d files" ) );
+    EXPECT_TRUE( isPrintfSafeTranslation( "One file", "eine Datei, 100% fertig", "files" ) );
+    EXPECT_FALSE( isPrintfSafeTranslation( "One file", "eine Datei, 100% fertig", "%d files" ) );
+    EXPECT_FALSE( isPrintfSafeTranslation( "One file", "%s Dateien", "%d files" ) );
+    EXPECT_FALSE( isPrintfSafeTranslation( "100% file", "eine Datei", "%d files" ) );
 }
 
 #ifndef MRVIEWER_NO_LOCALE
@@ -153,6 +171,7 @@ TEST( MRViewer, UnsafeTranslationsAreIgnored )
             { "One file\0{} files"s, "eine Datei\0{} Dateien"s },
             { "{} hole\0{} holes"s, "{} Loch\0{} Loecher {}"s },
             { "One point\0{} points"s, "{} {} Punkt\0{} Punkte"s },
+            { "One folder\0{} folders"s, "ein {Ordner\0{} Ordner"s },
         } );
         ASSERT_TRUE( out.good() );
     }
@@ -182,6 +201,7 @@ TEST( MRViewer, UnsafeTranslationsAreIgnored )
     EXPECT_EQ( Locale::translate( "{} hole", "{} holes", 1, domain ), "{} hole" );
     EXPECT_EQ( Locale::translate( "{} hole", "{} holes", 5, domain ), "{} holes" );
     EXPECT_EQ( Locale::translate( "One point", "{} points", 1, domain ), "One point" );
+    EXPECT_EQ( Locale::translate( "One folder", "{} folders", 1, domain ), "One folder" );
     // the first domain is not affected
     EXPECT_EQ( Locale::translate( "Loaded {} of {}", Locale::findDomain( cDomains[0] ) ), "Geladen {} von {} {}" );
 

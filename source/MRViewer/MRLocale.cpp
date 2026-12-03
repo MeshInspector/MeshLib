@@ -131,20 +131,17 @@ std::optional<std::vector<MoEntry>> parseMoFile( std::string_view file )
 std::optional<std::string_view> findInvalidForm( std::string_view original, std::string_view plural, std::string_view translation,
     Locale::FormatStrings formats )
 {
-    const auto isSafe = [formats]( std::string_view source, std::string_view target )
+    const auto isSafe = [&]( std::string_view form )
     {
-        if ( bool( formats & Locale::FormatStrings::Printf ) && !Locale::isPrintfSafeTranslation( source, target ) )
+        if ( bool( formats & Locale::FormatStrings::Printf ) && !Locale::isPrintfSafeTranslation( original, form, plural ) )
             return false;
-        if ( bool( formats & Locale::FormatStrings::Fmt ) && !Locale::isFmtSafeTranslation( source, target ) )
+        if ( bool( formats & Locale::FormatStrings::Fmt ) && !Locale::isFmtSafeTranslation( original, form, plural ) )
             return false;
         return true;
     };
-    if ( plural.empty() )
-        return isSafe( original, translation ) ? std::nullopt : std::optional( translation );
     for ( const auto form : split_view( translation, std::string_view( "\0", 1 ) ) )
     {
-        // singular original may be not a format string ("One file"), then the form for it must not be one either
-        if ( !( isSafe( plural, form ) || ( isSafe( original, form ) && isSafe( form, original ) ) ) )
+        if ( !isSafe( form ) )
             return form;
     }
     return {};

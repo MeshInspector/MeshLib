@@ -157,6 +157,15 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     }
     EXPECT_TRUE( findSelfCollidingTrianglesBS( mesh )->any() );
     EXPECT_NEAR( mesh.volume(), part.volume() + 2 * ringVolume, 1e-2f );
+
+    // the fix of a component reports its progress and can be canceled, which leaves the mesh as it was
+    bool reported = false; // between the search for the self-intersections and the result
+    settings.callback = [&] ( float p ) { reported = reported || ( p > 0.25f && p < 0.85f ); return p < 0.5f; };
+    mesh = closed;
+    EXPECT_FALSE( SelfIntersections::fix( mesh, settings ).has_value() );
+    EXPECT_TRUE( reported );
+    EXPECT_TRUE( mesh == closed );
+    settings.callback = {};
     settings.perComponent = false;
 
     // two colliding spheres, none of which collides with itself: without the lens that two unit balls have in common

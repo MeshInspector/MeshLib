@@ -265,18 +265,32 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
     std::vector<Mesh> fixed( ids.size() );
     std::vector<FaceMapOrHashMap> comp2orig( ids.size() );
     std::vector<FaceMap> fixed2comp( ids.size() );
-    std::atomic<bool> hadError{ false };
+    const auto sp = subprogress( settings.callback, 0.2f, 0.9f );
+    TbbThreadMutex reporterMutex;
+    std::atomic<bool> canceled{ false }, hadError{ false };
+    std::atomic<size_t> finished{ 0 };
     std::string firstError;
-    const bool keepGoing = ParallelFor( fixed, [&] ( size_t i )
+    ParallelFor( fixed, [&] ( size_t i )
     {
+        if ( canceled.load( std::memory_order_relaxed ) )
+            return;
+        const auto reporterLock = reporterMutex.tryLock(); // only the calling thread reports: the progress of its component and the finished ones
+        const auto cb = [&] ( float p )
+        {
+            if ( reporterLock && !reportProgress( sp, ( float( finished.load( std::memory_order_relaxed ) ) + p ) / float( ids.size() ) ) )
+                canceled.store( true, std::memory_order_relaxed );
+            return !canceled.load( std::memory_order_relaxed );
+        };
         FaceBitSet compFaces( mesh.topology.faceSize() );
         comps.setComponentBits( ids[i], compFaces );
         fixed[i] = mesh.cloneRegion( compFaces, false, { .tgt2srcFaces = settings.new2Old ? &comp2orig[i] : nullptr } );
-        auto res = fixBySelfBoolean( fixed[i], { .method = Settings::Method::SelfBoolean, .new2Old = settings.new2Old ? &fixed2comp[i] : nullptr } );
+        auto res = fixBySelfBoolean( fixed[i], { .method = Settings::Method::SelfBoolean, .callback = cb,
+            .new2Old = settings.new2Old ? &fixed2comp[i] : nullptr } );
+        finished.fetch_add( 1, std::memory_order_relaxed );
         if ( bool expected = false; !res && hadError.compare_exchange_strong( expected, true ) )
             firstError = std::move( res.error() );
-    }, subprogress( settings.callback, 0.2f, 0.9f ) );
-    if ( !keepGoing )
+    } );
+    if ( canceled ) // before the errors: the canceled fixes return one too
         return unexpectedOperationCanceled();
     if ( hadError )
         return unexpected( std::move( firstError ) );

@@ -313,11 +313,12 @@ Expected<AffineXf2f> parseTransform( std::string_view str )
     return result;
 }
 
-// parses a number ignoring the units after it
+// parses a number with an optional px unit; other units would be ignored, which gives wrong values
 Expected<float> parseNumber( std::string_view str )
 {
     float result = 0.f;
-    if ( !phrase_parse( str.begin(), str.end(), float_, space, result ) )
+    auto it = str.begin();
+    if ( !phrase_parse( it, str.end(), float_ >> -lit( "px" ), space, result ) || it != str.end() )
         return unexpected( "Failed to parse number " + std::string( str ) );
     return result;
 }
@@ -325,7 +326,8 @@ Expected<float> parseNumber( std::string_view str )
 Expected<std::vector<float>> parseNumbers( std::string_view str )
 {
     std::vector<float> results;
-    if ( !phrase_parse( str.begin(), str.end(), float_ % -lit( ',' ), space, results ) )
+    auto it = str.begin();
+    if ( !phrase_parse( it, str.end(), ( float_ >> -lit( "px" ) ) % -lit( ',' ), space, results ) || it != str.end() )
         return unexpected( "Failed to parse numbers " + std::string( str ) );
     return results;
 }
@@ -774,7 +776,8 @@ public:
     Expected<Image> rasterize( const Vector2i& resolution )
     {
         // FT_Span.x is short in older FreeType versions
-        assert( resolution.x > 0 && resolution.y > 0 && resolution.x <= 32767 && resolution.y <= 32767 );
+        if ( !( resolution.x > 0 && resolution.y > 0 && resolution.x <= 32767 && resolution.y <= 32767 ) )
+            return unexpected( "Invalid image resolution" );
         // collects the elements that use can draw; style sheets restyle the drawn elements, so ignoring them would give a wrong image
         bool styleSheet = false;
         const auto collect = [&] ( const auto& self, XMLElement* elem ) -> void
@@ -837,9 +840,11 @@ private:
     // draws the element with its children over the canvas
     Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas, int depth )
     {
-        // use nests elements deeper than XML does, which would overflow the stack
+        // use nests elements deeper than XML does, which would overflow the stack, and can multiply them without bound
         if ( depth >= 128 )
             return unexpected( "SVG nesting is too deep" );
+        if ( ++numDrawn_ > 100000 )
+            return unexpected( "SVG has too many elements to draw" );
         const std::string_view name = elem->Name();
         // use draws the element it references as its only child
         const bool use = name == "use";
@@ -916,6 +921,10 @@ private:
                 // pathLength rescales the dashes
                 if ( !style.dashes.empty() && elem->Attribute( "pathLength" ) )
                     return unexpected( "Unsupported SVG attribute pathLength" );
+                // the stroke is drawn with a round pen in pixels, which is right only if the transform keeps circles
+                const auto n = xf.A.x.lengthSq() + xf.A.y.lengthSq();
+                if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
+                    return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
                 if ( auto res = stroke( library, *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;
@@ -1236,10 +1245,11 @@ private:
 
 private:
     tinyxml2::XMLDocument doc_;
-    // the root element if it is svg, elements by their ids, and the elements being drawn by use to detect cycles
+    // the root element if it is svg, elements by their ids, the elements being drawn by use to detect cycles, and the number of drawn elements
     XMLElement* svg_ = nullptr;
     HashMap<std::string, XMLElement*> ids_;
     std::vector<const XMLElement*> useTargets_;
+    size_t numDrawn_ = 0;
 };
 
 } // namespace

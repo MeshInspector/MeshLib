@@ -304,6 +304,11 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         // FreeType's rasterizer never ends on an edge of 32768 pixels or longer, as in this fill or the caps of this stroke
         { R"(<path d="M0 10 L32800 11 L0 12 Z"/>)", "SVG coordinates out of range" },
         { R"(<path d="M30 30 L34 33" stroke="#000" stroke-width="60000"/>)", "SVG coordinates out of range" },
+        { R"svg(<path d="M0 0.5H2" stroke="#000" transform="scale(2 1)"/>)svg", "Unsupported SVG stroke under non-uniform scale or skew" },
+        { R"svg(<path d="M0 0.5H2" stroke="#000" transform="skewX(10)"/>)svg", "Unsupported SVG stroke under non-uniform scale or skew" },
+        { R"(<path d="M0 0.5H2" stroke="#000" stroke-width="0.5mm"/>)", "Failed to parse number 0.5mm" },
+        { R"(<g opacity="50%"/>)", "Failed to parse number 50%" },
+        { R"(<g stroke-dasharray="1px 2em"/>)", "Invalid stroke-dasharray 1px 2em" },
     };
     for ( const auto& [shapes, error] : errors )
     {
@@ -316,9 +321,29 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     ASSERT_FALSE( unsupportedAspect );
     EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
 
-    // a is a group, currentColor is black, default values are supported, hidden elements are not drawn even if they are unsupported;
-    // text without content and a symbol not drawn by use draw nothing
-    const auto image = draw( R"(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="1" fill="currentColor")"
+    for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ) } )
+    {
+        const auto invalid = rasterize( R"(<svg viewBox="0 0 2 1"/>)", res );
+        ASSERT_FALSE( invalid ) << res.x << " " << res.y;
+        EXPECT_EQ( invalid.error(), "Invalid image resolution" );
+    }
+
+    // use can multiply the drawn elements beyond any limit: here 10^6 empty groups
+    std::string fanOut = R"(<defs><g id="g0"/>)";
+    for ( int i = 1; i <= 6; ++i )
+    {
+        fanOut += "<g id=\"g" + std::to_string( i ) + "\">";
+        for ( int j = 0; j < 10; ++j )
+            fanOut += "<use href=\"#g" + std::to_string( i - 1 ) + "\"/>";
+        fanOut += "</g>";
+    }
+    const auto tooMany = draw( fanOut + R"(</defs><use href="#g6"/>)" );
+    ASSERT_FALSE( tooMany );
+    EXPECT_EQ( tooMany.error(), "SVG has too many elements to draw" );
+
+    // a is a group, currentColor is black, default values and px are supported, hidden elements are not drawn even if they are unsupported;
+    // text without content and a symbol not drawn by use draw nothing; a fill is right under any transform
+    const auto image = draw( R"svg(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="2" transform="scale(1 0.5)" fill="currentColor" stroke-width="1px")svg"
         R"( style="stroke-dasharray: none; mask: none; marker: none; vector-effect: none"/></a>)"
         R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text>a</text></g><use display="none"/>)"
         R"(<text/><symbol id="s"><rect width="2" height="1"/></symbol>)" );

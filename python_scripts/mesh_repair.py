@@ -74,9 +74,14 @@ def fix_small_tunnels(mesh:mm.Mesh):
         if ( lf.valid() and tunnels.test(lf) ) or ( rf.valid() and tunnels.test(rf) ):
             mm.fillHole(mesh,e)
 
-def fix_self_intersections(mesh:mm.Mesh):
+def fix_self_intersections(mesh:mm.Mesh, initialSelfBoolean : bool):
+    if initialSelfBoolean:
+        sbParams = mm.SelfIntersections.Settings()
+        sbParams.method = mm.SelfIntersections.Settings.Method.SelfBoolean
+        sbParams.perComponent = True
+        mm.SelfIntersections.fix(mesh,sbParams)
     params = mm.SelfIntersections.Settings()
-    params.maxExpand = 2
+    params.maxExpand = 1
     params.relaxIterations = 2
     params.method = mm.SelfIntersections.Settings.Method.CutAndFill
     params.touchIsIntersection = True
@@ -93,14 +98,14 @@ def fix_degeneracies( mesh : mm.Mesh, tolerance : float, force : bool ):
         params.mode = mm.FixMeshDegeneraciesParams.Mode.RemeshPatch
     mm.fixMeshDegeneracies(mesh,params)
 
-def local_repair(mesh : mm.Mesh, tolerance : float, force : bool)->mm.Mesh:
+def local_repair(mesh : mm.Mesh, tolerance : float, firstTry : bool, force : bool)->mm.Mesh:
     mm.MeshBuilder.uniteCloseVertices(mesh,0.0,True)
     mm.duplicateMultiHoleVertices(mesh)
     remove_small_components(mesh,0.002)
     fix_disorientations(mesh)
     close_small_holes(mesh,mesh.computeBoundingBox().diagonal()/3.0)
     fix_small_tunnels(mesh)
-    fix_self_intersections(mesh)
+    fix_self_intersections(mesh,firstTry)
     mesh = unite_large_components(mesh,0.002)
     fix_degeneracies(mesh,tolerance,force)
     return mesh
@@ -153,5 +158,5 @@ def iterative_repair(mesh : mm.Mesh, tolerance: float):
     for i in range(3):
         if not has_issues(mesh,0.002,diagonal/3.0,tolerance):
             break
-        mesh = local_repair(mesh,tolerance,i > 1) # last iteration is forced
+        mesh = local_repair(mesh,tolerance,i == 0,i > 1) # first iteration starts with Self-Boolean, last iteration is forced
     return mesh

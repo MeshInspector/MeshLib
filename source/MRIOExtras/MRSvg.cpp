@@ -223,8 +223,9 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         for ( auto& p : results )
             p = ellXfInv( p );
     }
-    assert( ( p1 - results.front() ).lengthSq() < 1e-6f );
-    assert( ( p2 - results.back() ).lengthSq() < 1e-6f );
+    // rounding errors grow with the magnitude of the center and the radii
+    assert( ( p1 - results.front() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
+    assert( ( p2 - results.back() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
     results.erase( results.begin() );
     return results;
 }
@@ -1024,7 +1025,9 @@ private:
 
         Contours2f results;
         Vector2f pos{};
+        // a smooth curve reflects the control point of the previous curve only if it is of the same kind
         std::optional<Vector2f> nextCurveControlPoint{};
+        bool cubicControlPoint = false;
         results.emplace_back();
         for ( const auto& command : *commands )
         {
@@ -1079,8 +1082,9 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || !cubicControlPoint )
                         nextCurveControlPoint = pos;
+                    cubicControlPoint = true;
                     for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
                         results.back().emplace_back( p );
 
@@ -1091,8 +1095,9 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || cubicControlPoint )
                         nextCurveControlPoint = pos;
+                    cubicControlPoint = false;
                     for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
                         results.back().emplace_back( p );
 

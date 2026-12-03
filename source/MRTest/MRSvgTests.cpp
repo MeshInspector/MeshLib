@@ -61,6 +61,45 @@ TEST( MRIOExtras, SvgDegenerateArcs )
     }
 }
 
+// rounding errors of arc points grow with the magnitude of coordinates or radii
+TEST( MRIOExtras, SvgArcLargeCoordinates )
+{
+    for ( const std::string d : { "M100000.3 100000.7 A5.3 4.1 20 0 1 100007.1 100006.2", "M0 0 A100000 100000 0 0 1 1 0" } )
+    {
+        const auto svg = R"(<svg viewBox="0 0 8 8"><path d=")" + d + R"("/></svg>)";
+        const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+        ASSERT_TRUE( loaded ) << loaded.error();
+        EXPECT_EQ( loaded->topology.numValidVerts(), 33 ) << d;
+        for ( const auto& p : loaded->points )
+            EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
+    }
+}
+
+// a smooth curve reflects the control point of the previous curve only if it is of the same kind, otherwise its control point is the current point
+TEST( MRIOExtras, SvgSmoothCurves )
+{
+    const auto load = [] ( const std::string& d )
+    {
+        const auto svg = R"(<svg viewBox="0 0 20 20"><path d=")" + d + R"("/></svg>)";
+        return LinesLoad::fromSvg( svg.data(), svg.size() );
+    };
+    // smooth and equivalent full commands
+    const std::pair<std::string, std::string> paths[] = {
+        { "M0 0 Q5 10 10 0 S10 10 10 10", "M0 0 Q5 10 10 0 C10 0 10 10 10 10" },
+        { "M0 0 C0 5 5 5 5 0 T10 0", "M0 0 C0 5 5 5 5 0 Q5 0 10 0" },
+        { "M0 0 C0 5 5 5 5 0 S10 -5 10 0", "M0 0 C0 5 5 5 5 0 C5 -5 10 -5 10 0" },
+        { "M0 0 Q5 10 10 0 T20 0", "M0 0 Q5 10 10 0 Q15 -10 20 0" },
+    };
+    for ( const auto& [smooth, full] : paths )
+    {
+        const auto loaded = load( smooth );
+        ASSERT_TRUE( loaded ) << loaded.error();
+        const auto expected = load( full );
+        ASSERT_TRUE( expected ) << expected.error();
+        EXPECT_TRUE( loaded->points == expected->points ) << smooth;
+    }
+}
+
 // arc flags are single characters, so they need no separators
 TEST( MRIOExtras, SvgArcFlags )
 {

@@ -249,6 +249,9 @@ public:
     /// returns cached information about the number of holes in the mesh
     [[nodiscard]] MRMESH_API size_t numHoles() const;
 
+    /// returns cached information about the boundary of the mesh: the number of boundary edges, holes and vertices with several fans of triangles
+    [[nodiscard]] MRMESH_API const MeshPartBoundaryMetrics & boundaryMetrics() const;
+
     /// returns cached information about the number of components in the mesh
     [[nodiscard]] MRMESH_API size_t numComponents() const;
 
@@ -362,9 +365,6 @@ private:
 
     /// set default scene-related properties
     void setDefaultSceneProperties_();
-
-    /// returns cached boundary characteristics of the mesh
-    const MeshPartBoundaryMetrics & boundaryMetrics_() const;
 
     const char * serializeFormat_ = nullptr; // means use SceneSettings::get( SceneSettings::StringType::MeshSerializeFormat )
 };

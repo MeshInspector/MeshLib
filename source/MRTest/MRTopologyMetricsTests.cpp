@@ -125,6 +125,8 @@ TEST( MRMesh, computeBoundaryMetrics )
     ObjectMesh obj;
     obj.setMesh( std::make_shared<Mesh>( mesh ) );
     EXPECT_EQ( obj.numHoles(), (size_t)bd.numHoles );
+    EXPECT_EQ( obj.boundaryMetrics().numBdEdges, bd.numBdEdges );
+    EXPECT_EQ( obj.boundaryMetrics().numNonManifoldVerts, bd.numNonManifoldVerts );
     EXPECT_EQ( obj.numHandles(), 1 );
 }
 

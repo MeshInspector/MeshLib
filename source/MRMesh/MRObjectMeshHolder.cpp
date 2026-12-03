@@ -723,7 +723,7 @@ size_t ObjectMeshHolder::numUndirectedEdges() const
     return *numUndirectedEdges_;
 }
 
-const MeshPartBoundaryMetrics & ObjectMeshHolder::boundaryMetrics_() const
+const MeshPartBoundaryMetrics & ObjectMeshHolder::boundaryMetrics() const
 {
     if ( !boundaryMetricsCache_ )
         boundaryMetricsCache_ = data_.mesh ? computeBoundaryMetrics( data_.mesh->topology ) : MeshPartBoundaryMetrics{};
@@ -732,7 +732,7 @@ const MeshPartBoundaryMetrics & ObjectMeshHolder::boundaryMetrics_() const
 
 size_t ObjectMeshHolder::numHoles() const
 {
-    return boundaryMetrics_().numHoles;
+    return boundaryMetrics().numHoles;
 }
 
 size_t ObjectMeshHolder::numComponents() const
@@ -751,7 +751,7 @@ size_t ObjectMeshHolder::numHandles() const
         const auto & topology = data_.mesh->topology;
         const int eulerCharacteristic = topology.numValidVerts() - int( numUndirectedEdges() ) + topology.numValidFaces();
         // components connected via vertices differ from the ones connected via edges only in vertices with several fans of faces
-        const int numComps = boundaryMetrics_().numNonManifoldVerts > 0 ?
+        const int numComps = boundaryMetrics().numNonManifoldVerts > 0 ?
             int( MeshComponents::getNumComponents( *data_.mesh, MeshComponents::PerVertex ) ) : int( numComponents() );
         numHandles_ = size_t( std::max( 0, computeNumHandles( numComps, eulerCharacteristic, int( numHoles() ) ) ) );
     }

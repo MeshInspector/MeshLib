@@ -26,7 +26,10 @@ struct CadTessellation
     std::shared_ptr<Mesh> mesh;
     /// the CAD face of every mesh face
     Face2CadFaceMap faceMap;
-    /// the surface of every CAD face, a plane with zero normal for the faces without triangles
+    /// the surface of every CAD face, a plane with zero normal for the faces without triangles; the faces on other surfaces than plane, cylinder,
+    /// cone, sphere, torus and non-rational B-spline up to degree 7 get surfaces fitted to their triangles by fitSmoothSurfaces, which only approximate them:
+    /// a B-spline surface within the linear deflection (the smallest one of these faces if it is relative) if the triangles of the face form a disk
+    /// with at least 35 vertices, otherwise the analytic surface selected by fitSmoothSurfaces at any distance (e.g. for closed and small faces)
     Vector<SmoothSurface, CadFaceId> surfaces;
 };
 
@@ -74,7 +77,7 @@ public:
     /// the CAD face of every mesh face; CadFaceId is the 0-based index of the face in TopExp::MapShapes( *shape(), TopAbs_FACE, map )
     [[nodiscard]] const Face2CadFaceMap& faceMap() const { return faceMap_; }
 
-    /// the surface of every CAD face, a plane with zero normal for the faces without triangles
+    /// the surface of every CAD face, see CadTessellation::surfaces
     [[nodiscard]] const Vector<SmoothSurface, CadFaceId>& surfaces() const { return surfaces_; }
 
     /// scales the mesh, the shape and the surfaces about the origin, and the linear deflection if it is not relative

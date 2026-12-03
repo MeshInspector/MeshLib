@@ -139,12 +139,15 @@ std::optional<std::string_view> findInvalidForm( std::string_view original, std:
             return false;
         return true;
     };
-    for ( const auto form : split_view( translation, std::string_view( "\0", 1 ) ) )
+    std::optional<std::string_view> res;
+    split( translation, std::string_view( "\0", 1 ), [&]( std::string_view form )
     {
-        if ( !isSafe( form ) )
-            return form;
-    }
-    return {};
+        if ( isSafe( form ) )
+            return false;
+        res = form;
+        return true;
+    } );
+    return res;
 }
 
 /// makes not findable in the contents of .mo file the translations that cannot replace their originals in the calls with given kinds of format strings
@@ -288,6 +291,15 @@ void Locale::addCatalogPath( const std::filesystem::path& path )
     if ( std::find( gLocaleDirs.begin(), gLocaleDirs.end(), path ) != gLocaleDirs.end() )
         return;
     gLocaleDirs.emplace_back( path );
+    gLocale = generateLocale( gLocaleCanonicalName );
+}
+
+void Locale::removeCatalogPath( const std::filesystem::path& path )
+{
+    const auto it = std::find( gLocaleDirs.begin(), gLocaleDirs.end(), path );
+    if ( it == gLocaleDirs.end() )
+        return;
+    gLocaleDirs.erase( it );
     gLocale = generateLocale( gLocaleCanonicalName );
 }
 

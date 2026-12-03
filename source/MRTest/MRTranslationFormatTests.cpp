@@ -1,3 +1,4 @@
+#include <MRMesh/MRFinally.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <MRViewer/MRI18n.h>
 #include <MRViewer/MRLocale.h>
@@ -178,6 +179,11 @@ TEST( MRViewer, UnsafeTranslationsAreIgnored )
 
     const auto prevLocale = Locale::getName();
     Locale::addCatalogPath( folder );
+    // the domains stay added, but without the path they have no catalogs
+    MR_FINALLY {
+        Locale::removeCatalogPath( folder );
+        Locale::set( prevLocale );
+    };
     auto domain = Locale::addDomain( cDomains[0] );
     ASSERT_TRUE( domain.valid() );
     Locale::set( "xx" );
@@ -204,8 +210,6 @@ TEST( MRViewer, UnsafeTranslationsAreIgnored )
     EXPECT_EQ( Locale::translate( "One folder", "{} folders", 1, domain ), "One folder" );
     // the first domain is not affected
     EXPECT_EQ( Locale::translate( "Loaded {} of {}", Locale::findDomain( cDomains[0] ) ), "Geladen {} von {} {}" );
-
-    Locale::set( prevLocale );
 }
 #endif
 

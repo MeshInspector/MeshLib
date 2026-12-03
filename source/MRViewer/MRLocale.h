@@ -36,6 +36,9 @@ MRVIEWER_API std::vector<std::string> getAvailableLocales();
 ///   `<locale name>/LC_MESSAGES/<domain name>.mo`
 /// The active locale is reloaded on every call.
 MRVIEWER_API void addCatalogPath( const std::filesystem::path& path );
+/// \brief Removes a path to .mo files added by \ref addCatalogPath.
+/// The active locale is reloaded if the path was added.
+MRVIEWER_API void removeCatalogPath( const std::filesystem::path& path );
 /// \brief Kinds of format strings, whose translations can be checked.
 enum class FormatStrings
 {

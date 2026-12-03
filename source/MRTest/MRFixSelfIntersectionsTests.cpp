@@ -36,10 +36,10 @@ TEST( MRMesh, FixSelfIntersections )
 
 // A sphere with the cap above z = 0.6 moved down through its bottom crosses itself along two closed curves. The largest part between them
 // is the ring bounded by the band of the sphere and by the surface that the moved cap pulls inside it. Method::SelfBoolean keeps this part
-// of the closed mesh, of the mesh with a hole away from the curves, which stays as it was, and of the mesh with a hole across them;
-// another part of the mesh without self-intersections keeps its faces, and two parts that collide are united. With `perComponent`,
-// the only component is fixed in a new mesh, and another component that crosses it stays as it is. Of the parts of the moved cap
-// the one with the largest volume is kept, not the one with the largest area.
+// of the closed mesh, of the mesh with a hole away from the curves, which stays as it was, also far from the origin, and of the mesh
+// with a hole across them; another part of the mesh without self-intersections keeps its faces, and two parts that collide are united.
+// With `perComponent`, two components are fixed in a new mesh, and another component that crosses one of them stays as it is.
+// Of the parts of the moved cap the one with the largest volume is kept, not the one with the largest area.
 TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
 {
     auto closed = makeUVSphere( 1.0f, 32, 32 );
@@ -99,6 +99,17 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
     EXPECT_NEAR( mesh.volume(), ringVolume, 1e-2f );
 
+    // and far from the origin: moved along the normal of the hole so far that the ring would have no volume without the hole closed
+    mesh = away;
+    const auto awayDir = away.holeDirArea( awayHole[0] );
+    mesh.transform( AffineXf3f::translation( Vector3f( awayDir * ( 3 * ringVolume / awayDir.lengthSq() ) ) ) );
+    EXPECT_TRUE( SelfIntersections::fix( mesh, settings ).has_value() );
+    const auto farHole = mesh.topology.findHoleRepresentiveEdges();
+    ASSERT_EQ( farHole.size(), 1 );
+    EXPECT_NEAR( mesh.holePerimeter( farHole[0] ), away.holePerimeter( awayHole[0] ), 1e-4f );
+    EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
+    EXPECT_NEAR( mesh.volume(), ringVolume, 1e-2f );
+
     mesh = withHole( { 0.1f, 0.6f, -0.85f }, 0.3f );
     EXPECT_FALSE( mesh.topology.isClosed() );
     fixAndCheck( mesh );
@@ -130,26 +141,31 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
             EXPECT_LT( ( fixedPoints[i] - partPoints[i] ).length(), 1e-6f );
     }
 
-    // with perComponent, the only component is fixed in a new mesh, without the ids of the deleted faces
+    // with perComponent, two components are fixed in a new mesh, without the ids of the deleted faces
     settings.perComponent = true;
+    auto moved = closed; // crosses neither the closed mesh nor the part
+    moved.transform( AffineXf3f::translation( { 0, 3, 0 } ) );
     mesh = closed;
+    mesh.addMesh( moved );
     fixAndCheck( mesh );
     EXPECT_EQ( mesh.topology.faceSize(), mesh.topology.numValidFaces() );
-    EXPECT_NEAR( mesh.volume(), ringVolume, 1e-3f );
+    EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 2 );
+    EXPECT_NEAR( mesh.volume(), 2 * ringVolume, 2e-3f );
 
     // and another component, which crosses the band of the closed mesh, keeps its faces and points, and still crosses the fixed component
     part.transform( AffineXf3f::translation( { -4, 0, 0 } ) );
     mesh = part;
     mesh.addMesh( closed );
+    mesh.addMesh( moved );
     fixAndCheck( mesh );
-    EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 2 );
+    EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 3 );
     for ( auto f : part.topology.getValidFaces() )
     {
         ASSERT_TRUE( mesh.topology.hasFace( f ) );
         EXPECT_EQ( mesh.getTriPoints( f ), part.getTriPoints( f ) );
     }
     EXPECT_TRUE( findSelfCollidingTrianglesBS( mesh )->any() );
-    EXPECT_NEAR( mesh.volume(), part.volume() + ringVolume, 1e-2f );
+    EXPECT_NEAR( mesh.volume(), part.volume() + 2 * ringVolume, 1e-2f );
     settings.perComponent = false;
 
     // two colliding spheres, none of which collides with itself: without the lens that two unit balls have in common

@@ -20,6 +20,7 @@
 #include <boost/locale/util.hpp>
 #pragma warning( pop )
 #include <boost/signals2/signal.hpp>
+#include <fmt/ranges.h>
 
 #ifdef _WIN32
 #include <WinNls.h>
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string_view>
 
 namespace MR
@@ -63,64 +65,112 @@ std::unordered_map<std::string, std::string> gKnownLocales = {
 
 std::map<const char*, LocaleDomainId> gDomainCache = {};
 
+constexpr std::uint32_t cMoMagic = 0x950412de;
+
+/// header of .mo file
+struct MoHeader
+{
+    std::uint32_t magic = 0;
+    std::uint32_t revision = 0;
+    std::uint32_t numStrings = 0;
+    std::uint32_t originalsOffset = 0;
+    std::uint32_t translationsOffset = 0;
+    std::uint32_t hashTableSize = 0;
+    std::uint32_t hashTableOffset = 0;
+};
+
+/// location of a string in .mo file
+struct MoString
+{
+    std::uint32_t length = 0;
+    std::uint32_t offset = 0;
+};
+
+/// the key is [context EOT] original [NUL plural original], the value is one or several forms separated by NUL
+struct MoEntry
+{
+    std::string_view key;
+    std::string_view value;
+};
+
+/// returns the entries of .mo file, or nothing if it is not a valid one
+std::optional<std::vector<MoEntry>> parseMoFile( std::string_view file )
+{
+    MoHeader header;
+    if ( file.size() < sizeof( header ) )
+        return {};
+    std::memcpy( &header, file.data(), sizeof( header ) );
+    if ( header.magic != cMoMagic )
+        return {};
+    const auto tableSize = std::uint64_t( header.numStrings ) * sizeof( MoString );
+    if ( header.originalsOffset + tableSize > file.size() || header.translationsOffset + tableSize > file.size() )
+        return {};
+    auto getString = [&]( std::uint32_t tableOffset, std::uint32_t i ) -> std::optional<std::string_view>
+    {
+        MoString s;
+        std::memcpy( &s, file.data() + tableOffset + i * sizeof( s ), sizeof( s ) );
+        if ( std::uint64_t( s.offset ) + s.length >= file.size() )
+            return {};
+        return file.substr( s.offset, s.length );
+    };
+    std::vector<MoEntry> entries;
+    entries.reserve( header.numStrings );
+    for ( std::uint32_t i = 0; i < header.numStrings; ++i )
+    {
+        const auto key = getString( header.originalsOffset, i );
+        const auto value = getString( header.translationsOffset, i );
+        if ( !key || !value )
+            return {};
+        entries.push_back( { *key, *value } );
+    }
+    return entries;
+}
+
+/// returns the form of the translation that cannot replace its original in fmt::format or printf call, the plural original is empty if there is none
+std::optional<std::string_view> findInvalidForm( std::string_view original, std::string_view plural, std::string_view translation )
+{
+    const auto isSafe = Locale::isFormatSafeTranslation;
+    if ( plural.empty() )
+        return isSafe( original, translation ) ? std::nullopt : std::optional( translation );
+    for ( const auto form : split_view( translation, std::string_view( "\0", 1 ) ) )
+    {
+        // singular original may be not a format string ("One file"), then the form for it must not be one either
+        if ( !( isSafe( plural, form ) || ( isSafe( original, form ) && isSafe( form, original ) ) ) )
+            return form;
+    }
+    return {};
+}
+
 /// makes not findable in the contents of .mo file the translations that cannot replace their originals in fmt::format or printf call
 void disableUnsafeTranslations( std::vector<char>& file, const std::string& fileName )
 {
-    constexpr std::uint32_t cMagic = 0x950412de;
-    if ( file.size() < 28 ) // header
-        return;
-    auto get = [&]( size_t offset )
-    {
-        std::uint32_t v;
-        std::memcpy( &v, file.data() + offset, sizeof( v ) );
-        return v;
-    };
-    if ( get( 0 ) != cMagic )
-        return;
-    // tables of (length, offset) of original and translated strings
-    const std::uint64_t num = get( 8 ), tables[2] = { get( 12 ), get( 16 ) };
-    if ( tables[0] + num * 8 > file.size() || tables[1] + num * 8 > file.size() )
+    const auto entries = parseMoFile( { file.data(), file.size() } );
+    if ( !entries )
         return; // an invalid file is rejected by boost
 
-    for ( std::uint64_t i = 0; i < num; ++i )
+    std::vector<std::string> mismatches;
+    for ( const auto& entry : *entries )
     {
-        std::string_view entry[2];
-        for ( int k = 0; k < 2; ++k )
-        {
-            const auto record = size_t( tables[k] + i * 8 );
-            const std::uint64_t length = get( record ), offset = get( record + 4 );
-            if ( offset + length >= file.size() )
-                return;
-            entry[k] = std::string_view( file.data() + size_t( offset ), size_t( length ) );
-        }
-        // the key is [context EOT] original [NUL plural original], the value is one or several forms separated by NUL
-        auto original = entry[0].substr( entry[0].find( '\x04' ) + 1 );
+        auto original = entry.key.substr( entry.key.find( '\x04' ) + 1 );
         std::string_view plural;
         if ( const auto pos = original.find( '\0' ); pos != std::string_view::npos )
         {
             plural = original.substr( pos + 1 );
             original = original.substr( 0, pos );
         }
-        bool safe = true;
         // the entry with empty original is the header of the catalog
-        for ( auto forms = entry[1]; safe && !original.empty(); )
+        if ( original.empty() )
+            continue;
+        if ( const auto invalidForm = findInvalidForm( original, plural, entry.value ) )
         {
-            const auto pos = forms.find( '\0' );
-            const auto form = forms.substr( 0, pos );
-            const auto isSafe = Locale::isFormatSafeTranslation;
-            // singular original may be not a format string ("One file"), then the form for it must not be one either
-            safe = plural.empty() ? isSafe( original, form )
-                : isSafe( plural, form ) || ( isSafe( original, form ) && isSafe( form, original ) );
-            if ( !safe )
-                spdlog::warn( "{}: translation \"{}\" of \"{}\" is ignored: its format placeholders do not match the original", fileName, form, original );
-            if ( pos == std::string_view::npos )
-                break;
-            forms = forms.substr( pos + 1 );
+            // the original can begin at the first character of the key, so it is formatted before the key is changed
+            mismatches.push_back( fmt::format( "Original:     {}\nTranslation:  {}", original, *invalidForm ) );
+            // no string to translate starts with this character, and the hash table of the file stays valid
+            file[size_t( entry.key.data() - file.data() )] = '\x01';
         }
-        // no string to translate starts with this character, and the hash table of the file stays valid
-        if ( !safe )
-            file[size_t( entry[0].data() - file.data() )] = '\x01';
     }
+    if ( !mismatches.empty() )
+        spdlog::warn( "{}: {} translations mismatch their original's format placeholders and will be ignored.\n{}", fileName, mismatches.size(), fmt::join( mismatches, "\n" ) );
 }
 
 /// reads .mo file for boost, returns empty vector if there is no such file

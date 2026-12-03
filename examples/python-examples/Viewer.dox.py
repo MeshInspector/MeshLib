@@ -4,10 +4,6 @@ import sys
 from meshlib import mrmeshpy as mm
 from meshlib import mrviewerpy as mv
 
-# This example needs an input mesh; create one if you do not have it already
-if not os.path.exists("mesh.stl"):
-    mm.saveMesh(mm.makeCube(), "mesh.stl")
-
 # The Viewer needs a graphical session. On a headless Linux machine (container, CI,
 # WSL without an X server, SSH without X forwarding) no window can be opened, and in
 # releases before 3.1.3.566 the failure was silent and the next viewer call hung forever.

@@ -273,6 +273,7 @@
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
     <ClInclude Include="MRPriorityQueue.h" />
     <ClInclude Include="MRPrism.h" />
+    <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />
     <ClInclude Include="MRProtectedRun.h" />
     <ClInclude Include="MRRadiusCompensation.h" />
@@ -385,6 +386,7 @@
     <ClInclude Include="MRPointsLoad.h" />
     <ClInclude Include="MRMultiScanLoad.h" />
     <ClInclude Include="MRPointsSave.h" />
+    <ClInclude Include="MRPolylineDistance.h" />
     <ClInclude Include="MRPolylineProject.h" />
     <ClInclude Include="MRPrecisePredicates3.h" />
     <ClInclude Include="MRPrecisePredicates3Poly.h" />
@@ -708,6 +710,7 @@
     <ClCompile Include="MRLinesLoad.cpp" />
     <ClCompile Include="MRPolylineComponents.cpp" />
     <ClCompile Include="MRPolylineDecimate.cpp" />
+    <ClCompile Include="MRPolylineDistance.cpp" />
     <ClCompile Include="MRPolylineProject.cpp" />
     <ClCompile Include="MRLinesSave.cpp" />
     <ClCompile Include="MRPolylineSubdivide.cpp" />
@@ -722,6 +725,7 @@
     <ClCompile Include="MRMathInstatiate.cpp" />
     <ClCompile Include="MRMeshCollide.cpp" />
     <ClCompile Include="MRPrism.cpp" />
+    <ClCompile Include="MRGridPlate.cpp" />
     <ClCompile Include="MRProgressReadWrite.cpp" />
     <ClCompile Include="MRProjectionMeshAttribute.cpp" />
     <ClCompile Include="MRProtectedRun.cpp" />

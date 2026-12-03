@@ -70,6 +70,7 @@
     <ClCompile Include="MRMultiwayICPTests.cpp" />
     <ClCompile Include="MRNaNTest.cpp" />
     <ClCompile Include="MRObjectTests.cpp" />
+    <ClCompile Include="MRObjectVoxelsTests.cpp" />
     <ClCompile Include="MRDracoTests.cpp" />
     <ClCompile Include="MRLasTests.cpp" />
     <ClCompile Include="MRPdfTests.cpp" />
@@ -79,6 +80,7 @@
     <ClCompile Include="MRPolyline2IntersectTests.cpp" />
     <ClCompile Include="MRLinesDxfTests.cpp" />
     <ClCompile Include="MRPointsLoadPcdPtxTests.cpp" />
+    <ClCompile Include="MRPolylineDistanceTests.cpp" />
     <ClCompile Include="MRPolylineTests.cpp" />
     <ClCompile Include="MRPolylineTrimWithPlane.cpp" />
     <ClCompile Include="MRPrecisePredicatesTests.cpp" />
@@ -101,7 +103,9 @@
     <ClCompile Include="MRTriangleIntersectionTests.cpp" />
     <ClCompile Include="MRMeshVoxelsConverter.cpp" />
     <ClCompile Include="MRTorusTests.cpp" />
+    <ClCompile Include="MRGridPlateTests.cpp" />
     <ClCompile Include="MRTriMathTests.cpp" />
+    <ClCompile Include="MRTunnelDetectorTests.cpp" />
     <ClCompile Include="MRVolumeToMeshByPartsTests.cpp" />
     <ClCompile Include="MRZipCompressTests.cpp" />
     <ClCompile Include="MRZlibTests.cpp" />

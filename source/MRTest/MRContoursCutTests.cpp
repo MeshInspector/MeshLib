@@ -17,6 +17,9 @@
 #include <MRMesh/MR2DContoursTriangulation.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
+#include <MRMesh/MRRegularGridMesh.h>
+#include <MRMesh/MRFillContourByGraphCut.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -818,6 +821,41 @@ TEST( MRMesh, CutMeshLoneContourInZeroAreaFace )
     }
 }
 
+// a lone contour with a point given in its triangle but just outside it in floats (0.2f + 0.8f > 1), so that the float sweep takes its edges
+// as crossing the hypotenuse: only the monotone split with the sides moved a little outward connects it with the triangle (and leaves a sliver
+// of negative area); a simple loop, in the plain cut and under SplitCrossings, and a bowtie, whose crossing SplitCrossings splits at a new vertex
+TEST( MRMesh, CutMeshLoneContourOffSide )
+{
+    for ( float z : { 0.f, 1000.f } )
+    {
+        const auto tri = Mesh::fromTriangles( { Vector3f( 0, 0, z ), Vector3f( 1, 0, z ), Vector3f( 0, 1, z ) }, { { 0_v, 1_v, 2_v } } );
+        auto loop = [z] ( std::initializer_list<Vector2f> pts )
+        {
+            OneMeshContour res;
+            for ( const auto& p : pts )
+                res.intersections.push_back( { 0_f, Vector3f( p.x, p.y, z ) } );
+            res.intersections.push_back( res.intersections.front() );
+            res.closed = true;
+            return res;
+        };
+        auto check = [&] ( const OneMeshContour& contour, CutMeshParameters::ForceFill mode, int numVerts )
+        {
+            SCOPED_TRACE( testing::Message() << "z " << z << ", points " << contour.intersections.size() - 1 << ", mode " << int( mode ) );
+            Mesh cut = tri;
+            const auto res = cutMesh( cut, { contour }, { .forceFillMode = mode } );
+            EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+            EXPECT_TRUE( cut.topology.checkValidity() );
+            EXPECT_EQ( cut.topology.findNumHoles(), 1 ); // the border: the contour is connected and filled on both sides
+            EXPECT_EQ( cut.topology.numValidVerts(), numVerts );
+        };
+        const auto simple = loop( { { 0.2f, 0.8f }, { 0.1f, 0.3f }, { 0.3f, 0.3f } } );
+        for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::SplitCrossings } )
+            check( simple, mode, 3 + 3 );
+        // edges 0-1 and 2-3 cross
+        check( loop( { { 0.2f, 0.8f }, { 0.15f, 0.2f }, { 0.35f, 0.4f }, { 0.05f, 0.4f } } ), CutMeshParameters::ForceFill::SplitCrossings, 3 + 4 + 1 );
+    }
+}
+
 // a small square pierces a big triangle of a cube without crossing its edges, so the cube is cut along an open lone contour (a slit)
 // of three points on one line, where the sides and the diagonal of the square cross the triangle; the steps of the boolean before its cut
 // (as in the terrain embedding) give the exact sorting data, with the square as mesh A, and as mesh B, whose vertex ids the predicates shift
@@ -878,6 +916,13 @@ OneMeshContour makeIslandInSquare( const Mesh& square )
 OneMeshIntersection onSquareSide( const Mesh& square, VertId a, VertId b, const Vector3f& p )
 {
     return { square.topology.findEdge( a, b ), p };
+}
+
+// the point at t from a to b on side ab of the mesh, which the contour crosses from the right of ab to its left
+OneMeshIntersection onSide( const Mesh& mesh, VertId a, VertId b, float t )
+{
+    const auto e = mesh.topology.findEdge( a, b );
+    return { e, mesh.edgePoint( e, t ) };
 }
 
 // cuts the square by the contours, which cross none of one another, and checks that the cut is valid without bad faces and keeps
@@ -1806,6 +1851,274 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
         for ( auto f : cut.topology.getValidFaces() )
             EXPECT_TRUE( cut.topology.isLeftTri( cut.topology.edgeWithLeft( f ) ) ) << "face " << f;
     } ) );
+}
+
+TEST( MRMesh, OrientContoursEvenOdd )
+{
+    // cuts a copy of the mesh by closed polylines through the projections of their points, splitting the crossings,
+    // and returns it with the faces to the left of the cut paths directed by the even-odd rule
+    auto evenOddLeft = [] ( Mesh mesh, const Contours3f& polylines )
+    {
+        OneMeshContours contours;
+        for ( const auto& poly : polylines )
+        {
+            std::vector<MeshTriPoint> mtps;
+            for ( const auto& p : poly )
+                mtps.push_back( mesh.projectPoint( p ).mtp( mesh.topology ) );
+            contours.push_back( surfaceLineToMeshContour( mesh, mtps ).value() );
+        }
+        auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        const auto metric = edgeLengthMetric( mesh );
+        orientContoursEvenOdd( mesh.topology, res.resultCut, metric );
+        auto left = fillContourLeftByGraphCut( mesh.topology, res.resultCut, metric );
+        return std::pair( std::move( mesh ), std::move( left ) );
+    };
+
+    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
+    auto leftArea = [&] ( const Contours3f& polylines )
+    {
+        const auto [mesh, left] = evenOddLeft( grid, polylines );
+        return mesh.area( left );
+    };
+    auto square = [] ( float x0, float y0, float side )
+    {
+        return Contour3f{ { x0, y0, 0 }, { x0 + side, y0, 0 }, { x0 + side, y0 + side, 0 }, { x0, y0 + side, 0 }, { x0, y0, 0 } };
+    };
+
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11): both lobes, the larger one (93.09) counter-clockwise, the other (13.09) clockwise
+    EXPECT_NEAR( leftArea( { { { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } } } ), 1168.0 / 11, 0.01 );
+
+    // nested loops of one direction: the ring
+    const auto outer = square( 2.3f, 2.6f, 15.1f );
+    EXPECT_NEAR( leftArea( { outer, square( 6.3f, 6.6f, 6.1f ) } ), 15.1 * 15.1 - 6.1 * 6.1, 0.01 );
+
+    // overlapping loops of one direction, crossing each other: both without their overlap
+    EXPECT_NEAR( leftArea( { square( 2.3f, 2.6f, 10.1f ), square( 7.2f, 7.7f, 10.2f ) } ), 10.1 * 10.1 + 10.2 * 10.2 - 2 * 5.2 * 5.0, 0.01 );
+
+    // the left side is kept where it is defined: a clockwise loop takes the outside
+    EXPECT_NEAR( leftArea( { Contour3f( outer.rbegin(), outer.rend() ) } ), 400 - 15.1 * 15.1, 0.01 );
+
+    // contours along the grid lines through given points, without a cut
+    auto gridPath = [&] ( std::initializer_list<Vector2i> points )
+    {
+        EdgePath res;
+        for ( auto it = points.begin(); it + 1 != points.end(); ++it )
+        {
+            for ( auto p = *it; p != it[1]; )
+            {
+                const VertId v( p.x + 21 * p.y );
+                p += Vector2i( sgn( it[1].x - p.x ), sgn( it[1].y - p.y ) );
+                res.push_back( grid.topology.findEdge( v, VertId( p.x + 21 * p.y ) ) );
+            }
+        }
+        return res;
+    };
+    auto gridSquare = [&] ( int x0, int y0, int side )
+    {
+        return gridPath( { { x0, y0 }, { x0 + side, y0 }, { x0 + side, y0 + side }, { x0, y0 + side }, { x0, y0 } } );
+    };
+    auto gridLeftArea = [&] ( std::vector<EdgePath> contours )
+    {
+        const auto metric = edgeLengthMetric( grid );
+        orientContoursEvenOdd( grid.topology, contours, metric );
+        return grid.area( fillContourLeftByGraphCut( grid.topology, contours, metric ) );
+    };
+
+    // nested loops of one direction, the outer one along the border of the mesh: the ring
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 0, 0, 20 ), gridSquare( 6, 6, 8 ) } ), 400 - 8 * 8, 1e-9 );
+
+    // the edges passed twice separate nothing: nested loops of one direction sharing a part of a side select the ring,
+    // and two loops of one direction sharing a side select both
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 16 ), gridSquare( 6, 2, 6 ) } ), 16 * 16 - 6 * 6, 1e-9 );
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 6 ), gridSquare( 8, 2, 6 ) } ), 2 * 6 * 6, 1e-9 );
+
+    // crossing loops of one direction, the longer one mostly inside the other: both without their overlap
+    EXPECT_NEAR( gridLeftArea( { gridSquare( 2, 2, 10 ), gridPath( { { 3, 3 }, { 11, 3 }, { 11, 16 }, { 3, 16 }, { 3, 3 } } ) } ), 10 * 10 + 8 * 13 - 2 * 8 * 9, 1e-9 );
+
+    // the same loop twice: nothing is left of it, and nothing is selected
+    std::vector twice{ gridSquare( 4, 4, 6 ), gridSquare( 4, 4, 6 ) };
+    EXPECT_EQ( gridLeftArea( twice ), 0.0 );
+    orientContoursEvenOdd( grid.topology, twice, edgeLengthMetric( grid ) );
+    EXPECT_EQ( twice, std::vector<EdgePath>( 2 ) );
+
+    // a stroke ending with an edge there and back: that edge is removed
+    std::vector<EdgePath> spike{ gridPath( { { 4, 4 }, { 8, 4 }, { 8, 5 }, { 8, 4 } } ) };
+    orientContoursEvenOdd( grid.topology, spike, edgeLengthMetric( grid ) );
+    EXPECT_EQ( spike[0], gridPath( { { 4, 4 }, { 8, 4 } } ) );
+
+    // contours stay as they are where the left side is defined, also on the border of the mesh, and a stroke out of a clockwise loop does not turn it
+    auto inner = gridSquare( 6, 6, 8 );
+    reverse( inner );
+    for ( const auto& contours : { std::vector{ gridSquare( 2, 2, 6 ), gridSquare( 10, 10, 6 ) }, std::vector{ gridSquare( 0, 0, 20 ), inner },
+        std::vector<EdgePath>{ gridPath( { { 4, 16 }, { 4, 19 }, { 7, 19 }, { 7, 16 }, { 4, 16 }, { 4, 1 } } ) } } )
+    {
+        auto oriented = contours;
+        orientContoursEvenOdd( grid.topology, oriented, edgeLengthMetric( grid ) );
+        EXPECT_EQ( oriented, contours );
+    }
+
+    // strokes from (12,10) to the left, right and bottom borders, three regions around: the top is outside by 12 to 10, the bottom one turns, the right one stays
+    std::vector strokes{ gridPath( { { 12, 10 }, { 0, 10 } } ), gridPath( { { 12, 10 }, { 20, 10 } } ), gridPath( { { 12, 10 }, { 12, 0 } } ) };
+    auto expected = strokes;
+    for ( auto& e : expected[2] )
+        e = e.sym();
+    orientContoursEvenOdd( grid.topology, strokes, edgeLengthMetric( grid ) );
+    EXPECT_EQ( strokes, expected );
+
+    // a figure-8 lasso on the outside of a torus, and a loop around its tube on the other side between the vertices of the mesh, whose sides
+    // the even-odd rule cannot tell: the graph cut splits the torus there, while the lasso still selects both its lobes
+    const float R = 1, r = 0.3f;
+    const auto torus = makeTorus( R, r, 64, 32 );
+    auto at = [&] ( float phi, float theta )
+    {
+        return Vector3f( ( R + r * std::cos( theta ) ) * std::cos( phi ), ( R + r * std::cos( theta ) ) * std::sin( phi ), r * std::sin( theta ) );
+    };
+    Contour3f lasso, loop;
+    for ( auto [phi, theta] : { std::pair{ -0.425f, -0.462f }, { 0.375f, 0.258f }, { 0.375f, -0.102f }, { -0.425f, 0.498f }, { -0.425f, -0.462f } } )
+        lasso.push_back( at( phi, theta ) );
+    for ( int k = 0; k <= 12; ++k )
+        loop.push_back( at( PI_F + 0.03f, k % 12 * PI_F / 6 + PI_F / 32 ) );
+    // the number of the selected faces (of all faces with all) in a box around the lasso
+    auto selectedAtLasso = [&] ( const Contours3f& polylines, bool all = false )
+    {
+        const auto [mesh, left] = evenOddLeft( torus, polylines );
+        int num = 0;
+        for ( auto f : all ? mesh.topology.getValidFaces() : left )
+        {
+            const auto c = mesh.triCenter( f );
+            const float phi = std::atan2( c.y, c.x ), theta = std::atan2( c.z, std::sqrt( c.x * c.x + c.y * c.y ) - R );
+            if ( phi > -0.45f && phi < 0.4f && theta > -0.5f && theta < 0.52f )
+                ++num;
+        }
+        return num;
+    };
+    const int lobes = selectedAtLasso( { lasso } );
+    EXPECT_GT( lobes, 50 );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), lobes );
+
+    // the reversed lasso, its larger lobe clockwise, selects exactly the other faces in the box; the loop with one region on both sides does not vote
+    std::reverse( lasso.begin(), lasso.end() );
+    const int around = selectedAtLasso( { lasso } );
+    EXPECT_EQ( around + lobes, selectedAtLasso( { lasso }, true ) );
+    EXPECT_EQ( selectedAtLasso( { lasso, loop } ), around );
+}
+
+// a contour starting at a corner of a face, as a point of that face, crossed by another contour in the face: the float sweep can take
+// the point as outside the face, so that its edge crosses a side, and only a search with the sides moved a little outward splits the crossing;
+// also on the grid moved to 1000, where the larger float ulps of the coordinates move the sides about 100 times farther
+TEST( MRMesh, ForceFillCrossingsAtFaceCorner )
+{
+    for ( float shift : { 0.f, 1000.f } )
+    {
+        const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+            [shift] ( size_t x, size_t y ) { return Vector3f( shift + float( x ), shift + float( y ), 0 ); } ).value();
+        OneMeshContours contours;
+        for ( const auto& poly : { Contour3f{ { 5, 9, 0 }, { 1, 9.5f, 0 }, { 2.5f, 9.5f, 0 }, { 5, 9, 0 } },
+            Contour3f{ { 3, 7.5f, 0 }, { 5, 10, 0 }, { 9.5f, 8.5f, 0 }, { 3, 7.5f, 0 } } } )
+        {
+            std::vector<MeshTriPoint> mtps;
+            for ( const auto& p : poly )
+                mtps.push_back( grid.projectPoint( p + Vector3f( shift, shift, 0 ) ).mtp( grid.topology ) );
+            contours.push_back( surfaceLineToMeshContour( grid, mtps ).value() );
+        }
+        auto mesh = grid;
+        const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
+        // the grid is counterclockwise around z, and no face of the cut turns over, as one split at wrong crossings could;
+        // the faces at the contour points on mesh vertices have no area
+        for ( auto f : mesh.topology.getValidFaces() )
+            EXPECT_GE( mesh.dirDblArea( f ).z, 0 ) << "face " << f;
+    }
+}
+
+// a thin face, where moving the sides outward would also slide the edge points along them by hundreds of float ulps: a contour from
+// the bottom side through two points inside, crossed on its first edge by a chord, which the slide moves to its second edge, and a contour
+// through a face point just below the bottom side, outside the face in floats, so that the first search finds a crossing with that side;
+// the moved bottom side would clear the face point, but a split at the moved crossing would leave the real one, so the face stays reported
+TEST( MRMesh, ForceFillCrossingsElongatedFace )
+{
+    const auto thin = Mesh::fromTriangles( { Vector3f( 100, 0, 0 ), Vector3f( 103, 0, 0 ), Vector3f( 102.9f, 0.05f, 0 ) }, { { 0_v, 1_v, 2_v } } );
+    auto in = [] ( float x, float y ) { return OneMeshIntersection{ 0_f, Vector3f( x, y, 0 ) }; };
+    const OneMeshContours contours{
+        { .intersections = { onSide( thin, 0_v, 1_v, 2.8f / 3 ), in( 102.803f, 0.01f ), in( 102.81f, 0.02f ), onSide( thin, 2_v, 1_v, 0.5f ) } },
+        { .intersections = { onSide( thin, 0_v, 1_v, 2.802f / 3 ), onSide( thin, 0_v, 2_v, 2.8025f / 2.9f ) } },
+        { .intersections = { onSide( thin, 2_v, 0_v, 2.4f / 2.9f ), in( 101, -1e-5f ), onSide( thin, 0_v, 2_v, 1.5f / 2.9f ) } } };
+    auto mesh = thin;
+    const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    EXPECT_TRUE( res.fbsWithContourIntersections.test( 0_f ) );
+}
+
+// a face in the plane x, y or z = 1000, which the projection of the float sweep drops: the sides move out by a few float ulps of the two other
+// coordinates, while a few of 1000 would move the edge points by about 1e-3 and take the crossing of a chord with the first edge of a contour
+// to its second edge; a face point on a side, outside the face in floats (0.2f + 0.8f > 1), makes the first search find a crossing with that side
+// (and leaves a sliver of negative area in the cut)
+TEST( MRMesh, ForceFillCrossingsFarPlane )
+{
+    for ( int k = 0; k < 3; ++k )
+    {
+        SCOPED_TRACE( testing::Message() << "plane axis " << k );
+        // the coordinates moved cyclically (which keeps the orientation) so that z goes to axis k
+        auto perm = [k] ( const Vector3f& p ) { return Vector3f( p[2 - k], p[( 3 - k ) % 3], p[( 4 - k ) % 3] ); };
+        const auto tri = Mesh::fromTriangles( { perm( { 0, 0, 1000 } ), perm( { 1, 0, 1000 } ), perm( { 0, 1, 1000 } ) }, { { 0_v, 1_v, 2_v } } );
+        auto in = [&] ( float x, float y ) { return OneMeshIntersection{ 0_f, perm( { x, y, 1000 } ) }; };
+        const OneMeshContours contours{
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.8f ), in( 0.8015f, 0.003f ), in( 0.81f, 0.02f ), onSide( tri, 2_v, 1_v, 0.9f ) } },
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.801f ), onSide( tri, 2_v, 1_v, 0.801f ) } },
+            { .intersections = { onSide( tri, 0_v, 1_v, 0.3f ), in( 0.2f, 0.8f ), onSide( tri, 0_v, 2_v, 0.5f ) } } };
+        auto mesh = tri;
+        const auto res = cutMesh( mesh, contours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        // the first edges of the contour and of the chord end at their crossing
+        EXPECT_EQ( res.resultCut.size(), 3 );
+        if ( res.resultCut.size() != 3 )
+            continue;
+        EXPECT_EQ( mesh.topology.dest( res.resultCut[0].front() ), mesh.topology.dest( res.resultCut[1].front() ) );
+    }
+}
+
+TEST( MRMesh, CutMeshByCrossingContours )
+{
+    const auto grid = makeRegularGridMesh( 21, 21, [] ( size_t, size_t ) { return true; },
+        [] ( size_t x, size_t y ) { return Vector3f( float( x ), float( y ), 0 ); } ).value();
+    // a loop crossing itself at (1.5 + 128/11, 2.3 + 96/11), with lobes of 93.09 and 13.09
+    const Contour3f bowtie{ { 1.5f, 2.3f, 0 }, { 17.5f, 14.3f, 0 }, { 17.5f, 8.3f, 0 }, { 1.5f, 18.3f, 0 }, { 1.5f, 2.3f, 0 } };
+
+    // both lobes, by the even-odd seeds of the graph cut
+    auto mesh = grid;
+    auto left = cutMeshByContours( mesh, { bowtie } );
+    ASSERT_TRUE( left.has_value() ) << left.error();
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    EXPECT_NEAR( mesh.area( *left ), 1168.0 / 11, 0.01 );
+
+    // an open contour crossing itself: its tail has one region on both sides and does not vote, so the closed lobe X-p1-p2
+    // is filled only if it goes counterclockwise, as in the reversed contour; the graph cut splits the rest along the tail
+    for ( bool reversed : { false, true } )
+    {
+        mesh = grid;
+        Contour3f open( bowtie.begin(), bowtie.end() - 1 );
+        if ( reversed )
+            std::reverse( open.begin(), open.end() );
+        left = cutMeshByContours( mesh, { open } );
+        ASSERT_TRUE( left.has_value() ) << left.error();
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_EQ( left->test( mesh.projectPoint( Vector3f( 16, 11.2f, 0 ) ).proj.face ), reversed );
+    }
+
+    mesh = grid;
+    Contours3f above{ bowtie };
+    for ( auto& p : above[0] )
+        p.z = 1;
+    auto paths = cutMeshByProjection( mesh, above, { .direction = Vector3f( 0, 0, -1 ) } );
+    ASSERT_TRUE( paths.has_value() ) << paths.error();
+    ASSERT_EQ( paths->size(), 1 );
+    EXPECT_TRUE( isEdgeLoop( mesh.topology, paths->front() ) );
 }
 
 } //namespace MR

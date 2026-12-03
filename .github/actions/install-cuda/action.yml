@@ -34,16 +34,44 @@ runs:
         $json = '[' + (($sub | ForEach-Object { '"' + $_ + '"' }) -join ',') + ']'
         "sub-packages=$json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+    - name: Resolve workspace drive
+      # actions/cache stores a path outside the workspace relative to it
+      # (`../../../Program Files/...`), so an archive saved from C:\a\<repo>
+      # silently unpacks onto D:\Program Files when the runner image moves the
+      # workspace to D:. Key such caches by the workspace drive. C: keeps the
+      # bare key so existing caches stay valid.
+      id: ws
+      shell: pwsh
+      run: |
+        $d = $env:GITHUB_WORKSPACE.Substring(0, 1).ToUpper()
+        $suffix = if ($d -ne 'C') { "-ws$d" } else { '' }
+        "suffix=$suffix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        Write-Host "workspace drive: $d, cache key suffix: '$suffix'"
+
     - name: Restore CUDA Cache
       uses: actions/cache@v5
       id: cuda-cache
       continue-on-error: true
       with:
-        key: cuda-toolkit-subset-${{ inputs.cuda-version }}${{ inputs.arch == 'arm64' && '-arm64-v2' || '-v1' }}
+        key: cuda-toolkit-subset-${{ inputs.cuda-version }}${{ inputs.arch == 'arm64' && '-arm64-v2' || '-v1' }}${{ steps.ws.outputs.suffix }}
         path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v${{ inputs.cuda-major }}.${{ inputs.cuda-minor }}
 
+    - name: Verify CUDA Cache
+      # A cache hit that left no nvcc at the expected path (e.g. extracted
+      # somewhere else) is treated as a miss, so the install steps below run.
+      id: verify
+      shell: pwsh
+      env:
+        NVCC: 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v${{ inputs.cuda-major }}.${{ inputs.cuda-minor }}\bin\nvcc.exe'
+      run: |
+        $usable = ('${{ steps.cuda-cache.outputs.cache-hit }}' -eq 'true') -and (Test-Path $env:NVCC)
+        if (('${{ steps.cuda-cache.outputs.cache-hit }}' -eq 'true') -and -not $usable) {
+          Write-Warning "CUDA cache hit but $env:NVCC is missing; installing instead."
+        }
+        "usable=$($usable.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
     - name: Install CUDA
-      if: ${{ steps.cuda-cache.outputs.cache-hit != 'true' && inputs.arch != 'arm64' && fromJSON(inputs.cuda-major) < 13 }}
+      if: ${{ steps.verify.outputs.usable != 'true' && inputs.arch != 'arm64' && fromJSON(inputs.cuda-major) < 13 }}
       uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76 # v0.2.35
       with:
         cuda: ${{ inputs.cuda-version }}
@@ -56,7 +84,7 @@ runs:
       # not the installer's sub-package names -- nvvm ships as `libnvvm`, and
       # without it nvcc has no cicc and fails with "The system cannot find the
       # path specified".
-      if: ${{ steps.cuda-cache.outputs.cache-hit != 'true' && (inputs.arch == 'arm64' || fromJSON(inputs.cuda-major) >= 13) }}
+      if: ${{ steps.verify.outputs.usable != 'true' && (inputs.arch == 'arm64' || fromJSON(inputs.cuda-major) >= 13) }}
       shell: pwsh
       env:
         PLAT: ${{ inputs.arch == 'arm64' && 'windows-arm64' || 'windows-x86_64' }}
@@ -77,7 +105,7 @@ runs:
         }
         # cicc is what nvcc needs; include\cccl is what FindCUDAToolkit puts on
         # CUDA::cudart_static's interface and then requires to exist
-        foreach ($p in 'nvvm\bin\cicc.exe', 'include\cccl') {
+        foreach ($p in 'bin\nvcc.exe', 'nvvm\bin\cicc.exe', 'include\cccl') {
           $full = Join-Path $env:CUDA_ROOT $p
           if (-not (Test-Path $full)) { throw "missing after unpack: $full" }
         }

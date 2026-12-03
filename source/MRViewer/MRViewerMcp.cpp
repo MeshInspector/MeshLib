@@ -365,6 +365,32 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
     const int mods = parseModifiers( args );
     auto& v = getViewerInstance();
 
+    // the events of `path` and of scroll `steps` are sent `interval` seconds apart, so a drag or a zoom looks smooth
+    std::vector<Vector2i> path;
+    if ( args.contains( "path" ) )
+        for ( const auto& p : args["path"] )
+        {
+            const auto f = readVec<Vector2f>( p, "path[i]" );
+            path.emplace_back( int( std::lround( f.x ) ), int( std::lround( f.y ) ) );
+        }
+    const int steps = args.value( "steps", 1 );
+    if ( steps < 1 )
+        throw std::runtime_error( "`steps` must be at least 1." );
+    const float interval = args.value( "interval", 1 / 60.f );
+    if ( !( interval >= 0 && interval <= 1 ) )
+        throw std::runtime_error( "`interval` must be in [0, 1] seconds." );
+    if ( float( path.size() + steps - 1 ) * interval > 30 )
+        throw std::runtime_error( "The events would take more than 30 seconds: send fewer `path` points or `steps`, or a shorter `interval`." );
+    if ( !path.empty() && type != "move" && type != "drag" )
+        throw std::runtime_error( "`path` is accepted only with `move` and `drag`." );
+    if ( steps > 1 && type != "scroll" )
+        throw std::runtime_error( "`steps` is accepted only with `scroll`." );
+    auto pause = [interval]
+    {
+        if ( interval > 0 )
+            std::this_thread::sleep_for( std::chrono::microseconds( std::lround( interval * 1e6f ) ) ); // not duration<float>: it rounds away when added to now()
+    };
+
     // mouseMove between hover-resolve and click matters for many plugins; follow the pattern used
     // by Python UI tests in test_ui/scenarios/scenario_helpers.py.
     const bool hasXY = args.contains( "x" ) && args.contains( "y" );
@@ -383,49 +409,86 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
         if ( busy.empty() )
             busy = waitFramesAfterInput();
     };
+    auto postMove = [&v] ( Vector2i p )
+    {
+        v.emplaceEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
+    };
+    auto postMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
+    {
+        for ( size_t i = first; i < path.size(); ++i )
+        {
+            if ( i > 0 )
+                pause();
+            postMove( path[i] );
+        }
+        waitFrames();
+    };
     auto doMove = [&]
     {
-        const int x = args.at( "x" ).get<int>();
-        const int y = args.at( "y" ).get<int>();
-        v.emplaceEvent( "mcp mouseMove", [&v, x, y]{ v.mouseMove( x, y ); } );
+        postMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
+        waitFrames();
+    };
+    auto readButton = [&]
+    {
+        if ( !args.contains( "button" ) )
+            throw std::runtime_error( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
+        return parseMouseButton( args["button"].get<std::string>() );
+    };
+    auto postButton = [&] ( bool down, MouseButton btn )
+    {
+        if ( down )
+            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
+        else
+            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
         waitFrames();
     };
 
     if ( type == "move" )
     {
-        if ( !hasXY )
-            throw std::runtime_error( "`move` requires `x` and `y`." );
-        doMove();
+        if ( !path.empty() )
+            postMoves( 0 );
+        else if ( hasXY )
+            doMove();
+        else
+            throw std::runtime_error( "`move` requires `x` and `y`, or `path`." );
     }
     else if ( type == "scroll" )
     {
         if ( !args.contains( "scrollDelta" ) )
             throw std::runtime_error( "`scroll` requires `scrollDelta` (positive = scroll up)." );
         const float delta = args["scrollDelta"].get<float>();
-        v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+        for ( int i = 0; i < steps; ++i )
+        {
+            if ( i > 0 )
+                pause();
+            v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+        }
         waitFrames();
+    }
+    else if ( type == "drag" )
+    {
+        if ( path.size() < 2 )
+            throw std::runtime_error( "`drag` requires `path` with at least 2 points." );
+        const MouseButton btn = readButton();
+        postMove( path.front() );
+        waitFrames();
+        postButton( true, btn );
+        postMoves( 1 );
+        postButton( false, btn );
     }
     else if ( type == "down" || type == "up" || type == "click" )
     {
-        if ( !args.contains( "button" ) )
-            throw std::runtime_error( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
-        const MouseButton btn = parseMouseButton( args["button"].get<std::string>() );
+        const MouseButton btn = readButton();
         if ( hasXY )
             doMove();
         if ( type == "down" || type == "click" )
-        {
-            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
-            waitFrames();
-        }
+            postButton( true, btn );
         if ( type == "up" || type == "click" )
-        {
-            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
-            waitFrames();
-        }
+            postButton( false, btn );
     }
     else
     {
-        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`click`/`move`/`scroll`).", type ) );
+        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`click`/`move`/`drag`/`scroll`).", type ) );
     }
     return inputResult( std::move( busy ) );
 }
@@ -649,11 +712,15 @@ MR_ON_INIT{
     server.addTool(
         /*id*/  "viewer_sendMouseEvent",
         /*name*/"Inject a mouse event",
-        /*desc*/"Queue a mouse event on the viewer's event loop. `type` is one of `down`, `up`, `click`, `move`, `scroll`. "
-                "`button` is `left`/`right`/`middle` (required for `down`/`up`/`click`). `x`/`y` are window pixels, "
-                "top-left origin (required for `move`; optional for `down`/`up`/`click` — if given, a mouseMove is "
+        /*desc*/"Queue a mouse event on the viewer's event loop. `type` is one of `down`, `up`, `click`, `move`, `drag`, `scroll`. "
+                "`button` is `left`/`right`/`middle` (required for `down`/`up`/`click`/`drag`). `x`/`y` are window pixels, "
+                "top-left origin (required for `move` without `path`; optional for `down`/`up`/`click` — if given, a mouseMove is "
                 "sent first so hover state resolves before the button event). `scrollDelta` is required for `scroll` "
-                "(positive = scroll up). `modifiers` is an array of any of `ctrl`/`shift`/`alt`/`super`, held during this "
+                "(positive = scroll up). "
+                "Smooth motion in one call: `move` with `path` (an array of `[x, y]`) goes through every point; `drag` presses "
+                "`button` at the first point of `path`, moves through the others and releases it at the last; `scroll` with "
+                "`steps` sends `scrollDelta` that many times. These events are `interval` seconds apart (default 1/60, at most 1), "
+                "and the whole sequence may take at most 30 seconds. `modifiers` is an array of any of `ctrl`/`shift`/`alt`/`super`, held during this "
                 "call's events, also for UI widgets (e.g. Ctrl+click in the scene list), in addition to the modifier keys "
                 "held by `viewer_sendKeyboardEvent` `down` (e.g. Ctrl during a drag, until its `up`). "
                 "`click` is shorthand for `down` + `up` at the same position. "
@@ -666,6 +733,9 @@ MR_ON_INIT{
             .addMemberOpt( "x",           Schema::Number{} )
             .addMemberOpt( "y",           Schema::Number{} )
             .addMemberOpt( "scrollDelta", Schema::Number{} )
+            .addMemberOpt( "path",        Schema::Array( Schema::Base( Schema::Array( Schema::Number{} ) ) ) )
+            .addMemberOpt( "steps",       Schema::Number{} )
+            .addMemberOpt( "interval",    Schema::Number{} )
             .addMemberOpt( "modifiers",   Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
         /*func*/mcpViewerSendMouseEvent

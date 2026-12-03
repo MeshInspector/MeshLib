@@ -67,7 +67,13 @@ runs:
         # An empty hash means every pattern matched nothing, which would pin the
         # key to a constant and never bust it again. Fail instead.
         test -n "$files_hash" || { echo "::error::cache key inputs matched no files under '${REPO_PREFIX:-<workspace>}'"; exit 1; }
-        echo "VCPKG_CACHE_KEY=vcpkg-cache-${{ inputs.vcpkg-version }}-${{ inputs.vcpkg-triplet }}-${files_hash}${{ inputs.extra-cache-key && format('-{0}', inputs.extra-cache-key) || '' }}-slim2" >> "$GITHUB_ENV"
+        # actions/cache stores C:\vcpkg relative to the workspace, so an archive
+        # saved from C:\a\<repo> unpacks onto D:\vcpkg once the runner image
+        # moves the workspace to D:. Key by the workspace drive; C: keeps the
+        # bare key so existing caches stay valid.
+        ws_drive="${GITHUB_WORKSPACE:0:1}"; ws_drive="${ws_drive^^}"
+        ws_suffix=""; [ "$ws_drive" = "C" ] || ws_suffix="-ws${ws_drive}"
+        echo "VCPKG_CACHE_KEY=vcpkg-cache-${{ inputs.vcpkg-version }}-${{ inputs.vcpkg-triplet }}-${files_hash}${{ inputs.extra-cache-key && format('-{0}', inputs.extra-cache-key) || '' }}-slim2${ws_suffix}" >> "$GITHUB_ENV"
 
     - name: Look up Vcpkg Cache
       id: lookup

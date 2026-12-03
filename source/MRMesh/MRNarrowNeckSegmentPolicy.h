@@ -1,26 +1,12 @@
 #pragma once
 
 #include "MRSimpleSegmentPolicy.h"
-#include "MRRingIterator.h"
 
 namespace MR
 {
 
-/// data of one segment for MeshSegmenter: its area and the length of its boundary with mesh holes
-struct HoleAwareSegmentData : SimpleSegmentData
-{
-    /// the length of segment's boundary with mesh holes
-    double holeBdLength = 0;
-    HoleAwareSegmentData& operator +=( const HoleAwareSegmentData& r )
-    {
-        SimpleSegmentData::operator +=( r );
-        holeBdLength += r.holeBdLength;
-        return * this;
-    }
-};
-
 /// policy for MeshSegmenter with the same preferences as in SimpleSegmentPolicy, which additionally
-/// prohibits merging of two segments over a narrow neck: a short common boundary, when one of the segments has longer boundary with mesh holes;
+/// prohibits merging of two segments over a narrow neck: a short common boundary, when both segments are large by area compared to the square of the neck length;
 /// it keeps the parts weakly attached to the main surface (e.g. scanning artifacts) as separate segments
 struct NarrowNeckSegmentPolicy
 {
@@ -28,27 +14,21 @@ struct NarrowNeckSegmentPolicy
     const EdgeMetric& curvMetric;
 
     /// two segments are not merged if their common boundary (neck) is shorter than this value,
-    /// and at least one of them has the boundary with mesh holes longer than the neck
+    /// and the area of each of them is larger than minAreaFactor * sqr( neck length )
     double maxNeckLength = 0;
 
-    using SegmentData = HoleAwareSegmentData;
+    /// two segments are not merged over a narrow neck only if the area of each of them is larger than this factor multiplied by the square of the neck length
+    double minAreaFactor = 0;
+
+    using SegmentData = SimpleSegmentData;
     using SegmentBdData = SimpleSegmentBdData;
 
-    SegmentData segmentFromTri( FaceId f ) const
-    {
-        SegmentData res;
-        res.area = mesh.area( f );
-        for ( auto e : leftRing( mesh.topology, f ) )
-            if ( !mesh.topology.right( e ) )
-                res.holeBdLength += mesh.edgeLength( e );
-        return res;
-    }
-
+    SegmentData segmentFromTri( FaceId f ) const { return SimpleSegmentPolicy{ mesh, curvMetric }.segmentFromTri( f ); }
     SegmentBdData bdFromEdge( UndirectedEdgeId ue ) const { return SimpleSegmentPolicy{ mesh, curvMetric }.bdFromEdge( ue ); }
 
     double mergePenalty( const SegmentData& a, const SegmentData& b, const SegmentBdData& bd ) const
     {
-        if ( bd.length < maxNeckLength && std::max( a.holeBdLength, b.holeBdLength ) > bd.length )
+        if ( bd.length < maxNeckLength && std::min( a.area, b.area ) > minAreaFactor * sqr( bd.length ) )
             return prohibitMergePenalty;
         return SimpleSegmentPolicy::mergePenalty( a, b, bd );
     }

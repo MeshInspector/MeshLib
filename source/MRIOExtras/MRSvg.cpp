@@ -25,6 +25,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <numeric>
 
@@ -420,24 +421,18 @@ void close( Contour2f& contour )
 // returns nullopt for none
 Expected<std::optional<Color>> parseColor( std::string_view str )
 {
-    str = trim( str );
     if ( str == "none" )
         return std::optional<Color>{};
     if ( str == "black" )
         return Color::black();
     if ( str == "white" )
         return Color::white();
-    if ( str.starts_with( '#' ) && ( str.size() == 4 || str.size() == 7 ) )
-    {
-        unsigned v = 0;
-        const auto [end, ec] = std::from_chars( str.data() + 1, str.data() + str.size(), v, 16 );
-        if ( ec == std::errc() && end == str.data() + str.size() )
-        {
-            if ( str.size() == 4 )
-                return Color( int( v >> 8 ) * 17, int( ( v >> 4 ) & 0xF ) * 17, int( v & 0xF ) * 17 );
-            return Color( int( v >> 16 ), int( ( v >> 8 ) & 0xFF ), int( v & 0xFF ) );
-        }
-    }
+    // #rgb or #rrggbb, whose at most 6 hex digits cannot overflow
+    unsigned v = 0;
+    const auto end = str.data() + str.size();
+    if ( str.starts_with( '#' ) && ( str.size() == 4 || str.size() == 7 ) && std::from_chars( str.data() + 1, end, v, 16 ).ptr == end )
+        return str.size() == 4 ? Color( int( v >> 8 ) * 17, int( ( v >> 4 ) & 0xF ) * 17, int( v & 0xF ) * 17 )
+            : Color( int( v >> 16 ), int( ( v >> 8 ) & 0xFF ), int( v & 0xFF ) );
     if ( const auto rgb = parser::parseRgb( str ) )
         return Color( int( std::min( ( *rgb )[0], 255u ) ), int( std::min( ( *rgb )[1], 255u ) ), int( std::min( ( *rgb )[2], 255u ) ) );
     return unexpected( "Unsupported paint " + std::string( str ) );
@@ -469,10 +464,6 @@ struct Style
 Expected<void> applyProperty( Style& style, float& opacity, std::string_view name, std::string_view value )
 {
     value = trim( value );
-    const auto number = [value] ( float& target )
-    {
-        return parser::parseNumber( value ).transform( [&target] ( float v ) { target = v; } );
-    };
     const auto color = [value] ( std::optional<Color>& target, bool& current )
     {
         current = value == "currentColor";
@@ -489,18 +480,11 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
     // currentColor keeps the inherited color
     if ( name == "color" && value != "currentColor" )
         return parseColor( value ).transform( [&style] ( std::optional<Color> c ) { style.color = c.value_or( style.color ); } );
-    if ( name == "fill-opacity" )
-        return number( style.fillOpacity );
-    if ( name == "stroke-opacity" )
-        return number( style.strokeOpacity );
-    if ( name == "opacity" )
-        return number( opacity );
-    if ( name == "stroke-width" )
-        return number( style.strokeWidth );
-    if ( name == "stroke-miterlimit" )
-        return number( style.miterLimit );
-    if ( name == "stroke-dashoffset" )
-        return number( style.dashOffset );
+    const std::pair<std::string_view, float*> numbers[] = { { "opacity", &opacity }, { "fill-opacity", &style.fillOpacity }, { "stroke-opacity", &style.strokeOpacity },
+        { "stroke-width", &style.strokeWidth }, { "stroke-miterlimit", &style.miterLimit }, { "stroke-dashoffset", &style.dashOffset } };
+    for ( const auto& number : numbers )
+        if ( name == number.first )
+            return parser::parseNumber( value ).transform( [target = number.second] ( float v ) { *target = v; } );
     if ( name == "stroke-dasharray" )
     {
         style.dashes.clear();
@@ -535,19 +519,15 @@ Expected<void> applyStyle( const tinyxml2::XMLElement* elem, Style& style, float
         if ( auto res = applyProperty( style, opacity, attr->Name(), attr->Value() ); !res )
             return res;
     // style declarations take precedence over presentation attributes
+    Expected<void> res;
     if ( const char* declarations = elem->Attribute( "style" ) )
-    {
-        for ( const auto& declaration : split( declarations, ";" ) )
+        split( declarations, ";", [&] ( std::string_view decl )
         {
-            const std::string_view decl = declaration;
-            const auto colon = decl.find( ':' );
-            if ( colon == decl.npos )
-                continue;
-            if ( auto res = applyProperty( style, opacity, trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) ); !res )
-                return res;
-        }
-    }
-    return {};
+            if ( const auto colon = decl.find( ':' ); colon != decl.npos )
+                res = applyProperty( style, opacity, trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) );
+            return !res;
+        } );
+    return res;
 }
 
 // premultiplied colors, rows go from bottom to top as in Image
@@ -621,11 +601,8 @@ void blendSpans( int y, int count, const FT_Span* spans, void* user )
 Expected<void> render( FT_Library library, FT_Outline& outline, const Vector4f& color, Canvas& canvas )
 {
     SpanPaint paint{ canvas, color };
-    FT_Raster_Params params{};
-    params.flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP;
-    params.gray_spans = blendSpans;
-    params.user = &paint;
-    params.clip_box = { 0, 0, canvas.resolution.x, canvas.resolution.y };
+    FT_Raster_Params params{ .flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP, .gray_spans = blendSpans, .user = &paint,
+        .clip_box = { 0, 0, canvas.resolution.x, canvas.resolution.y } };
     // FreeType's rasterizer overflows 32-bit long on an edge of 32768 pixels or longer and never ends
     FT_BBox box;
     FT_Outline_Get_CBox( &outline, &box );
@@ -638,23 +615,19 @@ Expected<void> render( FT_Library library, FT_Outline& outline, const Vector4f& 
 
 Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOdd, const Vector4f& color, Canvas& canvas )
 {
-    size_t numPoints = 0;
-    for ( const auto& contour : contours )
-        numPoints += contour.size();
+    const auto numPoints = std::accumulate( contours.begin(), contours.end(), size_t( 0 ), [] ( size_t s, const Contour2f& c ) { return s + c.size(); } );
     // FreeType checks the limits of point and contour counts, whose types differ between its versions
     FT_Outline outline;
     if ( FT_Outline_New( library, FT_UInt( numPoints ), FT_Int( contours.size() ), &outline ) )
         return unexpected( "Too many points or contours in SVG shape" );
     MR_FINALLY { FT_Outline_Done( library, &outline ); };
+    // zero tags of a new outline are off-curve points
+    std::memset( outline.tags, FT_CURVE_TAG_ON, numPoints );
     size_t n = 0;
     for ( size_t i = 0; i < contours.size(); ++i )
     {
         for ( const auto& p : contours[i] )
-        {
-            // zero tags of a new outline are off-curve points
-            outline.tags[n] = FT_CURVE_TAG_ON;
             outline.points[n++] = toFt( p );
-        }
         outline.contours[i] = std::remove_pointer_t<decltype( outline.contours )>( n - 1 );
     }
     outline.flags |= evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
@@ -719,9 +692,7 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
         return unexpected( "SVG coordinates out of range" );
     if ( !style.dashes.empty() )
     {
-        double length = 0;
-        for ( const auto& contour : contours )
-            length += calcLength<Vector2f, double>( contour );
+        const auto length = std::accumulate( contours.begin(), contours.end(), 0., [] ( double s, const Contour2f& c ) { return s + calcLength<Vector2f, double>( c ); } );
         // fails early if the dashes would exceed 65535 outline points, estimating 4 points for each of length / period * size / 2 dashes
         if ( !( length / ( std::accumulate( style.dashes.begin(), style.dashes.end(), 0. ) * scale ) * double( style.dashes.size() / 2 * 4 ) <= 65535 ) )
             return unexpected( "Too many points or contours in SVG shape" );
@@ -777,19 +748,16 @@ class SvgLoader
 public:
     explicit SvgLoader( const char* data, size_t size )
     {
-        doc_.Parse( data, size );
+        if ( doc_.Parse( data, size ) == XML_SUCCESS && doc_.RootElement() && doc_.RootElement()->Name() == std::string_view{ "svg" } )
+            svg_ = doc_.RootElement();
     }
 
-    explicit operator bool () const { return !doc_.Error(); }
-    std::string error() const { return doc_.ErrorStr(); }
+    explicit operator bool () const { return svg_ != nullptr; }
+    std::string error() const { return doc_.Error() ? doc_.ErrorStr() : "Not an SVG document"; }
 
     Expected<Polyline2> parse()
     {
-        auto* svg = doc_.RootElement();
-        if ( !svg || svg->Name() != std::string_view{ "svg" } )
-            return unexpected( "Not an SVG document" );
-
-        if ( auto contours = parseChildren_( svg ) )
+        if ( auto contours = parseChildren_( svg_ ) )
         {
             Polyline2 result{ *contours };
             // flip Y axis
@@ -807,10 +775,6 @@ public:
     {
         // FT_Span.x is short in older FreeType versions
         assert( resolution.x > 0 && resolution.y > 0 && resolution.x <= 32767 && resolution.y <= 32767 );
-        auto* svg = doc_.RootElement();
-        if ( !svg || svg->Name() != std::string_view{ "svg" } )
-            return unexpected( "Not an SVG document" );
-
         // collects the elements that use can draw; style sheets restyle the drawn elements, so ignoring them would give a wrong image
         bool styleSheet = false;
         const auto collect = [&] ( const auto& self, XMLElement* elem ) -> void
@@ -823,15 +787,15 @@ public:
                 self( self, child );
             }
         };
-        collect( collect, svg );
+        collect( collect, svg_ );
         if ( styleSheet )
             return unexpected( "Unsupported SVG element style" );
         // the view box is always fitted uniformly in the center
-        if ( const char* aspect = svg->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
+        if ( const char* aspect = svg_->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
             return unexpected( "Unsupported SVG attribute preserveAspectRatio" );
 
         Box2f viewBox;
-        if ( const char* attr = svg->Attribute( "viewBox" ) )
+        if ( const char* attr = svg_->Attribute( "viewBox" ) )
         {
             // min and size
             const auto points = parser::parsePoints( attr );
@@ -841,8 +805,8 @@ public:
         }
         else
         {
-            const char* width = svg->Attribute( "width" );
-            const char* height = svg->Attribute( "height" );
+            const char* width = svg_->Attribute( "width" );
+            const char* height = svg_->Attribute( "height" );
             if ( !width || !height )
                 return unexpected( "SVG has neither viewBox nor width and height" );
             const auto w = parser::parseNumber( width );
@@ -866,45 +830,35 @@ public:
         MR_FINALLY { FT_Done_FreeType( library ); };
 
         Canvas canvas( resolution );
-        if ( auto res = render_( library, svg, xf, {}, canvas ); !res )
-            return unexpected( std::move( res.error() ) );
-        return toImage( canvas );
+        return render_( library, svg_, xf, {}, canvas, 0 ).transform( [&] { return toImage( canvas ); } );
     }
 
 private:
     // draws the element with its children over the canvas
-    Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas )
+    Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas, int depth )
     {
         // use nests elements deeper than XML does, which would overflow the stack
-        ++depth_;
-        MR_FINALLY { --depth_; };
-        if ( depth_ > 128 )
+        if ( depth >= 128 )
             return unexpected( "SVG nesting is too deep" );
         const std::string_view name = elem->Name();
         // use draws the element it references as its only child
         const bool use = name == "use";
-        const bool group = elem == doc_.RootElement() || name == "g" || name == "a" || use;
+        const bool group = elem == svg_ || name == "g" || name == "a" || use;
         // drawing them is not supported, and omitting them would give a wrong image; text without content draws nothing
         const bool unsupported = !group && ( name == "image" || ( name == "text" && elem->FirstChild() ) || name == "svg" || name == "switch" || name == "foreignObject" );
-        Contours2f contours;
-        if ( !group && !unsupported )
-        {
-            auto shape = parseElement_( elem );
-            if ( !shape )
-                return unexpected( std::move( shape.error() ) );
-            // omitting unknown elements and empty shapes
-            if ( shape->empty() )
-                return {};
-            contours = std::move( *shape );
-        }
+        const bool shape = !group && !unsupported;
+        auto contours = shape ? parseElement_( elem ) : Expected<Contours2f>{};
+        if ( !contours )
+            return unexpected( std::move( contours.error() ) );
+        // omitting unknown elements and empty shapes
+        if ( shape && contours->empty() )
+            return {};
 
-        if ( const auto* transform = elem->FindAttribute( "transform" ) )
-        {
-            const auto elemXf = parser::parseTransform( transform->Value() );
-            if ( !elemXf )
-                return unexpected( std::move( elemXf.error() ) );
-            xf = xf * *elemXf;
-        }
+        const char* t = elem->Attribute( "transform" );
+        const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
+        if ( !elemXf )
+            return unexpected( std::move( elemXf.error() ) );
+        xf = xf * *elemXf;
         if ( use )
             xf = xf * AffineXf2f::translation( { elem->FloatAttribute( "x" ), elem->FloatAttribute( "y" ) } );
         float opacity = 1.f;
@@ -932,19 +886,19 @@ private:
                     return unexpected( "SVG use references form a cycle" );
                 useTargets_.push_back( it->second );
                 MR_FINALLY { useTargets_.pop_back(); };
-                if ( auto res = render_( library, it->second, xf, style, target ); !res )
+                if ( auto res = render_( library, it->second, xf, style, target, depth + 1 ); !res )
                     return res;
             }
         }
         else if ( group )
         {
             for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
-                if ( auto res = render_( library, child, xf, style, target ); !res )
+                if ( auto res = render_( library, child, xf, style, target, depth + 1 ); !res )
                     return res;
         }
         else
         {
-            for ( auto& contour : contours )
+            for ( auto& contour : *contours )
                 for ( auto& p : contour )
                 {
                     p = xf( p );
@@ -954,7 +908,7 @@ private:
                 }
             if ( const auto color = style.currentFill ? style.color : style.fill )
             {
-                if ( auto res = fill( library, contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
+                if ( auto res = fill( library, *contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
                     return res;
             }
             if ( const auto color = style.currentStroke ? style.color : style.stroke )
@@ -963,7 +917,7 @@ private:
                 if ( !style.dashes.empty() && elem->Attribute( "pathLength" ) )
                     return unexpected( "Unsupported SVG attribute pathLength" );
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
-                if ( auto res = stroke( library, contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
+                if ( auto res = stroke( library, *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;
             }
         }
@@ -1186,14 +1140,10 @@ private:
 
     Expected<Contours2f> parsePolygon_( XMLElement* elem ) const
     {
-        const char* pointsStr = elem->Attribute( "points" );
-        if ( !pointsStr || trim( pointsStr ).empty() )
-            return {};
-        auto points = parser::parsePoints( pointsStr );
-        if ( !points )
-            return unexpected( std::move( points.error() ) );
-        close( *points );
-        return { { std::move( *points ) } };
+        auto res = parsePolyline_( elem );
+        if ( res && !res->empty() )
+            close( res->front() );
+        return res;
     }
 
     Expected<Contours2f> parsePolyline_( XMLElement* elem ) const
@@ -1286,10 +1236,10 @@ private:
 
 private:
     tinyxml2::XMLDocument doc_;
-    // elements by their ids, the elements being drawn by use to detect cycles, and the depth of the drawn element
+    // the root element if it is svg, elements by their ids, and the elements being drawn by use to detect cycles
+    XMLElement* svg_ = nullptr;
     HashMap<std::string, XMLElement*> ids_;
     std::vector<const XMLElement*> useTargets_;
-    int depth_ = 0;
 };
 
 } // namespace

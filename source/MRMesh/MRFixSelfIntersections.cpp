@@ -237,7 +237,7 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
     auto bad = findSelfCollidingTrianglesBS( mesh, subprogress( settings.callback, 0.0f, 0.2f ), &compMap );
     if ( !bad )
         return unexpected( std::move( bad.error() ) );
-    std::vector<RegionId> ids; // of the components with self-intersections
+    Vector<RegionId> ids; // of the components with self-intersections
     RegionBitSet colliding( numComps );
     for ( auto f : *bad )
         if ( !colliding.test_set( compMap[f] ) )
@@ -262,9 +262,9 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
     }
 
     const auto comps = MeshComponents::getAllComponentsFaces( compMap, numComps, del );
-    std::vector<Mesh> fixed( ids.size() );
-    std::vector<FaceMapOrHashMap> comp2orig( ids.size() );
-    std::vector<FaceMap> fixed2comp( ids.size() );
+    Vector<Mesh> fixed( ids.size() );
+    Vector<FaceMapOrHashMap> comp2orig( ids.size() );
+    Vector<FaceMap> fixed2comp( ids.size() );
     const auto sp = subprogress( settings.callback, 0.2f, 0.9f );
     TbbThreadMutex reporterMutex;
     std::atomic<bool> canceled{ false }, hadError{ false };

@@ -187,6 +187,30 @@ TEST( MRCad, ObjectCADTessellation )
     EXPECT_EQ( std::count( obj.faceMap().begin(), obj.faceMap().end(), CadFaceId( 0 ) ), plane.meshPtr()->topology.numValidFaces() );
 }
 
+// with relative deflection, the face on rational B-spline surface gets a B-spline surface within the deflection of the face in OpenCASCADE,
+// which for this face alone is half of the relative one times the largest side of its box
+TEST( MRCad, ObjectCADRelativeDeflection )
+{
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes( *makeShape(), TopAbs_FACE, faces );
+    const auto& face = faces( 7 ); // CAD face 6
+    ObjectCAD obj;
+    obj.setShape( std::make_shared<TopoDS_Shape>( face ) );
+    const double linearDeflection = 0.01;
+    ASSERT_TRUE( obj.setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = linearDeflection, .relative = true } ) );
+    const auto& surface = obj.surfaces()[CadFaceId( 0 )];
+    ASSERT_TRUE( std::holds_alternative<BSpline>( surface ) );
+
+    Bnd_Box box;
+    BRepBndLib::Add( face, box, false );
+    double x0, y0, z0, x1, y1, z1;
+    box.Get( x0, y0, z0, x1, y1, z1 );
+    const double deflection = 0.5 * linearDeflection * std::max( { x1 - x0, y1 - y0, z1 - z0 } );
+    const auto& mesh = *obj.meshPtr();
+    for ( auto v : mesh.topology.getValidVerts() )
+        EXPECT_LT( std::abs( signedDistance( surface, Vector3d( mesh.points[v] ) ) ), deflection );
+}
+
 // the shape, the tessellation parameters, the CAD faces and their surfaces survive saving and loading a scene, also with a shared model
 TEST( MRCad, SerializeObjectCAD )
 {

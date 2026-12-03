@@ -355,6 +355,9 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
     std::vector<Triangle3f> triples;
     std::vector<CadFaceId> toFit; // the CAD faces whose surfaces are fitted to their triangles
     Face2RegionMap face2region; // the region of the triangles of these faces is their CAD face
+    // the smallest linear deflection of these faces: OpenCASCADE gives a face at least half of a relative deflection times the largest side
+    // of the box of the face (BRepMesh_Deflection::ComputeDeflection), and the box of its triangles is within it
+    double minDeflection = std::numeric_limits<double>::max();
     for ( CadFaceId id( 0 ); id < res.surfaces.endId(); ++id )
     {
         const auto& face = TopoDS::Face( faces( int( id ) + 1 ) );
@@ -375,23 +378,33 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
                 t[j] = Vector3f( toVector( tri->Node( vs[j] ).Transformed( xf ).XYZ() ) );
             triples.push_back( t );
         }
-        if ( auto surface = toSmoothSurface( face, std::span( triples ).subspan( first ) ) )
+        const auto faceTris = std::span( triples ).subspan( first );
+        if ( auto surface = toSmoothSurface( face, faceTris ) )
             res.surfaces[id] = std::move( *surface );
         else
         {
             toFit.push_back( id );
             face2region.resize( first );
             face2region.resize( triples.size(), RegionId( int( id ) ) );
+            double size = 1;
+            if ( params.relative )
+            {
+                Box3f box;
+                for ( const auto& t : faceTris )
+                    for ( const auto& p : t )
+                        box.include( p );
+                const auto d = box.size();
+                size = std::max( { d.x, d.y, d.z } ) / 2.;
+            }
+            minDeflection = std::min( minDeflection, size * params.linearDeflection );
         }
         res.faceMap.resize( triples.size(), id );
     }
     res.mesh = std::make_shared<Mesh>( Mesh::fromPointTriples( triples, true ) );
     if ( !toFit.empty() )
     {
-        // B-spline surfaces are fitted to the vertices, which lie on the CAD surfaces, within 3 times the threshold, i.e. the linear deflection;
-        // a relative deflection has no absolute value, so then the threshold is automatic
-        auto fits = fitSmoothSurfaces( *res.mesh, face2region, { .bsplineThreshold = params.relative ? 0.f : float( params.linearDeflection / 3 ) },
-            subprogress( cb, 0.5f, 1.0f ) );
+        // B-spline surfaces are fitted to the vertices, which lie on the CAD surfaces, within 3 times the threshold, i.e. the smallest linear deflection
+        auto fits = fitSmoothSurfaces( *res.mesh, face2region, { .bsplineThreshold = float( minDeflection / 3 ) }, subprogress( cb, 0.5f, 1.0f ) );
         if ( !fits )
             return unexpected( std::move( fits.error() ) );
         // a face whose triangles are all degenerate can be past the end of the result, and gets a plane with zero normal

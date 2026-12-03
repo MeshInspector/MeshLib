@@ -102,21 +102,22 @@ TEST( MRMesh, NarrowNeckSegmentPolicy )
         if ( plane.topology.left( ue ) && plane.topology.right( ue ) )
             diagonal = plane.edgeLength( ue );
     ASSERT_GT( diagonal, 0 );
-    const double triArea = plane.area( 0_f );
-    ASSERT_GT( triArea, 0 );
+    // the factor at which the area of each triangle equals the square of the diagonal multiplied by it
+    const double factor = plane.area( 0_f ) / sqr( diagonal );
+    ASSERT_GT( factor, 0 );
 
     // the diagonal is not short: merge
-    auto order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal / 2, triArea / 2 } );
+    auto order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal / 2, factor / 2 } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 1 );
 
     // the diagonal is short, but the triangles are small: merge
-    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, triArea * 2 } );
+    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, factor * 2 } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 1 );
 
     // the diagonal is short, and both triangles are large: no merge
-    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, triArea / 2 } );
+    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, factor / 2 } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 0 );
 
@@ -124,11 +125,11 @@ TEST( MRMesh, NarrowNeckSegmentPolicy )
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 12 );
 
-    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal / 2, triArea / 2 );
+    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal / 2, factor / 2 );
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 2 );
 
-    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal * 2, triArea / 2 );
+    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal * 2, factor / 2 );
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 1 );
 }

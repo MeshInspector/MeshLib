@@ -25,14 +25,14 @@ Expected<GroupOrder> segmentMesh( const Mesh& mesh, const EdgeMetric& curvMetric
     return MeshSegmenter<SimpleSegmentPolicy>::run( mesh.topology, { mesh, curvMetric }, progress );
 }
 
-Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeMetric& curvMetric, double maxNeckLength, double minArtifactArea, const ProgressCallback& progress )
+Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh, const EdgeMetric& curvMetric, double maxNeckLength, double minAreaFactor, const ProgressCallback& progress )
 {
     MR_TIMER;
     if ( !curvMetric )
         return unexpected( "no curvMetric given" );
 
     auto maybeOrder = MeshSegmenter<NarrowNeckSegmentPolicy>::run( mesh.topology,
-        { mesh, curvMetric, maxNeckLength, minArtifactArea }, subprogress( progress, 0.0f, 0.9f ) );
+        { mesh, curvMetric, maxNeckLength, minAreaFactor }, subprogress( progress, 0.0f, 0.9f ) );
     if ( !maybeOrder )
         return unexpected( std::move( maybeOrder.error() ) );
 

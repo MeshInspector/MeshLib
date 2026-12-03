@@ -30,10 +30,10 @@ MRMESH_API Expected<GroupOrder> segmentMesh( const Mesh& mesh,
 /// the parts attached to it only by a narrow neck (e.g. scanning artifacts) are not included in the result;
 /// segment boundaries tend to pass over the edges with HIGH values of curvMetric (e.g. sharp convex edges for edgeDihedralAngleMetric)
 /// \param maxNeckLength two segments are not merged if their common boundary (neck) is shorter than this value,
-///        and the area of each of them is larger than minArtifactArea
-/// \param minArtifactArea two segments are not merged over a narrow neck only if the area of each of them is larger than this value
+///        and the area of each of them is larger than minAreaFactor * sqr( neck length )
+/// \param minAreaFactor two segments are not merged over a narrow neck only if the area of each of them is larger than this factor multiplied by the square of the neck length
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> findLargestNarrowNeckSegment( const Mesh& mesh,
-    const EdgeMetric& curvMetric, double maxNeckLength, double minArtifactArea,
+    const EdgeMetric& curvMetric, double maxNeckLength, double minAreaFactor,
     const ProgressCallback& progress = {} );
 
 /// finds narrow necks as loops in the mesh, and returns the faces of the largest by area component bounded by them:

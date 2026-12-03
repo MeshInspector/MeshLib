@@ -226,9 +226,9 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
 {
     MR_TIMER;
     const auto [compMap, numComps] = MeshComponents::getAllComponentsMap( mesh );
-    const auto bad = findSelfCollidingTrianglesBS( mesh, subprogress( settings.callback, 0.0f, 0.2f ), &compMap );
+    auto bad = findSelfCollidingTrianglesBS( mesh, subprogress( settings.callback, 0.0f, 0.2f ), &compMap );
     if ( !bad )
-        return unexpected( bad.error() );
+        return unexpected( std::move( bad.error() ) );
     std::vector<RegionId> ids; // of the components with self-intersections
     RegionBitSet colliding( numComps );
     for ( auto f : *bad )
@@ -263,8 +263,8 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
     {
         FaceBitSet compFaces( mesh.topology.faceSize() );
         comps.setComponentBits( ids[i], compFaces );
-        fixed[i] = mesh.cloneRegion( compFaces, false, { .tgt2srcFaces = &comp2orig[i] } );
-        auto res = fixBySelfBoolean( fixed[i], { .method = Settings::Method::SelfBoolean, .new2Old = &fixed2comp[i] } );
+        fixed[i] = mesh.cloneRegion( compFaces, false, { .tgt2srcFaces = settings.new2Old ? &comp2orig[i] : nullptr } );
+        auto res = fixBySelfBoolean( fixed[i], { .method = Settings::Method::SelfBoolean, .new2Old = settings.new2Old ? &fixed2comp[i] : nullptr } );
         if ( bool expected = false; !res && hadError.compare_exchange_strong( expected, true ) )
             firstError = std::move( res.error() );
     }, subprogress( settings.callback, 0.2f, 0.9f ) );

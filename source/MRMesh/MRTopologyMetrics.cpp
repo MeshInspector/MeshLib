@@ -39,8 +39,8 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
 
     // the number of fans around a vertex is the number of left boundary edges originating in it;
     // each boundary vertex is counted by its smallest left boundary edge
-    tbb::enumerable_thread_specific<std::vector<VertId>> nonManifoldVerts;
-    BitSetParallelFor( leftBd, nonManifoldVerts, [&]( EdgeId e, std::vector<VertId>& vs )
+    tbb::enumerable_thread_specific<Vector<VertId>> nonManifoldVerts;
+    BitSetParallelFor( leftBd, nonManifoldVerts, [&]( EdgeId e, Vector<VertId>& vs )
     {
         int fans = 0;
         for ( EdgeId ei : orgRing( topology, e ) )
@@ -55,7 +55,8 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
             vs.push_back( topology.org( e ) );
     } );
     for ( const auto& vs : nonManifoldVerts )
-        res.nonManifoldVerts.insert( res.nonManifoldVerts.end(), vs.begin(), vs.end() );
+        for ( VertId v : vs )
+            res.nonManifoldVerts.push_back( v );
     std::sort( res.nonManifoldVerts.begin(), res.nonManifoldVerts.end() );
 
     // the loops pass from one fan of region faces to the next one in every vertex, like the holes of whole mesh

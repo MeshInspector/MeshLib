@@ -1,8 +1,7 @@
 #pragma once
 
 #include "MRMeshFwd.h"
-#include "MRId.h"
-#include <vector>
+#include "MRVector.h"
 
 namespace MR
 {
@@ -11,7 +10,8 @@ namespace MR
 struct MeshPartBoundaryMetrics
 {
     int numBdEdges = 0;          ///< the number of undirected edges having a region face exactly on one side
-    std::vector<VertId> nonManifoldVerts; ///< vertices having more than one fan of region faces around, in increasing order
+    Vector<VertId> nonManifoldVerts; ///< vertices having more than one fan of region faces around, in increasing order;
+                                     ///< valid topology: e.g. several holes or the boundaries of two region parts pass through such vertex
     int numHoles = 0;            ///< the number of boundary loops passing from one fan of region faces to the next one in every vertex (Turn::Rightmost);
                                  ///< for whole mesh it is equal to MeshTopology::findNumHoles()
 };

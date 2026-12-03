@@ -84,16 +84,16 @@ TEST( MRMesh, MeshSegmenter )
 
 TEST( MRMesh, NarrowNeckSegmentPolicy )
 {
-    // without holes the result is the same as with SimpleSegmentPolicy
+    // if all segments are small, the result is the same as with SimpleSegmentPolicy
     const Mesh cube = makeCube();
     const auto curvMetric = edgeDihedralAngleMetric( cube );
     const auto simpleOrder = MeshSegmenter<SimpleSegmentPolicy>::run( cube.topology, { cube, curvMetric } );
-    const auto narrowNeckOrder = MeshSegmenter<NarrowNeckSegmentPolicy>::run( cube.topology, { cube, curvMetric, 100 } );
+    const auto narrowNeckOrder = MeshSegmenter<NarrowNeckSegmentPolicy>::run( cube.topology, { cube, curvMetric, 100, 100 } );
     ASSERT_TRUE( simpleOrder.has_value() );
     ASSERT_TRUE( narrowNeckOrder.has_value() );
     EXPECT_EQ( *simpleOrder, *narrowNeckOrder );
 
-    // two triangles, each with two boundary edges, sharing the diagonal
+    // two triangles sharing the diagonal
     const Mesh plane = makePlane();
     ASSERT_EQ( plane.topology.numValidFaces(), 2 );
     const EdgeMetric unitMetric = []( EdgeId ) { return 1.0f; };
@@ -102,30 +102,34 @@ TEST( MRMesh, NarrowNeckSegmentPolicy )
         if ( plane.topology.left( ue ) && plane.topology.right( ue ) )
             diagonal = plane.edgeLength( ue );
     ASSERT_GT( diagonal, 0 );
-
-    const NarrowNeckSegmentPolicy policy{ plane, unitMetric };
-    const auto d0 = policy.segmentFromTri( 0_f );
-    EXPECT_NEAR( d0.holeBdLength, diagonal * std::sqrt( 2.0 ), 1e-6 );
+    // the factor at which the area of each triangle equals the square of the diagonal multiplied by it
+    const double factor = plane.area( 0_f ) / sqr( diagonal );
+    ASSERT_GT( factor, 0 );
 
     // the diagonal is not short: merge
-    auto order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal / 2 } );
+    auto order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal / 2, factor / 2 } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 1 );
 
-    // the diagonal is short, and shorter than the hole boundary of each triangle: no merge
-    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2 } );
+    // the diagonal is short, but the triangles are small: merge
+    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, factor * 2 } );
+    ASSERT_TRUE( order.has_value() );
+    EXPECT_EQ( order->size(), 1 );
+
+    // the diagonal is short, and both triangles are large: no merge
+    order = MeshSegmenter<NarrowNeckSegmentPolicy>::run( plane.topology, { plane, unitMetric, diagonal * 2, factor / 2 } );
     ASSERT_TRUE( order.has_value() );
     EXPECT_EQ( order->size(), 0 );
 
-    auto largest = findLargestNarrowNeckSegment( cube, curvMetric, 100 );
+    auto largest = findLargestNarrowNeckSegment( cube, curvMetric, 100, 100 );
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 12 );
 
-    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal / 2 );
+    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal / 2, factor / 2 );
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 2 );
 
-    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal * 2 );
+    largest = findLargestNarrowNeckSegment( plane, unitMetric, diagonal * 2, factor / 2 );
     ASSERT_TRUE( largest.has_value() );
     EXPECT_EQ( largest->count(), 1 );
 }

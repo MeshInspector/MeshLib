@@ -627,6 +627,8 @@ void ObjectVoxels::changeLengthUnits( float scaleFactor )
     auto xf = this->xf();
     xf.b *= scaleFactor;
     setXf( xf );
+    for ( const auto& child : children() )
+        child->changeLengthUnits( scaleFactor );
 }
 
 void ObjectVoxels::serializeFields_( Json::Value& root ) const

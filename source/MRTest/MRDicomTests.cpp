@@ -3,6 +3,7 @@
 #include "MRMesh/MRUniqueTemporaryFolder.h"
 #include "MRVoxels/MRObjectVoxels.h"
 #include "MRViewer/MROpenObjects.h"
+#include "MRViewer/MRUnitSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -159,11 +160,21 @@ TEST( MRMesh, DicomFolderWithUnsupportedFile )
     for ( int i = 0; i < 3; ++i )
         writeDicomSlice( tmpFolder / ( "slice" + std::to_string( i ) + ".dcm" ), ct, i + 1, i, 2, 2, pixels );
 
+    const auto prevUnit = UnitSettings::getModelLengthUnit();
+    UnitSettings::setModelLengthUnit( LengthUnit::millimeters );
     auto res = makeObjectTreeFromFolder( tmpFolder, true, [] ( float ) { return true; } );
+    UnitSettings::setModelLengthUnit( prevUnit );
     ASSERT_TRUE( res.has_value() ) << res.error();
     auto voxels = std::dynamic_pointer_cast<ObjectVoxels>( res->obj );
     ASSERT_TRUE( voxels );
     EXPECT_EQ( voxels->vdbVolume().dims, Vector3i( 2, 2, 3 ) );
+
+    // voxel size and position in millimeters
+    const auto voxelSize = voxels->vdbVolume().voxelSize;
+    EXPECT_NEAR( voxelSize.x, 0.25f, 1e-5f );
+    EXPECT_NEAR( voxelSize.y, 0.5f, 1e-5f );
+    EXPECT_NEAR( voxelSize.z, 1, 1e-5f );
+    EXPECT_NEAR( voxels->xf().b.length(), Vector3f( 10, 20, 0 ).length(), 1e-3f );
 }
 
 } //namespace MR

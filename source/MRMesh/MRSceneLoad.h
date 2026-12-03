@@ -40,7 +40,7 @@ struct Result
 };
 
 /// Load scene from file;
-/// if both targetUnit and loadedObject.lengthUnit are not nullopt, then adjusts transformations of the loaded objects
+/// if both targetUnit and loadedObject.lengthUnit are not nullopt, then converts the loaded objects to target units by Object::changeLengthUnits
 MRMESH_API Result fromAnySupportedFormat( const std::vector<std::filesystem::path>& files, const Settings& settings = {} );
 
 /// Async load scene from file;

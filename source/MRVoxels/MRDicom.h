@@ -84,10 +84,11 @@ MRVOXELS_API std::vector<Expected<DicomVolumeAsVdb>> loadDicomsFolderAsVdb( cons
 MRVOXELS_API std::vector<Expected<DicomVolumeAsVdb>> loadDicomsFolderTreeAsVdb( const std::filesystem::path& path,
                                                                      unsigned maxNumThreads = 4, const ProgressCallback& cb = {} );
 
-/// converts DicomVolumeAsVdb in ObjectVoxels
+/// converts DicomVolumeAsVdb in ObjectVoxels with voxel size and position in meters
 MRVOXELS_API Expected<std::shared_ptr<ObjectVoxels>> createObjectVoxels( const DicomVolumeAsVdb & dcm, const ProgressCallback & cb = {} );
 
-/// Loads 3D volumetric data from dicom-files in given folder, and converts them into an ObjectVoxels
+/// Loads 3D volumetric data from dicom-files in given folder, and converts them into an ObjectVoxels;
+/// voxel size and position are in meters, as LoadedObjects::lengthUnit says
 MRVOXELS_API Expected<LoadedObjects> makeObjectVoxelsFromDicomFolder( const std::filesystem::path& folder, const ProgressCallback& callback = {} );
 
 } // namespace VoxelsLoad

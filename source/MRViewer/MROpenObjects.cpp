@@ -175,13 +175,10 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
                     nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
             }
             #endif
-            if ( auto& res = nodeAndRes.result; res && targetUnit && res->lengthUnit && *targetUnit != *res->lengthUnit )
-            {
-                const auto s = convertUnits( *res->lengthUnit, *targetUnit, 1.f );
-                for ( auto& obj : res->objs )
-                    obj->changeLengthUnits( s );
-                res->lengthUnit = targetUnit;
-            }
+            if ( auto& res = nodeAndRes.result )
+                if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
+                    for ( auto& obj : res->objs )
+                        obj->changeLengthUnits( s );
             completed += 1;
         } );
     }

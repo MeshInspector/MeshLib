@@ -24,6 +24,7 @@
 #include <tinyxml2.h>
 
 #include <charconv>
+#include <cstdint>
 #include <fstream>
 #include <numeric>
 
@@ -625,6 +626,11 @@ Expected<void> render( FT_Library library, FT_Outline& outline, const Vector4f& 
     params.gray_spans = blendSpans;
     params.user = &paint;
     params.clip_box = { 0, 0, canvas.resolution.x, canvas.resolution.y };
+    // FreeType's rasterizer overflows 32-bit long on an edge of 32768 pixels or longer and never ends
+    FT_BBox box;
+    FT_Outline_Get_CBox( &outline, &box );
+    if ( std::max( std::int64_t( box.xMax ) - box.xMin, std::int64_t( box.yMax ) - box.yMin ) >= 32768 * 64 )
+        return unexpected( "SVG coordinates out of range" );
     if ( const auto error = FT_Outline_Render( library, &outline, &params ) )
         return unexpected( "FreeType rendering error " + std::to_string( error ) );
     return {};
@@ -869,12 +875,17 @@ private:
     // draws the element with its children over the canvas
     Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas )
     {
+        // use nests elements deeper than XML does, which would overflow the stack
+        ++depth_;
+        MR_FINALLY { --depth_; };
+        if ( depth_ > 128 )
+            return unexpected( "SVG nesting is too deep" );
         const std::string_view name = elem->Name();
         // use draws the element it references as its only child
         const bool use = name == "use";
         const bool group = elem == doc_.RootElement() || name == "g" || name == "a" || use;
-        // drawing them is not supported, and omitting them would give a wrong image
-        const bool unsupported = !group && ( name == "image" || name == "text" || name == "svg" || name == "switch" || name == "foreignObject" || name == "symbol" );
+        // drawing them is not supported, and omitting them would give a wrong image; text without content draws nothing
+        const bool unsupported = !group && ( name == "image" || ( name == "text" && elem->FirstChild() ) || name == "svg" || name == "switch" || name == "foreignObject" );
         Contours2f contours;
         if ( !group && !unsupported )
         {
@@ -914,6 +925,9 @@ private:
             // a reference to a missing element draws nothing, as in browsers
             if ( const auto it = href ? ids_.find( href + 1 ) : ids_.end(); it != ids_.end() )
             {
+                // a symbol is drawn only by use, which is not supported for it
+                if ( it->second->Name() == std::string_view{ "symbol" } )
+                    return unexpected( "Unsupported SVG element symbol" );
                 if ( std::find( useTargets_.begin(), useTargets_.end(), it->second ) != useTargets_.end() )
                     return unexpected( "SVG use references form a cycle" );
                 useTargets_.push_back( it->second );
@@ -1272,9 +1286,10 @@ private:
 
 private:
     tinyxml2::XMLDocument doc_;
-    // elements by their ids, and the elements being drawn by use to detect cycles
+    // elements by their ids, the elements being drawn by use to detect cycles, and the depth of the drawn element
     HashMap<std::string, XMLElement*> ids_;
     std::vector<const XMLElement*> useTargets_;
+    int depth_ = 0;
 };
 
 } // namespace

@@ -221,18 +221,36 @@ TEST( MRIOExtras, SvgRasterizeUse )
 {
     const auto rasterize = [] ( const std::string& shapes )
     {
-        const auto svg = R"(<svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 4 1">)" + shapes + "</svg>";
-        return ImageLoad::fromSvg( svg.data(), svg.size(), { 4, 1 } );
+        const auto svg = R"(<svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 7 1">)" + shapes + "</svg>";
+        return ImageLoad::fromSvg( svg.data(), svg.size(), { 7, 1 } );
     };
-    // use draws the referenced element moved by x, y and its transform, which inherits the style of use but keeps its own;
-    // the elements in defs are not drawn by themselves, and a reference to a missing element draws nothing
-    const auto image = rasterize( R"svg(<defs><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1" fill="#0f0"/></defs>)svg"
-        R"svg(<use xlink:href="#a" fill="#f00"/><use href="#a" x="1" fill="#00f"/><use href="#b" transform="translate(2)" fill="#f00"/><use href="#missing"/>)svg" );
+    // use draws the referenced element moved by x, y and its transform, which inherits the style of use but keeps its own, also through a group or another use;
+    // opacity of use applies to the drawn element, the elements in defs are not drawn by themselves, and a reference to a missing element draws nothing
+    const auto image = rasterize( R"svg(<defs><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1" fill="#0f0"/>)svg"
+        R"svg(<g id="c"><rect width="1" height="1"/></g><use id="d" href="#a" x="3"/></defs>)svg"
+        R"svg(<use xlink:href="#a" fill="#f00"/><use href="#a" x="1" fill="#00f"/><use href="#b" transform="translate(2)" fill="#f00"/>)svg"
+        R"svg(<use href="#c" x="3" fill="#f00"/><use href="#d" x="1" fill="#00f"/><use href="#a" x="5" opacity="0.5"/><use href="#missing"/>)svg" );
     ASSERT_TRUE( image ) << image.error();
-    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 0, 0 ) );
-    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color( 0, 0, 255 ) );
-    EXPECT_EQ( ( *image )[Vector2i( 2, 0 )], Color( 0, 255, 0 ) );
-    EXPECT_EQ( ( *image )[Vector2i( 3, 0 )], Color::transparent() );
+    const Color expected[] = { Color( 255, 0, 0 ), Color( 0, 0, 255 ), Color( 0, 255, 0 ), Color( 255, 0, 0 ), Color( 0, 0, 255 ), Color( 0, 0, 0, 128 ), Color::transparent() };
+    for ( int x = 0; x < 7; ++x )
+    {
+        EXPECT_EQ( ( *image )[Vector2i( x, 0 )], expected[x] ) << x;
+    }
+
+    // use can nest elements deeper than XML does, so too deep nesting gives an error instead of overflowing the stack
+    const auto chain = [&] ( int length )
+    {
+        std::string shapes = R"(<defs><rect id="u0" width="1" height="1"/>)";
+        for ( int i = 1; i <= length; ++i )
+            shapes += "<use id=\"u" + std::to_string( i ) + "\" href=\"#u" + std::to_string( i - 1 ) + "\"/>";
+        return rasterize( shapes + "</defs><use href=\"#u" + std::to_string( length ) + "\"/>" );
+    };
+    const auto deep = chain( 200 );
+    ASSERT_FALSE( deep );
+    EXPECT_EQ( deep.error(), "SVG nesting is too deep" );
+    const auto shallow = chain( 50 );
+    ASSERT_TRUE( shallow ) << shallow.error();
+    EXPECT_EQ( ( *shallow )[Vector2i( 0, 0 )], Color::black() );
 
     const std::pair<std::string, std::string> errors[] = {
         { R"svg(<g id="a"><use href="#a"/></g>)svg", "SVG use references form a cycle" },
@@ -318,11 +336,12 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { "<g><svg/></g>", "Unsupported SVG element svg" },
         { "<switch/>", "Unsupported SVG element switch" },
         { "<foreignObject/>", "Unsupported SVG element foreignObject" },
+        { "<text>a</text>", "Unsupported SVG element text" },
         { "<defs><style>rect { fill: red }</style></defs>", "Unsupported SVG element style" },
         { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
         { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
         { R"(<g stroke-dasharray="1 -1"/>)", "Invalid stroke-dasharray 1 -1" },
-        { R"(<path d="M0 0L1e5 0" stroke="#000" stroke-dasharray="0.01"/>)", "Too many points or contours in SVG shape" },
+        { R"(<path d="M0 0L1e5 0" fill="none" stroke="#000" stroke-dasharray="0.01"/>)", "Too many points or contours in SVG shape" },
         { R"(<path pathLength="2" d="M0 0L1 0" style="stroke: #000; stroke-dasharray: 1"/>)", "Unsupported SVG attribute pathLength" },
         { R"svg(<g marker="url(#m)"/>)svg", "Unsupported SVG attribute marker" },
         { R"svg(<g marker-start="url(#m)"/>)svg", "Unsupported SVG attribute marker-start" },
@@ -347,13 +366,27 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     ASSERT_FALSE( unsupportedAspect );
     EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
 
-    // a is a group, currentColor is black, default values are supported, hidden elements are not drawn even if they are unsupported
+    // a is a group, currentColor is black, default values are supported, hidden elements are not drawn even if they are unsupported;
+    // text without content and a symbol not drawn by use draw nothing
     const auto image = rasterize( R"(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="1" fill="currentColor")"
         R"( style="stroke-dasharray: none; mask: none; marker: none; vector-effect: none"/></a>)"
-        R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text/></g><use display="none"/>)" );
+        R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text>a</text></g><use display="none"/>)"
+        R"(<text/><symbol id="s"><rect width="2" height="1"/></symbol>)" );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );
     EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color::transparent() );
+}
+
+// FreeType's rasterizer never ends on an edge of 32768 pixels or longer, as in this fill or the caps of this stroke
+TEST( MRIOExtras, SvgRasterizeLongEdges )
+{
+    for ( const std::string shape : { R"(<path d="M0 10 L32800 11 L0 12 Z"/>)", R"(<path d="M30 30 L34 33" stroke="#000" stroke-width="60000"/>)" } )
+    {
+        const auto svg = R"(<svg viewBox="0 0 64 64">)" + shape + "</svg>";
+        const auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { 64, 64 } );
+        ASSERT_FALSE( image ) << shape;
+        EXPECT_EQ( image.error(), "SVG coordinates out of range" );
+    }
 }
 
 TEST( MRIOExtras, SvgRasterizeDashes )

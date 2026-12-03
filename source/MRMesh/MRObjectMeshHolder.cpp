@@ -723,11 +723,16 @@ size_t ObjectMeshHolder::numUndirectedEdges() const
     return *numUndirectedEdges_;
 }
 
+const MeshPartBoundaryMetrics & ObjectMeshHolder::boundaryMetrics_() const
+{
+    if ( !boundaryMetricsCache_ )
+        boundaryMetricsCache_ = data_.mesh ? computeBoundaryMetrics( data_.mesh->topology ) : MeshPartBoundaryMetrics{};
+    return *boundaryMetricsCache_;
+}
+
 size_t ObjectMeshHolder::numHoles() const
 {
-    if ( !numHoles_ )
-        numHoles_ = data_.mesh ? data_.mesh->topology.findNumHoles() : 0;
-    return *numHoles_;
+    return boundaryMetrics_().numHoles;
 }
 
 size_t ObjectMeshHolder::numComponents() const
@@ -739,10 +744,18 @@ size_t ObjectMeshHolder::numComponents() const
 
 size_t ObjectMeshHolder::numHandles() const
 {
-    if ( !data_.mesh )
-        return 0;
-    int EulerCharacteristic = data_.mesh->topology.numValidFaces() + (int)numHoles() + data_.mesh->topology.numValidVerts() - (int)numUndirectedEdges();
-    return numComponents() - EulerCharacteristic / 2;
+    if ( !numHandles_ )
+    {
+        if ( !data_.mesh )
+            return 0;
+        const auto & topology = data_.mesh->topology;
+        const int eulerCharacteristic = topology.numValidVerts() - int( numUndirectedEdges() ) + topology.numValidFaces();
+        // components connected via vertices differ from the ones connected via edges only in vertices with several fans of faces
+        const int numComps = boundaryMetrics_().numNonManifoldVerts > 0 ?
+            int( MeshComponents::getNumComponents( *data_.mesh, MeshComponents::PerVertex ) ) : int( numComponents() );
+        numHandles_ = size_t( std::max( 0, computeNumHandles( numComps, eulerCharacteristic, int( numHoles() ) ) ) );
+    }
+    return *numHandles_;
 }
 
 void ObjectMeshHolder::setDirtyFlags( uint32_t mask, bool invalidateCaches )
@@ -768,7 +781,7 @@ void ObjectMeshHolder::invalidateMetricsCache( uint32_t mask )
     VisualObject::invalidateMetricsCache_( mask );
     if ( mask & DIRTY_FACE )
     {
-        numHoles_.reset();
+        boundaryMetricsCache_.reset();
         numComponents_.reset();
         numUndirectedEdges_.reset();
         numHandles_.reset();

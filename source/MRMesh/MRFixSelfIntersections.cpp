@@ -224,7 +224,10 @@ static Expected<void> fixBySelfBoolean( Mesh& mesh, const Settings& settings )
     if ( hadError )
         return unexpected( std::move( firstError ) );
 
-    mesh.deleteFaces( del );
+    if ( ids.size() == size_t( numComps ) )
+        mesh = Mesh(); // no component stays, so the fixed ones are added from the first id
+    else
+        mesh.deleteFaces( del );
     for ( size_t i = 0; i < fixed.size(); ++i )
     {
         FaceMapOrHashMap fixed2new;

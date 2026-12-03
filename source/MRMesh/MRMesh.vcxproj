@@ -360,6 +360,7 @@
     <ClInclude Include="MRMeshCollide.h" />
     <ClInclude Include="MRSceneColors.h" />
     <ClInclude Include="MRMeshComponents.h" />
+    <ClInclude Include="MRTopologyMetrics.h" />
     <ClInclude Include="MRMeshDiff.h" />
     <ClInclude Include="MRMeshDistance.h" />
     <ClInclude Include="MREdgePoint.h" />
@@ -747,6 +748,7 @@
     <ClCompile Include="MRRectIndexer.cpp" />
     <ClCompile Include="MRSceneColors.cpp" />
     <ClCompile Include="MRMeshComponents.cpp" />
+    <ClCompile Include="MRTopologyMetrics.cpp" />
     <ClCompile Include="MRMeshDistance.cpp" />
     <ClCompile Include="MREdgePoint.cpp" />
     <ClCompile Include="MRMeshMetrics.cpp" />

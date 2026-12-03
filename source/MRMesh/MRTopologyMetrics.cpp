@@ -8,6 +8,7 @@
 #include "MRTimer.h"
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
+#include <algorithm>
 #include <atomic>
 
 namespace MR
@@ -27,8 +28,8 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
 
     // the number of fans around a vertex is the number of left boundary edges originating in it;
     // each boundary vertex is counted by its smallest left boundary edge
-    tbb::enumerable_thread_specific<int> nonManifoldVerts( 0 );
-    BitSetParallelFor( leftBd, nonManifoldVerts, [&]( EdgeId e, int& n )
+    tbb::enumerable_thread_specific<std::vector<VertId>> nonManifoldVerts;
+    BitSetParallelFor( leftBd, nonManifoldVerts, [&]( EdgeId e, std::vector<VertId>& vs )
     {
         int fans = 0;
         for ( EdgeId ei : orgRing( topology, e ) )
@@ -40,10 +41,11 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
             ++fans;
         }
         if ( fans > 1 )
-            ++n;
+            vs.push_back( topology.org( e ) );
     } );
-    for ( int n : nonManifoldVerts )
-        res.numNonManifoldVerts += n;
+    for ( const auto& vs : nonManifoldVerts )
+        res.nonManifoldVerts.insert( res.nonManifoldVerts.end(), vs.begin(), vs.end() );
+    std::sort( res.nonManifoldVerts.begin(), res.nonManifoldVerts.end() );
 
     // the loops pass from one fan of region faces to the next one in every vertex, like the holes of whole mesh
     auto nextBd = [&]( EdgeId e ) { return topology.nextLeftBd( e, &faces, Turn::Rightmost ); };
@@ -81,6 +83,43 @@ MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, co
     return res;
 }
 
+int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetrics& bd )
+{
+    MR_TIMER;
+    if ( bd.nonManifoldVerts.empty() )
+        return int( MeshComponents::getNumComponents( meshPart, MeshComponents::PerEdge ) );
+
+    const auto& topology = meshPart.mesh.topology;
+    const FaceBitSet& region = topology.getFaceIds( meshPart.region );
+    auto uf = MeshComponents::getUnionFindStructureFacesPerEdge( topology, meshPart.region );
+    // unite the fans of region faces around each vertex
+    for ( VertId v : bd.nonManifoldVerts )
+    {
+        FaceId f0;
+        for ( EdgeId e : orgRing( topology, v ) )
+        {
+            const auto f = topology.left( e );
+            if ( !contains( region, f ) )
+                continue;
+            if ( f0 )
+                uf.uniteUnbalanced( f0, f );
+            else
+                f0 = f;
+        }
+    }
+
+    std::atomic<int> res{ 0 };
+    tbb::parallel_for( tbb::blocked_range<FaceId>( 0_f, FaceId( uf.size() ) ), [&]( const tbb::blocked_range<FaceId>& range )
+    {
+        int myRoots = 0;
+        for ( auto f = range.begin(); f < range.end(); ++f )
+            if ( region.test( f ) && f == uf.findUpdateRange( f, range.begin(), range.end() ) )
+                ++myRoots;
+        res.fetch_add( myRoots, std::memory_order_relaxed );
+    } );
+    return res;
+}
+
 MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
 {
     MR_TIMER;
@@ -93,14 +132,12 @@ MeshPartTopologyMetrics computeTopologyMetrics( const MeshPart& meshPart )
 
     const auto bd = computeBoundaryMetrics( topology, meshPart.region );
     res.numBdEdges = bd.numBdEdges;
-    res.numNonManifoldVerts = bd.numNonManifoldVerts;
+    res.numNonManifoldVerts = int( bd.nonManifoldVerts.size() );
     res.numHoles = bd.numHoles;
     // each triangle has 3 edges, inner edges are shared by two region triangles
     res.numUndirectedEdges = ( 3 * res.numFaces + res.numBdEdges ) / 2;
     res.numVerts = wholeMesh ? topology.numValidVerts() : int( getIncidentVerts( topology, *meshPart.region ).count() );
-    // components connected via vertices differ from the ones connected via edges only in vertices with several fans of region faces
-    res.numComponents = int( MeshComponents::getNumComponents( meshPart,
-        bd.numNonManifoldVerts > 0 ? MeshComponents::PerVertex : MeshComponents::PerEdge ) );
+    res.numComponents = computeNumComponents( meshPart, bd );
     res.eulerCharacteristic = res.numVerts - res.numUndirectedEdges + res.numFaces;
     assert( ( res.eulerCharacteristic + res.numHoles ) % 2 == 0 );
     res.numHandles = computeNumHandles( res.numComponents, res.eulerCharacteristic, res.numHoles );

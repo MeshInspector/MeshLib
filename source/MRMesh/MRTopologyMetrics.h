@@ -1,6 +1,8 @@
 #pragma once
 
 #include "MRMeshFwd.h"
+#include "MRId.h"
+#include <vector>
 
 namespace MR
 {
@@ -9,13 +11,18 @@ namespace MR
 struct MeshPartBoundaryMetrics
 {
     int numBdEdges = 0;          ///< the number of undirected edges having a region face exactly on one side
-    int numNonManifoldVerts = 0; ///< the number of vertices having more than one fan of region faces around
+    std::vector<VertId> nonManifoldVerts; ///< vertices having more than one fan of region faces around, in increasing order
     int numHoles = 0;            ///< the number of boundary loops passing from one fan of region faces to the next one in every vertex (Turn::Rightmost);
                                  ///< for whole mesh it is equal to MeshTopology::findNumHoles()
 };
 
 /// computes boundary characteristics of given region (or of whole mesh if region is null), where all not-region faces are considered missing
 [[nodiscard]] MRMESH_API MeshPartBoundaryMetrics computeBoundaryMetrics( const MeshTopology& topology, const FaceBitSet* region = nullptr );
+
+/// returns the number of connected components of region faces (or of all faces if region is null), where two faces sharing only a vertex are connected as well;
+/// it is equal to MeshComponents::getNumComponents( meshPart, PerVertex ), but faster since only bd.nonManifoldVerts are checked in addition to the components connected via edges
+/// \param bd shall be computed by computeBoundaryMetrics for the same mesh part
+[[nodiscard]] MRMESH_API int computeNumComponents( const MeshPart& meshPart, const MeshPartBoundaryMetrics& bd );
 
 /// returns the total genus of all components of the surface obtained by filling every hole with a disk
 [[nodiscard]] inline int computeNumHandles( int numComponents, int eulerCharacteristic, int numHoles )

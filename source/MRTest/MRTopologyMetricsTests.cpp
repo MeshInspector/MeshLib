@@ -4,6 +4,8 @@
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MRObjectMesh.h>
+#include <MRMesh/MRMeshComponents.h>
+#include <algorithm>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -116,7 +118,9 @@ TEST( MRMesh, computeBoundaryMetrics )
     const auto bd = computeBoundaryMetrics( mesh.topology );
     EXPECT_EQ( bd.numHoles, mesh.topology.findNumHoles() );
     EXPECT_EQ( bd.numBdEdges, (int)mesh.topology.findLeftBdEdges().count() );
-    EXPECT_GT( bd.numNonManifoldVerts, 0 );
+    EXPECT_FALSE( bd.nonManifoldVerts.empty() );
+    EXPECT_TRUE( std::is_sorted( bd.nonManifoldVerts.begin(), bd.nonManifoldVerts.end() ) );
+    EXPECT_EQ( computeNumComponents( mesh, bd ), (int)MeshComponents::getNumComponents( mesh, MeshComponents::PerVertex ) );
 
     const auto m = computeTopologyMetrics( mesh );
     EXPECT_EQ( m.numHoles, bd.numHoles );
@@ -126,7 +130,7 @@ TEST( MRMesh, computeBoundaryMetrics )
     obj.setMesh( std::make_shared<Mesh>( mesh ) );
     EXPECT_EQ( obj.numHoles(), (size_t)bd.numHoles );
     EXPECT_EQ( obj.boundaryMetrics().numBdEdges, bd.numBdEdges );
-    EXPECT_EQ( obj.boundaryMetrics().numNonManifoldVerts, bd.numNonManifoldVerts );
+    EXPECT_EQ( obj.boundaryMetrics().nonManifoldVerts, bd.nonManifoldVerts );
     EXPECT_EQ( obj.numHandles(), 1 );
 }
 

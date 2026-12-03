@@ -751,8 +751,8 @@ size_t ObjectMeshHolder::numHandles() const
         const auto & topology = data_.mesh->topology;
         const int eulerCharacteristic = topology.numValidVerts() - int( numUndirectedEdges() ) + topology.numValidFaces();
         // components connected via vertices differ from the ones connected via edges only in vertices with several fans of faces
-        const int numComps = boundaryMetrics().numNonManifoldVerts > 0 ?
-            int( MeshComponents::getNumComponents( *data_.mesh, MeshComponents::PerVertex ) ) : int( numComponents() );
+        const auto & bd = boundaryMetrics();
+        const int numComps = bd.nonManifoldVerts.empty() ? int( numComponents() ) : computeNumComponents( *data_.mesh, bd );
         numHandles_ = size_t( std::max( 0, computeNumHandles( numComps, eulerCharacteristic, int( numHoles() ) ) ) );
     }
     return *numHandles_;

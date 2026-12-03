@@ -37,6 +37,7 @@ MR_SUPPRESS_WARNING( "-Wdeprecated-enum-enum-conversion", 5054 )
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Standard_Version.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
@@ -47,6 +48,9 @@ MR_SUPPRESS_WARNING( "-Wdeprecated-enum-enum-conversion", 5054 )
 #include <gp_Sphere.hxx>
 #include <gp_Torus.hxx>
 #include <gp_Trsf.hxx>
+#if OCC_VERSION_HEX >= 0x070600
+#include <TopTools_FormatVersion.hxx>
+#endif
 MR_SUPPRESS_WARNING_POP
 
 namespace MR
@@ -506,7 +510,12 @@ Expected<std::future<Expected<void>>> ObjectCAD::serializeModel_( const std::fil
     if ( shape_ && !ancillary_ )
     {
         std::ofstream out( shapePath( path ), std::ios::binary );
+#if OCC_VERSION_HEX >= 0x070600
+        // the version that OpenCASCADE 7.5 reads, without triangulations
+        BRepTools::Write( *shape_, out, false, false, TopTools_FormatVersion_VERSION_2 );
+#else
         BRepTools::Write( *shape_, out );
+#endif
         if ( !out )
             return unexpected( "Cannot write " + utf8string( shapePath( path ) ) );
     }

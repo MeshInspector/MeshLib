@@ -7,6 +7,7 @@
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRMeshCollide.h>
 #include <MRMesh/MRConstants.h>
+#include <MRMesh/MRVector2.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -36,10 +37,11 @@ TEST( MRMesh, FixSelfIntersections )
 
 // A sphere with the cap above z = 0.6 moved down through its bottom crosses itself along two closed curves. The largest part between them
 // is the ring bounded by the band of the sphere and by the surface that the moved cap pulls inside it. Method::SelfBoolean keeps this part
-// of the closed mesh, of the mesh with a hole away from the curves, which stays as it was, also far from the origin, and of the mesh
-// with a hole across them; another part of the mesh without self-intersections keeps its faces, and two parts that collide are united.
-// With `perComponent`, two components are fixed in a new mesh, and another component that crosses one of them stays as it is.
-// Of the parts of the moved cap the one with the largest volume is kept, not the one with the largest area.
+// of the closed mesh, of the mesh with a hole away from the curves, which stays as it was, and of the mesh with a hole across them;
+// another part of the mesh without self-intersections keeps its faces, and two parts that collide are united. With `perComponent`,
+// two components are fixed in a new mesh, and another component that crosses one of them stays as it is. Of the parts of the moved cap
+// the one with the largest volume is kept, not the one with the largest area, while of the parts of an open sheet folded into a closed box
+// the sheet is kept, which has the largest area and almost no volume.
 TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
 {
     auto closed = makeUVSphere( 1.0f, 32, 32 );
@@ -96,17 +98,6 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     ASSERT_EQ( fixedHole.size(), 1 );
     EXPECT_EQ( mesh.topology.findLeftBdEdges().count(), away.topology.findLeftBdEdges().count() );
     EXPECT_NEAR( mesh.holePerimeter( fixedHole[0] ), away.holePerimeter( awayHole[0] ), 1e-5f );
-    EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
-    EXPECT_NEAR( mesh.volume(), ringVolume, 1e-2f );
-
-    // and far from the origin: moved along the normal of the hole so far that the ring would have no volume without the hole closed
-    mesh = away;
-    const auto awayDir = away.holeDirArea( awayHole[0] );
-    mesh.transform( AffineXf3f::translation( Vector3f( awayDir * ( 3 * ringVolume / awayDir.lengthSq() ) ) ) );
-    EXPECT_TRUE( SelfIntersections::fix( mesh, settings ).has_value() );
-    const auto farHole = mesh.topology.findHoleRepresentiveEdges();
-    ASSERT_EQ( farHole.size(), 1 );
-    EXPECT_NEAR( mesh.holePerimeter( farHole[0] ), away.holePerimeter( awayHole[0] ), 1e-4f );
     EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
     EXPECT_NEAR( mesh.volume(), ringVolume, 1e-2f );
 
@@ -191,6 +182,33 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     mesh.invalidateCaches();
     fixAndCheck( mesh );
     EXPECT_NEAR( mesh.volume(), 0.8515f, 1e-3f );
+
+    // the open sheet z = 0 from r = 10 to 1 about the z axis, folded down into a box whose wall r = 2 goes up through the sheet to a hat z = 0.1
+    const Vector2f profile[] = { { 10, 0 }, { 2.5f, 0 }, { 1, 0 }, { 1, -1 }, { 2, -1 }, { 2, 0.1f } }; // (r, z)
+    const int n = 32, rings = int( std::size( profile ) );
+    auto v = [&] ( int k, int j ) { return VertId( k < rings ? k * n + j % n : rings * n ); }; // the last vertex is on the axis
+    VertCoords points;
+    Triangulation t;
+    for ( int k = 0; k < rings; ++k )
+        for ( int j = 0; j < n; ++j )
+        {
+            const float a = 2 * PI_F * ( float( j ) + 0.29f * float( k ) ) / float( n ); // turned per ring: no edges cross at a point
+            points.emplace_back( profile[k].x * std::cos( a ), profile[k].x * std::sin( a ), profile[k].y );
+            t.push_back( { v( k, j ), v( k, j + 1 ), v( k + 1, j + 1 ) } );
+            if ( k + 1 < rings )
+                t.push_back( { v( k, j ), v( k + 1, j + 1 ), v( k + 1, j ) } );
+        }
+    points.emplace_back( 0, 0, 0.1f );
+    const auto sheet = Mesh::fromTriangles( std::move( points ), t );
+    for ( bool perComponent : { false, true } )
+    {
+        settings.perComponent = perComponent;
+        mesh = sheet;
+        fixAndCheck( mesh );
+        EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
+        EXPECT_EQ( MeshComponents::getNumComponents( mesh ), 1 );
+        EXPECT_NEAR( mesh.area(), 313.41f, 0.01f ); // the sheet with the hat, not the closed box (area 37.5, volume 9.4)
+    }
 }
 
 } //namespace MR

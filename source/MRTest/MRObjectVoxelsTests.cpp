@@ -34,7 +34,7 @@ TEST( MRVoxels, ObjectVoxelsChangeLengthUnits )
     EXPECT_EQ( voxels->xf().A, xf.A );
     EXPECT_NEAR( ( voxels->xf().b - Vector3f( 10, 20, 30 ) ).length(), 0, 1e-4f );
     EXPECT_NEAR( ( child->xf().b - Vector3f( 40, 0, 0 ) ).length(), 0, 1e-4f );
-    EXPECT_EQ( child->xf().A, Matrix3f() );
+    EXPECT_EQ( child->xf().A, Matrix3f::scale( 1000 ) ); // plain object keeps its data in the old units
 }
 
 } //namespace MR

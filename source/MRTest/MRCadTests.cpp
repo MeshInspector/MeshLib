@@ -25,17 +25,28 @@ MR_SUPPRESS_WARNING( "-Wdeprecated-enum-enum-conversion", 5054 )
 #pragma warning( disable: 5267 ) // definition of implicit copy constructor is deprecated because it has a user-provided destructor
 #endif
 #endif
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Precision.hxx>
+#include <TColStd_Array2OfReal.hxx>
 #include <TColgp_Array2OfPnt.hxx>
+#include <TopExp.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Sphere.hxx>
 #include <gp_Torus.hxx>
+#include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
 MR_SUPPRESS_WARNING_POP
 
 namespace MR
@@ -44,31 +55,57 @@ namespace MR
 namespace
 {
 
-/// faces on a plane, cylinder, cone, sphere, torus and B-spline surface, side by side
+/// CAD faces 0-6: faces on a plane, cylinder, cone, sphere, torus, B-spline surface and rational B-spline surface (fitted) side by side;
+/// 7-9: moved copies of the plane, cylinder and B-spline faces; 10-12: their moved reversed copies; and the plane face again, which is the same CAD face
 std::shared_ptr<const TopoDS_Shape> makeShape()
 {
     const auto axis = [] ( double x ) { return gp_Ax3( gp_Pnt( x, 0, 0 ), gp_Dir( 0, 0, 1 ) ); };
 
-    TColgp_Array2OfPnt poles( 1, 3, 1, 3 );
+    TColgp_Array2OfPnt poles( 1, 3, 1, 3 ), rationalPoles( 1, 3, 1, 3 );
+    TColStd_Array2OfReal weights( 1, 3, 1, 3 );
     for ( int i = 1; i <= 3; ++i )
         for ( int j = 1; j <= 3; ++j )
-            poles( i, j ) = gp_Pnt( 16 + i, j, i == 2 && j == 2 ? 1 : 0 );
+        {
+            const double z = i == 2 && j == 2 ? 1 : 0;
+            poles( i, j ) = gp_Pnt( 16 + i, j, z );
+            rationalPoles( i, j ) = gp_Pnt( 20 + i, j, z );
+            weights( i, j ) = 1 + 3 * z;
+        }
     TColStd_Array1OfReal knots( 1, 2 );
     knots( 1 ) = 0;
     knots( 2 ) = 1;
     TColStd_Array1OfInteger mults( 1, 2 );
     mults.Init( 3 );
     Handle( Geom_BSplineSurface ) bspline = new Geom_BSplineSurface( poles, knots, knots, mults, mults, 2, 2 );
+    Handle( Geom_BSplineSurface ) rational = new Geom_BSplineSurface( rationalPoles, weights, knots, knots, mults, mults, 2, 2 );
 
+    const TopoDS_Face plane = BRepBuilderAPI_MakeFace( gp_Pln( axis( 0 ) ), -1, 1, -1, 1 ).Face();
+    const TopoDS_Face cylinder = BRepBuilderAPI_MakeFace( gp_Cylinder( axis( 3 ), 1 ), 0, 2 * PI, 0, 2 ).Face();
+    const TopoDS_Face bsplineFace = BRepBuilderAPI_MakeFace( bspline, Precision::Confusion() ).Face();
     BRep_Builder builder;
     TopoDS_Compound res;
     builder.MakeCompound( res );
-    builder.Add( res, BRepBuilderAPI_MakeFace( gp_Pln( axis( 0 ) ), -1, 1, -1, 1 ).Face() );
-    builder.Add( res, BRepBuilderAPI_MakeFace( gp_Cylinder( axis( 3 ), 1 ), 0, 2 * PI, 0, 2 ).Face() );
+    builder.Add( res, plane );
+    builder.Add( res, cylinder );
     builder.Add( res, BRepBuilderAPI_MakeFace( gp_Cone( axis( 6 ), 0.3, 1 ), 0, 2 * PI, 0, 1 ).Face() );
     builder.Add( res, BRepBuilderAPI_MakeFace( gp_Sphere( axis( 9 ), 1 ), 0, 2 * PI, -PI / 2, PI / 2 ).Face() );
     builder.Add( res, BRepBuilderAPI_MakeFace( gp_Torus( axis( 13 ), 2, 0.5 ), 0, 2 * PI, 0, 2 * PI ).Face() );
-    builder.Add( res, BRepBuilderAPI_MakeFace( bspline, Precision::Confusion() ).Face() );
+    builder.Add( res, bsplineFace );
+    builder.Add( res, BRepBuilderAPI_MakeFace( rational, Precision::Confusion() ).Face() );
+
+    // rotations about the x-axis keep the faces in their places along it
+    const auto location = [] ( double angle, double y )
+    {
+        gp_Trsf xf;
+        xf.SetRotation( gp_Ax1( gp_Pnt( 0, 0, 0 ), gp_Dir( 1, 0, 0 ) ), angle );
+        xf.SetTranslationPart( gp_Vec( 0, y, 0 ) );
+        return TopLoc_Location( xf );
+    };
+    for ( const auto& face : { plane, cylinder, bsplineFace } )
+        builder.Add( res, face.Moved( location( 0.5, 10 ) ) );
+    for ( const auto& face : { plane, cylinder, bsplineFace } )
+        builder.Add( res, face.Moved( location( 2.5, -10 ) ).Reversed() );
+    builder.Add( res, plane );
     return std::make_shared<TopoDS_Shape>( res );
 }
 
@@ -76,14 +113,15 @@ using BSpline = std::shared_ptr<const FittedBSplineSurface>;
 
 } // anonymous namespace
 
-// the mesh faces know their CAD faces, whose surfaces are taken from the shape
+// the mesh faces know their CAD faces, numbered as in TopExp::MapShapes, whose surfaces are taken from the shape or fitted to the triangles
 TEST( MRCad, ObjectCADTessellation )
 {
     ObjectCAD obj;
     obj.setShape( makeShape() );
-    ASSERT_TRUE( obj.setTessellationParams( { .linearDeflection = 0.01 } ) );
+    const double linearDeflection = 0.01;
+    ASSERT_TRUE( obj.setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = linearDeflection } ) );
     const auto& surfaces = obj.surfaces();
-    ASSERT_EQ( surfaces.size(), 6 );
+    ASSERT_EQ( surfaces.size(), 13 );
     EXPECT_TRUE( std::holds_alternative<Plane3d>( surfaces[CadFaceId( 0 )] ) );
     EXPECT_DOUBLE_EQ( std::get<Cylinder3d>( surfaces[CadFaceId( 1 )] ).radius, 1 );
     EXPECT_NEAR( std::get<Cylinder3d>( surfaces[CadFaceId( 1 )] ).length, 2, 1e-6 );
@@ -91,15 +129,49 @@ TEST( MRCad, ObjectCADTessellation )
     EXPECT_DOUBLE_EQ( std::get<Sphere3d>( surfaces[CadFaceId( 3 )] ).radius, 1 );
     EXPECT_DOUBLE_EQ( std::get<Torus3d>( surfaces[CadFaceId( 4 )] ).minorRadius, 0.5 );
     EXPECT_EQ( std::get<BSpline>( surfaces[CadFaceId( 5 )] )->surface.degreeU, 2 );
+    const CadFaceId fitted( 6 );
+    EXPECT_EQ( std::get<BSpline>( surfaces[fitted] )->surface.degreeU, 3 );
+
+    // the surface types and the bounding boxes of the faces of the shape in the order of TopExp::MapShapes
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes( *obj.shape(), TopAbs_FACE, faces );
+    ASSERT_EQ( faces.Extent(), int( surfaces.size() ) );
+    Vector<Bnd_Box, CadFaceId> boxes( surfaces.size() );
+    for ( auto id = surfaces.beginId(); id < surfaces.endId(); ++id )
+    {
+        const auto& face = TopoDS::Face( faces( int( id ) + 1 ) );
+        // the analytic types are in the same order in GeomAbs_SurfaceType and SmoothSurface, followed by B-spline surface
+        EXPECT_EQ( surfaces[id].index(), std::min( size_t( BRepAdaptor_Surface( face ).GetType() ), size_t( 5 ) ) );
+        BRepBndLib::Add( face, boxes[id] );
+        boxes[id].Enlarge( 1e-3 );
+    }
 
     const auto& mesh = *obj.meshPtr();
     ASSERT_EQ( obj.faceMap().size(), mesh.topology.faceSize() );
+    Vector<int, CadFaceId> numTriangles( surfaces.size() );
     for ( auto f : mesh.topology.getValidFaces() )
+    {
+        const auto id = obj.faceMap()[f];
+        ++numTriangles[id];
+        const auto& s = surfaces[id];
+        // the vertices are on the surfaces, and the fitted one is within the linear deflection
         for ( auto v : mesh.topology.getTriVerts( f ) )
-            EXPECT_LT( std::abs( signedDistance( surfaces[obj.faceMap()[f]], Vector3d( mesh.points[v] ) ) ), 1e-4 );
+        {
+            const Vector3d p( mesh.points[v] );
+            EXPECT_LT( std::abs( signedDistance( s, p ) ), id == fitted ? linearDeflection : 1e-4 );
+            EXPECT_FALSE( boxes[id].IsOut( gp_Pnt( p.x, p.y, p.z ) ) );
+        }
+        // planes and B-spline surfaces are directed as the triangles
+        if ( std::holds_alternative<Plane3d>( s ) || std::holds_alternative<BSpline>( s ) )
+            EXPECT_GT( dot( surfaceNormal( s, Vector3d( mesh.triCenter( f ) ) ), Vector3d( mesh.normal( f ) ) ), 0.9 );
+    }
+    // the plane face added twice is one CAD face with as many triangles as its copies, which share its triangulation
+    EXPECT_GT( numTriangles[CadFaceId( 0 )], 0 );
+    EXPECT_EQ( numTriangles[CadFaceId( 0 )], numTriangles[CadFaceId( 7 )] );
+    EXPECT_EQ( numTriangles[CadFaceId( 0 )], numTriangles[CadFaceId( 10 )] );
 }
 
-// the shape, the tessellation parameters, the CAD faces and their surfaces survive saving and loading a scene
+// the shape, the tessellation parameters, the CAD faces and their surfaces survive saving and loading a scene, also with a shared model
 TEST( MRCad, SerializeObjectCAD )
 {
     Object root;
@@ -107,32 +179,81 @@ TEST( MRCad, SerializeObjectCAD )
     auto obj = std::make_shared<ObjectCAD>();
     obj->setName( "cad" );
     obj->setShape( makeShape() );
-    ASSERT_TRUE( obj->setTessellationParams( { .linearDeflection = 0.05 } ) );
+    ASSERT_TRUE( obj->setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = 0.05 } ) );
     root.addChild( obj );
+    root.addChild( obj->shallowClone() );
 
     UniqueTemporaryFolder f;
     auto s = serializeObjectTree( root, f / "cad.mru" );
     ASSERT_TRUE( s.has_value() ) << s.error();
     auto l = loadSceneFromAnySupportedFormat( f / "cad.mru" );
     ASSERT_TRUE( l.has_value() ) << l.error();
-    ASSERT_EQ( l->obj->children().size(), 1 );
+    ASSERT_EQ( l->obj->children().size(), 2 );
     auto loaded = l->obj->children()[0]->asType<ObjectCAD>();
     ASSERT_TRUE( loaded && loaded->shape() && loaded->meshPtr() );
+    auto loadedClone = l->obj->children()[1]->asType<ObjectCAD>();
+    ASSERT_TRUE( loadedClone && loadedClone->meshPtr() == loaded->meshPtr() );
+    EXPECT_EQ( loadedClone->shape(), loaded->shape() );
+
     EXPECT_EQ( loaded->tessellationParams().linearDeflection, 0.05 );
     EXPECT_EQ( loaded->faceMap(), obj->faceMap() );
     ASSERT_EQ( loaded->surfaces().size(), obj->surfaces().size() );
-    for ( auto i = obj->surfaces().beginId(); i + 1 < obj->surfaces().endId(); ++i )
-        EXPECT_TRUE( loaded->surfaces()[i] == obj->surfaces()[i] );
-    const auto& bspline = std::get<BSpline>( obj->surfaces().back() )->surface;
-    const auto& loadedBSpline = std::get<BSpline>( loaded->surfaces().back() )->surface;
-    EXPECT_EQ( loadedBSpline.knotsU, bspline.knotsU );
-    EXPECT_EQ( loadedBSpline.knotsV, bspline.knotsV );
-    EXPECT_EQ( loadedBSpline.controlPoints, bspline.controlPoints );
+    for ( auto i = obj->surfaces().beginId(); i < obj->surfaces().endId(); ++i )
+    {
+        const auto& surface = obj->surfaces()[i];
+        const auto& loadedSurface = loaded->surfaces()[i];
+        const auto bspline = std::get_if<BSpline>( &surface );
+        if ( !bspline )
+        {
+            EXPECT_TRUE( loadedSurface == surface );
+            continue;
+        }
+        const auto loadedBSpline = std::get_if<BSpline>( &loadedSurface );
+        ASSERT_TRUE( loadedBSpline );
+        EXPECT_EQ( ( *loadedBSpline )->surface.degreeU, ( *bspline )->surface.degreeU );
+        EXPECT_EQ( ( *loadedBSpline )->surface.degreeV, ( *bspline )->surface.degreeV );
+        EXPECT_EQ( ( *loadedBSpline )->surface.knotsU, ( *bspline )->surface.knotsU );
+        EXPECT_EQ( ( *loadedBSpline )->surface.knotsV, ( *bspline )->surface.knotsV );
+        EXPECT_EQ( ( *loadedBSpline )->surface.controlPoints, ( *bspline )->surface.controlPoints );
+    }
 
     // the restored shape gives the same tessellation
     auto t = loaded->tessellate( loaded->tessellationParams() );
     ASSERT_TRUE( t.has_value() ) << t.error();
     EXPECT_EQ( t->faceMap, obj->faceMap() );
+}
+
+// the shape and the surfaces are scaled with the mesh
+TEST( MRCad, ObjectCADScale )
+{
+    ObjectCAD obj;
+    obj.setShape( makeShape() );
+    ASSERT_TRUE( obj.setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = 0.05 } ) );
+    const auto box = obj.meshPtr()->computeBoundingBox();
+    const auto surfaces = obj.surfaces();
+    obj.applyScale( 2 );
+    EXPECT_EQ( obj.tessellationParams().linearDeflection, 0.1 );
+
+    // the vertices keep their distances to the surfaces, scaled
+    const auto& mesh = *obj.meshPtr();
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        const auto id = obj.faceMap()[f];
+        for ( auto v : mesh.topology.getTriVerts( f ) )
+        {
+            const Vector3d p( mesh.points[v] );
+            EXPECT_NEAR( signedDistance( obj.surfaces()[id], p ), 2 * signedDistance( surfaces[id], p / 2.0 ), 1e-9 );
+        }
+    }
+
+    // the scaled shape gives the scaled mesh with the same CAD faces
+    ASSERT_TRUE( obj.setTessellationParams( obj.tessellationParams() ) );
+    const auto scaledBox = obj.meshPtr()->computeBoundingBox();
+    EXPECT_LT( ( scaledBox.min - 2.f * box.min ).length(), 1e-4f );
+    EXPECT_LT( ( scaledBox.max - 2.f * box.max ).length(), 1e-4f );
+    ASSERT_EQ( obj.surfaces().size(), surfaces.size() );
+    for ( auto id = surfaces.beginId(); id < surfaces.endId(); ++id )
+        EXPECT_EQ( obj.surfaces()[id].index(), surfaces[id].index() );
 }
 
 } // namespace MR

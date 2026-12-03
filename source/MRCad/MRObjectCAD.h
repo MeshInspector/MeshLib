@@ -18,19 +18,21 @@ struct CadTessellationParams
     bool relative = false;
 };
 
-/// the triangles of the faces of a CAD model
+/// the triangles of the faces of a CAD model;
+/// CadFaceId is the 0-based index of the face in TopExp::MapShapes( shape, TopAbs_FACE, map )
 struct CadTessellation
 {
     CadTessellationParams params;
     std::shared_ptr<Mesh> mesh;
     /// the CAD face of every mesh face
     Face2CadFaceMap faceMap;
-    /// the surface of every CAD face
+    /// the surface of every CAD face, a plane with zero normal for the faces without triangles
     Vector<SmoothSurface, CadFaceId> surfaces;
 };
 
 /// object of a CAD model: keeps its boundary representation and the tessellation of its faces as the mesh,
-/// with the CAD face of every mesh face and the surface of every CAD face
+/// with the CAD face of every mesh face and the surface of every CAD face;
+/// changing the mesh directly (by the setters of ObjectMeshHolder) leaves the CAD faces and surfaces stale
 /// \ingroup DataModelGroup
 class MRCAD_CLASS ObjectCAD : public ObjectMeshHolder
 {
@@ -69,16 +71,23 @@ public:
     /// sets given tessellation, and returns the previous one
     MRCAD_API CadTessellation updateTessellation( CadTessellation tessellation );
 
-    /// the CAD face of every mesh face
+    /// the CAD face of every mesh face; CadFaceId is the 0-based index of the face in TopExp::MapShapes( *shape(), TopAbs_FACE, map )
     [[nodiscard]] const Face2CadFaceMap& faceMap() const { return faceMap_; }
 
-    /// the surface of every CAD face
+    /// the surface of every CAD face, a plane with zero normal for the faces without triangles
     [[nodiscard]] const Vector<SmoothSurface, CadFaceId>& surfaces() const { return surfaces_; }
+
+    /// scales the mesh, the shape and the surfaces about the origin, and the linear deflection if it is not relative
+    MRCAD_API virtual void applyScale( float scaleFactor ) override;
 
     MRCAD_API virtual std::vector<std::string> getInfoLines() const override;
 
     /// returns the amount of memory this object occupies on heap
     [[nodiscard]] MRCAD_API virtual size_t heapBytes() const override;
+
+    MRCAD_API virtual size_t getModelHash() const override;
+    /// the same mesh and the same shape
+    MRCAD_API virtual bool sameModels( const Object& other ) const override;
 
 protected:
     ObjectCAD( const ObjectCAD& other ) = default;
@@ -93,6 +102,8 @@ protected:
     MRCAD_API Expected<void> deserializeModel_( const std::filesystem::path& path, ProgressCallback progressCb = {} ) override;
 
     MRCAD_API virtual Expected<std::future<Expected<void>>> serializeModel_( const std::filesystem::path& path ) const override;
+
+    MRCAD_API virtual Expected<void> setSharedModel_( const Object& other ) override;
 
 private:
     std::shared_ptr<const TopoDS_Shape> shape_;

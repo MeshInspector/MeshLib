@@ -3,10 +3,10 @@
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRFittedBSplineSurface.h"
 #include "MRMesh/MRMesh.h"
-#include "MRMesh/MRMeshPart.h"
 #include "MRMesh/MRObjectFactory.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRTimer.h"
+#include "MRPch/MRHashMap.h"
 #include "MRPch/MRJson.h"
 #include "MRPch/MRSuppressWarning.h"
 #include <cstring>
@@ -31,18 +31,22 @@ MR_SUPPRESS_WARNING( "-Wdeprecated-enum-enum-conversion", 5054 )
 #endif
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_BSplineSurface.hxx>
-#include <TopExp_Explorer.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
 #include <gp_Sphere.hxx>
 #include <gp_Torus.hxx>
+#include <gp_Trsf.hxx>
 MR_SUPPRESS_WARNING_POP
 
 namespace MR
@@ -82,7 +86,7 @@ std::optional<SmoothSurface> toSmoothSurface( const TopoDS_Face& face, std::span
             trisNormal += cross( t[1] - t[0], t[2] - t[0] );
         if ( dot( n, Vector3d( trisNormal ) ) < 0 )
             n = -n;
-        return Plane3d( n, dot( n, toVector( s.Plane().Location().XYZ() ) ) );
+        return Plane3d::fromDirAndPt( n, toVector( s.Plane().Location().XYZ() ) );
     }
     case GeomAbs_Cylinder:
     {
@@ -115,6 +119,9 @@ std::optional<SmoothSurface> toSmoothSurface( const TopoDS_Face& face, std::span
         const auto bs = s.BSpline(); // a transformed copy
         bs->SetUNotPeriodic();
         bs->SetVNotPeriodic();
+        // the normal cross( du, dv ) is directed as the triangles, which are reversed with the face
+        if ( face.Orientation() == TopAbs_REVERSED )
+            bs->ExchangeUV();
         auto res = std::make_shared<FittedBSplineSurface>();
         res->surface.degreeU = bs->UDegree();
         res->surface.degreeV = bs->VDegree();
@@ -133,6 +140,48 @@ std::optional<SmoothSurface> toSmoothSurface( const TopoDS_Face& face, std::span
     default:
         return {};
     }
+}
+
+/// the surface scaled about the origin by given positive factor
+SmoothSurface scaled( SmoothSurface s, double k )
+{
+    std::visit( overloaded{
+        [k] ( Plane3d& p ) { p.d *= k; },
+        [k] ( Cylinder3d& c )
+        {
+            c.mainAxis.p *= k;
+            c.radius *= k;
+            c.length *= k;
+        },
+        [k] ( Cone3d& c )
+        {
+            c.axis.p *= k;
+            c.height *= k;
+        },
+        [k] ( Sphere3d& sphere )
+        {
+            sphere.center *= k;
+            sphere.radius *= k;
+        },
+        [k] ( Torus3d& t )
+        {
+            t.center *= k;
+            t.majorRadius *= k;
+            t.minorRadius *= k;
+        },
+        [k] ( std::shared_ptr<const FittedBSplineSurface>& b )
+        {
+            // a new surface, since the old one can be shared; its grid is scaled as the surface
+            auto res = std::make_shared<FittedBSplineSurface>( *b );
+            for ( auto& p : res->surface.controlPoints )
+                p *= k;
+            for ( auto& p : res->grid )
+                p *= k;
+            res->maxError *= k;
+            b = std::move( res );
+        }
+    }, s );
+    return s;
 }
 
 /// the file of the shape next to the mesh file, with another stem not to be taken for the mesh by findPathWithExtension
@@ -294,12 +343,17 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
     if ( !reportProgress( cb, 0.5f ) )
         return unexpectedOperationCanceled();
 
+    // the copy has the structure of the original shape, so the faces have the same indices in the map
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes( shape, TopAbs_FACE, faces );
     CadTessellation res{ .params = params };
+    res.surfaces.resize( faces.Extent() );
     std::vector<Triangle3f> triples;
-    Vector<std::pair<CadFaceId, FaceBitSet>> toFit; // the CAD faces whose surfaces are fitted to their triangles
-    for ( TopExp_Explorer exp( shape, TopAbs_FACE ); exp.More(); exp.Next() )
+    std::vector<CadFaceId> toFit; // the CAD faces whose surfaces are fitted to their triangles
+    Face2RegionMap face2region; // the region of the triangles of these faces is their CAD face
+    for ( CadFaceId id( 0 ); id < res.surfaces.endId(); ++id )
     {
-        const auto& face = TopoDS::Face( exp.Current() );
+        const auto& face = TopoDS::Face( faces( int( id ) + 1 ) );
         TopLoc_Location location;
         const auto& tri = BRep_Tool::Triangulation( face, location );
         if ( tri.IsNull() || tri->NbTriangles() == 0 )
@@ -317,21 +371,28 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
                 t[j] = Vector3f( toVector( tri->Node( vs[j] ).Transformed( xf ).XYZ() ) );
             triples.push_back( t );
         }
-        const auto numTriangles = triples.size() - first;
-        auto surface = toSmoothSurface( face, std::span( triples ).subspan( first ) );
-        if ( !surface )
+        if ( auto surface = toSmoothSurface( face, std::span( triples ).subspan( first ) ) )
+            res.surfaces[id] = std::move( *surface );
+        else
         {
-            FaceBitSet region( triples.size() );
-            region.set( FaceId( first ), numTriangles, true );
-            toFit.emplace_back( res.surfaces.endId(), std::move( region ) );
+            toFit.push_back( id );
+            face2region.resize( first );
+            face2region.resize( triples.size(), RegionId( int( id ) ) );
         }
-        res.faceMap.resize( triples.size(), res.surfaces.endId() );
-        res.surfaces.push_back( surface.value_or( SmoothSurface{} ) );
+        res.faceMap.resize( triples.size(), id );
     }
     res.mesh = std::make_shared<Mesh>( Mesh::fromPointTriples( triples, true ) );
-    for ( const auto& [id, region] : toFit )
-        if ( auto fit = fitSmoothSurface( { *res.mesh, &region } ) )
-            res.surfaces[id] = fit->surface;
+    if ( !toFit.empty() )
+    {
+        // B-spline surfaces are fitted to the vertices, which lie on the CAD surfaces, within 3 times the threshold, i.e. the linear deflection;
+        // a relative deflection has no absolute value, so then the threshold is automatic
+        auto fits = fitSmoothSurfaces( *res.mesh, face2region, { .bsplineThreshold = params.relative ? 0.f : float( params.linearDeflection / 3 ) },
+            subprogress( cb, 0.5f, 1.0f ) );
+        if ( !fits )
+            return unexpected( std::move( fits.error() ) );
+        for ( auto id : toFit )
+            res.surfaces[id] = ( *fits )[RegionId( int( id ) )].surface;
+    }
     if ( !reportProgress( cb, 1.0f ) )
         return unexpectedOperationCanceled();
     return res;
@@ -350,6 +411,21 @@ CadTessellation ObjectCAD::updateTessellation( CadTessellation tessellation )
     return tessellation;
 }
 
+void ObjectCAD::applyScale( float scaleFactor )
+{
+    ObjectMeshHolder::applyScale( scaleFactor );
+    if ( shape_ )
+    {
+        gp_Trsf trsf;
+        trsf.SetScale( gp_Pnt( 0, 0, 0 ), scaleFactor );
+        shape_ = std::make_shared<const TopoDS_Shape>( BRepBuilderAPI_Transform( *shape_, trsf, true ).Shape() );
+    }
+    if ( !params_.relative )
+        params_.linearDeflection *= scaleFactor;
+    for ( auto& s : surfaces_ )
+        s = scaled( std::move( s ), scaleFactor );
+}
+
 std::vector<std::string> ObjectCAD::getInfoLines() const
 {
     auto res = ObjectMeshHolder::getInfoLines();
@@ -365,6 +441,17 @@ size_t ObjectCAD::heapBytes() const
             res += sizeof( FittedBSplineSurface ) + ( *b )->surface.knotsU.heapBytes() + ( *b )->surface.knotsV.heapBytes()
                 + ( *b )->surface.controlPoints.heapBytes() + ( *b )->grid.heapBytes();
     return res;
+}
+
+size_t ObjectCAD::getModelHash() const
+{
+    return phmap::HashState::combine( ObjectMeshHolder::getModelHash(), shape_.get() );
+}
+
+bool ObjectCAD::sameModels( const Object& other ) const
+{
+    const auto otherCad = other.asType<ObjectCAD>();
+    return otherCad && shape_ == otherCad->shape_ && ObjectMeshHolder::sameModels( other );
 }
 
 void ObjectCAD::swapBase_( Object& other )
@@ -424,6 +511,15 @@ Expected<std::future<Expected<void>>> ObjectCAD::serializeModel_( const std::fil
             return unexpected( "Cannot write " + utf8string( shapePath( path ) ) );
     }
     return ObjectMeshHolder::serializeModel_( path );
+}
+
+Expected<void> ObjectCAD::setSharedModel_( const Object& other )
+{
+    if ( auto res = ObjectMeshHolder::setSharedModel_( other ); !res )
+        return res;
+    if ( auto otherCad = other.asType<ObjectCAD>() )
+        shape_ = otherCad->shape_;
+    return {};
 }
 
 } // namespace MR

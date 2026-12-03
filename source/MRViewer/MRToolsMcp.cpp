@@ -193,6 +193,8 @@ MR_ON_INIT{
         /*name*/"Get tool metadata (batch)",
         /*desc*/"Look up metadata for one or more tool ids (from `tools_listAll`). "
                 "`type`: `\"button\"` (one-shot) | `\"stateBlocking\"` (modal-style dialog) | `\"stateNonBlocking\"`. "
+                "`active`: true while a state plugin's dialog is open; always false for a `button`, which has no on/off "
+                "state (the ribbon never shows it pressed either). "
                 "`status`: `\"available\"` | `\"disabled: <reason>\"` (active state plugins are always reported "
                 "available so they can be toggled off). `tab` is the ribbon tab name or `\"\"` for non-tabbed items "
                 "(scene buttons, quick access). `tooltip` prefers a plugin's dynamic tooltip over the static schema "

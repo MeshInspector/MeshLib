@@ -69,6 +69,7 @@
     <ClCompile Include="MRMultiwayICPTests.cpp" />
     <ClCompile Include="MRNaNTest.cpp" />
     <ClCompile Include="MRObjectTests.cpp" />
+    <ClCompile Include="MRObjectVoxelsTests.cpp" />
     <ClCompile Include="MRDracoTests.cpp" />
     <ClCompile Include="MRLasTests.cpp" />
     <ClCompile Include="MRPdfTests.cpp" />

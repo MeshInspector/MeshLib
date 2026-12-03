@@ -223,6 +223,9 @@
     <ClCompile Include="MRCadTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRObjectVoxelsTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRSerializeTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

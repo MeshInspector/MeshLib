@@ -353,13 +353,22 @@ MRVIEWER_API bool inputTextCentered( const char* label, std::string& str, float 
 /// draw read-only text box with text aligned by center
 /// \param selectable if true (default) the value is a read-only input box whose text can be selected/copied;
 /// if false the value is drawn as a non-selectable label (ImGui::LabelText), making clear it cannot be edited
-MRVIEWER_API void inputTextCenteredReadOnly( const char* label, const std::string& str, float width = 0.0f, const std::optional<ImVec4>& textColor = {}, const std::optional<ImVec4>& labelColor = {}, bool selectable = true );
+/// \param tooltip if not empty, it is shown when the value (not the label) is hovered
+/// \return true if the tooltip was shown
+MRVIEWER_API bool inputTextCenteredReadOnly( const char* label, const std::string& str, float width = 0.0f, const std::optional<ImVec4>& textColor = {}, const std::optional<ImVec4>& labelColor = {}, bool selectable = true, const std::string& tooltip = {} );
 
 
 namespace detail
 {
     // A type-erased slider.
     MRVIEWER_API bool genericSlider( const char* label, ImGuiDataType data_type, void* p_data, const void* p_min, const void* p_max, const char* format, ImGuiSliderFlags flags );
+
+    // Returns true if the text is narrower than the given width.
+    MRVIEWER_API bool textFits( const std::string& text, float width );
+
+    // Draws the text aligned to the right edge of the available width (to the left one if the text is wider).
+    // If `tooltip` is not empty, it is shown on hover; returns true if it was shown.
+    MRVIEWER_API bool rightAlignedText( const std::string& text, const std::string& tooltip );
 
     // Whether `T` is a scalar type that we can use with our widgets.
     template <typename T>
@@ -433,8 +442,18 @@ bool input( const char* label, T& v, const U& vMin = std::numeric_limits<U>::low
 // `E` must be specified explicitly, to one of: `NoUnit` `LengthUnit`, `AngleUnit`, ...
 // By default, for angles `v` will be converted to degrees for display, while length and unit-less values will be left as is.
 // This can be customized in `unitParams` or globally (see `MRUnits.h`).
+// If `fit` is true, a value wider than its field is shown without the unit suffix, then with fewer digits of precision,
+//   until it fits; the full value is in the tooltip then.
+// Returns true if such a tooltip was shown, so the caller can skip its own tooltip for the widget in this frame.
 template <UnitEnum E, detail::VectorOrScalar T>
-void readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textColor = {}, UnitToStringParams<E> unitParams = {}, std::optional<ImVec4> labelColor = {} );
+bool readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textColor = {}, UnitToStringParams<E> unitParams = {}, std::optional<ImVec4> labelColor = {}, bool fit = true );
+
+// Draw a read-only value as plain text aligned to the right edge of the available width (e.g. of a table cell).
+// `fit` and the returned value work as in `readOnlyValue()`.
+// With `fit`, the available width must not depend on the text itself: in a table use a stretch column or a column with a set width,
+//   since a column sized to its content would keep the width of the shortened value.
+template <UnitEnum E, detail::Scalar T>
+bool readOnlyValueText( const T& v, UnitToStringParams<E> unitParams = {}, bool fit = true );
 
 
 // A generic wrapper for drawing plus-minus drags/inputs/etc that can be toggled between symmetric and asymmetric mode.
@@ -471,8 +490,8 @@ MRVIEWER_API void transparentTextWrapped( const char* fmt, ... );
 /// similar to ImGui::TextWrapped but also have styled background and notification type indicator
 MRVIEWER_API void notificationFrame( NotificationType type, const std::string& str );
 
-/// draw tooltip only if current item is hovered
-MRVIEWER_API void setTooltipIfHovered( const std::string& text );
+/// draw tooltip only if current item is hovered; returns true if the tooltip was drawn
+MRVIEWER_API bool setTooltipIfHovered( const std::string& text );
 
 /// Parameters for drawing custom separator
 struct SeparatorParams

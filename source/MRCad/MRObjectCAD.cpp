@@ -347,7 +347,7 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
     if ( !reportProgress( cb, 0.5f ) )
         return unexpectedOperationCanceled();
 
-    // the copy has the structure of the original shape, so the faces have the same indices in the map
+    // the copy has the faces of the original shape in the same order, so they have the same indices in the map
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes( shape, TopAbs_FACE, faces );
     CadTessellation res{ .params = params };
@@ -394,8 +394,9 @@ Expected<CadTessellation> ObjectCAD::tessellate( const CadTessellationParams& pa
             subprogress( cb, 0.5f, 1.0f ) );
         if ( !fits )
             return unexpected( std::move( fits.error() ) );
+        // a face whose triangles are all degenerate can be past the end of the result, and gets a plane with zero normal
         for ( auto id : toFit )
-            res.surfaces[id] = ( *fits )[RegionId( int( id ) )].surface;
+            res.surfaces[id] = getAt( *fits, RegionId( int( id ) ) ).surface;
     }
     if ( !reportProgress( cb, 1.0f ) )
         return unexpectedOperationCanceled();

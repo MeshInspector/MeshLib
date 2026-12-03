@@ -63,10 +63,10 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     SelfIntersections::Settings settings;
     settings.method = SelfIntersections::Settings::Method::SelfBoolean;
     const float ringVolume = 0.945f;
+    FaceMap new2Old; // of the last fixAndCheck
     auto fixAndCheck = [&] ( Mesh& mesh )
     {
         const auto in = mesh;
-        FaceMap new2Old;
         auto withMap = settings;
         withMap.new2Old = &new2Old;
         EXPECT_TRUE( SelfIntersections::getFaces( mesh, false )->any() );
@@ -110,7 +110,6 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     auto part = makeUVSphere( 0.5f, 16, 16 );
     part.transform( AffineXf3f::translation( { 5, 0, 0 } ) );
     mesh = part;
-    FaceMap new2Old;
     settings.new2Old = &new2Old;
     EXPECT_TRUE( SelfIntersections::fix( mesh, settings ).has_value() );
     settings.new2Old = nullptr;
@@ -157,6 +156,8 @@ TEST( MRMesh, FixSelfIntersectionsSelfBoolean )
     }
     EXPECT_TRUE( findSelfCollidingTrianglesBS( mesh )->any() );
     EXPECT_NEAR( mesh.volume(), part.volume() + 2 * ringVolume, 1e-2f );
+    // only the faces of the result map to faces of the input, not the ids of the deleted ones
+    EXPECT_EQ( std::count_if( new2Old.begin(), new2Old.end(), [] ( FaceId f ) { return f.valid(); } ), mesh.topology.numValidFaces() );
 
     // the fix of a component reports its progress and can be canceled, which leaves the mesh as it was
     bool reported = false; // between the search for the self-intersections and the result

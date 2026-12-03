@@ -243,11 +243,15 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
         if ( !colliding.test_set( compMap[f] ) )
             ids.push_back( compMap[f] );
 
-    FaceMap new2Old; // the faces that are not fixed map to themselves
+    FaceBitSet del( mesh.topology.faceSize() ); // the faces of these components
+    FaceMap new2Old; // the other faces map to themselves
     if ( settings.new2Old )
-    {
         new2Old.resize( mesh.topology.faceSize() );
-        for ( auto f : mesh.topology.getValidFaces() )
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        if ( colliding.test( compMap[f] ) )
+            del.set( f );
+        else if ( settings.new2Old )
             new2Old[f] = f;
     }
     if ( ids.empty() )
@@ -257,10 +261,6 @@ static Expected<void> fixComponentsBySelfBoolean( Mesh& mesh, const Settings& se
         return {};
     }
 
-    FaceBitSet del( mesh.topology.faceSize() ); // the faces of these components
-    for ( auto f : mesh.topology.getValidFaces() )
-        if ( colliding.test( compMap[f] ) )
-            del.set( f );
     const auto comps = MeshComponents::getAllComponentsFaces( compMap, numComps, del );
     std::vector<Mesh> fixed( ids.size() );
     std::vector<FaceMapOrHashMap> comp2orig( ids.size() );

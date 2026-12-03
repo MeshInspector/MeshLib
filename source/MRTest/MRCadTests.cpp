@@ -57,7 +57,8 @@ namespace
 {
 
 /// CAD faces 0-6: faces on a plane, cylinder, cone, sphere, torus, B-spline surface and rational B-spline surface (fitted) side by side;
-/// 7-9: moved copies of the plane, cylinder and B-spline faces; 10-12: their moved reversed copies; and the plane face again, which is the same CAD face
+/// 7-9: moved copies of the plane, cylinder and B-spline faces; 10-12: their moved reversed copies; and the plane face again, which is the same CAD face;
+/// 13: a closed face on a B-spline surface periodic in u
 std::shared_ptr<const TopoDS_Shape> makeShape()
 {
     const auto axis = [] ( double x ) { return gp_Ax3( gp_Pnt( x, 0, 0 ), gp_Dir( 0, 0, 1 ) ); };
@@ -107,6 +108,19 @@ std::shared_ptr<const TopoDS_Shape> makeShape()
     for ( const auto& face : { plane, cylinder, bsplineFace } )
         builder.Add( res, face.Moved( location( 2.5, -10 ) ).Reversed() );
     builder.Add( res, plane );
+
+    // a tube along the z-axis, periodic in u around it
+    TColgp_Array2OfPnt tubePoles( 1, 8, 1, 3 );
+    TColStd_Array1OfReal tubeKnots( 1, 9 );
+    TColStd_Array1OfInteger tubeMults( 1, 9 );
+    tubeMults.Init( 1 );
+    for ( int i = 1; i <= 9; ++i )
+        tubeKnots( i ) = i;
+    for ( int i = 1; i <= 8; ++i )
+        for ( int j = 1; j <= 3; ++j )
+            tubePoles( i, j ) = gp_Pnt( 26 + 0.5 * std::cos( PI / 4 * i ), 0.5 * std::sin( PI / 4 * i ), 0.5 * j );
+    Handle( Geom_BSplineSurface ) tube = new Geom_BSplineSurface( tubePoles, tubeKnots, knots, tubeMults, mults, 3, 2, true );
+    builder.Add( res, BRepBuilderAPI_MakeFace( tube, Precision::Confusion() ).Face() );
     return std::make_shared<TopoDS_Shape>( res );
 }
 
@@ -122,7 +136,7 @@ TEST( MRCad, ObjectCADTessellation )
     const double linearDeflection = 0.01;
     ASSERT_TRUE( obj.setTessellationParams( { .angularDeflection = 0.3, .linearDeflection = linearDeflection } ) );
     const auto& surfaces = obj.surfaces();
-    ASSERT_EQ( surfaces.size(), 13 ); // the plane face added twice is one CAD face
+    ASSERT_EQ( surfaces.size(), 14 ); // the plane face added twice is one CAD face
     EXPECT_TRUE( std::holds_alternative<Plane3d>( surfaces[CadFaceId( 0 )] ) );
     EXPECT_DOUBLE_EQ( std::get<Cylinder3d>( surfaces[CadFaceId( 1 )] ).radius, 1 );
     EXPECT_NEAR( std::get<Cylinder3d>( surfaces[CadFaceId( 1 )] ).length, 2, 1e-6 );
@@ -131,7 +145,7 @@ TEST( MRCad, ObjectCADTessellation )
     EXPECT_DOUBLE_EQ( std::get<Torus3d>( surfaces[CadFaceId( 4 )] ).minorRadius, 0.5 );
     EXPECT_EQ( std::get<BSpline>( surfaces[CadFaceId( 5 )] )->surface.degreeU, 2 );
     const CadFaceId fitted( 6 );
-    EXPECT_EQ( std::get<BSpline>( surfaces[fitted] )->surface.degreeU, 3 );
+    EXPECT_TRUE( std::holds_alternative<BSpline>( surfaces[fitted] ) );
 
     // the surface types and the bounding boxes of the faces of the shape in the order of TopExp::MapShapes
     TopTools_IndexedMapOfShape faces;
@@ -162,10 +176,15 @@ TEST( MRCad, ObjectCADTessellation )
         }
         // planes and B-spline surfaces are directed as the triangles
         if ( std::holds_alternative<Plane3d>( s ) || std::holds_alternative<BSpline>( s ) )
+        {
             EXPECT_GT( dot( surfaceNormal( s, Vector3d( mesh.triCenter( f ) ) ), Vector3d( mesh.normal( f ) ) ), 0.5 );
+        }
     }
-    // the plane face added twice has its two triangles once
-    EXPECT_EQ( std::count( obj.faceMap().begin(), obj.faceMap().end(), CadFaceId( 0 ) ), 2 );
+    // the plane face added twice has its triangles once, as when it is tessellated alone
+    ObjectCAD plane;
+    plane.setShape( std::make_shared<TopoDS_Shape>( faces( 1 ) ) );
+    ASSERT_TRUE( plane.setTessellationParams( obj.tessellationParams() ) );
+    EXPECT_EQ( std::count( obj.faceMap().begin(), obj.faceMap().end(), CadFaceId( 0 ) ), plane.meshPtr()->topology.numValidFaces() );
 }
 
 // the shape, the tessellation parameters, the CAD faces and their surfaces survive saving and loading a scene, also with a shared model

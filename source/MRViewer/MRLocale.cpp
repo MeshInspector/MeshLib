@@ -139,15 +139,12 @@ std::optional<std::string_view> findInvalidForm( std::string_view original, std:
             return false;
         return true;
     };
-    std::optional<std::string_view> res;
-    split( translation, std::string_view( "\0", 1 ), [&]( std::string_view form )
+    for ( const auto form : split_view( translation, std::string_view( "\0", 1 ) ) )
     {
-        if ( isSafe( form ) )
-            return false;
-        res = form;
-        return true;
-    } );
-    return res;
+        if ( !isSafe( form ) )
+            return form;
+    }
+    return {};
 }
 
 /// makes not findable in the contents of .mo file the translations that cannot replace their originals in the calls with given kinds of format strings

@@ -2249,10 +2249,10 @@ std::optional<bool> CutTrianglePredicates::ccwByPlanes_( VertId a, VertId b, Ver
 /// or not: then the points of the line bulge (see ccwByPlanes_), so the bulge decides before the second-order term for the triangles of the two
 /// points defined alike with that crossing, while neither the order along the line, as for the other points of the line, nor the second-order term,
 /// as for the triangles of a third point without a crossing, keeps the axioms of CC systems in every set; that needs the difference of the shifts
-/// along the line also after the perturbation, which turns the line; a crossing of two cuts at their common edge and the crossing
-/// of the edge of one of them have it with the line of that cut (see deltaShift_), so they are two points of that line, as for ccwByPlanes_,
-/// and the order along the line decides with the third point on it as for the other points of the line; without a known line,
-/// the second-order term decides then
+/// along the line also after the perturbation, which turns the line; a crossing of two cuts at their common edge has it with the crossing
+/// of the edge of either cut and the other such crossings of that cut, on the line of the cut (see deltaShift_), so two of them are points
+/// of that line, as for ccwByPlanes_, and the order along the line decides with the third point on it as for the other points of the line,
+/// also for three of them; without a known line, the second-order term decides then
 std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, VertId c, const Line * line ) const
 {
     const auto & points = impl_->points;
@@ -2281,23 +2281,32 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     const auto & def = points[p].def;
     const std::array<PreciseVertCoords, 2> ab{ def.seg[0], def.seg[1] };
     const bool alikeR = definedAlike( def, points[r].def );
-    // the shift of a crossing of two cuts at their common edge ab is that of the crossing of the edge of either cut plus a move
-    // along that cut (see sosShift), so the two are points of the line of that cut at every stage of the perturbation: the first-order term
-    // is cross( t, r - P ) times a scalar for the direction t of the line, whose sign is the side of r of the plane of the cut, as
-    // for ccwByPlanes_, without the expansion of the perturbation, whose terms grow with the vertices of both cuts and of r;
-    // the vertices of the cut are ab and the third vertex of its triangle
-    auto commonCut = [&] () -> std::optional<Line>
+    // the shift of a crossing of two cuts at their common edge ab is that of the crossing of the edge of either cut plus a move along that cut
+    // (see sosShift), so it is on the line of each of its cuts at every stage of the perturbation, with the crossing of the edge of that cut
+    // and its other such crossings: with p and q on one such line, the first-order term is cross( t, r - P ) times a scalar for the direction t
+    // of the line, whose sign is the side of r of the plane of the cut, as for ccwByPlanes_, without the expansion of the perturbation, whose terms
+    // grow with the vertices of the cuts and of r; with r defined alike on the line too, all terms are zero, and the bulge decides, as for other
+    // points of one line; the vertices of the cut are ab and the third vertex of its triangle
+    std::optional<Line> cut;
+    bool rOnCut = false;
+    for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
     {
-        for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
+        std::array<VertId, 2> xs;
+        if ( cut || !points[x].delta || !deltaEdges( points, x, xs ) )
+            continue;
+        for ( int k = 0; k < 2 && !cut; ++k )
         {
-            std::array<VertId, 2> xs;
-            if ( points[x].delta && !points[y].delta && deltaEdges( points, x, xs ) )
-                for ( int k = 0; k < 2; ++k )
-                    if ( xs[k] == y )
-                        return Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
+            const VertId t = points[x].thirds[k].id;
+            auto onCut = [&] ( VertId z ) { return z == xs[k] || ( points[z].delta && ( points[z].thirds[0].id == t || points[z].thirds[1].id == t ) ); };
+            if ( onCut( y ) )
+            {
+                cut = Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
+                rOnCut = alikeR && onCut( r );
+            }
         }
-        return {};
-    };
+    }
+    if ( rOnCut )
+        return int( less( a, b ) ) + int( less( b, c ) ) + int( less( c, a ) ) == 1; // the bulge, along the sweep (see ccwByPlanes_)
     // the first-order term with the perturbed r - P: cross( q.num * p.c - p.num * q.c, r - P ) / ( ( n.d ) * p.c * q.c )
     auto sosFirst = [&] () -> int
     {
@@ -2339,8 +2348,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             return {};
         } ).value_or( 0 );
     };
-    const auto cut = alikeR ? std::nullopt : commonCut();
-    if ( cut )
+    if ( cut && !alikeR )
     {
         if ( const int side = sideOfPlane_( cut->plane, r ) )
             return along_( lineDirection_( *cut ), p, q ) == ( side > 0 );

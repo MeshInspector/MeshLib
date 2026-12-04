@@ -117,7 +117,9 @@ public:
     /// where the line has the third point too otherwise, two of the points are defined alike in valid input, and the shifts of their edges decide;
     /// with a crossing of two cuts among the points, the first-order term of the shifts decides before the bulge, since only the shifts
     /// move those two apart (a failure if that term is zero, as with the difference of the shifts along the cut also after the perturbation,
-    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line);
+    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line); a crossing of two cuts
+    /// by triangles with a common edge is on the line of each cut at every stage, with the crossing of the edge of that cut and the other
+    /// such crossings of it, so the side of the third point decides the triangle of two of them, and the bulge that of three;
     /// nullopt if no two of the points are on a known line
     [[nodiscard]] MRMESH_API std::optional<bool> ccwByLines( VertId a, VertId b, VertId c ) const;
 

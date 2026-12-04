@@ -2337,6 +2337,127 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
     EXPECT_EQ( numFlat, 1 );
 }
 
+// The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
+// and XS of its edges with distinct wedges (see CutTrianglePredicates::deltaShift_): Y1 of P and Q and Y2 of P and S, which are on the line
+// of the cut by P with XP at every stage, and Y3 of Q and S, with the ends R, RQ and RS of the cuts, and with the crossing X of the cut by P
+// with the cut by u or without it: the side of a point off the line of a cut decides the triangles of two points of the line with it,
+// the bulge (the order along the sweep) the triangles of three points of the line defined alike, and with X, of any three points of the line
+// of P; ccw must be consistent (see checkCcw), the same with the cuts of every crossing swapped and with the points in another order
+TEST( MRMesh, CutTrianglePredicatesTripleEdge )
+{
+    const Tri f = { vert( 0, -16, -16, 0 ), vert( 1, 32, -16, 0 ), vert( 2, -16, 32, 0 ) };
+    // ab crosses f at ( 1, 1 ), and P, Q and S cut f from there toward o, w and v to the crossings R = ( 5, 1 ), RQ = ( 1, 5 ) and RS = ( -3, -2 )
+    // of ao, aw and av, and the cut by u crosses that by P at X = ( 3, 1 ); the wedges of XP, XQ and XS interleave, none in the angle of another
+    const auto a = vert( 3, 1, 1, -1 ), b = vert( 4, 1, 1, 1 );
+    const auto o = vert( 5, 9, 1, 1 ), o2 = vert( 6, -11, 8, 2 ), w = vert( 7, 1, 9, 1 ), w2 = vert( 8, 7, -10, -2 );
+    const auto v = vert( 9, -7, -5, 1 ), v2 = vert( 10, 10, 5, -2 );
+    const Tri p = { a, b, o }, q = { a, b, w }, s = { a, b, v };
+    const Tri u = { vert( 11, 3, -4, -1 ), vert( 12, 3, 6, -1 ), vert( 13, 3, 1, 1 ) };
+    CcwStats ccwStats;
+    // the table of ccw for the points 0 to 11 (and 12 to 14 with X), with the cuts of the crossings swapped or not, set in reverse order
+    // after the vertices of f or not
+    auto table = [&] ( bool withX, bool swapped, bool reversed )
+    {
+        auto pts = cutPoints( f, {} );
+        // XP, XQ, XS, Y1, Y2 and Y3, marked on no cut, since their shifts move them off the cuts
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { v2, v } }, 0 );
+        auto crossing = [&] ( const Tri& x, const Tri& y ) { return swapped ? PreciseCutPoint{ .tri = y, .tri2 = x } : PreciseCutPoint{ .tri = x, .tri2 = y }; };
+        pts.add( crossing( p, q ), 0 );
+        pts.add( crossing( p, s ), 0 );
+        pts.add( crossing( q, s ), 0 );
+        pts.add( { .seg = { a, o }, .tri = f }, cutBit( 0 ) );
+        pts.add( { .seg = { a, w }, .tri = f }, cutBit( 1 ) );
+        pts.add( { .seg = { a, v }, .tri = f }, cutBit( 2 ) );
+        if ( withX )
+        {
+            pts.add( { .tri = p, .tri2 = u }, cutBit( 0 ) | cutBit( 3 ) );
+            pts.add( { .seg = { u[0], u[2] }, .tri = f }, cutBit( 3 ) );
+            pts.add( { .seg = { u[1], u[2] }, .tri = f }, cutBit( 3 ) );
+        }
+        const int n = int( pts.defs.size() );
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<std::int64_t>( def ) );
+        for ( int i = 6; i < 9; ++i )
+            pos[i] = pos[3]; // Y1, Y2 and Y3 are at ( 1, 1 ) before the shifts
+        if ( withX )
+            pos[12] = Fraction<std::int64_t>{ { 3, 1, 0 }, 1 };
+        // point i is set as id[i]
+        std::vector<int> id( n );
+        auto set = pts;
+        for ( int i = 0; i < n; ++i )
+        {
+            id[i] = reversed && i >= 3 ? n + 2 - i : i;
+            set.defs[id[i]] = pts.defs[i];
+            set.lines[id[i]] = pts.lines[i];
+        }
+        CutTrianglePredicates preds;
+        preds.reset( f );
+        for ( int i = 0; i < n; ++i )
+            preds.addPoint( VertId( i ), set.defs[i] );
+        EXPECT_FALSE( preds.failed() );
+        // the exact orientations of the triangles with at most one point defined alike, at ( 1, 1 )
+        std::vector<int> layout( n );
+        for ( int i = 0; i < n; ++i )
+            layout[id[i]] = i;
+        checkCcw( preds, set, [&] ( int i, int j, int k )
+        {
+            auto alike = [&] ( int x ) { return layout[x] >= 3 && layout[x] <= 8; };
+            return int( alike( i ) ) + int( alike( j ) ) + int( alike( k ) ) < 2
+                ? orientFractions( *pos[layout[i]], *pos[layout[j]], *pos[layout[k]], 0, 1 ) : 0;
+        }, 0, ccwStats );
+        auto ccw = [&] ( int i, int j, int k ) { return preds.ccw( VertId( id[i] ), VertId( id[j] ), VertId( id[k] ) ); };
+        auto less = [&] ( int i, int j ) { return preds.less( VertId( id[i] ), VertId( id[j] ) ); };
+        auto bulge = [&] ( int i, int j, int k ) { return int( less( i, j ) ) + int( less( j, k ) ) + int( less( k, i ) ) == 1; };
+        // the lines of the cuts by P, Q and S with their points defined alike, and their ends
+        const int lines[3][4] = { { 3, 6, 7, 9 }, { 4, 6, 8, 10 }, { 5, 7, 8, 11 } };
+        for ( const auto& l : lines )
+        {
+            // the side of a point off the line decides, the same for all points on one side of it
+            for ( const auto& [x, y] : { std::pair{ l[0], l[1] }, std::pair{ l[0], l[2] }, std::pair{ l[1], l[2] } } )
+            {
+                int numOff = 0, numAgree = 0;
+                for ( int z = 0; z < n; ++z )
+                {
+                    const int side = z < 3 || z > 8 ? orientFractions( *pos[3], *pos[l[3]], *pos[z], 0, 1 ) : 0;
+                    numOff += side != 0;
+                    numAgree += side != 0 && ccw( x, y, z ) == ( side > 0 );
+                }
+                EXPECT_GE( numOff, 5 );
+                EXPECT_TRUE( numAgree == 0 || numAgree == numOff );
+            }
+            EXPECT_EQ( ccw( l[0], l[1], l[2] ), bulge( l[0], l[1], l[2] ) );
+        }
+        // with X, the bulge of all points of the line of P
+        if ( withX )
+        {
+            const int onP[] = { 3, 6, 7, 9, 12 };
+            for ( int i : onP )
+                for ( int j : onP )
+                    for ( int k : onP )
+                        if ( i < j && j < k )
+                        {
+                            EXPECT_EQ( ccw( i, j, k ), bulge( i, j, k ) );
+                        }
+        }
+        std::vector<char> res;
+        for ( int i = 0; i < n; ++i )
+            for ( int j = 0; j < n; ++j )
+                for ( int k = 0; k < n; ++k )
+                    res.push_back( i != j && j != k && k != i && ccw( i, j, k ) );
+        EXPECT_FALSE( preds.failed() );
+        return res;
+    };
+    for ( bool withX : { false, true } )
+    {
+        const auto base = table( withX, false, false );
+        EXPECT_EQ( table( withX, true, false ), base );
+        EXPECT_EQ( table( withX, false, true ), base );
+    }
+}
+
 namespace
 {
 

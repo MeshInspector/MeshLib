@@ -98,10 +98,22 @@ MRMESH_API Expected<FaceBitSet> detectTunnelFaces( const MeshPart& mp, const Det
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region = {}, const DetectTunnelSettings& settings = {} );
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FillHoleNicelySettings& fillSettings, const FaceBitSet* region = {}, const DetectTunnelSettings& detectSettings = {} );
 
-/// for each vertex v, considers its neighborhood: the region of all triangles incident to the vertices within given edge-path distance from v;
-/// returns the triangles belonging to at least minNeighborhoods neighborhoods having more than one boundary with not-neighborhood triangles (e.g. wrapping around a thin handle or tunnel);
-/// mesh holes are not boundaries, so a neighborhood touching a hole can have several boundary paths instead of loops
-[[nodiscard]] MRMESH_API Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, int minNeighborhoods = 3, const ProgressCallback& cb = {} );
+struct MultiBoundaryNeighborhoodsSettings
+{
+    /// the neighborhood of a vertex v is the region of all triangles incident to the vertices within this edge-path distance from v
+    float radius = 0.5f;
+
+    /// a triangle is returned only if it belongs to at least this number of neighborhoods with several boundaries
+    int minNeighborhoods = 5;
+
+    /// if false, every boundary loop of a neighborhood is counted, including the ones passing along mesh holes or surrounding them;
+    /// if true, only the boundaries with not-neighborhood triangles are counted, so a neighborhood touching holes can have several boundary paths instead of loops
+    bool ignoreHoleBoundaries = false;
+};
+
+/// returns the triangles belonging to at least settings.minNeighborhoods vertex neighborhoods having more than one boundary
+/// (e.g. wrapping around a thin handle or tunnel)
+[[nodiscard]] MRMESH_API Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const MultiBoundaryNeighborhoodsSettings& settings = {}, const ProgressCallback& cb = {} );
 
 /// \}
 

@@ -598,7 +598,7 @@ Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region, const Det
     return eliminateTunnels( mesh, {}, region, detectSettings );
 }
 
-Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, int minNeighborhoods, const ProgressCallback& cb )
+Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const MultiBoundaryNeighborhoodsSettings& settings, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -631,7 +631,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
 
         td.builder.reset( metric );
         td.builder.addStart( v, 0 );
-        while ( td.builder.doneDistance() <= radius )
+        while ( td.builder.doneDistance() <= settings.radius )
         {
             const auto u = td.builder.growOneEdge().v;
             td.reached.set( u );
@@ -662,8 +662,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
             }
         }
 
-        // count the boundaries of the region with not-region faces: hole edges are skipped,
-        // so a loop of the region boundary passing through holes splits in several paths
+        // count the boundaries of the region; if hole edges are ignored,
+        // then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
         for ( auto e0 : td.bdList )
         {
@@ -672,6 +672,13 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
             if ( !td.bd.test( e0 ) )
                 continue; // already in a tracked loop
             trackLeftBoundaryLoop( topology, e0, td.loop, &td.region );
+            if ( !settings.ignoreHoleBoundaries )
+            {
+                for ( auto e : td.loop )
+                    td.bd.reset( e );
+                ++numBds;
+                continue;
+            }
             bool hasHole = false;
             for ( size_t i = 0; i < td.loop.size(); ++i )
             {
@@ -704,7 +711,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
     FaceBitSet res( topology.faceSize() );
     BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
     {
-        if ( numContaining[f].load( std::memory_order_relaxed ) >= minNeighborhoods )
+        if ( numContaining[f].load( std::memory_order_relaxed ) >= settings.minNeighborhoods )
             res.set( f );
     } );
     return res;

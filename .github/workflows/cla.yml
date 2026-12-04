@@ -26,8 +26,8 @@ jobs:
           exit 1
 
       - name: Record the acceptance once
-        # maintainers can edit the description too, so only the author's own event records the acceptance
-        if: github.event.sender.id == github.event.pull_request.user.id
+        # maintainers can edit the description too, so only the author's own event that adds the line records the acceptance
+        if: github.event.sender.id == github.event.pull_request.user.id && ( github.event.action == 'opened' || ( github.event.changes.body && !contains( github.event.changes.body.from, env.LINE ) ) )
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}

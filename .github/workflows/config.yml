@@ -416,30 +416,46 @@ jobs:
         id: set-macos-matrix
         env:
           DISABLED_BY_LABEL: ${{ steps.live-labels.outputs.tag-disable-macos-crossplatform }}
-          DISABLED_BY_VARIABLE: ${{ vars.DISABLE_BUILD_MACOS_CROSSPLATFORM }}
+          GITHUB_HOSTED_BY_LABEL: >-
+            ${{ steps.live-labels.outputs.tag-macos-crossplatform-github-hosted }}
+          RUNNER_BY_VARIABLE: ${{ vars.MACOS_CROSSPLATFORM_RUNNER }}
           VERSION_NAMESPACE: ${{ env.version_namespace }}
           MATRIX_FILE: .github/workflows/matrix/macos-config.json
         run: |
-          # The x64-cross leg needs the self-hosted crossplatform-build runner. Either
-          # switch drops it from the matrix, so that it is never scheduled:
-          #  - the PR label disable-build-macos-crossplatform, for that PR;
-          #  - the repository variable DISABLE_BUILD_MACOS_CROSSPLATFORM=true, for every
-          #    run, master and scheduled ones included, so that a release does not
-          #    depend on that runner.
-          if [[ "$DISABLED_BY_LABEL" == "true" || "$DISABLED_BY_VARIABLE" == "true" ]]; then
-            BUILD_CROSS=false
-            FILTER='del(.include[] | select(.arch == "x64-cross"))'
-          else
-            BUILD_CROSS=true
-            FILTER='.'
+          # The matrix file lists the x64-cross leg once per kind of runner (the field
+          # cross-runner), and at most one of the entries is scheduled:
+          #   self-hosted   - the crossplatform-build runner, the default;
+          #   github-hosted - a GitHub runner: slower, and independent of that runner;
+          #   none          - no x64-cross leg.
+          # The repository variable MACOS_CROSSPLATFORM_RUNNER chooses for every run,
+          # master and scheduled ones included, so that a release does not depend on the
+          # self-hosted runner. The PR labels macos-crossplatform-github-hosted and
+          # disable-build-macos-crossplatform choose for that PR.
+          CROSS_RUNNER="${RUNNER_BY_VARIABLE:-self-hosted}"
+          if [[ "$DISABLED_BY_LABEL" == "true" ]]; then
+            CROSS_RUNNER=none
+          elif [[ "$GITHUB_HOSTED_BY_LABEL" == "true" ]]; then
+            CROSS_RUNNER=github-hosted
           fi
-          echo "matrix=$(jq -c "$FILTER" "$MATRIX_FILE")" >> "$GITHUB_OUTPUT"
+          case "$CROSS_RUNNER" in
+            self-hosted | github-hosted | none) ;;
+            *)
+              echo "::error::MACOS_CROSSPLATFORM_RUNNER is '$CROSS_RUNNER':" \
+                "expected self-hosted, github-hosted or none"
+              exit 1
+              ;;
+          esac
+          echo "x64-cross leg: $CROSS_RUNNER"
+          FILTER='del(.include[]
+            | select(.arch == "x64-cross" and ."cross-runner" != $runner))'
+          MATRIX=$(jq -c --arg runner "$CROSS_RUNNER" "$FILTER" "$MATRIX_FILE")
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
           # The package of the leg goes to test releases only: the ones of PR runs, which
           # are versioned in a namespace of their own. A release of a master or scheduled
           # run would publish it unsigned: sign-notarize-macos-pkg.yml signs the x64 and
           # arm64 packages.
-          if [[ "$BUILD_CROSS" == "true" && -n "$VERSION_NAMESPACE" ]]; then
+          if [[ "$CROSS_RUNNER" != "none" && -n "$VERSION_NAMESPACE" ]]; then
             DISTRIBUTE_CROSS=true
           else
             DISTRIBUTE_CROSS=false

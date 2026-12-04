@@ -1,28 +1,36 @@
 # macOS Intel (x86_64) cross build on Apple Silicon
 
 Builds the **Intel (`x86_64`)** macOS target of MeshLib on an **Apple Silicon (`arm64`)**
-self-hosted runner with the **native arm64 toolchain cross-targeting x86_64**: cmake, ninja and
-clang run natively and emit x86_64 (`CMAKE_OSX_ARCHITECTURES=x86_64`), the dependencies come from
-vcpkg. The binaries run on Intel Macs, and on the build host under Rosetta, which is how CI
-tests them. The Build step takes about 2 minutes there against 12-17 on the GitHub-hosted Intel
-runner.
+runner with the **native arm64 toolchain cross-targeting x86_64**: cmake, ninja and clang run
+natively and emit x86_64 (`CMAKE_OSX_ARCHITECTURES=x86_64`), the dependencies come from vcpkg.
+The binaries run on Intel Macs, and on the build host under Rosetta, which is how CI tests
+them. On the self-hosted runner the Build step takes about 2 minutes against 12-17 on the
+GitHub-hosted Intel runner; the leg can also run on a GitHub-hosted arm64 runner (Build step
+about 10 minutes).
 
 ## Where it lives in CI
 
 - The `x64-cross` leg of
   [`matrix/macos-config.json`](../../.github/workflows/matrix/macos-config.json), run by the
   `macos-build-test` job of
-  [`build-test-macos.yml`](../../.github/workflows/build-test-macos.yml) on a runner labelled
-  `[self-hosted, macos, arm64, crossplatform-build]`. The cross-only steps (the shim setup in
-  [`setup-ci-environment.sh`](setup-ci-environment.sh),
+  [`build-test-macos.yml`](../../.github/workflows/build-test-macos.yml). The cross-only steps
+  (the shim setup in [`setup-ci-environment.sh`](setup-ci-environment.sh),
   `-DMR_PLATFORM=APPLE_x86_64`, `Verify x86_64 output`) are gated on `matrix.cross-osx-arch`.
-- Two switches drop the leg and the distribution tests of its package
-  ([`config.yml`](../../.github/workflows/config.yml), step `set-macos-matrix`), so that a down
-  or busy runner blocks neither the hosted macOS legs nor a release:
-  - the PR label `disable-build-macos-crossplatform`, for that PR;
-  - the repository variable `DISABLE_BUILD_MACOS_CROSSPLATFORM` set to `true`, for every run,
-    master and scheduled ones included. A run that already waits for the runner has to be
-    re-run to pick it up.
+- The matrix lists the leg once per kind of runner, and at most one of the entries is scheduled
+  ([`config.yml`](../../.github/workflows/config.yml), step `set-macos-matrix`):
+  - `self-hosted`, the default: a runner labelled
+    `[self-hosted, macos, arm64, crossplatform-build]`;
+  - `github-hosted`: the `macos-15` runner of GitHub. Slower (about 20 minutes with a warm
+    vcpkg cache, 45 with a cold one), and independent of the self-hosted runner;
+  - `none`: no leg, and no distribution tests of its package.
+- Two switches choose, so that a down or busy self-hosted runner blocks neither the hosted
+  macOS legs nor a release:
+  - the repository variable `MACOS_CROSSPLATFORM_RUNNER` set to one of the three values, for
+    every run, master and scheduled ones included;
+  - the PR labels `macos-crossplatform-github-hosted` and `disable-build-macos-crossplatform`,
+    for that PR.
+
+  A run that already waits for the runner has to be re-run to pick the choice up.
 - The leg produces `meshlib_x64-cross.pkg`. It is uploaded to test releases only: the draft
   releases of PR runs with the label `upload-binaries` or `full-ci`. There
   [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) installs it on
@@ -50,25 +58,30 @@ runner.
   runner: the cmake-driven compiles still use the native clang, and the x86_64 host tools vcpkg
   builds (boost's b2, CPython's own build steps) run under Rosetta. With `arm64-osx-meshlib` as
   the host triplet CPython is configured in cross mode and fails on an undeclared `sendfile`.
-  The first run builds every port from source (about 10 minutes); later runs restore them.
-- **The x86_64 Homebrew at `/usr/local`** (next to the native arm64 one) provides the x86_64
-  llvm-pgo keg and the GNU `make` for the bindings generation. The shim's `brew` wrapper makes
-  every `brew --prefix` in the job resolve to it.
+  The first run builds every port from source (about 10 minutes on the self-hosted runner, 27
+  on a GitHub-hosted one); later runs restore them.
+- **The x86_64 Homebrew at `/usr/local`** (next to the native arm64 one) is used when the runner
+  has it, which the self-hosted one does: it provides the x86_64 llvm-pgo keg and the GNU `make`
+  for the bindings, and the shim's `brew` wrapper makes every `brew --prefix` in the job resolve
+  to it. A GitHub-hosted runner has none: the native Homebrew stays in use there, with the arm64
+  keg and `make`.
+- **The Python bindings** are compiled with an explicit `-arch x86_64` (`EXTRA_CFLAGS` and
+  `EXTRA_LDFLAGS` of `scripts/mrbind/generate.mk`), so that either keg emits x86_64 modules.
 - **Rust bindings** are built with `CARGO_BUILD_TARGET=x86_64-apple-darwin` (the `target` input
   of `build-rust-bindings`). **Java bindings** are skipped: the host's arm64 JVM cannot load
   x86_64 libraries.
 
 ## What still runs under Rosetta
 
-1. The `/usr/local` brew (its Ruby is x86_64) and the x86_64 host tools of vcpkg.
-2. The bindings generation: `scripts/mrbind/generate.mk` has no target-arch flag and yields
-   x86_64 modules because the x86_64 `make` and the x86_64 keg's clang run translated. A native
-   `make` plus an explicit `-arch x86_64` would remove this.
+1. The x86_64 host tools of vcpkg.
+2. With the `/usr/local` brew: that brew itself (its Ruby is x86_64) and the compilation of the
+   Python bindings, where the x86_64 `make` and the x86_64 keg's clang run translated. On a
+   GitHub-hosted runner both are native.
 3. Running the Intel output: MRTest, MRTestC2, MeshViewer, the Python tests (with vcpkg's x86_64
-   `python3`), the Rust examples and tests. On this runner `DYLD_*` variables set in a step's
-   `env` are stripped by System Integrity Protection; export them inside the script.
+   `python3`), the Rust examples and tests. On the self-hosted runner `DYLD_*` variables set in
+   a step's `env` are stripped by System Integrity Protection; export them inside the script.
 
-## Provisioning a runner
+## Provisioning a self-hosted runner
 
 Run [`provision-runner.sh`](provision-runner.sh) as the CI service account (no sudo). Where root
 is needed (Rosetta 2, the `/usr/local` directory skeleton owned by the account) it prints the

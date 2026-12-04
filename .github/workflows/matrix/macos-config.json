@@ -53,7 +53,20 @@
         "crossplatform-build"
       ],
       "instance": "self-hosted-arm-x64-native",
-      "cross-osx-arch": "x86_64"
+      "cross-osx-arch": "x86_64",
+      "cross-runner": "self-hosted"
+    },
+    {
+      "arch": "x64-cross",
+      "config": "Release",
+      "lib-source": "vcpkg",
+      "compiler": "AppleClang",
+      "llvm-keg-version": "22.1.8_2",
+      "runner": "macos-15",
+      "instance": "macos-15",
+      "xcode-version": "16.4",
+      "cross-osx-arch": "x86_64",
+      "cross-runner": "github-hosted"
     },
     {
       "arch": "arm64",

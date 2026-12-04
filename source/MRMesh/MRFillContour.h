@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MRMeshFwd.h"
+#include "MRBitSet.h"
 
 namespace MR
 {
@@ -11,5 +12,21 @@ namespace MR
 /// please use \ref fillContourLeftByGraphCut for not-separating contours instead
 MRMESH_API FaceBitSet fillContourLeft( const MeshTopology & topology, const EdgePath & contour );
 MRMESH_API FaceBitSet fillContourLeft( const MeshTopology & topology, const std::vector<EdgePath> & contours );
+
+/// the faces to the left from contour(s), filled until their area exceeded the limit
+struct ContourLeftFill
+{
+    /// all faces to the left from the contour(s) if !exceeded, otherwise only a part of them
+    FaceBitSet region;
+
+    /// total area of the faces in region if !exceeded, otherwise the area that exceeded the limit
+    double area = 0;
+
+    /// the filling was stopped because the area of filled faces became larger than the limit
+    bool exceeded = false;
+};
+
+/// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea
+[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea );
 
 } //namespace MR

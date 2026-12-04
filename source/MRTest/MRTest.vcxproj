@@ -134,6 +134,7 @@
     <ClCompile Include="MRDistanceMapTests.cpp" />
     <ClCompile Include="MREdgePathsTests.cpp" />
     <ClCompile Include="MRFillContourByGraphCutTests.cpp" />
+    <ClCompile Include="MRFillContourTests.cpp" />
     <ClCompile Include="MRFillContours2DTests.cpp" />
     <ClCompile Include="MRFinallyTests.cpp" />
     <ClCompile Include="MRStacktraceTests.cpp" />

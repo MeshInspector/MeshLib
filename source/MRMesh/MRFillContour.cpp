@@ -1,6 +1,7 @@
 #include "MRFillContour.h"
 #include "MRMesh.h"
 #include "MRBitSet.h"
+#include "MRVector.h"
 #include "MRphmap.h"
 #include "MRTimer.h"
 #include <span>
@@ -44,7 +45,7 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
                 return false;
 
     // each edge here has a filled face on the left, and its two other edges are still to be crossed
-    std::vector<EdgeId> front, prevFront;
+    Vector<EdgeId> front, prevFront;
 
     // fills the face to the left from e
     auto fillLeft = [&]( EdgeId e )

@@ -476,7 +476,7 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     return filler.fillLeft( progress );
 }
 
-bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const std::vector<FaceId>& regionList,
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const Vector<FaceId>& regionList,
     UndirectedEdgeBitSet& cut )
 {
     const auto& topology = mesh.topology;

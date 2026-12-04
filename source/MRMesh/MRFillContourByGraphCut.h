@@ -77,7 +77,7 @@ MRMESH_API FaceBitSet segmentByGraphCut( const MeshTopology& topology, const Fac
  * \return false if the region has not exactly two boundary loops, or if a face is incident to both of them
  * \ingroup MeshSegmentationGroup
  */
-MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const std::vector<FaceId>& regionList,
+MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const Vector<FaceId>& regionList,
     UndirectedEdgeBitSet& cut );
 
 } //namespace MR

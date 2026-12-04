@@ -35,7 +35,7 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
 
     auto checkNeckCut = [&] ( const FaceBitSet& region )
     {
-        const std::vector<FaceId> regionList( begin( region ), end( region ) );
+        const Vector<FaceId> regionList( begin( region ), end( region ) );
         UndirectedEdgeBitSet cut;
         EXPECT_TRUE( findMinCutBetweenRegionBoundaries( mesh, region, regionList, cut ) );
         EXPECT_EQ( cut.count(), numSegments );
@@ -58,7 +58,7 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
     // closed mesh has no boundary loops
     const auto cube = makeCube();
     const auto& cubeFaces = cube.topology.getValidFaces();
-    const std::vector<FaceId> cubeList( begin( cubeFaces ), end( cubeFaces ) );
+    const Vector<FaceId> cubeList( begin( cubeFaces ), end( cubeFaces ) );
     UndirectedEdgeBitSet cubeCut;
     EXPECT_FALSE( findMinCutBetweenRegionBoundaries( cube, cubeFaces, cubeList, cubeCut ) );
     EXPECT_EQ( cubeCut.count(), 0 );

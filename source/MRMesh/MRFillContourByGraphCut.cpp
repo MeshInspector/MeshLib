@@ -1,5 +1,10 @@
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshTopology.h"
+#include "MRMesh.h"
+#include "MRRegionBoundary.h"
+#include "MREdgeMetric.h"
+#include "MRMapOrHashMap.h"
+#include "MRPartMapping.h"
 #include "MRMeshComponents.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
@@ -616,6 +621,57 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     GraphCut filler( topology, metric );
     filler.addFaces( source, sink );
     return filler.fillLeft( progress );
+}
+
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region,
+    const std::function<void( UndirectedEdgeId )>& onCutEdge )
+{
+    MR_TIMER;
+    const auto& topology = mesh.topology;
+
+    // the paths of region boundary loops between hole edges, or whole loops without hole edges
+    Vector<EdgePath> boundaries;
+    for ( auto loop : findLeftBoundary( topology, region ) )
+    {
+        std::rotate( loop.begin(), std::find_if( loop.begin(), loop.end(), [&] ( EdgeId e ) { return !topology.right( e ); } ), loop.end() );
+        for ( size_t i = 0; i < loop.size(); ++i )
+        {
+            if ( !topology.right( loop[i] ) )
+                continue;
+            if ( i == 0 || !topology.right( loop[i - 1] ) )
+                boundaries.emplace_back();
+            boundaries.back().push_back( loop[i] );
+        }
+    }
+    if ( boundaries.size() != 2 )
+        return false;
+
+    auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
+    auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
+    const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
+
+    auto leftPartFaces = [&] ( const EdgePath& boundary )
+    {
+        FaceBitSet res( part.topology.faceSize() );
+        for ( auto e : boundary )
+            res.set( getAt( src2tgtFaces, topology.left( e ) ) );
+        return res;
+    };
+    const auto source = leftPartFaces( boundaries[0] );
+    const auto sink = leftPartFaces( boundaries[1] );
+    if ( source.intersects( sink ) )
+        return false;
+
+    const auto segment = segmentByGraphCut( part.topology, source, sink, edgeLengthMetric( part ) );
+
+    for ( auto ue : undirectedEdges( part.topology ) )
+    {
+        const auto l = part.topology.left( ue );
+        const auto r = part.topology.right( ue );
+        if ( l && r && segment.test( l ) != segment.test( r ) )
+            onCutEdge( getAt( tgt2srcEdges, ue ).undirected() );
+    }
+    return true;
 }
 
 } // namespace MR

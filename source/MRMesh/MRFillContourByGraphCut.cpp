@@ -291,13 +291,14 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
         active_[side].assign( seeds_[side].vec.begin(), seeds_[side].vec.end() );
     }
 
-    // long paths and many orphans per augmentation, or too much work in total: push-relabel is faster
+    // too much work in total, or some work with long paths and many orphans per augmentation: push-relabel is faster
     const size_t maxWork = 16 * state_.size();
+    const size_t minWork = 4 * state_.size();
     const size_t maxWorkPerAugmentation = 500;
     size_t numCycles = 0;
     while ( !active_[Left].empty() )
     {
-        if ( work_ > maxWork || ( augmentations_ >= 64 && work_ > maxWorkPerAugmentation * augmentations_ ) )
+        if ( work_ > maxWork || ( work_ > minWork && work_ > maxWorkPerAugmentation * augmentations_ ) )
             return pushRelabel_( progress, numCycles );
 
         auto lf = active_[Left].front();

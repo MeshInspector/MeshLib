@@ -16,16 +16,23 @@ runner.
   `[self-hosted, macos, arm64, crossplatform-build]`. The cross-only steps (the shim setup in
   [`setup-ci-environment.sh`](setup-ci-environment.sh),
   `-DMR_PLATFORM=APPLE_x86_64`, `Verify x86_64 output`) are gated on `matrix.cross-osx-arch`.
-- The PR label `disable-build-macos-crossplatform` drops the leg
-  ([`config.yml`](../../.github/workflows/config.yml), step `set-macos-matrix`), so a down or busy
-  runner cannot hang the hosted macOS legs. It also drops the distribution tests of the package.
-- The leg produces `meshlib_x64-cross.pkg`;
-  [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) installs it on Intel
-  macOS 12 (a real Mac Pro), 15 and 26, checks that every Mach-O in it is x86_64 with a
-  deployment target of at most 12.0, and runs MeshViewer and the examples.
+- Two switches drop the leg and the distribution tests of its package
+  ([`config.yml`](../../.github/workflows/config.yml), step `set-macos-matrix`), so that a down
+  or busy runner blocks neither the hosted macOS legs nor a release:
+  - the PR label `disable-build-macos-crossplatform`, for that PR;
+  - the repository variable `DISABLE_BUILD_MACOS_CROSSPLATFORM` set to `true`, for every run,
+    master and scheduled ones included. A run that already waits for the runner has to be
+    re-run to pick it up.
+- The leg produces `meshlib_x64-cross.pkg`. It is uploaded to test releases only, the ones with
+  a namespace in the tag (`v1.2.3.4-pr-test`, PR runs with `upload-binaries` or `full-ci`);
+  there [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) installs it on
+  Intel macOS 12 (a real Mac Pro), 15 and 26, checks that every Mach-O in it is x86_64 with a
+  deployment target of at most 12.0, and runs MeshViewer and the examples. Version releases do
+  not carry it ([`upload-distributions.yml`](../../.github/workflows/upload-distributions.yml)):
+  `sign-notarize-macos-pkg.yml` signs the `x64` and `arm64` packages only.
 
 > **Intent:** once proven, this replaces the GitHub-hosted `macos-15-intel` x64 leg (Intel
-> runners are being retired). Until then both run and both packages are built.
+> runners are being retired). Until then both run, and releases ship the hosted `x64` package.
 
 ## How it works
 

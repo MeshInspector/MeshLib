@@ -16,7 +16,8 @@ on:
         required: true
         type: boolean
       test_macos_crossplatform:
-        # The *x64-cross.pkg exists only when the self-hosted cross build ran.
+        # The *x64-cross.pkg is in the release only when the self-hosted cross build ran
+        # and the release is a test one (config.yml, step set-macos-matrix).
         required: true
         type: boolean
       test_windows:
@@ -234,8 +235,8 @@ jobs:
           cmake --build build
           ./build/MeshModification
 
-  # The x64-cross legs are dropped when that build did not run: there is no
-  # *x64-cross.pkg to download then.
+  # The x64-cross legs are dropped when the release has no *x64-cross.pkg to
+  # download (test_macos_crossplatform is false).
   macos-test-matrix:
     if: ${{ inputs.test_macos }}
     runs-on: ubuntu-latest

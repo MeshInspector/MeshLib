@@ -144,6 +144,8 @@ jobs:
         uses: ./.github/actions/collect-runner-stats
         with:
           target_os: macos
+          # x64-cross stays an architecture of its own in the stats: another runner
+          # and a cross build, not comparable with the numbers of the hosted x64 leg.
           target_arch: ${{ matrix.arch }}
           cxx_compiler: ${{ steps.compilers.outputs.cxx-compiler }}
           build_config: ${{ matrix.config }}

@@ -11,6 +11,7 @@ runs:
     # The keg follows the brew prefix, not the host: /usr/local is x86_64 also on the
     # x86_64-on-arm64 cross runner. Custom prefixes carry the keg already.
     - name: Pick the keg architecture
+      id: keg-arch
       shell: bash
       run: |
         case "$(brew --prefix)" in
@@ -18,10 +19,12 @@ runs:
           /opt/homebrew) KEG_ARCH=arm64 ;;
           *)             KEG_ARCH="$(uname -m)" ;;
         esac
-        echo "KEG_ARCH=$KEG_ARCH" >> "$GITHUB_ENV"
+        echo "arch=$KEG_ARCH" >> "$GITHUB_OUTPUT"
 
     - name: Install llvm-pgo keg
       shell: bash
+      env:
+        KEG_ARCH: ${{ steps.keg-arch.outputs.arch }}
       run: |
         BP="$(brew --prefix)"
         KEG="$BP/Cellar/llvm-pgo/22.1.8_2"
@@ -49,6 +52,8 @@ runs:
 
     - name: Install the PGO ld64.lld into the keg
       shell: bash
+      env:
+        KEG_ARCH: ${{ steps.keg-arch.outputs.arch }}
       run: |
         BP="$(brew --prefix)"
         KEG="$BP/Cellar/llvm-pgo/22.1.8_2"

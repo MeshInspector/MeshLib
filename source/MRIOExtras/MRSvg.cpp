@@ -5,6 +5,7 @@
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
 #include "MRMesh/MRMatrix2.h"
+#include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
 
 #include <boost/fusion/include/adapt_struct.hpp>
@@ -165,7 +166,10 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcCorrectionOutOfRangeRadii
     auto r = cmd.radii;
-    if ( r == Vector2f{} )
+    // an arc with identical endpoints is omitted, and an arc with a zero radius is a straight line
+    if ( p1 == p2 )
+        return {};
+    if ( r.x == 0.f || r.y == 0.f )
         return { p2 };
     if ( r.x < 0.f )
         r.x *= -1.f;
@@ -177,11 +181,12 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };
-    assert( rp_.lengthSq() != 0.f );
-    const auto k1Sq = sqr( r.x * r.y ) / rp_.lengthSq() - 1;
-    assert( k1Sq >= 0.f );
+    // slightly negative from rounding errors if the radius is half of the chord
+    const auto k1Sq = std::max( 0.f, sqr( r.x * r.y ) / rp_.lengthSq() - 1 );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
-    assert( std::isfinite( k1 ) );
+    // the endpoints are too close for float, e.g. 1e-20 apart
+    if ( !std::isfinite( k1 ) )
+        return { p2 };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
 
@@ -207,8 +212,11 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         for ( auto& p : results )
             p = ellXfInv( p );
     }
-    assert( ( p1 - results.front() ).lengthSq() < 1e-6f );
-    assert( ( p2 - results.back() ).lengthSq() < 1e-6f );
+    // rounding errors grow with the magnitude of the center and the radii
+    assert( ( p1 - results.front() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
+    assert( ( p2 - results.back() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
+    // the following commands start from the exact end
+    results.back() = p2;
     results.erase( results.begin() );
     return results;
 }
@@ -325,8 +333,9 @@ Expected<std::vector<Path::Command>> parsePath( std::string_view str )
     constexpr auto qscurveto = rule<class qscurveto, Path::QuadraticBezier>{ "qscurveto" }
                              = eps[_( cmd.shorthand = true )] >> point[_( cmd.end = val )];
 
+    // a flag is a single character, so "11" is two flags
     constexpr auto arc = rule<class arc, Path::EllipticalArc>{ "arc" }
-                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> int_[_( cmd.largeArc = (bool)val )] >> int_[_( cmd.sweep = (bool)val )] >> point[_( cmd.end = val )];
+                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> char_( '0', '1' )[_( cmd.largeArc = val == '1' )] >> char_( '0', '1' )[_( cmd.sweep = val == '1' )] >> point[_( cmd.end = val )];
 
 #undef _
 
@@ -461,14 +470,19 @@ private:
 
     Expected<Contours2f> parsePath_( XMLElement* elem ) const
     {
-        const std::string_view d = elem->Attribute( "d" );
+        // an empty path is valid and draws nothing
+        const char* d = elem->Attribute( "d" );
+        if ( !d || trim( d ).empty() )
+            return {};
         const auto commands = parser::parsePath( d );
         if ( !commands )
             return unexpected( std::move( commands.error() ) );
 
         Contours2f results;
         Vector2f pos{};
+        // a smooth curve reflects the control point of the previous curve only if it is of the same kind
         std::optional<Vector2f> nextCurveControlPoint{};
+        bool cubicControlPoint = false;
         results.emplace_back();
         for ( const auto& command : *commands )
         {
@@ -523,8 +537,9 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || !cubicControlPoint )
                         nextCurveControlPoint = pos;
+                    cubicControlPoint = true;
                     for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
                         results.back().emplace_back( p );
 
@@ -535,8 +550,9 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || cubicControlPoint )
                         nextCurveControlPoint = pos;
+                    cubicControlPoint = false;
                     for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
                         results.back().emplace_back( p );
 
@@ -611,17 +627,17 @@ private:
 
     Expected<Contours2f> parsePolygon_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
-        auto points = parser::parsePoints( pointsStr );
-        if ( !points )
-            return unexpected( std::move( points.error() ) );
-        close( *points );
-        return { { std::move( *points ) } };
+        auto res = parsePolyline_( elem );
+        if ( res && !res->empty() )
+            close( res->front() );
+        return res;
     }
 
     Expected<Contours2f> parsePolyline_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
+        const char* pointsStr = elem->Attribute( "points" );
+        if ( !pointsStr || trim( pointsStr ).empty() )
+            return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )
             return unexpected( std::move( points.error() ) );
@@ -638,13 +654,14 @@ private:
         auto ry = elem->FloatAttribute( "ry", 0.f );
         if ( width == 0.f || height == 0.f )
             return {};
+        // like its equivalent path in SVG, which sets the dash pattern, the rect starts at ( x + rx, y ) and goes in +x direction
         if ( rx == 0.f && ry == 0.f )
         {
             Contour2f rect {
                 { x, y },
-                { x, y + height },
-                { x + width, y + height },
                 { x + width, y },
+                { x + width, y + height },
+                { x, y + height },
                 { x, y },
             };
             return { { std::move( rect ) } };
@@ -661,7 +678,7 @@ private:
             if ( height / 2.f < ry )
                 ry = height / 2.f;
 
-            Contour2f points;
+            Contour2f points{ Vector2f{ x + rx, y } };
             for ( auto p : getEllipsePoints( {
                 .cx = x + width - rx,
                 .cy = y + ry,
@@ -698,7 +715,8 @@ private:
                 .a1 = -PI2_F,
             } ) )
                 points.emplace_back( p );
-            close( points );
+            // the last arc ends at the start up to rounding errors
+            points.back() = points.front();
             return { { std::move( points ) } };
         }
     }

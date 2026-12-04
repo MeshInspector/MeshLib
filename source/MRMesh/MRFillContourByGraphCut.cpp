@@ -350,6 +350,7 @@ void GraphCut::adapt_( int side )
         {
             // parent has not been found
             filled_[side].reset( f );
+            EdgeId otherSideParent;
             for ( EdgeId e : leftRing( topology_, f ) )
             {
                 auto r = topology_.right( e );
@@ -360,12 +361,16 @@ void GraphCut::adapt_( int side )
                     assert( filled_[side].test( r ) );
                     addOrphan_( r, side );
                 }
-                if ( filled_[1 - side].test( r ) )
-                {
-                    auto cap = capacity_[side == Left ? e : e.sym()];
-                    if ( cap > 0 )
-                        active_[1 - side].push_front( r );
-                }
+                if ( !otherSideParent && filled_[1 - side].test( r ) && capacity_[e] != ContourEdge && capacity_[side == Left ? e : e.sym()] > 0 )
+                    otherSideParent = e;
+            }
+            if ( otherSideParent )
+            {
+                // join the tree of the other side immediately instead of waiting for its growth
+                filled_[1 - side].set( f );
+                setParent_( f, otherSideParent, 1 - side );
+                assert( checkNotSaturatedPath_( f, 1 - side ) );
+                active_[1 - side].push_front( f );
             }
         }
     }

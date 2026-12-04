@@ -76,6 +76,8 @@ IF(NOT MRIOEXTRAS_NO_LAS)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_LUNASVG)
+  # static plutovg 1.3.1 links Threads::Threads, but its config does not find it
+  find_package(Threads)
   # found first with the hints, since lunasvg's config looks for it without them
   find_package(plutovg CONFIG REQUIRED
     HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"

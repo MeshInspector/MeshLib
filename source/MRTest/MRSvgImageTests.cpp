@@ -132,15 +132,15 @@ TEST( MRIOExtras, SvgImageCurrentColor )
 
 TEST( MRIOExtras, SvgImageDashes )
 {
-    // a stroke through the only row of pixels, dash ends are on pixel borders; alpha of at least hi is '#', at most lo is '.', otherwise '?'
-    const auto row = [] ( const std::string& stroke, int lo = 0, int hi = 255 )
+    // a stroke through the only row of pixels, dash ends are on pixel borders; opaque is '#', transparent is '.', otherwise '?'
+    const auto row = [] ( const std::string& stroke )
     {
         const auto image = rasterize( R"svg(<svg viewBox="0 0 10 1"><path stroke="#000" )svg" + stroke + "/></svg>", { 10, 1 } );
         if ( !image )
             return image.error();
         std::string res;
         for ( const auto& c : image->pixels )
-            res += c.a >= hi ? '#' : c.a <= lo ? '.' : '?';
+            res += c.a == 255 ? '#' : c.a == 0 ? '.' : '?';
         return res;
     };
     EXPECT_EQ( row( R"(d="M0 0.5H8" stroke-dasharray="2")" ), "##..##...." );
@@ -162,6 +162,18 @@ TEST( MRIOExtras, SvgImageFeatures )
     const Color expected[] = { Color::red(), Color::red(), Color::blue(), Color::blue(), Color::green(), Color::green(), Color::black(), Color::transparent() };
     for ( int x = 0; x < 8; ++x )
         EXPECT_EQ( ( *image )[Vector2i( x, 0 )], expected[x] ) << x;
+}
+
+// a file as saved by editors: BOM, XML declaration, comment, DOCTYPE; text is not drawn, since no fonts are loaded
+TEST( MRIOExtras, SvgImageProlog )
+{
+    const auto image = rasterize( "\xEF\xBB\xBF" R"(<?xml version="1.0" encoding="UTF-8"?><!-- comment -->)"
+        R"(<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">)"
+        R"(<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="#f00"/><text x="1" y="1" font-size="1">W</text></svg>)", { 20, 10 } );
+    ASSERT_TRUE( image ) << image.error();
+    for ( int y = 0; y < 10; ++y )
+        for ( int x = 0; x < 20; ++x )
+            EXPECT_EQ( ( *image )[Vector2i( x, y )], x < 10 ? Color::red() : Color::transparent() ) << x << ' ' << y;
 }
 
 // an image is drawn from a data: URI

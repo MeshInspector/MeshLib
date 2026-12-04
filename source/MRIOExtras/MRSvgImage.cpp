@@ -26,6 +26,12 @@ Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& reso
 
 Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resolution )
 {
+    // lunasvg 3.5.0 does not skip a UTF-8 BOM
+    if ( hasBom( { data, size } ) )
+    {
+        data += 3;
+        size -= 3;
+    }
     const auto doc = lunasvg::Document::loadFromData( data, size );
     if ( !doc )
         return unexpected( "Failed to parse SVG" );

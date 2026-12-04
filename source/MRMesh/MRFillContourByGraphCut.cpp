@@ -484,30 +484,23 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
     if ( loops.size() != 2 )
         return false;
 
-    auto leftFaces = [&] ( const EdgeLoop& loop )
-    {
-        FaceBitSet res( mesh.topology.faceSize() );
-        for ( auto e : loop )
-            res.set( mesh.topology.left( e ) );
-        return res;
-    };
-    const auto source = leftFaces( loops[0] );
-    const auto sink = leftFaces( loops[1] );
-    if ( source.intersects( sink ) )
-        return false;
-
     auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
     auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
     const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
 
-    auto toPart = [&] ( const FaceBitSet& fs )
+    auto leftPartFaces = [&] ( const EdgeLoop& loop )
     {
         FaceBitSet res( part.topology.faceSize() );
-        for ( auto f : fs )
-            res.set( getAt( src2tgtFaces, f ) );
+        for ( auto e : loop )
+            res.set( getAt( src2tgtFaces, mesh.topology.left( e ) ) );
         return res;
     };
-    const auto segment = segmentByGraphCut( part.topology, toPart( source ), toPart( sink ), edgeLengthMetric( part ) );
+    const auto source = leftPartFaces( loops[0] );
+    const auto sink = leftPartFaces( loops[1] );
+    if ( source.intersects( sink ) )
+        return false;
+
+    const auto segment = segmentByGraphCut( part.topology, source, sink, edgeLengthMetric( part ) );
 
     if ( cut.size() < mesh.topology.undirectedEdgeSize() )
         cut.resize( mesh.topology.undirectedEdgeSize() );

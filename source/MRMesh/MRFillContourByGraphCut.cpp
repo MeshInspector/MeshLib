@@ -6,6 +6,7 @@
 #include "MRMapOrHashMap.h"
 #include "MRPartMapping.h"
 #include "MRMeshComponents.h"
+#include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
 #include "MRBitSetParallelFor.h"

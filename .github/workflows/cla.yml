@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   cla:
+    name: CLA
     # only pull requests from forks: the MeshInspector team pushes its branches to this repository
     if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
@@ -18,17 +19,21 @@ jobs:
       RECORD: accepted the MeshLib Contributor License Agreement version 1.0
     steps:
       # the description is only tested in the expression, it never reaches the shell
-      - if: ${{ !contains( github.event.pull_request.body, env.LINE ) }}
+      - name: Check the acceptance line
+        if: ${{ !contains( github.event.pull_request.body, env.LINE ) }}
         run: |
           echo "::error::Add the line '$LINE' to the pull request description, see https://github.com/MeshInspector/MeshLib/blob/master/CONTRIBUTING.md#contributor-license-agreement"
           exit 1
 
       - name: Record the acceptance once
+        # maintainers can edit the description too, so only the author's own event records the acceptance
+        if: github.event.sender.id == github.event.pull_request.user.id
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
         run: |
           if ! gh pr view "$PR" --json comments --jq '.comments[] | select( .author.login | startswith( "github-actions" ) ) | .body' | grep -qF "$RECORD"; then
-            gh pr comment "$PR" --body "\`$AUTHOR\` $RECORD in the pull request description."
+            gh pr comment "$PR" --body "\`$AUTHOR\` (user id $AUTHOR_ID) $RECORD in the pull request description."
           fi

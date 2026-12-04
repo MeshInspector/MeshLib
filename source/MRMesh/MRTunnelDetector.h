@@ -98,10 +98,6 @@ MRMESH_API Expected<FaceBitSet> detectTunnelFaces( const MeshPart& mp, const Det
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region = {}, const DetectTunnelSettings& settings = {} );
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FillHoleNicelySettings& fillSettings, const FaceBitSet* region = {}, const DetectTunnelSettings& detectSettings = {} );
 
-/// for each vertex v, considers the region of all triangles having all their vertices within given edge-path distance from v,
-/// and returns the vertices where that region has more than one boundary loop (e.g. it wraps around a thin handle or tunnel, or surrounds a mesh hole)
-[[nodiscard]] MRMESH_API Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float radius, const ProgressCallback& cb = {} );
-
 /// \}
 
 } // namespace MR

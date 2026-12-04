@@ -52,6 +52,9 @@
     <ClCompile Include="MRTunnelDetectorTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRMultiBoundaryNeighborhoodsTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRLocalConvexityTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

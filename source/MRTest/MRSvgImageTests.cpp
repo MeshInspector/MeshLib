@@ -192,7 +192,7 @@ TEST( MRIOExtras, SvgImageErrors )
         ASSERT_FALSE( image ) << svg;
         EXPECT_EQ( image.error(), error ) << svg;
     }
-    for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ) } )
+    for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ), Vector2i( 23200, 23200 ) } )
     {
         const auto invalid = rasterize( R"(<svg viewBox="0 0 2 1"/>)", res );
         ASSERT_FALSE( invalid ) << res.x << " " << res.y;

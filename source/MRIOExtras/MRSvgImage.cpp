@@ -7,7 +7,6 @@
 #include <lunasvg/lunasvg.h>
 
 #include <algorithm>
-#include <cstring>
 #include <fstream>
 
 namespace MR::ImageLoad
@@ -35,17 +34,21 @@ Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resoluti
     if ( !( width > 0 && height > 0 ) )
         return unexpected( "SVG has empty size" );
 
-    lunasvg::Bitmap bitmap( resolution.x, resolution.y );
-    if ( bitmap.isNull() )
+    // plutovg needs each side below 2^15 and computes byte sizes of the image in int
+    if ( resolution.x <= 0 || resolution.y <= 0 || resolution.x >= 32768 || resolution.y >= 32768
+        || size_t( resolution.x ) * size_t( resolution.y ) >= ( size_t( 1 ) << 29 ) )
         return unexpected( "Invalid image resolution" );
+
+    Image image{ .pixels = std::vector<Color>( size_t( resolution.x ) * resolution.y, Color::transparent() ), .resolution = resolution };
+    lunasvg::Bitmap bitmap( ( uint8_t* )image.pixels.data(), resolution.x, resolution.y, resolution.x * 4 );
     const float scale = std::min( resolution.x / width, resolution.y / height );
     doc->render( bitmap, lunasvg::Matrix( scale, 0, 0, scale, ( resolution.x - scale * width ) / 2, ( resolution.y - scale * height ) / 2 ) );
     bitmap.convertToRGBA();
 
-    Image image{ .pixels = std::vector<Color>( size_t( resolution.x ) * resolution.y ), .resolution = resolution };
     // bitmap rows go from top to bottom, image rows from bottom to top
-    for ( int y = 0; y < resolution.y; ++y )
-        std::memcpy( &image.pixels[size_t( resolution.y - 1 - y ) * resolution.x], bitmap.data() + size_t( y ) * bitmap.stride(), resolution.x * sizeof( Color ) );
+    const auto row = [&] ( int y ) { return image.pixels.begin() + size_t( y ) * resolution.x; };
+    for ( int y = 0; y < resolution.y / 2; ++y )
+        std::swap_ranges( row( y ), row( y + 1 ), row( resolution.y - 1 - y ) );
     return image;
 }
 

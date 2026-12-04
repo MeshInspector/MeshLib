@@ -481,46 +481,51 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
-    auto isLeftBd = [&] ( EdgeId e )
-    {
-        const auto r = topology.right( e );
-        return !r || !region.test( r );
-    };
-
-    // every boundary edge belongs to exactly one boundary loop
-    EdgeId firstBd;
-    size_t numBd = 0;
+    // the edges with a region face on the left and a not-region face or a hole on the right
+    EdgePath bdEdges;
     for ( auto f : regionList )
         for ( auto e : leftRing( topology, f ) )
-            if ( isLeftBd( e ) )
-            {
-                if ( !firstBd )
-                    firstBd = e;
-                ++numBd;
-            }
-    if ( !firstBd )
-        return false;
+            if ( const auto r = topology.right( e ); !r || !region.test( r ) )
+                bdEdges.push_back( e );
+    std::sort( bdEdges.begin(), bdEdges.end() );
 
-    const auto loop0 = trackLeftBoundaryLoop( topology, firstBd, &region );
-    if ( loop0.size() >= numBd )
-        return false;
-    auto sorted0 = loop0;
-    std::sort( sorted0.begin(), sorted0.end() );
-    EdgeId secondBd;
-    for ( auto f : regionList )
+    // the boundaries are the paths of the loops between holes, or whole loops without holes
+    EdgePath boundaries[2];
+    int numBoundaries = 0;
+    BitSet tracked( bdEdges.size() );
+    EdgeLoop loop;
+    for ( size_t i = 0; i < bdEdges.size(); ++i )
     {
-        for ( auto e : leftRing( topology, f ) )
-            if ( isLeftBd( e ) && !std::binary_search( sorted0.begin(), sorted0.end(), e ) )
+        if ( tracked.test( i ) )
+            continue;
+        trackLeftBoundaryLoop( topology, bdEdges[i], loop, &region );
+        for ( auto e : loop )
+        {
+            const auto it = std::lower_bound( bdEdges.begin(), bdEdges.end(), e );
+            assert( it != bdEdges.end() && *it == e );
+            tracked.set( size_t( it - bdEdges.begin() ) );
+        }
+        // start the loop from a hole edge, if any, so that no boundary passes over the loop's end
+        std::rotate( loop.begin(), std::find_if( loop.begin(), loop.end(), [&] ( EdgeId e ) { return !topology.right( e ); } ), loop.end() );
+        bool inBoundary = false;
+        for ( auto e : loop )
+        {
+            if ( !topology.right( e ) )
             {
-                secondBd = e;
-                break;
+                inBoundary = false;
+                continue;
             }
-        if ( secondBd )
-            break;
+            if ( !inBoundary )
+            {
+                if ( numBoundaries == 2 )
+                    return false;
+                ++numBoundaries;
+                inBoundary = true;
+            }
+            boundaries[numBoundaries - 1].push_back( e );
+        }
     }
-    assert( secondBd );
-    const auto loop1 = trackLeftBoundaryLoop( topology, secondBd, &region );
-    if ( loop0.size() + loop1.size() != numBd )
+    if ( numBoundaries != 2 )
         return false;
 
     // copy of the region, part face i is regionList[i]
@@ -546,16 +551,16 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
         points.push_back( mesh.points[v] );
     const auto part = Mesh::fromTriangles( std::move( points ), t );
 
-    auto leftPartFaces = [&] ( const EdgeLoop& loop )
+    auto leftPartFaces = [&] ( const EdgePath& boundary )
     {
         FaceBitSet res( part.topology.faceSize() );
-        for ( auto e : loop )
+        for ( auto e : boundary )
             res.set( part.topology.left( part.topology.findEdge(
                 src2tgtVerts.at( topology.org( e ) ), src2tgtVerts.at( topology.dest( e ) ) ) ) );
         return res;
     };
-    const auto source = leftPartFaces( loop0 );
-    const auto sink = leftPartFaces( loop1 );
+    const auto source = leftPartFaces( boundaries[0] );
+    const auto sink = leftPartFaces( boundaries[1] );
     if ( source.intersects( sink ) )
         return false;
 

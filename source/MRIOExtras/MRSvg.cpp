@@ -871,6 +871,11 @@ private:
             return res;
         if ( unsupported )
             return unexpected( "Unsupported SVG element " + std::string( name ) );
+        // the shared readers of geometry attributes ignore units, which would give a wrong size
+        if ( shape || use )
+            for ( const char* attr : { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2" } )
+                if ( const char* value = elem->Attribute( attr ); value && !parser::parseNumber( value ) )
+                    return unexpected( "Failed to parse number " + std::string( value ) );
 
         // an element with opacity is drawn in a separate layer
         opacity = std::clamp( opacity, 0.f, 1.f );

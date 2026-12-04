@@ -308,6 +308,9 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"svg(<path d="M0 0.5H2" stroke="#000" transform="skewX(10)"/>)svg", "Unsupported SVG stroke under non-uniform scale or skew" },
         { R"(<path d="M0 0.5H2" stroke="#000" stroke-width="0.5mm"/>)", "Failed to parse number 0.5mm" },
         { R"(<g opacity="50%"/>)", "Failed to parse number 50%" },
+        { R"(<rect width="50%" height="1"/>)", "Failed to parse number 50%" },
+        { R"(<circle r="2mm"/>)", "Failed to parse number 2mm" },
+        { R"svg(<defs><rect id="a" width="1" height="1"/></defs><use href="#a" x="1em"/>)svg", "Failed to parse number 1em" },
         { R"(<g stroke-dasharray="1px 2em"/>)", "Invalid stroke-dasharray 1px 2em" },
     };
     for ( const auto& [shapes, error] : errors )
@@ -320,6 +323,11 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     const auto unsupportedAspect = rasterize( R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)", { 2, 2 } );
     ASSERT_FALSE( unsupportedAspect );
     EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
+
+    // the size of the root is ignored when it has a view box, and px is the default unit of geometry
+    const auto percentRoot = rasterize( R"(<svg width="100%" height="100%" viewBox="0 0 2 1"><rect width="1px" height="1"/></svg>)", { 2, 1 } );
+    ASSERT_TRUE( percentRoot ) << percentRoot.error();
+    EXPECT_EQ( ( *percentRoot )[Vector2i( 0, 0 )], Color::black() );
 
     for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ) } )
     {

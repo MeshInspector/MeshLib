@@ -2063,9 +2063,9 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     EXPECT_FALSE( preds.failed() );
 
     // the definitions that make addPoint fail: a triangle twice (also with its vertices in another order), a triangle with two vertices of f
-    // (whose cut is a side), f itself, repeated ids in a triangle, and two cuts whose crossing is another point also after the perturbation:
-    // by triangles through a vertex of f, which they cross at, as two folds from it, and by triangles with a common edge, which they cross
-    // where that edge crosses f
+    // (whose cut is a side), f itself, repeated ids in a triangle, and two cuts by triangles through a vertex of f, as two folds from it,
+    // whose crossing is that vertex also after the perturbation (while the crossing of two cuts by triangles with a common edge is that
+    // of the edge moved along them, see CutTrianglePredicatesDeltaCrossing)
     const PreciseCutPoint broken[] =
     {
         crossing( p, p ),
@@ -2074,7 +2074,6 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
         crossing( f, p ),
         crossing( p, { q[0], q[1], q[0] } ),
         crossing( { f[0], vert( 20, -2, -4, 2 ), vert( 21, -4, -2, -2 ) }, { vert( 22, 2, -6, 1 ), f[0], vert( 23, -4, 2, -1 ) } ),
-        // two cuts by triangles with a common edge are a crossing defined alike with the crossings of that edge (see deltaShift_)
     };
     for ( const auto& x : broken )
     {

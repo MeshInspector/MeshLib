@@ -1503,9 +1503,9 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
     {
         return int( hasVert( t, tri_[0].id ) ) + int( hasVert( t, tri_[1].id ) ) + int( hasVert( t, tri_[2].id ) ) >= 2;
     };
-    // the crossing is another point also after the perturbation if both triangles have a corner of this triangle, which they cross at,
-    // or two common vertices, whose edge they cross where it crosses this triangle (and the same triangle if three, while distinct
-    // triangles in one plane give parallel cuts, which cross at the limit of their perturbed crossing, see below)
+    // the crossing is another point also after the perturbation if both triangles have a corner of this triangle, which they cross at;
+    // triangles with two common vertices come as the crossing of their edge (see addPoint), and three are the same triangle, while distinct
+    // triangles in one plane give parallel cuts, which cross at the limit of their perturbed crossing (see below)
     const int numCommon = int( hasVert( p.tri, p.tri2[0].id ) ) + int( hasVert( p.tri, p.tri2[1].id ) ) + int( hasVert( p.tri, p.tri2[2].id ) );
     auto atCorner = [&]
     {
@@ -1590,8 +1590,8 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
     }
     if ( !valid )
     {
-        // repeated ids, a triangle taken twice, along a side or this one, cuts crossing at a corner or at the crossing of a common edge, or cuts
-        // that do not cross also after the perturbation, or whose crossing goes to infinity
+        // repeated ids, a triangle taken twice, along a side or this one, cuts crossing at a corner, or cuts that do not cross also after
+        // the perturbation, or whose crossing goes to infinity
         fail_();
         c.dSign = 1;
         c.exact = { FastInt256( tri_[0].pt[kx_] ), FastInt256( tri_[0].pt[ky_] ), FastInt256( 1 ) }; // any point, since the answers are arbitrary now
@@ -1838,7 +1838,7 @@ std::optional<Vector2i> CutTrianglePredicates::shiftDirection_( VertId p, VertId
 /// of the vertices, and so its crossing with the plane of normal n by delta * ( u - ( n.u ) / ( n.d ) * d ), d = b - a, along the cut of the plane
 /// by the plane of ab and u, into the angle between the cuts by the triangles of the edge (the same for either direction of the segment and
 /// either orientation of the triangle); or by -delta * u if the triangles of another edge defined alike are in that angle, so that the sheets
-/// of the edges that touch along the segment give contours that do not cross; nullopt without a wedge, or if the segment is parallel to the plane
+/// of the edges that touch along the segment give contours that do not cross; nullopt without a wedge, or without a normal (see shiftNormal_)
 std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertId p ) const
 {
     const auto & points = impl_->points;

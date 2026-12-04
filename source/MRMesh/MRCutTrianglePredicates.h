@@ -49,7 +49,8 @@ struct MR_BIND_IGNORE PreciseCutPoint
 /// or away from them if the triangles of another edge defined alike are in the angle between its own ones, so that the contours of two edges
 /// whose sheets touch along the segment without crossing do not cross either, while those of crossing sheets do;
 /// a crossing of two cuts is the point where the perturbed planes of the triangle and of the two cuts meet, so it is on the side
-/// of every other plane that the perturbation puts it on, as a vertex is;
+/// of every other plane that the perturbation puts it on, as a vertex is, unless the cuts are by triangles with a common edge:
+/// then it is the crossing of that edge moved by the shifts of the edges of the cuts along them, defined alike with the crossings of those edges;
 /// the sweep goes over the projection of the perturbed triangle on the plane of the two axes least aligned with its normal
 /// (dropping the axis of the largest component of the normal, the first one of equal components, or the axis of the leading
 /// term of the perturbed normal if the exact one is zero), meeting the points in the order of one linear functional,
@@ -85,8 +86,9 @@ public:
     /// cross the plane of its triangle, two cuts by the same triangle (with three common vertex ids, while distinct triangles in one plane
     /// give two parallel cuts, which cross as said above), a cut along a side or by this triangle (by a triangle with two or three corners
     /// of this triangle), two cuts whose crossing is another point also after the perturbation (by triangles with a common corner of this
-    /// triangle, or with two common vertices, whose edge they cross where it crosses this triangle), and two cuts that stay parallel
-    /// after the perturbation or whose crossing goes to infinity as it vanishes are failures (see failed)
+    /// triangle, which they cross at), and two cuts that stay parallel after the perturbation or whose crossing goes to infinity as it vanishes
+    /// are failures (see failed); two cuts by triangles with a common edge cross where that edge crosses this triangle, moved by the shifts
+    /// of the edges along the cuts (see CutTrianglePredicates)
     MRMESH_API void addPoint( VertId v, const PreciseCutPoint & p );
 
     /// whether point p comes before point q along the sweep: a strict total order, unless reset or addPoint failed (see failed)
@@ -134,8 +136,8 @@ public:
 
     /// whether the input broke a precondition that reset or addPoint checks, or a predicate met points it cannot tell apart: two points
     /// defined alike that the shifts of their edges do not tell apart (a vertex twice, crossings of a side, crossings without wedges or
-    /// with the same one, or with the segment parallel to the triangle before the perturbation, as with a zero normal, or crossings of
-    /// the same two cuts), three points defined alike with their shifts on one line, two points defined alike on a known line (see ccwByLines)
+    /// with the same one, or crossings of the same two cuts), three points defined alike with their shifts on one line but not on the line
+    /// of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
     /// the perturbation, three points off the sides on one line also after the perturbation and without a crossing of two cuts among them
     /// (as three crossings of one cut by edges, while valid input has two at most, apart from points defined alike), or points whose expansion

@@ -65,8 +65,12 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
     ASSERT_TRUE( stripRes.has_value() );
     // near the ends of the strip, a neighborhood has a boundary only on one side
     for ( auto f : strip.topology.getValidFaces() )
+    {
         if ( const auto x = strip.triCenter( f ).x; x > 0.5f && x < 0.1f * nx - 0.5f )
+        {
             EXPECT_TRUE( stripRes->test( f ) );
+        }
+    }
 
     // with a smaller minimum, more triangles near the ends of the strip are selected; no triangle is in that many neighborhoods
     const auto stripRes1 = findMultiBoundaryNeighborhoods( strip, 0.5f, 1 );

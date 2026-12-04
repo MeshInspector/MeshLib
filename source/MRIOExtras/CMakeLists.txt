@@ -80,6 +80,8 @@ IF(NOT MRIOEXTRAS_NO_LUNASVG)
   find_package(plutovg CONFIG REQUIRED
     HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
   )
+  # must be the lunasvg MeshLib builds (vcpkg overlay port, thirdparty submodule or CPM): a stock one reads the files an SVG refers to,
+  # and its LUNASVG_DISABLE_EXTERNAL_RESOURCES is a PRIVATE define that cannot be checked here
   find_package(lunasvg CONFIG REQUIRED
     HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
   )

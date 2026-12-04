@@ -484,7 +484,7 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
     const auto& topology = mesh.topology;
 
     // the paths of region boundary loops between hole edges, or whole loops without hole edges
-    std::vector<EdgePath> boundaries;
+    Vector<EdgePath> boundaries;
     for ( auto loop : findLeftBoundary( topology, region ) )
     {
         std::rotate( loop.begin(), std::find_if( loop.begin(), loop.end(), [&] ( EdgeId e ) { return !topology.right( e ); } ), loop.end() );

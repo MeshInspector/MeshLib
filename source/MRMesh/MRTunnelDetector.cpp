@@ -610,6 +610,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
         Vector<VertId> reachedList;
         FaceBitSet region;
         Vector<FaceId> regionList;
+        EdgeBitSet bd;
+        Vector<EdgeId> bdList;
         EdgeLoop loop;
         FaceBitSet res;
     };
@@ -624,6 +626,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
             td.region.resize( topology.faceSize() );
             td.res.resize( topology.faceSize() );
         }
+        if ( td.bd.size() != topology.edgeSize() )
+            td.bd.resize( topology.edgeSize() );
 
         td.builder.reset( metric );
         td.builder.addStart( v, 0 );
@@ -645,9 +649,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
             }
         }
 
-        // every boundary edge belongs to exactly one boundary loop, so there are several loops iff the first one does not take all of them
-        EdgeId firstBd;
-        size_t numBd = 0;
+        // all edges with the region on the left and not-region face or hole on the right
         for ( auto f : td.regionList )
         {
             for ( auto e : leftRing( topology, f ) )
@@ -655,18 +657,37 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
                 const auto r = topology.right( e );
                 if ( r && td.region.test( r ) )
                     continue;
-                if ( !firstBd )
-                    firstBd = e;
-                ++numBd;
+                td.bd.set( e );
+                td.bdList.push_back( e );
             }
         }
-        if ( firstBd )
+
+        // count the boundaries of the region with not-region faces: hole edges are skipped,
+        // so a loop of the region boundary passing through holes splits in several paths
+        int numBds = 0;
+        for ( auto e0 : td.bdList )
         {
-            trackLeftBoundaryLoop( topology, firstBd, td.loop, &td.region );
-            if ( td.loop.size() < numBd )
-                for ( auto f : td.regionList )
-                    td.res.set( f );
+            if ( numBds > 1 )
+                break;
+            if ( !td.bd.test( e0 ) )
+                continue; // already in a tracked loop
+            trackLeftBoundaryLoop( topology, e0, td.loop, &td.region );
+            bool hasHole = false;
+            for ( size_t i = 0; i < td.loop.size(); ++i )
+            {
+                const auto e = td.loop[i];
+                td.bd.reset( e );
+                if ( !topology.right( e ) )
+                    hasHole = true;
+                else if ( !topology.right( td.loop[( i + 1 ) % td.loop.size()] ) )
+                    ++numBds; // end of a path before a hole
+            }
+            if ( !hasHole )
+                ++numBds; // closed loop
         }
+        if ( numBds > 1 )
+            for ( auto f : td.regionList )
+                td.res.set( f );
 
         for ( auto u : td.reachedList )
             td.reached.reset( u );
@@ -674,6 +695,9 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
         for ( auto f : td.regionList )
             td.region.reset( f );
         td.regionList.clear();
+        for ( auto e : td.bdList )
+            td.bd.reset( e );
+        td.bdList.clear();
     }, cb ) )
         return unexpectedOperationCanceled();
 

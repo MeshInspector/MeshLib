@@ -4,6 +4,7 @@
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
+#include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
 #include "MRTimer.h"
 #include <algorithm>
@@ -53,12 +54,19 @@ private:
     const MeshTopology & topology_;
     Vector<SlotId, FaceId> firstSlot_; // the slots of face f are [firstSlot_[f], firstSlot_[f+1])
     Vector<Slot, SlotId> slots_;
-    FaceBitSet filled_[2];
-    Vector<SlotId, FaceId> parentSlot_; // the slot of this face pointing to its parent, invalid for root faces
+    // two lower bits: 1 for Left side, 2 for Right side, 0 for no side;
+    // upper bits: 1 + local index of the slot pointing to the parent, 0 for root faces
+    Vector<std::uint8_t, FaceId> state_;
     Vector<CachePath, FaceId> cachePath_;
     std::deque<FaceId, Allocator<FaceId>> active_[2];
     Vector<FaceId> orphans_;
 
+    // returns true if face f is on given side
+    bool isSide_( FaceId f, int side ) const { return ( state_[f] & 3 ) == side + 1; }
+    // returns true if face f is on no side
+    bool isFree_( FaceId f ) const { return ( state_[f] & 3 ) == 0; }
+    // the slot of this face pointing to its parent, invalid for root faces
+    SlotId parentSlot_( FaceId f ) const { const int i = state_[f] >> 2; return i ? SlotId( int( firstSlot_[f] ) + i - 1 ) : SlotId{}; }
     // returns the slot of given primal edge in its left face
     SlotId slotOf_( EdgeId e ) const;
     // residual capacity of the dual edge in given slot from the side of the tree root
@@ -84,9 +92,7 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
     MR_TIMER;
 
     const auto szF = topology.lastValidFace() + 1;
-    filled_[0].resize( szF );
-    filled_[1].resize( szF );
-    parentSlot_.resize( szF );
+    state_.resize( szF );
     cachePath_.resize( szF );
 
     firstSlot_.resize( szF + 1 );
@@ -95,7 +101,11 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
     {
         firstSlot_[f] = n;
         if ( topology.hasFace( f ) )
-            n += topology.getFaceDegree( f );
+        {
+            const auto d = topology.getFaceDegree( f );
+            assert( d < 63 ); // local slot index must fit in state_
+            n += d;
+        }
     }
     firstSlot_[FaceId( szF )] = n;
 
@@ -167,27 +177,28 @@ void GraphCut::addContour( const EdgePath & contour )
                 continue;
             backCap = ContourEdge;
         }
-        if ( l )
+        if ( l && !( state_[l] & 1 ) )
         {
-            if ( !filled_[Left].test_set( l ) )
-                active_[Left].push_back( l );
+            state_[l] |= 1;
+            active_[Left].push_back( l );
         }
-        if ( r )
+        if ( r && !( state_[r] & 2 ) )
         {
-            if ( !filled_[Right].test_set( r ) )
-                active_[Right].push_back( r );
+            state_[r] |= 2;
+            active_[Right].push_back( r );
         }
     }
 
-    auto bothLabels = filled_[Left] & filled_[Right];
-    filled_[Left] -= bothLabels;
-    filled_[Right] -= bothLabels;
+    // faces on both sides belong to none
+    for ( int side : { Left, Right } )
+        for ( auto f : active_[side] )
+            if ( state_[f] == 3 )
+                state_[f] = 0;
 }
 
 void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
 {
     MR_TIMER;
-    assert( !filled_[Left].intersects( filled_[Right] ) );
 
     // ignore faces marked simultaneously as source and sink
     const auto bothLabels = source & sink;
@@ -195,20 +206,22 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
     sink -= bothLabels;
 
     // do not change already filled faces
-    const auto alreadyFilled = filled_[Left] | filled_[Right];
-    source -= alreadyFilled;
-    sink -= alreadyFilled;
-
     for ( auto f : source )
-        active_[Left].push_back( f );
-
+    {
+        if ( isFree_( f ) )
+        {
+            state_[f] = Left + 1;
+            active_[Left].push_back( f );
+        }
+    }
     for ( auto f : sink )
-        active_[Right].push_back( f );
-
-    filled_[Left] |= source;
-    filled_[Right] |= sink;
-
-    assert( !filled_[Left].intersects( filled_[Right] ) );
+    {
+        if ( isFree_( f ) )
+        {
+            state_[f] = Right + 1;
+            active_[Right].push_back( f );
+        }
+    }
 }
 
 FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
@@ -238,18 +251,23 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
 
     // this will return all connected components without single Left seed on them
     // if ( active_[Right].empty() )
-    //    return topology_.getValidFaces() - filled_[Right];
+    //    return topology_.getValidFaces() - (faces on Right side);
 
-    return filled_[Left];
+    FaceBitSet res( state_.size() );
+    BitSetParallelForAll( res, [&]( FaceId f )
+    {
+        if ( isSide_( f, Left ) )
+            res.set( f );
+    } );
+    return res;
 }
 
 void GraphCut::processActive_( FaceId f, int side )
 {
-    if ( !filled_[side].test( f ) )
+    if ( !isSide_( f, side ) )
         return; // face has changed the side since the moment it was put in the queue
-    assert( !filled_[1 - side].test( f ) );
 
-    const auto parent = parentSlot_[f];
+    const auto parent = parentSlot_( f );
     for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
     {
         const auto & slot = slots_[s];
@@ -258,15 +276,15 @@ void GraphCut::processActive_( FaceId f, int side )
         const auto r = slot.nei;
         if ( !r )
             continue;
-        if ( filled_[1 - side].test( r ) )
+        if ( isSide_( r, 1 - side ) )
         {
             side == Left ? augment_( f, s ) : augment_( r, slot.back );
-            if ( !filled_[side].test( f ) )
+            if ( !isSide_( f, side ) )
                 return; // face has changed the side during augmentation
         }
-        else if ( !filled_[side].test( r ) && ( side == Left ? slot.cap : slots_[slot.back].cap ) > 0 )
+        else if ( isFree_( r ) && ( side == Left ? slot.cap : slots_[slot.back].cap ) > 0 )
         {
-            filled_[side].set( r );
+            state_[r] = std::uint8_t( side + 1 );
             setParent_( r, slot.back, side );
             assert( checkNotSaturatedPath_( r, side ) );
             active_[side].push_back( r );
@@ -277,13 +295,13 @@ void GraphCut::processActive_( FaceId f, int side )
 void GraphCut::setParent_( FaceId f, SlotId s, int side )
 {
     assert( s >= firstSlot_[f] && s < firstSlot_[f + 1] );
-    parentSlot_[f] = s;
+    state_[f] = std::uint8_t( ( state_[f] & 3 ) | ( ( int( s ) - int( firstSlot_[f] ) + 1 ) << 2 ) );
     cachePath_[f] = CachePath{ slots_[s].nei, treeCapacity_( s, side ) };
 }
 
 void GraphCut::addOrphan_( FaceId f, int side )
 {
-    const auto s = parentSlot_[f];
+    const auto s = parentSlot_( f );
     assert( s );
     const auto bs = slots_[s].back;
     auto & treeCapacity = slots_[side == Left ? bs : s].cap;
@@ -292,7 +310,7 @@ void GraphCut::addOrphan_( FaceId f, int side )
     assert( cached >= 0 && treeCapacity >= cached );
     backCapacity += treeCapacity - cached;
     treeCapacity = cached;
-    parentSlot_[f] = SlotId{};
+    state_[f] &= 3;
     cachePath_[f].parent = FaceId{};
 #ifndef NDEBUG
     cachePath_[f].capacityToParent = -1;
@@ -312,10 +330,8 @@ void GraphCut::augment_( FaceId l, SlotId s )
     float rightCapacity = 0;
     for ( ;; )
     {
-        assert( filled_[Left].test( l ) );
-        assert( !filled_[Left].test( r ) );
-        assert( filled_[Right].test( r ) );
-        assert( !filled_[Right].test( l ) );
+        assert( isSide_( l, Left ) );
+        assert( isSide_( r, Right ) );
         assert( checkNotSaturatedPath_( l, Left ) );
         assert( checkNotSaturatedPath_( r, Right ) );
 
@@ -380,7 +396,7 @@ void GraphCut::augment_( FaceId l, SlotId s )
         }
         adapt_( Right );
 
-        if ( !filled_[Left].test( l ) || !filled_[Right].test( r ) )
+        if ( !isSide_( l, Left ) || !isSide_( r, Right ) )
             break;
     }
 }
@@ -391,15 +407,15 @@ void GraphCut::adapt_( int side )
     {
         auto f = orphans_.back();
         orphans_.pop_back();
-        if ( !filled_[side].test( f ) )
+        if ( !isSide_( f, side ) )
             continue;
-        assert( !parentSlot_[f] );
+        assert( !parentSlot_( f ) );
         bool hasChildren = false;
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
             const auto & slot = slots_[s];
             const auto r = slot.nei;
-            if ( !r || !filled_[side].test( r ) || parentSlot_[r] != slot.back )
+            if ( !r || cachePath_[r].parent != f )
                 continue;
             // r is a child of f, the capacities of the edge between them in slots_ are outdated
             hasChildren = true;
@@ -410,7 +426,7 @@ void GraphCut::adapt_( int side )
         {
             const auto & slot = slots_[s];
             const auto r = slot.nei;
-            if ( !r || !filled_[side].test( r ) || parentSlot_[r] == slot.back )
+            if ( !r || !isSide_( r, side ) || cachePath_[r].parent == f )
                 continue;
             if ( treeCapacity_( s, side ) > 0 )
             {
@@ -425,10 +441,10 @@ void GraphCut::adapt_( int side )
                 }
             }
         }
-        if ( !parentSlot_[f] )
+        if ( !parentSlot_( f ) )
         {
             // parent has not been found
-            filled_[side].reset( f );
+            state_[f] = 0;
             SlotId otherSideParent;
             for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
             {
@@ -436,18 +452,18 @@ void GraphCut::adapt_( int side )
                 const auto r = slot.nei;
                 if ( !r )
                     continue;
-                if ( parentSlot_[r] == slot.back )
+                if ( cachePath_[r].parent == f )
                 {
-                    assert( filled_[side].test( r ) );
+                    assert( isSide_( r, side ) );
                     addOrphan_( r, side );
                 }
-                if ( !otherSideParent && filled_[1 - side].test( r ) && slot.cap != ContourEdge && treeCapacity_( s, 1 - side ) > 0 )
+                if ( !otherSideParent && isSide_( r, 1 - side ) && slot.cap != ContourEdge && treeCapacity_( s, 1 - side ) > 0 )
                     otherSideParent = s;
             }
             if ( otherSideParent )
             {
                 // join the tree of the other side immediately instead of waiting for its growth
-                filled_[1 - side].set( f );
+                state_[f] = std::uint8_t( 2 - side );
                 setParent_( f, otherSideParent, 1 - side );
                 assert( checkNotSaturatedPath_( f, 1 - side ) );
                 active_[1 - side].push_front( f );
@@ -471,8 +487,7 @@ bool GraphCut::checkNotSaturatedPath_( FaceId f, int side ) const
 {
     for ( ;; )
     {
-        assert( filled_[side].test( f ) );
-        assert( !filled_[1 - side].test( f ) );
+        assert( isSide_( f, side ) );
         const auto & c = cachePath_[f];
         if ( !c.parent )
             return true;

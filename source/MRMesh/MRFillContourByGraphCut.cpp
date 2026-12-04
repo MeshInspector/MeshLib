@@ -316,22 +316,27 @@ void GraphCut::adapt_( int side )
         if ( !filled_[side].test( f ) )
             continue;
         assert( !parent_[f] );
+        bool hasChildren = false;
         for ( EdgeId e : leftRing( topology_, f ) )
         {
             auto r = topology_.right( e );
-            if ( !r || !filled_[side].test( r ) )
+            if ( !r || !filled_[side].test( r ) || parent_[r] != e.sym() )
                 continue;
-            if ( parent_[r] == e.sym() )
-            {
-                // r is a child of f, the capacities of the edge between them in capacity_ are outdated
-                if ( capacity_[e] + capacity_[e.sym()] - cachePath_[r].capacityToParent > 0 )
-                    active_[side].push_front( r );
+            // r is a child of f, the capacities of the edge between them in capacity_ are outdated
+            hasChildren = true;
+            if ( capacity_[e] + capacity_[e.sym()] - cachePath_[r].capacityToParent > 0 )
+                active_[side].push_front( r );
+        }
+        for ( EdgeId e : leftRing( topology_, f ) )
+        {
+            auto r = topology_.right( e );
+            if ( !r || !filled_[side].test( r ) || parent_[r] == e.sym() )
                 continue;
-            }
             auto cap = capacity_[side == Right ? e : e.sym()];
             if ( cap > 0 )
             {
-                if ( isGrandparent_( r, f ) )
+                // without children, f cannot be a grandparent of anyone
+                if ( hasChildren && isGrandparent_( r, f ) )
                     active_[side].push_front( r );
                 else
                 {

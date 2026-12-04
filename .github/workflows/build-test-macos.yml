@@ -227,6 +227,9 @@ jobs:
           else
             DEPS_BASE_DIR=.
           fi
+          # The cross leg names its target: the keg's clang defaults to the architecture
+          # it runs as, which is the host's unless the x86_64 Homebrew is in use.
+          ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"
           # No distribution carries these; only this job's own tests use them.
           make -f scripts/mrbind/generate.mk \
             -B --trace \
@@ -234,7 +237,9 @@ jobs:
             PYTHON_SOURCES_DIR=source/MeshLibC2/temp/python \
             PYTHON_PKGCONF_NAME=python-$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')-embed \
             MESHLIB_SHLIB_DIR=build/${{matrix.config}}/bin \
-            DEPS_BASE_DIR=${DEPS_BASE_DIR}
+            DEPS_BASE_DIR=${DEPS_BASE_DIR} \
+            EXTRA_CFLAGS="$ARCH_FLAGS" \
+            EXTRA_LDFLAGS="$ARCH_FLAGS"
 
       - name: Run Start-and-Exit Tests
         timeout-minutes: 3

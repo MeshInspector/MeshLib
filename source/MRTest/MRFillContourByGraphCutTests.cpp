@@ -33,19 +33,34 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
     }
     const auto mesh = Mesh::fromTriangles( std::move( points ), t );
 
-    UndirectedEdgeBitSet cut;
-    EXPECT_TRUE( findMinCutBetweenRegionBoundaries( mesh, mesh.topology.getValidFaces(), cut ) );
-    EXPECT_EQ( cut.count(), numSegments );
-    for ( auto ue : cut )
+    auto checkNeckCut = [&] ( const FaceBitSet& region )
     {
-        EXPECT_EQ( mesh.orgPnt( ue ).z, 0.0f );
-        EXPECT_EQ( mesh.destPnt( ue ).z, 0.0f );
-    }
+        const std::vector<FaceId> regionList( begin( region ), end( region ) );
+        UndirectedEdgeBitSet cut;
+        EXPECT_TRUE( findMinCutBetweenRegionBoundaries( mesh, region, regionList, cut ) );
+        EXPECT_EQ( cut.count(), numSegments );
+        for ( auto ue : cut )
+        {
+            EXPECT_EQ( mesh.orgPnt( ue ).z, 0.0f );
+            EXPECT_EQ( mesh.destPnt( ue ).z, 0.0f );
+        }
+    };
+    // the whole tube
+    checkNeckCut( mesh.topology.getValidFaces() );
+
+    // the middle of the tube, bounded by faces not in the region
+    FaceBitSet middle( mesh.topology.faceSize() );
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( std::abs( mesh.triCenter( f ).z ) < 0.5f )
+            middle.set( f );
+    checkNeckCut( middle );
 
     // closed mesh has no boundary loops
     const auto cube = makeCube();
+    const auto& cubeFaces = cube.topology.getValidFaces();
+    const std::vector<FaceId> cubeList( begin( cubeFaces ), end( cubeFaces ) );
     UndirectedEdgeBitSet cubeCut;
-    EXPECT_FALSE( findMinCutBetweenRegionBoundaries( cube, cube.topology.getValidFaces(), cubeCut ) );
+    EXPECT_FALSE( findMinCutBetweenRegionBoundaries( cube, cubeFaces, cubeList, cubeCut ) );
     EXPECT_EQ( cubeCut.count(), 0 );
 }
 

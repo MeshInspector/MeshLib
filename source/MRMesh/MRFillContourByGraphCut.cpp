@@ -3,8 +3,7 @@
 #include "MRMesh.h"
 #include "MRRegionBoundary.h"
 #include "MREdgeMetric.h"
-#include "MRMapOrHashMap.h"
-#include "MRPartMapping.h"
+#include "MRphmap.h"
 #include "MRMeshComponents.h"
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
@@ -477,39 +476,98 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     return filler.fillLeft( progress );
 }
 
-bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const std::vector<FaceId>& regionList,
+    UndirectedEdgeBitSet& cut )
 {
-    MR_TIMER;
-    const auto loops = findLeftBoundary( mesh.topology, region );
-    if ( loops.size() != 2 )
+    const auto& topology = mesh.topology;
+    auto isLeftBd = [&] ( EdgeId e )
+    {
+        const auto r = topology.right( e );
+        return !r || !region.test( r );
+    };
+
+    // every boundary edge belongs to exactly one boundary loop
+    EdgeId firstBd;
+    size_t numBd = 0;
+    for ( auto f : regionList )
+        for ( auto e : leftRing( topology, f ) )
+            if ( isLeftBd( e ) )
+            {
+                if ( !firstBd )
+                    firstBd = e;
+                ++numBd;
+            }
+    if ( !firstBd )
         return false;
 
-    auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
-    auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
-    const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
+    const auto loop0 = trackLeftBoundaryLoop( topology, firstBd, &region );
+    if ( loop0.size() >= numBd )
+        return false;
+    auto sorted0 = loop0;
+    std::sort( sorted0.begin(), sorted0.end() );
+    EdgeId secondBd;
+    for ( auto f : regionList )
+    {
+        for ( auto e : leftRing( topology, f ) )
+            if ( isLeftBd( e ) && !std::binary_search( sorted0.begin(), sorted0.end(), e ) )
+            {
+                secondBd = e;
+                break;
+            }
+        if ( secondBd )
+            break;
+    }
+    assert( secondBd );
+    const auto loop1 = trackLeftBoundaryLoop( topology, secondBd, &region );
+    if ( loop0.size() + loop1.size() != numBd )
+        return false;
+
+    // copy of the region, part face i is regionList[i]
+    VertHashMap src2tgtVerts;
+    Vector<VertId, VertId> tgt2srcVerts;
+    Triangulation t;
+    t.reserve( regionList.size() );
+    for ( auto f : regionList )
+    {
+        auto vs = topology.getTriVerts( f );
+        for ( auto& v : vs )
+        {
+            auto [it, inserted] = src2tgtVerts.insert( { v, tgt2srcVerts.endId() } );
+            if ( inserted )
+                tgt2srcVerts.push_back( v );
+            v = it->second;
+        }
+        t.push_back( vs );
+    }
+    VertCoords points;
+    points.reserve( tgt2srcVerts.size() );
+    for ( auto v : tgt2srcVerts )
+        points.push_back( mesh.points[v] );
+    const auto part = Mesh::fromTriangles( std::move( points ), t );
 
     auto leftPartFaces = [&] ( const EdgeLoop& loop )
     {
         FaceBitSet res( part.topology.faceSize() );
         for ( auto e : loop )
-            res.set( getAt( src2tgtFaces, mesh.topology.left( e ) ) );
+            res.set( part.topology.left( part.topology.findEdge(
+                src2tgtVerts.at( topology.org( e ) ), src2tgtVerts.at( topology.dest( e ) ) ) ) );
         return res;
     };
-    const auto source = leftPartFaces( loops[0] );
-    const auto sink = leftPartFaces( loops[1] );
+    const auto source = leftPartFaces( loop0 );
+    const auto sink = leftPartFaces( loop1 );
     if ( source.intersects( sink ) )
         return false;
 
     const auto segment = segmentByGraphCut( part.topology, source, sink, edgeLengthMetric( part ) );
 
-    if ( cut.size() < mesh.topology.undirectedEdgeSize() )
-        cut.resize( mesh.topology.undirectedEdgeSize() );
+    if ( cut.size() < topology.undirectedEdgeSize() )
+        cut.resize( topology.undirectedEdgeSize() );
     for ( auto ue : undirectedEdges( part.topology ) )
     {
         const auto l = part.topology.left( ue );
         const auto r = part.topology.right( ue );
         if ( l && r && segment.test( l ) != segment.test( r ) )
-            cut.set( getAt( tgt2srcEdges, ue ).undirected() );
+            cut.set( topology.findEdge( tgt2srcVerts[part.topology.org( ue )], tgt2srcVerts[part.topology.dest( ue )] ).undirected() );
     }
     return true;
 }

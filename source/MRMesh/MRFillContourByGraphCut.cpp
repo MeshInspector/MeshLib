@@ -4,6 +4,7 @@
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
+#include "MRParallelFor.h"
 #include "MRTimer.h"
 #include <algorithm>
 #include <cfloat>
@@ -71,8 +72,13 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
     cachePath_.resize( szF );
 
     capacity_.resize( topology.edgeSize() );
-    for ( EdgeId e : undirectedEdges( topology ) )
+    ParallelFor( 0_ue, UndirectedEdgeId( topology.undirectedEdgeSize() ), [&]( UndirectedEdgeId ue )
+    {
+        if ( topology.isLoneEdge( ue ) )
+            return;
+        const EdgeId e( ue );
         capacity_[e] = capacity_[e.sym()] = metric( e );
+    } );
 }
 
 void GraphCut::addContour( const EdgePath & contour )

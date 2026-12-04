@@ -76,6 +76,10 @@ IF(NOT MRIOEXTRAS_NO_LAS)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_LUNASVG)
+  # found first with the hints, since lunasvg's config looks for it without them
+  find_package(plutovg CONFIG REQUIRED
+    HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
+  )
   find_package(lunasvg CONFIG REQUIRED
     HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
   )

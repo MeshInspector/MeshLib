@@ -813,6 +813,14 @@ TEST( MRMesh, findTwoSegmentsIntersection )
     v = findTwoSegmentsIntersection( a, b, { 0, 100, 0 }, { 0, 300, 0 } );
     EXPECT_FALSE( v.has_value() );
 
+    // AB of zero length: its point if it is on CD
+    v = findTwoSegmentsIntersection( Vector3i{}, Vector3i{}, { 0, -100, 0 }, { 0, 300, 0 } );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, Vector3i{} );
+
+    v = findTwoSegmentsIntersection( Vector3i{ 0, 400, 0 }, Vector3i{ 0, 400, 0 }, { 0, -100, 0 }, { 0, 300, 0 } );
+    EXPECT_FALSE( v.has_value() );
+
     // test with largest possible values
     constexpr int h = INT_MAX / 2 - 3;
     const Vector3i d( 1, 2, 3 );
@@ -846,6 +854,16 @@ TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
     // the segment lies in the plane of the triangle without crossing its sides
     v = findTriangleSegmentIntersectionPreciseInt( a, b, c, { 0, 0, 0 }, { 10, 10, 0 } );
     EXPECT_FALSE( v.has_value() );
+
+    // a degenerate triangle ABA, and the segment ends at A
+    v = findTriangleSegmentIntersectionPreciseInt( a, b, a, { -100, 200, 0 }, a );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, a );
+
+    // a degenerate triangle AAC, and the segment goes along AC: the point where it meets the side AA
+    v = findTriangleSegmentIntersectionPreciseInt( a, a, c, c, a );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, a );
 }
 
 TEST( MRMesh, orientParaboloid3d )

@@ -202,8 +202,7 @@ IF(NOT draco_FOUND)
   add_subdirectory(./draco)
 ENDIF()
 
-# always built from the submodule: packaged lunasvg loads the files an SVG refers to
 set(LUNASVG_BUILD_EXAMPLES OFF)
-set(LUNASVG_DISABLE_EXTERNAL_RESOURCES ON)
-set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON)
+# loads no fonts, as vcpkg's plutovg by default
+set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON)
 add_subdirectory(./lunasvg)

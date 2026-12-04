@@ -126,7 +126,7 @@ set(MESHLIB_PACKAGE_libzip
 
 set(MESHLIB_PACKAGE_lunasvg
   GIT_REPOSITORY https://github.com/sammycage/lunasvg.git
-  GIT_TAG 470e78e2953dcf0d4b46322d64eed6ca84156fec
+  GIT_TAG 83c58df8103dc7dca423dfd824992af94d49bed6
 )
 
 set(MESHLIB_PACKAGE_mbedtls

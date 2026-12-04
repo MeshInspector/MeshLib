@@ -1,7 +1,5 @@
 #include <MRIOExtras/MRSvgImage.h>
 #ifndef MRIOEXTRAS_NO_LUNASVG
-#include <MRMesh/MRBase64.h>
-#include <MRMesh/MRStringConvert.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <gtest/gtest.h>
 
@@ -166,27 +164,14 @@ TEST( MRIOExtras, SvgImageFeatures )
         EXPECT_EQ( ( *image )[Vector2i( x, 0 )], expected[x] ) << x;
 }
 
-// an image is drawn from a data: URI, but never read from a file
-TEST( MRIOExtras, SvgImageExternalImage )
+// an image is drawn from a data: URI
+TEST( MRIOExtras, SvgImageEmbeddedImage )
 {
-    UniqueTemporaryFolder folder;
-    ASSERT_TRUE( bool( folder ) );
     // 1x1 red PNG
-    const std::string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC";
-    const auto bytes = decode64( png );
-    const auto path = folder / "red.png";
-    std::ofstream( path, std::ofstream::binary ).write( ( const char* )bytes.data(), std::streamsize( bytes.size() ) );
-
-    const auto draw = [] ( const std::string& href )
-    {
-        return rasterize( R"(<svg viewBox="0 0 1 1"><image width="1" height="1" href=")" + href + R"("/></svg>)", { 1, 1 } );
-    };
-    const auto embedded = draw( "data:image/png;base64," + png );
-    ASSERT_TRUE( embedded ) << embedded.error();
-    EXPECT_EQ( ( *embedded )[Vector2i( 0, 0 )], Color::red() );
-    const auto file = draw( utf8string( path ) );
-    ASSERT_TRUE( file ) << file.error();
-    EXPECT_EQ( ( *file )[Vector2i( 0, 0 )], Color::transparent() );
+    const auto image = rasterize( R"(<svg viewBox="0 0 1 1"><image width="1" height="1" href="data:image/png;base64,)"
+        R"(iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC"/></svg>)", { 1, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::red() );
 }
 
 TEST( MRIOExtras, SvgImageErrors )

@@ -207,11 +207,10 @@ if(NOT draco_FOUND)
   add_draco()
 endif()
 
-# always built: packaged lunasvg loads the files an SVG refers to
 function(add_lunasvg)
   set(LUNASVG_BUILD_EXAMPLES OFF)
-  set(LUNASVG_DISABLE_EXTERNAL_RESOURCES ON)
-  set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON)
+  # loads no fonts, as vcpkg's plutovg by default
+  set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON)
   meshlib_add_package(lunasvg)
 endfunction()
 add_lunasvg()

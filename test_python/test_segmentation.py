@@ -20,3 +20,27 @@ def test_segmentation():
     assert res.count() != 0
     assert res.test(mrmesh.FaceId(0))
     assert not res.test(mrmesh.FaceId(5))
+
+
+def test_segmentation_add_seeds():
+    mesh = mrmesh.makeTorus()
+    metric = mrmesh.edgeLengthMetric(mesh)
+    n = mesh.topology.getValidFaces().size()
+
+    def seeds(*ids):
+        res = mrmesh.FaceBitSet()
+        res.resize(n, False)
+        for i in ids:
+            res.set(mrmesh.FaceId(i), True)
+        return res
+
+    segmentation = mrmesh.GraphCutSegmentation(mesh.topology, metric)
+    segmentation.addSeeds(seeds(0), seeds(5))
+    res = segmentation.segment()
+    assert res.test(mrmesh.FaceId(0))
+    assert not res.test(mrmesh.FaceId(5))
+
+    segmentation.addSeeds(seeds(10), seeds())
+    res = segmentation.segment()
+    assert res.test(mrmesh.FaceId(10))
+    assert not res.test(mrmesh.FaceId(5))

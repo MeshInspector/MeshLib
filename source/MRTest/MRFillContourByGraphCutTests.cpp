@@ -3,6 +3,7 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRConstants.h>
+#include <MRMesh/MREdgeMetric.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -83,6 +84,45 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
     UndirectedEdgeBitSet cubeCut;
     EXPECT_FALSE( findCut( cube, cube.topology.getValidFaces(), cubeCut ) );
     EXPECT_EQ( cubeCut.count(), 0 );
+}
+
+TEST( MRMesh, GraphCutSegmentation )
+{
+    const auto tube = makeNeckTube( 16, false );
+    const auto& topology = tube.topology;
+    const auto metric = edgeLengthMetric( tube );
+    auto band = [&] ( float z0, float z1 )
+    {
+        FaceBitSet res( topology.faceSize() );
+        for ( auto f : topology.getValidFaces() )
+            if ( const auto z = tube.triCenter( f ).z; z0 < z && z < z1 )
+                res.set( f );
+        return res;
+    };
+    const auto bottom = band( -1, -0.75f ), lower = band( -0.5f, -0.25f ), upper = band( 0.25f, 0.5f ), top = band( 0.75f, 1 );
+    const FaceBitSet none;
+
+    GraphCutSegmentation segmentation( topology, metric );
+    segmentation.addSeeds( bottom, top );
+    auto res = segmentation.segment();
+    ASSERT_TRUE( res.has_value() );
+    // the narrowest ring at z = 0 separates the sides
+    for ( auto f : topology.getValidFaces() )
+        EXPECT_EQ( res->test( f ), tube.triCenter( f ).z < 0 );
+
+    // a source band above the neck
+    segmentation.addSeeds( upper, none );
+    res = segmentation.segment();
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_EQ( *res, segmentByGraphCut( topology, bottom | upper, top, metric ) );
+    EXPECT_TRUE( ( upper - *res ).none() );
+
+    // a sink band below the neck, which was on source side
+    segmentation.addSeeds( none, lower );
+    res = segmentation.segment();
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_EQ( *res, segmentByGraphCut( topology, bottom | upper, top | lower, metric ) );
+    EXPECT_FALSE( res->intersects( lower ) );
 }
 
 } //namespace MR

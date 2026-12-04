@@ -12,6 +12,7 @@
 #include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
 #include "MRTimer.h"
+#include "MRExpected.h"
 #include <algorithm>
 #include <cfloat>
 #include <deque>
@@ -53,7 +54,12 @@ public:
     GraphCut( const MeshTopology & topology, const EdgeMetric & metric );
     void addContour( const EdgePath & contour );
     void addFaces( FaceBitSet source, FaceBitSet sink );
-    FaceBitSet fillLeft( const ProgressCallback& progress );
+    // adds more seeds, also after fill, keeping the flow and the trees found so far
+    void addSeeds( const FaceBitSet & source, const FaceBitSet & sink );
+    // returns false if canceled by progress
+    bool fill( const ProgressCallback& progress );
+    FaceBitSet leftFaces() const;
+    FaceBitSet fillLeft( const ProgressCallback& progress ) { fill( progress ); return leftFaces(); }
 
 private:
     const MeshTopology & topology_;
@@ -86,6 +92,8 @@ private:
     void setParent_( FaceId f, SlotId s, int side );
     // converts f in orphan, writing cached capacity to its parent back into slots_
     void addOrphan_( FaceId f, int side );
+    // removes the link of f to its parent, writing cached capacity back into slots_
+    void detach_( FaceId f, int side );
     // tests whether grand is a grandparent of child
     bool isGrandparent_( FaceId child, FaceId grand ) const;
     // checks that there is not saturated path from f to a root
@@ -228,7 +236,7 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
     }
 }
 
-FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
+bool GraphCut::fill( const ProgressCallback& progress )
 {
     MR_TIMER;
 
@@ -250,9 +258,14 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
         if ( !reportProgress( progress,
             [numCycles]() { return std::erf( numCycles * 1e-7f ); }, // report 84% for numCycles == 10'000'000
             numCycles, 65536 ) )
-            break;
+            return false;
     }
+    return true;
+}
 
+FaceBitSet GraphCut::leftFaces() const
+{
+    MR_TIMER;
     // this will return all connected components without single Left seed on them
     // if ( active_[Right].empty() )
     //    return topology_.getValidFaces() - (faces on Right side);
@@ -305,6 +318,48 @@ void GraphCut::setParent_( FaceId f, SlotId s, int side )
 
 void GraphCut::addOrphan_( FaceId f, int side )
 {
+    detach_( f, side );
+    orphans_.push_back( f );
+}
+
+void GraphCut::addSeeds( const FaceBitSet & source, const FaceBitSet & sink )
+{
+    MR_TIMER;
+    for ( int side : { Left, Right } )
+    {
+        const auto & seeds = side == Left ? source : sink;
+        const auto & other = side == Left ? sink : source;
+        for ( auto f : seeds )
+        {
+            if ( !topology_.hasFace( f ) || other.test( f ) )
+                continue;
+            if ( isSide_( f, side ) )
+            {
+                // becomes a root of its tree
+                if ( parentSlot_( f ) )
+                    detach_( f, side );
+            }
+            else if ( isSide_( f, 1 - side ) )
+            {
+                // moves to the other side, and its children of the former side look for new parents;
+                // the flow stays valid since seeds do not need to conserve it
+                if ( parentSlot_( f ) )
+                    detach_( f, 1 - side );
+                for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
+                    if ( const auto r = slots_[s].nei; r && cachePath_[r].parent == f )
+                        addOrphan_( r, 1 - side );
+                state_[f] = std::uint8_t( side + 1 );
+                adapt_( 1 - side );
+            }
+            else
+                state_[f] = std::uint8_t( side + 1 );
+            active_[side].push_back( f );
+        }
+    }
+}
+
+void GraphCut::detach_( FaceId f, int side )
+{
     const auto s = parentSlot_( f );
     assert( s );
     const auto bs = slots_[s].back;
@@ -319,7 +374,6 @@ void GraphCut::addOrphan_( FaceId f, int side )
 #ifndef NDEBUG
     cachePath_[f].capacityToParent = -1;
 #endif
-    orphans_.push_back( f );
 }
 
 void GraphCut::augment_( FaceId l, SlotId s )
@@ -622,6 +676,34 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     GraphCut filler( topology, metric );
     filler.addFaces( source, sink );
     return filler.fillLeft( progress );
+}
+
+class GraphCutSegmentation::Impl : public GraphCut
+{
+public:
+    using GraphCut::GraphCut;
+};
+
+GraphCutSegmentation::GraphCutSegmentation( const MeshTopology& topology, const EdgeMetric& metric )
+    : impl_( std::make_unique<Impl>( topology, metric ) )
+{
+}
+
+GraphCutSegmentation::GraphCutSegmentation( GraphCutSegmentation&& ) noexcept = default;
+GraphCutSegmentation& GraphCutSegmentation::operator=( GraphCutSegmentation&& ) noexcept = default;
+GraphCutSegmentation::~GraphCutSegmentation() = default;
+
+void GraphCutSegmentation::addSeeds( const FaceBitSet& source, const FaceBitSet& sink )
+{
+    impl_->addSeeds( source, sink );
+}
+
+Expected<FaceBitSet> GraphCutSegmentation::segment( const ProgressCallback& progress )
+{
+    MR_TIMER;
+    if ( !impl_->fill( progress ) )
+        return unexpectedOperationCanceled();
+    return impl_->leftFaces();
 }
 
 bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region,

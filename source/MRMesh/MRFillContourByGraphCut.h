@@ -1,7 +1,9 @@
 #pragma once
 
 #include "MREdgePaths.h"
+#include "MRExpected.h"
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace MR
@@ -67,6 +69,32 @@ MRMESH_API void orientContoursEvenOdd( const MeshTopology & topology, std::vecto
  */
 MRMESH_API FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& source,
     const FaceBitSet& sink, const EdgeMetric& metric, const ProgressCallback& progress = {} );
+
+/**
+ * \brief Finds segment that divide mesh on source and sink seeds, by minimizing the sum of metric over the boundary;
+ * keeps the found flow, so after adding more seeds the next segmentation is much faster than \ref segmentByGraphCut from scratch.
+ * \ingroup MeshSegmentationGroup
+ */
+class GraphCutSegmentation
+{
+public:
+    /// \param topology must stay alive and unchanged while this object is used
+    MRMESH_API GraphCutSegmentation( const MeshTopology& topology, const EdgeMetric& metric );
+    MRMESH_API GraphCutSegmentation( GraphCutSegmentation&& ) noexcept;
+    MRMESH_API GraphCutSegmentation& operator=( GraphCutSegmentation&& ) noexcept;
+    MRMESH_API ~GraphCutSegmentation();
+
+    /// adds source and sink seed faces; a face in both is ignored, a seed already on the opposite side moves to the given one
+    MRMESH_API void addSeeds( const FaceBitSet& source, const FaceBitSet& sink );
+
+    /// finds the faces of source side (source included, sink excluded) for all seeds added so far, continuing from the previous call;
+    /// after cancellation by \p progress, the next call continues from the moment of cancellation
+    [[nodiscard]] MRMESH_API Expected<FaceBitSet> segment( const ProgressCallback& progress = {} );
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 /**
  * \brief Finds the edges of minimal total length separating two boundaries of given region.

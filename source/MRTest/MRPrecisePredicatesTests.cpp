@@ -821,6 +821,10 @@ TEST( MRMesh, findTwoSegmentsIntersection )
     v = findTwoSegmentsIntersection( Vector3i{ 0, 400, 0 }, Vector3i{ 0, 400, 0 }, { 0, -100, 0 }, { 0, 300, 0 } );
     EXPECT_FALSE( v.has_value() );
 
+    // off the line of CD, between C and D in its direction
+    v = findTwoSegmentsIntersection( Vector3i{}, Vector3i{}, { -100, 1, 0 }, { 100, 1, 0 } );
+    EXPECT_FALSE( v.has_value() );
+
     // test with largest possible values
     constexpr int h = INT_MAX / 2 - 3;
     const Vector3i d( 1, 2, 3 );

@@ -444,6 +444,9 @@
     <ClInclude Include="MRTunnelDetector.h">
       <Filter>Source Files\SurfacePath</Filter>
     </ClInclude>
+    <ClInclude Include="MRMultiBoundaryNeighborhoods.h">
+      <Filter>Source Files\Algorithms</Filter>
+    </ClInclude>
     <ClInclude Include="MRMakeRigidXf.h">
       <Filter>Source Files\Math</Filter>
     </ClInclude>
@@ -1783,6 +1786,9 @@
     </ClCompile>
     <ClCompile Include="MRTunnelDetector.cpp">
       <Filter>Source Files\SurfacePath</Filter>
+    </ClCompile>
+    <ClCompile Include="MRMultiBoundaryNeighborhoods.cpp">
+      <Filter>Source Files\Algorithms</Filter>
     </ClCompile>
     <ClCompile Include="MRMakeRigidXf.cpp">
       <Filter>Source Files\Math</Filter>

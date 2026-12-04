@@ -1,6 +1,5 @@
 #include <MRIOExtras/MRSvgImage.h>
 #ifndef MRIOEXTRAS_NO_LUNASVG
-#include <MRIOExtras/MRPng.h>
 #include <MRMesh/MRBase64.h>
 #include <MRMesh/MRStringConvert.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
@@ -8,7 +7,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 
 namespace MR
 {
@@ -111,6 +109,19 @@ TEST( MRIOExtras, SvgImageAspectRatio )
     }
 }
 
+// the viewBox, whose origin is not at zero as in icons with viewBox="0 -960 960 960", is fitted in the center of width and height
+TEST( MRIOExtras, SvgImageViewBox )
+{
+    // red square at the top left of the viewBox, blue one at the bottom right
+    const auto image = rasterize( R"(<svg width="3" height="1" viewBox="1 -2 4 2"><rect x="1" y="-2" width="1" height="1" fill="#f00"/>)"
+        R"(<rect x="4" y="-1" width="1" height="1" fill="#00f"/></svg>)", { 12, 6 } );
+    ASSERT_TRUE( image ) << image.error();
+    // 2 pixels per viewBox unit, columns 0, 1, 10, 11 and rows 0, 5 are empty
+    for ( int y = 0; y < 6; ++y )
+        for ( int x = 0; x < 12; ++x )
+            EXPECT_EQ( ( *image )[Vector2i( x, y )], x >= 2 && x < 4 && y >= 3 && y < 5 ? Color::red() : x >= 8 && x < 10 && y >= 1 && y < 3 ? Color::blue() : Color::transparent() ) << x << ' ' << y;
+}
+
 // currentColor is the color property of the element, even if it is inherited or set after it
 TEST( MRIOExtras, SvgImageCurrentColor )
 {
@@ -160,17 +171,17 @@ TEST( MRIOExtras, SvgImageExternalImage )
 {
     UniqueTemporaryFolder folder;
     ASSERT_TRUE( bool( folder ) );
-    std::ostringstream png;
-    ASSERT_TRUE( ImageSave::toPng( Image{ .pixels = { Color::red() }, .resolution = { 1, 1 } }, png ) );
-    const auto bytes = png.str();
+    // 1x1 red PNG
+    const std::string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC";
+    const auto bytes = decode64( png );
     const auto path = folder / "red.png";
-    std::ofstream( path, std::ofstream::binary ) << bytes;
+    std::ofstream( path, std::ofstream::binary ).write( ( const char* )bytes.data(), std::streamsize( bytes.size() ) );
 
     const auto draw = [] ( const std::string& href )
     {
         return rasterize( R"(<svg viewBox="0 0 1 1"><image width="1" height="1" href=")" + href + R"("/></svg>)", { 1, 1 } );
     };
-    const auto embedded = draw( "data:image/png;base64," + encode64( ( const std::uint8_t* )bytes.data(), bytes.size() ) );
+    const auto embedded = draw( "data:image/png;base64," + png );
     ASSERT_TRUE( embedded ) << embedded.error();
     EXPECT_EQ( ( *embedded )[Vector2i( 0, 0 )], Color::red() );
     const auto file = draw( utf8string( path ) );

@@ -229,6 +229,9 @@ void GraphCut::augment_( EdgeId e )
     auto r = topology_.right( e );
     assert( l && r );
 
+    // minimal capacities along the paths from l and r to roots, zero means "need update"
+    float leftCapacity = 0;
+    float rightCapacity = 0;
     for ( ;; )
     {
         assert( filled_[Left].test( l ) );
@@ -238,31 +241,42 @@ void GraphCut::augment_( EdgeId e )
         assert( checkNotSaturatedPath_( l, Left ) );
         assert( checkNotSaturatedPath_( r, Right ) );
 
-        auto minResidualCapacity = capacity_[e];
-        assert( minResidualCapacity >= 0 );
-        if ( minResidualCapacity == 0 )
+        const auto joinCapacity = capacity_[e];
+        assert( joinCapacity >= 0 );
+        if ( joinCapacity == 0 )
             break;
 
-        for ( auto f = l;; )
+        if ( leftCapacity <= 0 )
         {
-            const auto & c = cachePath_[f];
-            if ( !c.parent )
-                break;
-            minResidualCapacity = std::min( minResidualCapacity, c.capacityToParent );
-            f = c.parent;
+            leftCapacity = FLT_MAX;
+            for ( auto f = l;; )
+            {
+                const auto & c = cachePath_[f];
+                if ( !c.parent )
+                    break;
+                leftCapacity = std::min( leftCapacity, c.capacityToParent );
+                f = c.parent;
+            }
         }
-        for ( auto f = r;; )
+        if ( rightCapacity <= 0 )
         {
-            const auto & c = cachePath_[f];
-            if ( !c.parent )
-                break;
-            minResidualCapacity = std::min( minResidualCapacity, c.capacityToParent );
-            f = c.parent;
+            rightCapacity = FLT_MAX;
+            for ( auto f = r;; )
+            {
+                const auto & c = cachePath_[f];
+                if ( !c.parent )
+                    break;
+                rightCapacity = std::min( rightCapacity, c.capacityToParent );
+                f = c.parent;
+            }
         }
 
+        const auto minResidualCapacity = std::min( { joinCapacity, leftCapacity, rightCapacity } );
         assert( minResidualCapacity > 0 );
         capacity_[e] -= minResidualCapacity;
         capacity_[e.sym()] += minResidualCapacity;
+        leftCapacity -= minResidualCapacity;
+        rightCapacity -= minResidualCapacity;
 
         assert( orphans_.empty() );
         for ( auto f = l;; )

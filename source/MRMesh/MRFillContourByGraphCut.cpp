@@ -96,18 +96,17 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
     cachePath_.resize( szF );
 
     firstSlot_.resize( szF + 1 );
-    SlotId n( 0 );
-    for ( FaceId f( 0 ); f < szF; ++f )
+    // the number of slots in each face, then their prefix sums
+    ParallelFor( 0_f, FaceId( szF ), [&]( FaceId f )
     {
-        firstSlot_[f] = n;
-        if ( topology.hasFace( f ) )
-        {
-            const auto d = topology.getFaceDegree( f );
-            assert( d < 63 ); // local slot index must fit in state_
-            n += d;
-        }
-    }
-    firstSlot_[FaceId( szF )] = n;
+        const int d = topology.hasFace( f ) ? topology.getFaceDegree( f ) : 0;
+        assert( d < 63 ); // local slot index must fit in state_
+        firstSlot_[f + 1] = SlotId( d );
+    } );
+    firstSlot_[0_f] = SlotId( 0 );
+    for ( FaceId f( 0 ); f < szF; ++f )
+        firstSlot_[f + 1] += firstSlot_[f];
+    const auto n = firstSlot_[FaceId( szF )];
 
     slots_.resize( n );
     Vector<EdgeId, SlotId> slotEdge( n );

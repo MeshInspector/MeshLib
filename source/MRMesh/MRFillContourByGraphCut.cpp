@@ -1,7 +1,6 @@
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshTopology.h"
 #include "MRMeshComponents.h"
-#include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
 #include "MRBitSetParallelFor.h"
@@ -482,7 +481,7 @@ bool GraphCut::isGrandparent_( FaceId f, FaceId grand ) const
     return true;
 }
 
-bool GraphCut::checkNotSaturatedPath_( FaceId f, int side ) const
+bool GraphCut::checkNotSaturatedPath_( FaceId f, [[maybe_unused]] int side ) const
 {
     for ( ;; )
     {

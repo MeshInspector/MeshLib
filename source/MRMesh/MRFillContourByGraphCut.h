@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MREdgePaths.h"
+#include <functional>
 #include <vector>
 
 namespace MR
@@ -72,10 +73,11 @@ MRMESH_API FaceBitSet segmentByGraphCut( const MeshTopology& topology, const Fac
  * \details A boundary is formed by the edges between region faces and not-region faces: a whole boundary loop if it has no hole edges,
  * otherwise each path of the loop between hole edges. Source and sink are the region faces to the left of the first and of the second boundary;
  * the graph cut runs with \ref edgeLengthMetric on a copy of the region, which is faster for small regions.
- * \param cut on success, the edges of the original mesh between region faces on different sides are added to it
+ * \param onCutEdge on success, is called for every edge of the original mesh between region faces on different sides
  * \return false if the region has not exactly two boundaries, or if a face is incident to both of them
  * \ingroup MeshSegmentationGroup
  */
-MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut );
+MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region,
+    const std::function<void( UndirectedEdgeId )>& onCutEdge );
 
 } //namespace MR

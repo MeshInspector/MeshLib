@@ -477,7 +477,8 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     return filler.fillLeft( progress );
 }
 
-bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region,
+    const std::function<void( UndirectedEdgeId )>& onCutEdge )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -517,14 +518,12 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
 
     const auto segment = segmentByGraphCut( part.topology, source, sink, edgeLengthMetric( part ) );
 
-    if ( cut.size() < topology.undirectedEdgeSize() )
-        cut.resize( topology.undirectedEdgeSize() );
     for ( auto ue : undirectedEdges( part.topology ) )
     {
         const auto l = part.topology.left( ue );
         const auto r = part.topology.right( ue );
         if ( l && r && segment.test( l ) != segment.test( r ) )
-            cut.set( getAt( tgt2srcEdges, ue ).undirected() );
+            onCutEdge( getAt( tgt2srcEdges, ue ).undirected() );
     }
     return true;
 }

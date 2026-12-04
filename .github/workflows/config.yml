@@ -435,9 +435,10 @@ jobs:
           fi
           echo "matrix=$(jq -c "$FILTER" "$MATRIX_FILE")" >> "$GITHUB_OUTPUT"
 
-          # The package of the leg goes to test releases only, the ones with a namespace
-          # in the tag (v1.2.3.4-pr-test). A version release would publish it unsigned:
-          # sign-notarize-macos-pkg.yml signs the x64 and arm64 packages.
+          # The package of the leg goes to test releases only: the ones of PR runs, which
+          # are versioned in a namespace of their own. A release of a master or scheduled
+          # run would publish it unsigned: sign-notarize-macos-pkg.yml signs the x64 and
+          # arm64 packages.
           if [[ "$BUILD_CROSS" == "true" && -n "$VERSION_NAMESPACE" ]]; then
             DISTRIBUTE_CROSS=true
           else

@@ -23,12 +23,13 @@ runner.
   - the repository variable `DISABLE_BUILD_MACOS_CROSSPLATFORM` set to `true`, for every run,
     master and scheduled ones included. A run that already waits for the runner has to be
     re-run to pick it up.
-- The leg produces `meshlib_x64-cross.pkg`. It is uploaded to test releases only, the ones with
-  a namespace in the tag (`v1.2.3.4-pr-test`, PR runs with `upload-binaries` or `full-ci`);
-  there [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) installs it on
+- The leg produces `meshlib_x64-cross.pkg`. It is uploaded to test releases only: the draft
+  releases of PR runs with the label `upload-binaries` or `full-ci`. There
+  [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) installs it on
   Intel macOS 12 (a real Mac Pro), 15 and 26, checks that every Mach-O in it is x86_64 with a
-  deployment target of at most 12.0, and runs MeshViewer and the examples. Version releases do
-  not carry it ([`upload-distributions.yml`](../../.github/workflows/upload-distributions.yml)):
+  deployment target of at most 12.0, and runs MeshViewer and the examples. The releases of
+  master and scheduled runs do not carry it
+  ([`upload-distributions.yml`](../../.github/workflows/upload-distributions.yml)):
   `sign-notarize-macos-pkg.yml` signs the `x64` and `arm64` packages only.
 
 > **Intent:** once proven, this replaces the GitHub-hosted `macos-15-intel` x64 leg (Intel

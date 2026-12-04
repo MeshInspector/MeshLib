@@ -379,6 +379,36 @@
       "version": "321ea883b7190d4e85cae5512a12e5eaa8f8731f"
     },
     {
+      "id": "lunasvg",
+      "modules": [
+        "MRIOExtras"
+      ],
+      "license": "MIT",
+      "upstream": "https://github.com/sammycage/lunasvg",
+      "source": {
+        "type": "submodule",
+        "path": "thirdparty/lunasvg"
+      },
+      "version": "470e78e2953dcf0d4b46322d64eed6ca84156fec"
+    },
+    {
+      "id": "plutovg",
+      "modules": [
+        "MRIOExtras"
+      ],
+      "license": "MIT AND FTL",
+      "upstream": "https://github.com/sammycage/plutovg",
+      "source": {
+        "type": "vcpkg-registry",
+        "ports": [
+          "plutovg"
+        ]
+      },
+      "version": {
+        "plutovg": "1.3.3#0"
+      }
+    },
+    {
       "id": "nlohmann-json",
       "modules": [
         "MRIOExtras",

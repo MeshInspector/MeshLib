@@ -207,6 +207,15 @@ if(NOT draco_FOUND)
   add_draco()
 endif()
 
+# always built: packaged lunasvg loads the files an SVG refers to
+function(add_lunasvg)
+  set(LUNASVG_BUILD_EXAMPLES OFF)
+  set(LUNASVG_DISABLE_EXTERNAL_RESOURCES ON)
+  set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON)
+  meshlib_add_package(lunasvg)
+endfunction()
+add_lunasvg()
+
 if(EMSCRIPTEN)
   find_package(libjpeg-turbo)
   if(NOT libjpeg-turbo_FOUND)

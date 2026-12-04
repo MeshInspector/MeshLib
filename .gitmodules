@@ -90,3 +90,6 @@
 [submodule "thirdparty/draco"]
 	path = thirdparty/draco
 	url = https://github.com/google/draco
+[submodule "thirdparty/lunasvg"]
+	path = thirdparty/lunasvg
+	url = https://github.com/sammycage/lunasvg.git

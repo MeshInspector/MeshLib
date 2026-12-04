@@ -1,0 +1,243 @@
+#include <MRIOExtras/MRSvgImage.h>
+#ifndef MRIOEXTRAS_NO_LUNASVG
+#include <MRIOExtras/MRPng.h>
+#include <MRMesh/MRBase64.h>
+#include <MRMesh/MRStringConvert.h>
+#include <MRMesh/MRUniqueTemporaryFolder.h>
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace MR
+{
+
+static Expected<Image> rasterize( const std::string& svg, const Vector2i& res )
+{
+    return ImageLoad::fromSvg( svg.data(), svg.size(), res );
+}
+
+// a file with symbols outside of any single code page in its name must be opened on Windows as well
+TEST( MRIOExtras, SvgImageUnicodeFileName )
+{
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( bool( folder ) );
+    const auto path = folder / std::filesystem::path( u8"тест 文件 é.svg" );
+    std::ofstream( path, std::ofstream::binary ) << R"(<svg viewBox="0 0 2 1"><rect width="1" height="1"/></svg>)";
+
+    const auto image = ImageLoad::fromSvg( path, { 2, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color::transparent() );
+
+    const auto absent = ImageLoad::fromSvg( folder / "absent.svg", { 2, 1 } );
+    ASSERT_FALSE( absent );
+    EXPECT_TRUE( absent.error().starts_with( "Cannot open file for reading" ) ) << absent.error();
+}
+
+TEST( MRIOExtras, SvgImageRasterize )
+{
+    // red top-left quadrant, and blue horizontal line 1 wide at y = 3
+    const auto image = rasterize( R"svg(<svg viewBox="0 0 4 4" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="2" height="2" fill="#000" style="stroke-width: 0; fill: #f00"/>
+<g transform="translate(0 1)"><line x1="0" y1="2" x2="4" y2="2" stroke="rgb(0, 0, 255)"/></g>
+</svg>)svg", { 8, 8 } );
+    ASSERT_TRUE( image ) << image.error();
+    ASSERT_EQ( image->resolution, Vector2i( 8, 8 ) );
+    // image rows go from bottom to top
+    EXPECT_EQ( ( *image )[Vector2i( 1, 6 )], Color::red() );
+    EXPECT_EQ( ( *image )[Vector2i( 6, 6 )], Color::transparent() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 3 )], Color::transparent() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 2 )], Color::blue() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color::blue() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 0 )], Color::transparent() );
+
+    // the stroke width is scaled by the group transform, so the line at y = 4 is 2 pixels wide
+    const auto scaled = rasterize( R"svg(<svg viewBox="0 0 8 8"><g transform="scale(2)"><path d="M0 2h4" stroke="#000"/></g></svg>)svg", { 8, 8 } );
+    ASSERT_TRUE( scaled ) << scaled.error();
+    for ( int y = 2; y <= 5; ++y )
+        EXPECT_EQ( ( *scaled )[Vector2i( 4, y )], y == 3 || y == 4 ? Color::black() : Color::transparent() ) << y;
+}
+
+TEST( MRIOExtras, SvgImageFillRuleOpacity )
+{
+    const auto ring = [] ( const std::string& rule )
+    {
+        return rasterize( R"(<svg width="4px" height="4px"><path fill-rule=")" + rule + R"(" d="M0 0H4V4H0Z M1 1H3V3H1Z"/></svg>)", { 4, 4 } );
+    };
+    const auto evenOdd = ring( "evenodd" );
+    ASSERT_TRUE( evenOdd ) << evenOdd.error();
+    EXPECT_EQ( ( *evenOdd )[Vector2i( 0, 0 )], Color::black() );
+    EXPECT_EQ( ( *evenOdd )[Vector2i( 1, 1 )], Color::transparent() );
+    const auto nonZero = ring( "nonzero" );
+    ASSERT_TRUE( nonZero ) << nonZero.error();
+    EXPECT_EQ( ( *nonZero )[Vector2i( 1, 1 )], Color::black() );
+
+    // group opacity applies to the group as a whole, so the overlap of its rectangles is not darker
+    const auto image = rasterize( R"(<svg viewBox="0 0 2 1"><g opacity="0.5"><rect width="2" height="1" fill="white"/><rect width="1" height="1" fill="white"/></g></svg>)", { 2, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 255, 255, 128 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color( 255, 255, 255, 128 ) );
+}
+
+// use draws the referenced element moved by x, y and its transform, which inherits the style of use but keeps its own, also through a group or another use;
+// opacity of use applies to the drawn element, the elements in defs are not drawn by themselves, and a reference to a missing element draws nothing
+TEST( MRIOExtras, SvgImageUse )
+{
+    const auto image = rasterize( R"svg(<svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 7 1">)svg"
+        R"svg(<defs><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1" fill="#0f0"/>)svg"
+        R"svg(<g id="c"><rect width="1" height="1"/></g><use id="d" href="#a" x="3"/></defs>)svg"
+        R"svg(<use xlink:href="#a" fill="#f00"/><use href="#a" x="1" fill="#00f"/><use href="#b" transform="translate(2)" fill="#f00"/>)svg"
+        R"svg(<use href="#c" x="3" fill="#f00"/><use href="#d" x="1" fill="#00f"/><use href="#a" x="5" opacity="0.5"/><use href="#missing"/></svg>)svg", { 7, 1 } );
+    ASSERT_TRUE( image ) << image.error();
+    const Color expected[] = { Color::red(), Color::blue(), Color::green(), Color::red(), Color::blue(), Color( 0, 0, 0, 128 ), Color::transparent() };
+    for ( int x = 0; x < 7; ++x )
+        EXPECT_EQ( ( *image )[Vector2i( x, 0 )], expected[x] ) << x;
+}
+
+// the SVG is fitted uniformly in the center of a non-square image
+TEST( MRIOExtras, SvgImageAspectRatio )
+{
+    const std::string svg = R"(<svg viewBox="0 0 2 2"><rect width="2" height="2"/></svg>)";
+    for ( const auto& res : { Vector2i( 4, 2 ), Vector2i( 2, 4 ) } )
+    {
+        const auto image = rasterize( svg, res );
+        ASSERT_TRUE( image ) << image.error();
+        // columns or rows 0 and 3 are empty
+        for ( int y = 0; y < res.y; ++y )
+            for ( int x = 0; x < res.x; ++x )
+                EXPECT_EQ( ( *image )[Vector2i( x, y )], ( res.x > res.y ? x : y ) % 3 == 0 ? Color::transparent() : Color::black() ) << x << ' ' << y;
+    }
+}
+
+// currentColor is the color property of the drawn element even if it is inherited or set after it
+TEST( MRIOExtras, SvgImageCurrentColor )
+{
+    const auto image = rasterize( R"(<svg viewBox="0 0 3 1"><rect width="1" height="1" fill="currentColor" color="#f00"/>)"
+        R"(<g style="color: #f00"><path d="M1 0.5h1" fill="none" stroke="currentColor"/></g>)"
+        R"(<g fill="currentColor"><rect x="2" width="1" height="1" color="#f00"/></g></svg>)", { 9, 3 } );
+    ASSERT_TRUE( image ) << image.error();
+    for ( int x : { 1, 4, 7 } )
+        EXPECT_EQ( ( *image )[Vector2i( x, 1 )], Color::red() ) << x;
+}
+
+TEST( MRIOExtras, SvgImageDashes )
+{
+    // a stroke through the only row of pixels, dash ends are on pixel borders; alpha of at least hi is '#', at most lo is '.', otherwise '?'
+    const auto row = [] ( const std::string& stroke, int lo = 0, int hi = 255 )
+    {
+        const auto image = rasterize( R"svg(<svg viewBox="0 0 10 1"><path stroke="#000" )svg" + stroke + "/></svg>", { 10, 1 } );
+        if ( !image )
+            return image.error();
+        std::string res;
+        for ( const auto& c : image->pixels )
+            res += c.a >= hi ? '#' : c.a <= lo ? '.' : '?';
+        return res;
+    };
+    EXPECT_EQ( row( R"(d="M0 0.5H8" stroke-dasharray="2")" ), "##..##...." );
+    EXPECT_EQ( row( R"(d="M0 0.5H8" stroke-dasharray="2 2" stroke-dashoffset="1")" ), "#..##..#.." );
+    EXPECT_EQ( row( R"(d="M0 0.5H8" stroke-dasharray="2,2" stroke-dashoffset="-1")" ), ".##..##..." );
+    EXPECT_EQ( row( R"(d="M0 0.5H8" style="stroke-dasharray: 1, 2, 3")" ), "#..###.#.." );
+    EXPECT_EQ( row( R"(d="M0 0.5H8" stroke-dasharray="0 0")" ), "########.." );
+}
+
+// features beyond plain shapes: gradients, style sheets, symbols, clip paths as exported from Figma
+TEST( MRIOExtras, SvgImageFeatures )
+{
+    const auto image = rasterize( R"svg(<svg viewBox="0 0 4 1"><style>.r { fill: #f00 }</style>)svg"
+        R"svg(<defs><linearGradient id="g"><stop offset="0" stop-color="#00f"/><stop offset="1" stop-color="#00f"/></linearGradient>)svg"
+        R"svg(<symbol id="s"><rect width="1" height="1" fill="#0f0"/></symbol><clipPath id="c"><rect x="3" width="0.5" height="1"/></clipPath></defs>)svg"
+        R"svg(<rect class="r" width="1" height="1"/><rect x="1" width="1" height="1" fill="url(#g)"/><use href="#s" x="2"/>)svg"
+        R"svg(<rect x="3" width="1" height="1" clip-path="url(#c)"/></svg>)svg", { 8, 2 } );
+    ASSERT_TRUE( image ) << image.error();
+    const Color expected[] = { Color::red(), Color::red(), Color::blue(), Color::blue(), Color::green(), Color::green(), Color::black(), Color::transparent() };
+    for ( int x = 0; x < 8; ++x )
+        EXPECT_EQ( ( *image )[Vector2i( x, 0 )], expected[x] ) << x;
+}
+
+// an image is drawn from a data: URI, but never read from a file
+TEST( MRIOExtras, SvgImageExternalImage )
+{
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( bool( folder ) );
+    std::ostringstream png;
+    ASSERT_TRUE( ImageSave::toPng( Image{ .pixels = { Color::red() }, .resolution = { 1, 1 } }, png ) );
+    const auto bytes = png.str();
+    const auto path = folder / "red.png";
+    std::ofstream( path, std::ofstream::binary ) << bytes;
+
+    const auto draw = [] ( const std::string& href )
+    {
+        return rasterize( R"(<svg viewBox="0 0 1 1"><image width="1" height="1" href=")" + href + R"("/></svg>)", { 1, 1 } );
+    };
+    const auto embedded = draw( "data:image/png;base64," + encode64( ( const std::uint8_t* )bytes.data(), bytes.size() ) );
+    ASSERT_TRUE( embedded ) << embedded.error();
+    EXPECT_EQ( ( *embedded )[Vector2i( 0, 0 )], Color::red() );
+    const auto file = draw( utf8string( path ) );
+    ASSERT_TRUE( file ) << file.error();
+    EXPECT_EQ( ( *file )[Vector2i( 0, 0 )], Color::transparent() );
+}
+
+TEST( MRIOExtras, SvgImageErrors )
+{
+    const std::pair<std::string, std::string> errors[] = {
+        { "", "Failed to parse SVG" },
+        { "<html/>", "Failed to parse SVG" },
+        { "<svg/>", "SVG has empty size" },
+        { R"(<svg width="0" height="1"/>)", "SVG has empty size" },
+    };
+    for ( const auto& [svg, error] : errors )
+    {
+        const auto image = rasterize( svg, { 1, 1 } );
+        ASSERT_FALSE( image ) << svg;
+        EXPECT_EQ( image.error(), error ) << svg;
+    }
+    for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ) } )
+    {
+        const auto invalid = rasterize( R"(<svg viewBox="0 0 2 1"/>)", res );
+        ASSERT_FALSE( invalid ) << res.x << " " << res.y;
+        EXPECT_EQ( invalid.error(), "Invalid image resolution" );
+    }
+}
+
+// inputs that made other rasterizers fail or loop: huge and invalid coordinates, deep and cyclic references, references multiplying the drawn elements
+TEST( MRIOExtras, SvgImageHardInputs )
+{
+    const auto chain = [] ( int length )
+    {
+        std::string shapes = R"(<defs><rect id="u0" width="1" height="1"/>)";
+        for ( int i = 1; i <= length; ++i )
+            shapes += "<use id=\"u" + std::to_string( i ) + "\" href=\"#u" + std::to_string( i - 1 ) + "\"/>";
+        return shapes + "</defs><use href=\"#u" + std::to_string( length ) + "\"/>";
+    };
+    std::string fanOut = R"(<defs><g id="g0"/>)";
+    for ( int i = 1; i <= 6; ++i )
+    {
+        fanOut += "<g id=\"g" + std::to_string( i ) + "\">";
+        for ( int j = 0; j < 10; ++j )
+            fanOut += "<use href=\"#g" + std::to_string( i - 1 ) + "\"/>";
+        fanOut += "</g>";
+    }
+    fanOut += R"(</defs><use href="#g6"/>)";
+    const std::string shapes[] = {
+        chain( 200 ),
+        fanOut,
+        R"svg(<g id="a"><use href="#a"/></g>)svg",
+        R"svg(<defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/>)svg",
+        R"(<path d="M0 0L3e7 0" stroke="#000"/>)",
+        R"(<path d="M0 0L1 0" stroke="#000" stroke-width="1e9"/>)",
+        R"(<path d="M0 0Lnan 0" stroke="#000"/>)",
+        R"(<path d="M0 10 L32800 11 L0 12 Z"/>)",
+        R"(<path d="M30 30 L34 33" stroke="#000" stroke-width="60000"/>)",
+        R"(<path d="M0 0L1e5 0" fill="none" stroke="#000" stroke-dasharray="0.01"/>)",
+    };
+    for ( const auto& s : shapes )
+    {
+        const auto image = rasterize( R"(<svg viewBox="0 0 2 1">)" + s + "</svg>", { 2, 1 } );
+        EXPECT_TRUE( image ) << s.substr( 0, 100 ) << ": " << image.error();
+    }
+}
+
+} // namespace MR
+#endif

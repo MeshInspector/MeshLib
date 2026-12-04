@@ -28,6 +28,7 @@
         "libharu",
         "libjpeg-turbo",
         "libzip",
+        "lunasvg",
         "opencascade-minimal",
         "openctm",
         "openvdb",

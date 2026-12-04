@@ -17,6 +17,7 @@
   "Draco": ["draco"],
   "libE57Format": ["libe57format"],
   "tinyxml2": ["tinyxml2"],
+  "lunasvg": ["lunasvg"],
   "nlohmann-json": ["nlohmann-json"],
   "OpenVDB": ["openvdb"],
   "GDCM": ["gdcm"],

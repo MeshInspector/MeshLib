@@ -16,6 +16,7 @@ if [[ $1 != --vcpkg ]]; then
         thirdparty/glad
         thirdparty/laz-perf
         thirdparty/libE57Format
+        thirdparty/lunasvg
         thirdparty/OpenCTM-git
         thirdparty/tinygltf
     )

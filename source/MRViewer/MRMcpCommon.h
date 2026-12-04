@@ -1,6 +1,7 @@
 #pragma once
 #ifndef MESHLIB_NO_MCP
 
+#include "exports.h"
 #include "MRMesh/MRExpected.h"
 
 #include <nlohmann/json.hpp>
@@ -37,10 +38,10 @@ Color parseColor( const nlohmann::json& j, std::string_view field );
 inline constexpr std::chrono::seconds cMainThreadTimeout{ 20 };
 
 // The error for a main thread that did not respond within `cMainThreadTimeout`
-std::runtime_error busyError( std::string_view what );
+MRVIEWER_API std::runtime_error busyError( std::string_view what );
 
 // `CommandLoop::runCommandFromGUIThread`, but throws `busyError` if the main thread does not start `func` in time
-void runOnMainThread( const std::function<void()>& func );
+MRVIEWER_API void runOnMainThread( const std::function<void()>& func );
 
 // `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;
 // returns a message for the agent if the main thread is still busy, likely with the action the input started

@@ -195,11 +195,12 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };
-    assert( rp_.lengthSq() != 0.f );
     // slightly negative from rounding errors if the radius is half of the chord
     const auto k1Sq = std::max( 0.f, sqr( r.x * r.y ) / rp_.lengthSq() - 1 );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
-    assert( std::isfinite( k1 ) );
+    // the endpoints are too close for float, e.g. 1e-20 apart
+    if ( !std::isfinite( k1 ) )
+        return { p2 };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
 
@@ -228,6 +229,8 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
     // rounding errors grow with the magnitude of the center and the radii
     assert( ( p1 - results.front() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
     assert( ( p2 - results.back() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
+    // the following commands start from the exact end
+    results.back() = p2;
     results.erase( results.begin() );
     return results;
 }

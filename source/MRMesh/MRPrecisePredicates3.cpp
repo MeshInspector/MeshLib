@@ -503,6 +503,8 @@ std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const V
     constexpr Vector3i64 zero;
     if ( ( abc == zero && abd == zero ) || ( cda == zero && cdb == zero ) ) // collinear
     {
+        if ( ab == zero ) // AB is one point on the line of CD: the common point if it is on CD
+            return dot( Vector3i64mul( ac ), Vector3i64mul( ad ) ) <= 0 ? std::optional( ai ) : std::nullopt;
         const auto dAC = dot( ab, ac );
         const auto dAD = dot( ab, ad );
         if ( dAC < 0 && dAD < 0 )
@@ -562,27 +564,23 @@ std::optional<Vector3i> findTriangleSegmentIntersectionPreciseInt(
     auto sum = abcd + abce;
     if ( sum != 0 )
         return Vector3i{ divRound( abcd * Vector3i128fast{ ei } + abce * Vector3i128fast{ di }, sum ) };
-    // rare case when `sum == 0` 
-    // suggest finding middle point of edge segment laying inside triangle
-    Vector3i64 sumVec;
-    int numSum = 0;
-    if ( auto iABDE = findTwoSegmentsIntersection( ai, bi, di, ei ) )
+    // rare case when `sum == 0`: DE lies in the plane of the triangle, or the triangle is degenerate; the average of the points
+    // where DE meets the sides at one point, or if there are none, of the middles of the sides that DE overlaps
+    Vector3i64 sumVec[2];
+    int numSum[2] = {};
+    const Vector3i64 de{ ei - di };
+    for ( const auto& [p, q] : { std::pair{ ai, bi }, std::pair{ bi, ci }, std::pair{ ci, ai } } )
     {
-        sumVec += Vector3i64{ *iABDE };
-        ++numSum;
+        const auto x = findTwoSegmentsIntersection( p, q, di, ei );
+        if ( !x )
+            continue;
+        const bool overlap = p != q && cross( Vector3i64{ q - p }, de ) == Vector3i64{} && cross( Vector3i64{ di - p }, de ) == Vector3i64{};
+        sumVec[overlap] += Vector3i64{ *x };
+        ++numSum[overlap];
     }
-    if ( auto iBCDE = findTwoSegmentsIntersection( bi, ci, di, ei ) )
-    {
-        sumVec += Vector3i64{ *iBCDE };
-        ++numSum;
-    }
-    if ( auto iCADE = findTwoSegmentsIntersection( ci, ai, di, ei ) )
-    {
-        sumVec += Vector3i64{ *iCADE };
-        ++numSum;
-    }
-    if ( numSum > 0 )
-        return Vector3i{ Vector3d( sumVec ) / double( numSum ) };
+    for ( int k = 0; k < 2; ++k )
+        if ( numSum[k] > 0 )
+            return Vector3i{ Vector3d( sumVec[k] ) / double( numSum[k] ) };
 
     // rare case when `numSum == 0` - segment is fully inside face
     return std::nullopt;

@@ -1000,7 +1000,9 @@ Expected<std::shared_ptr<ObjectVoxels>> createObjectVoxels( const DicomVolumeAsV
         return unexpected( std::move( isoRes.error() ) );
 
     obj->select( true );
-    obj->setXf( dcm.xf );
+    auto xf = dcm.xf;
+    xf.b /= 1000.f; // image position is in millimeters, convert it in meters as voxel size
+    obj->setXf( xf );
 
     reportProgress( cb, 1.f );
 
@@ -1020,8 +1022,18 @@ Expected<LoadedObjects> makeObjectVoxelsFromDicomFolder( const std::filesystem::
         else
             res.warnings += fmt::format( "Failed to load some voxel objects: {}\n", obj.error() );
     }
+    res.lengthUnit = LengthUnit::meters;
 
     return res;
+}
+
+static Expected<LoadedObjects> makeObjectVoxelsFromDicomFile( const std::filesystem::path& file, const ProgressCallback& callback )
+{
+    return makeObjectFromVoxelsFile( file, callback ).transform( [] ( LoadedObjects&& res )
+    {
+        res.lengthUnit = LengthUnit::meters;
+        return std::move( res );
+    } );
 }
 
 Expected<DicomVolume> loadDicomFolder( const std::filesystem::path& path, unsigned maxNumThreads, const ProgressCallback& cb )
@@ -1070,7 +1082,7 @@ MR_ON_INIT
             );
         }
     );
-    ObjectLoad::setObjectLoader( cDicomFilter, makeObjectFromVoxelsFile );
+    ObjectLoad::setObjectLoader( cDicomFilter, makeObjectVoxelsFromDicomFile );
 };
 
 } // namespace VoxelsLoad

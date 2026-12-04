@@ -273,6 +273,7 @@
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
     <ClInclude Include="MRPriorityQueue.h" />
     <ClInclude Include="MRPrism.h" />
+    <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />
     <ClInclude Include="MRProtectedRun.h" />
     <ClInclude Include="MRRadiusCompensation.h" />
@@ -359,6 +360,7 @@
     <ClInclude Include="MRMeshCollide.h" />
     <ClInclude Include="MRSceneColors.h" />
     <ClInclude Include="MRMeshComponents.h" />
+    <ClInclude Include="MRTopologyMetrics.h" />
     <ClInclude Include="MRMeshDiff.h" />
     <ClInclude Include="MRMeshDistance.h" />
     <ClInclude Include="MREdgePoint.h" />
@@ -723,6 +725,7 @@
     <ClCompile Include="MRMathInstatiate.cpp" />
     <ClCompile Include="MRMeshCollide.cpp" />
     <ClCompile Include="MRPrism.cpp" />
+    <ClCompile Include="MRGridPlate.cpp" />
     <ClCompile Include="MRProgressReadWrite.cpp" />
     <ClCompile Include="MRProjectionMeshAttribute.cpp" />
     <ClCompile Include="MRProtectedRun.cpp" />
@@ -745,6 +748,7 @@
     <ClCompile Include="MRRectIndexer.cpp" />
     <ClCompile Include="MRSceneColors.cpp" />
     <ClCompile Include="MRMeshComponents.cpp" />
+    <ClCompile Include="MRTopologyMetrics.cpp" />
     <ClCompile Include="MRMeshDistance.cpp" />
     <ClCompile Include="MREdgePoint.cpp" />
     <ClCompile Include="MRMeshMetrics.cpp" />

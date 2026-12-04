@@ -68,6 +68,7 @@ static void makeZThickAtLeast( Mesh & mesh, float minThickness, Vector3f up )
             newPoints[v] = isec.proj.point - minThickness * up;
     } );
 
+    mesh.invalidateCaches(); // the tree used by rayMeshIntersect above
     mesh.points = std::move( newPoints );
 }
 
@@ -123,7 +124,6 @@ bool fixGridFullByPart( FloatGrid& full, const FloatGrid& part, int zOffset, con
 Expected<void> fix( Mesh& mesh, const FixParams& params )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
 
     float voxelSize = params.voxelSize <= 0 ? suggestVoxelSize( mesh, numVoxels ) : params.voxelSize;
     float bottomExtension = params.bottomExtension <= 0.0f ? 2.0f * voxelSize : params.bottomExtension;

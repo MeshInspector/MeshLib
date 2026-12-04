@@ -7,6 +7,7 @@
 #include "MRObjectMeshData.h"
 #include "MRHeapBytes.h"
 #include "MRMeshTexture.h"
+#include "MRTopologyMetrics.h"
 
 namespace MR
 {
@@ -248,6 +249,9 @@ public:
     /// returns cached information about the number of holes in the mesh
     [[nodiscard]] MRMESH_API size_t numHoles() const;
 
+    /// returns cached information about the boundary of the mesh: the number of boundary edges, holes and vertices with several holes around
+    [[nodiscard]] MRMESH_API const MeshPartBoundaryMetrics & boundaryMetrics() const;
+
     /// returns cached information about the number of components in the mesh
     [[nodiscard]] MRMESH_API size_t numComponents() const;
 
@@ -294,7 +298,7 @@ protected:
     MeshTexture ancillaryTexture_;
     VertUVCoords ancillaryUVCoordinates_; ///< vertices coordinates in ancillary texture
 
-    mutable std::optional<size_t> numHoles_;
+    mutable std::optional<MeshPartBoundaryMetrics> boundaryMetricsCache_;
     mutable std::optional<size_t> numComponents_;
     mutable std::optional<size_t> numUndirectedEdges_;
     mutable std::optional<size_t> numHandles_;
@@ -361,6 +365,9 @@ private:
 
     /// set default scene-related properties
     void setDefaultSceneProperties_();
+
+    /// computes numComponents_ and numHandles_
+    void computeNumComponents_() const;
 
     const char * serializeFormat_ = nullptr; // means use SceneSettings::get( SceneSettings::StringType::MeshSerializeFormat )
 };

@@ -1844,11 +1844,12 @@ Expected<FaceBitSet> cutMeshByContours( Mesh& mesh, const Contours3f& contours, 
         oneMeshContours.push_back( *c );
     }
 
-    auto cutRes = cutMesh( mesh, oneMeshContours );
+    auto cutRes = cutMesh( mesh, oneMeshContours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     if ( !cutRes.fbsWithContourIntersections.none() )
-        return unexpected( "Cannot cut mesh because of contour self intersections" );
-    auto sideFbv = fillContourLeftByGraphCut( mesh.topology, cutRes.resultCut, edgeLengthMetric( mesh ) );
-    return sideFbv;
+        return unexpected( "Cannot cut mesh: contours cross or touch where they cannot be split" );
+    const auto metric = edgeLengthMetric( mesh );
+    orientContoursEvenOdd( mesh.topology, cutRes.resultCut, metric );
+    return fillContourLeftByGraphCut( mesh.topology, cutRes.resultCut, metric );
 }
 
 Expected<std::vector<MR::EdgePath>> cutMeshByProjection( Mesh& mesh, const Contours3f& contours, const CutByProjectionSettings& settings )
@@ -1925,9 +1926,9 @@ Expected<std::vector<MR::EdgePath>> cutMeshByProjection( Mesh& mesh, const Conto
     for ( const auto& c : projected )
         cutConts.push_back( c );
 
-    auto cutRes = cutMesh( mesh, cutConts );
+    auto cutRes = cutMesh( mesh, cutConts, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     if ( cutRes.fbsWithContourIntersections.any() )
-        return unexpected( "Some projected contours have self-intersections" );
+        return unexpected( "Cannot cut mesh: projected contours cross or touch where they cannot be split" );
     return std::move( cutRes.resultCut );
 }
 

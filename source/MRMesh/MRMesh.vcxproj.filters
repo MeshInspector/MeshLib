@@ -465,6 +465,9 @@
     <ClInclude Include="MRMeshComponents.h">
       <Filter>Source Files\Components</Filter>
     </ClInclude>
+    <ClInclude Include="MRTopologyMetrics.h">
+      <Filter>Source Files\Mesh</Filter>
+    </ClInclude>
     <ClInclude Include="MRObjectDistanceMap.h">
       <Filter>Source Files\DataModel</Filter>
     </ClInclude>
@@ -742,6 +745,9 @@
       <Filter>Source Files\Algorithms</Filter>
     </ClInclude>
     <ClInclude Include="MRPrism.h">
+      <Filter>Source Files\Primitives</Filter>
+    </ClInclude>
+    <ClInclude Include="MRGridPlate.h">
       <Filter>Source Files\Primitives</Filter>
     </ClInclude>
     <ClInclude Include="MRChangeLabelAction.h">
@@ -1799,6 +1805,9 @@
     <ClCompile Include="MRMeshComponents.cpp">
       <Filter>Source Files\Components</Filter>
     </ClCompile>
+    <ClCompile Include="MRTopologyMetrics.cpp">
+      <Filter>Source Files\Mesh</Filter>
+    </ClCompile>
     <ClCompile Include="MRObjectDistanceMap.cpp">
       <Filter>Source Files\DataModel</Filter>
     </ClCompile>
@@ -2007,6 +2016,9 @@
       <Filter>Source Files\Algorithms</Filter>
     </ClCompile>
     <ClCompile Include="MRPrism.cpp">
+      <Filter>Source Files\Primitives</Filter>
+    </ClCompile>
+    <ClCompile Include="MRGridPlate.cpp">
       <Filter>Source Files\Primitives</Filter>
     </ClCompile>
     <ClCompile Include="MRProgressReadWrite.cpp">

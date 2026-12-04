@@ -189,7 +189,7 @@ static void splitNotFlippableLongEdges( Mesh& mesh, FaceBitSet& region, Undirect
     float criticalAspectRatio, float shortEdgeLength, const std::function<void( EdgeId e1, EdgeId e, float t )>& onEdgeSplit )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const auto shortEdgeLengthSq = sqr( double( shortEdgeLength ) );
     const auto degenerateFaces = findDegenerateFaces( { mesh, &region }, criticalAspectRatio ).value();
     for ( auto f : degenerateFaces )
@@ -608,7 +608,7 @@ void fixMultipleEdges( Mesh & mesh, const std::vector<MultipleEdge> & multipleEd
     if ( multipleEdges.empty() )
         return;
     MR_TIMER;
-    MR_WRITER( mesh )
+    mesh.invalidateCaches();
 
     for ( const auto & mE : multipleEdges )
     {

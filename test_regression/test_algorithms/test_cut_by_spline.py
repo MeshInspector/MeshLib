@@ -16,7 +16,7 @@ def _make_spline(mesh):
     contour_points = mm.Contour3f()
     contour_normals = mm.Contour3f()
     for point in control_points:
-        mtp = mm.findProjection(point, mesh).mtp
+        mtp = mm.findProjection(point, mesh).mtp(mesh.topology)
         contour_points.append(mesh.triPoint(mtp))
         contour_normals.append(mesh.normal(mtp))
 
@@ -37,7 +37,7 @@ def test_cut_by_spline_without_projection_self_intersects():
     """
     mesh = mm.loadMesh(input_folder / "toothex.ctm")
     spline = _make_spline(mesh)
-    with pytest.raises(RuntimeError, match="self intersections"):
+    with pytest.raises(RuntimeError, match="contours cross or touch where they cannot be split"):
         mm.cutMeshByContour(mesh, spline.contour)
 
 

@@ -639,7 +639,7 @@ void SaveWindowPosition( const char* label )
 bool BeginSavedWindowPos( const std::string& name, bool* open, const SavedWindowPosParams& params )
 {
     ImGuiWindow* window = ImGui::FindWindowByName( name.c_str() );
-    auto [initialWindowPos, haveSavedWindowPos] = LoadSavedWindowPos( name.c_str(), window, params.size.y, params.pos );
+    auto [initialWindowPos, haveSavedWindowPos] = LoadSavedWindowPos( name.c_str(), window, params.size.x, params.pos );
     UI::getDefaultWindowRectAllocator().setFreeNextWindowPos( name.c_str(), initialWindowPos, haveSavedWindowPos ? ImGuiCond_FirstUseEver : ImGuiCond_Appearing, ImVec2( 0, 0 ) );
     ImGui::SetNextWindowSize( params.size, ImGuiCond_Appearing );
     const bool res = Begin( name.c_str(), open, params.flags );
@@ -1243,7 +1243,8 @@ PaletteChanges Palette(
     bool* fixZero,
     float speed,
     float min,
-    float max )
+    float max,
+    bool unitSuffix )
 {
     using namespace MR;
     PaletteChanges changes = PaletteChanges::None;
@@ -1376,9 +1377,10 @@ PaletteChanges Palette(
         }
         else
         {
-            rangesChanged |= UI::drag<LengthUnit>( _tr( "Max (red)" ), ranges[3], speed, min, max );
+            const UnitToStringParams<LengthUnit> unitParams{ .unitSuffix = unitSuffix };
+            rangesChanged |= UI::drag<LengthUnit>( _tr( "Max (red)" ), ranges[3], speed, min, max, unitParams );
             ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { ImGui::GetStyle().ItemSpacing.x, cSeparateBlocksSpacing * UI::scale() } );
-            rangesChanged |= UI::drag<LengthUnit>( _tr( "Min (blue)" ), ranges[0], speed, min, max );
+            rangesChanged |= UI::drag<LengthUnit>( _tr( "Min (blue)" ), ranges[0], speed, min, max, unitParams );
             ImGui::PopStyleVar();
         }
     }

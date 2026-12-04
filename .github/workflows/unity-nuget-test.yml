@@ -103,7 +103,7 @@ jobs:
         # The one step with a live external dependency (Unity CDN); a hung
         # download should fail fast, not eat the job budget.
         timeout-minutes: 25
-        uses: buildalon/unity-setup@f593b2d141ab3c6523b2ec97c555ff6b58c29ffa # v3.0.1
+        uses: buildalon/unity-setup@453f9a30d71fe80e98ebadb5dd75249fd8694c42 # v3.0.6
         with:
           version-file: ${{ env.UNITY_PROJECT }}/ProjectSettings/ProjectVersion.txt
 

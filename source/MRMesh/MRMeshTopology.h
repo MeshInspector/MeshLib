@@ -9,6 +9,7 @@
 #include "MRProgressCallback.h"
 #include "MRExpected.h"
 #include "MREnums.h"
+#include "MRPrefetch.h"
 #include <iosfwd>
 
 namespace MR
@@ -113,6 +114,9 @@ public:
     /// returns right face of half-edge
     [[nodiscard]] FaceId right( EdgeId he ) const { assert(he.valid()); return edges_[he.sym()].left; }
 
+    /// hints the processor to load the records of both half-edges of ue, e.g. some faces ahead in a loop reading them
+    MR_BIND_IGNORE void prefetchEdge( UndirectedEdgeId ue ) const { assert(ue.valid()); MR_PREFETCH( &edges_[EdgeId( ue )] ); }
+
 
     /// sets new origin to the full origin ring including this edge;
     /// edgePerVertex_ table is updated accordingly
@@ -156,13 +160,13 @@ public:
                    void getTriVerts( FaceId f, VertId & v0, VertId & v1, VertId & v2 ) const { getLeftTriVerts( edgeWithLeft( f ), v0, v1, v2 ); }
     MR_BIND_IGNORE void getTriVerts( FaceId f, VertId (&v)[3] ) const { getLeftTriVerts( edgeWithLeft( f ), v ); } // This one is not in the bindings because of the reference-to-array parameter.
                    void getTriVerts( FaceId f, ThreeVertIds & v ) const { getLeftTriVerts( edgeWithLeft( f ), v ); }
-    [[nodiscard]] ThreeVertIds getTriVerts( FaceId f ) const { return getLeftTriVerts( edgeWithLeft( f ) ); }
+    [[nodiscard]] MR_FORCE_INLINE ThreeVertIds getTriVerts( FaceId f ) const { return getLeftTriVerts( edgeWithLeft( f ) ); }
 
     /// return true if triangular face (f) has (v) as one of its vertices
     [[nodiscard]] bool isTriVert( FaceId f, VertId v ) const { auto vs = getTriVerts( f ); return v == vs[0] || v == vs[1] || v == vs[2]; }
 
     /// returns three vertex ids for valid triangles, invalid triangles are skipped
-    [[nodiscard]] MRMESH_API std::vector<ThreeVertIds> getAllTriVerts() const;
+    [[nodiscard]] MRMESH_API Vector<ThreeVertIds> getAllTriVerts() const;
 
     /// returns three vertex ids for valid triangles (which can be accessed by FaceId),
     /// vertex ids for invalid triangles are undefined, and shall not be read
@@ -170,10 +174,10 @@ public:
 
     /// gets 3 vertices of the left face ( face-id may not exist, but the shape must be triangular)
     /// the vertices are returned in counter-clockwise order if look from mesh outside: v0 = org( a ), v1 = dest( a )
-    MR_BIND_OVERLOAD_SUFFIX(outVerts) MRMESH_API     void getLeftTriVerts( EdgeId a, VertId & v0, VertId & v1, VertId & v2 ) const;
+    MR_BIND_OVERLOAD_SUFFIX(outVerts)                void getLeftTriVerts( EdgeId a, VertId & v0, VertId & v1, VertId & v2 ) const;
     MR_BIND_IGNORE void getLeftTriVerts( EdgeId a, VertId (&v)[3] ) const { getLeftTriVerts( a, v[0], v[1], v[2] ); } // This one is not in the bindings because of the reference-to-array parameter.
                    MR_BIND_OVERLOAD_SUFFIX(outArray) void getLeftTriVerts( EdgeId a, ThreeVertIds & v ) const { getLeftTriVerts( a, v[0], v[1], v[2] ); }
-    MR_BIND_OVERLOAD_SUFFIX() [[nodiscard]] ThreeVertIds getLeftTriVerts( EdgeId a ) const { ThreeVertIds v; getLeftTriVerts( a, v[0], v[1], v[2] ); return v; }
+    MR_BIND_OVERLOAD_SUFFIX() [[nodiscard]] MR_FORCE_INLINE ThreeVertIds getLeftTriVerts( EdgeId a ) const { ThreeVertIds v; getLeftTriVerts( a, v[0], v[1], v[2] ); return v; }
 
     /// if given point is
     /// 1) in vertex, then invokes callback once with it;
@@ -607,6 +611,9 @@ private:
     /// data of every half-edge, align to put whole record in one cache line
     struct alignas( 16 ) HalfEdgeRecord
     {
+        /// edges_ start at a 32-byte boundary, so the records of e and e.sym() are in one cache line
+        static constexpr std::size_t cAllocAlignment = 32;
+
         EdgeId next; ///< next counter clock wise half-edge in the origin ring
         EdgeId prev; ///< next clock wise half-edge in the origin ring
         VertId org;  ///< vertex at the origin of the edge
@@ -619,7 +626,7 @@ private:
         HalfEdgeRecord() noexcept = default;
         explicit HalfEdgeRecord( NoInit ) noexcept : next( noInit ), prev( noInit ), org( noInit ), left( noInit ) {}
     };
-    static_assert( sizeof( HalfEdgeRecord ) == 16 );
+    static_assert( sizeof( HalfEdgeRecord ) == 16 && cAllocatorAlignment<HalfEdgeRecord> == 32 );
 
     /// translates all fields in the record for this edge given maps
     template<typename FM, typename VM, typename WEM>
@@ -644,6 +651,17 @@ private:
 
     bool updateValids_ = true; ///< if false, validVerts_, validFaces_, numValidVerts_, numValidFaces_ are not updated
 };
+
+MR_FORCE_INLINE void MeshTopology::getLeftTriVerts( EdgeId a, VertId & v0, VertId & v1, VertId & v2 ) const
+{
+    assert( isLeftTri( a ) );
+    v0 = org( a );
+    EdgeId b = prev( a.sym() );
+    v1 = org( b );
+    // same as org( prev( b.sym() ) ), but reads only b's sibling record (typically in the same cache line as b's)
+    // instead of the record of the third edge, which is usually far away in memory
+    v2 = dest( b );
+}
 
 template <typename T>
 void MeshTopology::forEachVertex( const MeshTriPoint & p, T && callback ) const

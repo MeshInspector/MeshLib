@@ -4,6 +4,8 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRMesh/MRBase64.h"
 #include "MRMesh/MRBox.h"
+#include "MRMesh/MRFinally.h"
+#include "MRMesh/MRIOParsing.h"
 #include "MRMesh/MRImage.h"
 #include "MRMesh/MRImageLoad.h"
 #include "MRMesh/MRImageSave.h"
@@ -19,7 +21,9 @@
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRMouse.h"
 #include "MRViewer/MRShortcutManager.h"
+#include "MRViewer/MRUITestEngineControl.h"
 #include "MRViewer/MRViewer.h"
+#include "MRViewer/MRViewerSignals.h"
 #include "MRViewer/MRViewport.h"
 
 #include <GLFW/glfw3.h>
@@ -103,7 +107,27 @@ int parseKey( const std::string& s )
 {
     if ( auto key = ShortcutManager::parseKey( s ) )
         return *key;
-    throw std::runtime_error( fmt::format( "Unknown key `{}` (use a single printable char or a name like `Escape`, `Enter`, `ArrowUp`, `F5`, `Num7`, `Delete`, `ForwardDelete`)", s ) );
+    if ( auto mod = ShortcutManager::parseModifier( s ) ) // the left key of a modifier
+        return *mod == GLFW_MOD_CONTROL ? GLFW_KEY_LEFT_CONTROL : *mod == GLFW_MOD_SHIFT ? GLFW_KEY_LEFT_SHIFT
+            : *mod == GLFW_MOD_ALT ? GLFW_KEY_LEFT_ALT : GLFW_KEY_LEFT_SUPER;
+    throw std::runtime_error( fmt::format( "Unknown key `{}` (use a single printable char or a name like `Escape`, `Enter`, `ArrowUp`, `F5`, `Num7`, `Delete`, `ForwardDelete`, `Ctrl`, `Shift`)", s ) );
+}
+
+// modifier keys (GLFW_MOD_* bits) held down by `viewer_sendKeyboardEvent`; main thread only
+int gKeyboardMods = 0;
+
+// makes ImGui see `mods` held in addition to the real keyboard, since it reads the real keyboard, not the injected key events;
+// only writes the test-engine value, whose read-back lags by up to two frames; call on the main thread
+void setImGuiModifiers( int mods )
+{
+    (void)UI::TestEngine::Control::writeValue<std::int64_t>( { "##key_modifiers" }, mods ); // ImGuiMenu::testKeyModifiers_
+}
+
+// the UI gets mouse and keyboard input, and screenshots are rendered, only with OpenGL, which -noWindow mode lacks
+void requireOpenGL( const char* toolId )
+{
+    if ( !getViewerInstance().isGLInitialized() )
+        throw std::runtime_error( fmt::format( "`{}` needs a window with OpenGL, it is not available in -noWindow mode.", toolId ) );
 }
 
 } // namespace
@@ -269,6 +293,7 @@ static nlohmann::json mcpViewerGetCamera( const nlohmann::json& )
 
 static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
 {
+    requireOpenGL( "viewer_captureScreenshot" );
     const bool includeUi = args.value( "includeUi", true );
     const int width = args.value( "width", 0 );
     const int height = args.value( "height", 0 );
@@ -316,16 +341,16 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
     if ( !saved )
         throw std::runtime_error( saved.error() );
     std::ifstream in( path, std::ios::binary );
-    if ( !in )
+    const auto bytes = readCharBuffer( in );
+    if ( !bytes )
         throw std::runtime_error( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
-    std::vector<std::uint8_t> bytes( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
 
     // MCP image content block + structured {width, height}.
     return nlohmann::json{
         { "content", nlohmann::json::array( {
             {
                 { "type", "image" },
-                { "data", encode64( bytes.data(), bytes.size() ) },
+                { "data", encode64( ( const std::uint8_t* )bytes->data(), bytes->size() ) },
                 { "mimeType", "image/png" },
             },
         } ) },
@@ -335,13 +360,48 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
 
 static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
 {
+    requireOpenGL( "viewer_sendMouseEvent" );
     const std::string type = args.at( "type" ).get<std::string>();
     const int mods = parseModifiers( args );
     auto& v = getViewerInstance();
 
+    // the events of `path` and of scroll `steps` are sent `interval` seconds apart, so a drag or a zoom looks smooth
+    std::vector<Vector2i> path;
+    if ( args.contains( "path" ) )
+        for ( const auto& p : args["path"] )
+        {
+            const auto f = readVec<Vector2f>( p, "path[i]" );
+            path.emplace_back( int( std::lround( f.x ) ), int( std::lround( f.y ) ) );
+        }
+    const int steps = args.value( "steps", 1 );
+    if ( steps < 1 )
+        throw std::runtime_error( "`steps` must be at least 1." );
+    const float interval = args.value( "interval", 1 / 60.f );
+    if ( !( interval >= 0 && interval <= 1 ) )
+        throw std::runtime_error( "`interval` must be in [0, 1] seconds." );
+    if ( float( path.size() + steps - 1 ) * interval > 30 )
+        throw std::runtime_error( "The events would take more than 30 seconds: send fewer `path` points or `steps`, or a shorter `interval`." );
+    if ( !path.empty() && type != "move" && type != "drag" )
+        throw std::runtime_error( "`path` is accepted only with `move` and `drag`." );
+    if ( steps > 1 && type != "scroll" )
+        throw std::runtime_error( "`steps` is accepted only with `scroll`." );
+    auto pause = [interval]
+    {
+        if ( interval > 0 )
+            std::this_thread::sleep_for( std::chrono::microseconds( std::lround( interval * 1e6f ) ) ); // not duration<float>: it rounds away when added to now()
+    };
+
     // mouseMove between hover-resolve and click matters for many plugins; follow the pattern used
     // by Python UI tests in test_ui/scenarios/scenario_helpers.py.
     const bool hasXY = args.contains( "x" ) && args.contains( "y" );
+    // ImGui widgets see the modifiers during this call's events too, e.g. Ctrl+click in the scene list
+    if ( mods )
+        v.emplaceEvent( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
+    MR_FINALLY
+    {
+        if ( mods )
+            v.emplaceEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
+    };
     // the events are queued in order even if the main thread gets busy, then only waiting for it stops
     std::string busy;
     auto waitFrames = [&busy]
@@ -349,55 +409,93 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
         if ( busy.empty() )
             busy = waitFramesAfterInput();
     };
+    auto postMove = [&v] ( Vector2i p )
+    {
+        v.emplaceEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
+    };
+    auto postMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
+    {
+        for ( size_t i = first; i < path.size(); ++i )
+        {
+            if ( i > 0 )
+                pause();
+            postMove( path[i] );
+        }
+        waitFrames();
+    };
     auto doMove = [&]
     {
-        const int x = args.at( "x" ).get<int>();
-        const int y = args.at( "y" ).get<int>();
-        v.emplaceEvent( "mcp mouseMove", [&v, x, y]{ v.mouseMove( x, y ); } );
+        postMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
+        waitFrames();
+    };
+    auto readButton = [&]
+    {
+        if ( !args.contains( "button" ) )
+            throw std::runtime_error( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
+        return parseMouseButton( args["button"].get<std::string>() );
+    };
+    auto postButton = [&] ( bool down, MouseButton btn )
+    {
+        if ( down )
+            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
+        else
+            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
         waitFrames();
     };
 
     if ( type == "move" )
     {
-        if ( !hasXY )
-            throw std::runtime_error( "`move` requires `x` and `y`." );
-        doMove();
+        if ( !path.empty() )
+            postMoves( 0 );
+        else if ( hasXY )
+            doMove();
+        else
+            throw std::runtime_error( "`move` requires `x` and `y`, or `path`." );
     }
     else if ( type == "scroll" )
     {
         if ( !args.contains( "scrollDelta" ) )
             throw std::runtime_error( "`scroll` requires `scrollDelta` (positive = scroll up)." );
         const float delta = args["scrollDelta"].get<float>();
-        v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+        for ( int i = 0; i < steps; ++i )
+        {
+            if ( i > 0 )
+                pause();
+            v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+        }
         waitFrames();
+    }
+    else if ( type == "drag" )
+    {
+        if ( path.size() < 2 )
+            throw std::runtime_error( "`drag` requires `path` with at least 2 points." );
+        const MouseButton btn = readButton();
+        postMove( path.front() );
+        waitFrames();
+        postButton( true, btn );
+        postMoves( 1 );
+        postButton( false, btn );
     }
     else if ( type == "down" || type == "up" || type == "click" )
     {
-        if ( !args.contains( "button" ) )
-            throw std::runtime_error( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
-        const MouseButton btn = parseMouseButton( args["button"].get<std::string>() );
+        const MouseButton btn = readButton();
         if ( hasXY )
             doMove();
         if ( type == "down" || type == "click" )
-        {
-            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods ); } );
-            waitFrames();
-        }
+            postButton( true, btn );
         if ( type == "up" || type == "click" )
-        {
-            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods ); } );
-            waitFrames();
-        }
+            postButton( false, btn );
     }
     else
     {
-        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`click`/`move`/`scroll`).", type ) );
+        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`click`/`move`/`drag`/`scroll`).", type ) );
     }
     return inputResult( std::move( busy ) );
 }
 
 static nlohmann::json mcpViewerSendKeyboardEvent( const nlohmann::json& args )
 {
+    requireOpenGL( "viewer_sendKeyboardEvent" );
     const std::string type = args.at( "type" ).get<std::string>();
     const std::string keyStr = args.at( "key" ).get<std::string>();
     const int mods = parseModifiers( args );
@@ -410,22 +508,79 @@ static nlohmann::json mcpViewerSendKeyboardEvent( const nlohmann::json& args )
         if ( keyStr.size() != 1 || !std::isprint( static_cast<unsigned char>( keyStr[0] ) ) )
             throw std::runtime_error( "`press` requires a single printable ASCII character as `key` (for text input)." );
         const unsigned int unicode = static_cast<unsigned char>( keyStr[0] );
-        v.emplaceEvent( "mcp keyPressed", [&v, unicode, mods]{ v.keyPressed( unicode, mods ); } );
+        v.emplaceEvent( "mcp keyPressed", [&v, unicode, mods]{ v.keyPressed( unicode, mods | gKeyboardMods ); } );
     }
     else if ( type == "down" || type == "up" || type == "repeat" )
     {
         const int glfwKey = parseKey( keyStr );
+        // a modifier key stays held, also for ImGui widgets and later mouse and key events, until its `up`
+        if ( const auto mod = ShortcutManager::parseModifier( keyStr ); mod && type != "repeat" )
+            v.emplaceEvent( "mcp key modifiers", [mod = *mod, down = type == "down"]
+                { setImGuiModifiers( gKeyboardMods = down ? gKeyboardMods | mod : gKeyboardMods & ~mod ); } );
         if ( type == "down" )
-            v.emplaceEvent( "mcp keyDown", [&v, glfwKey, mods]{ v.keyDown( glfwKey, mods ); } );
+            v.emplaceEvent( "mcp keyDown", [&v, glfwKey, mods]{ v.keyDown( glfwKey, mods | gKeyboardMods ); } );
         else if ( type == "up" )
-            v.emplaceEvent( "mcp keyUp", [&v, glfwKey, mods]{ v.keyUp( glfwKey, mods ); } );
+            v.emplaceEvent( "mcp keyUp", [&v, glfwKey, mods]{ v.keyUp( glfwKey, mods | gKeyboardMods ); } );
         else
-            v.emplaceEvent( "mcp keyRepeat", [&v, glfwKey, mods]{ v.keyRepeat( glfwKey, mods ); } );
+            v.emplaceEvent( "mcp keyRepeat", [&v, glfwKey, mods]{ v.keyRepeat( glfwKey, mods | gKeyboardMods ); } );
     }
     else
     {
         throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`press`/`repeat`).", type ) );
     }
+    return inputResult( waitFramesAfterInput() );
+}
+
+static nlohmann::json mcpViewerSendDragDropEvent( const nlohmann::json& args )
+{
+    requireOpenGL( "viewer_sendDragDropEvent" );
+    const std::string type = args.at( "type" ).get<std::string>();
+    const bool hasXY = args.contains( "x" ) && args.contains( "y" );
+    if ( type != "enter" && type != "over" && type != "leave" && type != "drop" )
+        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `enter`/`over`/`leave`/`drop`).", type ) );
+    if ( type == "over" && !hasXY )
+        throw std::runtime_error( "`over` requires `x` and `y`." );
+    std::vector<std::filesystem::path> paths;
+    if ( type == "drop" )
+        for ( const auto& p : args.at( "paths" ) )
+            paths.push_back( pathFromUtf8( p.get<std::string>() ) );
+
+    auto& v = getViewerInstance();
+    // an entrance resets the drag position, so `enter` sends it before the `over`
+    auto entrance = [&] { v.emplaceEvent( "mcp drag entrance", [&v, entered = type == "enter"] { v.signals().dragEntranceSignal( entered ); } ); };
+    if ( type == "enter" )
+        entrance();
+    if ( hasXY ) // the drop lands at the last drag-over position, see MouseController::preDragDrop_
+        v.emplaceEvent( "mcp drag over", [&v, x = args["x"].get<int>(), y = args["y"].get<int>()] { v.signals().dragOverSignal( x, y ); } );
+    if ( type == "drop" )
+        v.emplaceEvent( "mcp drop", [&v, paths = std::move( paths )] { v.dragDrop( paths ); } );
+    else if ( type == "leave" )
+        entrance();
+    return inputResult( waitFramesAfterInput() );
+}
+
+static nlohmann::json mcpViewerSendTouchpadEvent( const nlohmann::json& args )
+{
+    requireOpenGL( "viewer_sendTouchpadEvent" );
+    const std::string gesture = args.at( "gesture" ).get<std::string>();
+    const std::string phase = args.at( "phase" ).get<std::string>();
+    const int i = phase == "begin" ? 0 : phase == "update" ? 1 : phase == "end" ? 2 : -1;
+    if ( i < 0 )
+        throw std::runtime_error( fmt::format( "Unknown `phase` `{}` (expected `begin`/`update`/`end`).", phase ) );
+    const float angle = args.value( "angle", 0.f ), dx = args.value( "dx", 0.f ), dy = args.value( "dy", 0.f ), scale = args.value( "scale", 1.f );
+    const bool kinetic = args.value( "kinetic", false );
+
+    auto& v = getViewerInstance();
+    std::array<ViewerEventCallback, 3> events;
+    if ( gesture == "rotate" )
+        events = { [&v] { v.touchpadRotateGestureBegin(); }, [&v, angle] { v.touchpadRotateGestureUpdate( angle ); }, [&v] { v.touchpadRotateGestureEnd(); } };
+    else if ( gesture == "swipe" )
+        events = { [&v] { v.touchpadSwipeGestureBegin(); }, [&v, dx, dy, kinetic] { v.touchpadSwipeGestureUpdate( dx, dy, kinetic ); }, [&v] { v.touchpadSwipeGestureEnd(); } };
+    else if ( gesture == "zoom" )
+        events = { [&v] { v.touchpadZoomGestureBegin(); }, [&v, scale, kinetic] { v.touchpadZoomGestureUpdate( scale, kinetic ); }, [&v] { v.touchpadZoomGestureEnd(); } };
+    else
+        throw std::runtime_error( fmt::format( "Unknown `gesture` `{}` (expected `rotate`/`swipe`/`zoom`).", gesture ) );
+    v.emplaceEvent( "mcp touchpad " + gesture + " " + phase, std::move( events[i] ) );
     return inputResult( waitFramesAfterInput() );
 }
 
@@ -538,7 +693,8 @@ MR_ON_INIT{
                 "are ignored when `includeUi` is true (window capture always uses the current framebuffer with its "
                 "normal background). "
                 "Pass `filePath` to save server-side; response is `{path, width, height}`. Omit `filePath` to "
-                "receive the PNG inline as an MCP image content block; `structuredContent` carries `{width, height}`.",
+                "receive the PNG inline as an MCP image content block; `structuredContent` carries `{width, height}`. "
+                "Not available in -noWindow mode.",
         /*input_schema*/Schema::Object{}
             .addMemberOpt( "includeUi",     Schema::Bool{} )
             .addMemberOpt( "width",         Schema::Number{} )
@@ -556,20 +712,30 @@ MR_ON_INIT{
     server.addTool(
         /*id*/  "viewer_sendMouseEvent",
         /*name*/"Inject a mouse event",
-        /*desc*/"Queue a mouse event on the viewer's event loop. `type` is one of `down`, `up`, `click`, `move`, `scroll`. "
-                "`button` is `left`/`right`/`middle` (required for `down`/`up`/`click`). `x`/`y` are window pixels, "
-                "top-left origin (required for `move`; optional for `down`/`up`/`click` — if given, a mouseMove is "
+        /*desc*/"Queue a mouse event on the viewer's event loop. `type` is one of `down`, `up`, `click`, `move`, `drag`, `scroll`. "
+                "`button` is `left`/`right`/`middle` (required for `down`/`up`/`click`/`drag`). `x`/`y` are window pixels, "
+                "top-left origin (required for `move` without `path`; optional for `down`/`up`/`click` — if given, a mouseMove is "
                 "sent first so hover state resolves before the button event). `scrollDelta` is required for `scroll` "
-                "(positive = scroll up). `modifiers` is an array of any of `ctrl`/`shift`/`alt`/`super`. "
+                "(positive = scroll up). "
+                "Smooth motion in one call: `move` with `path` (an array of `[x, y]`) goes through every point; `drag` presses "
+                "`button` at the first point of `path`, moves through the others and releases it at the last; `scroll` with "
+                "`steps` sends `scrollDelta` that many times. These events are `interval` seconds apart (default 1/60, at most 1), "
+                "and the whole sequence may take at most 30 seconds. `modifiers` is an array of any of `ctrl`/`shift`/`alt`/`super`, held during this "
+                "call's events, also for UI widgets (e.g. Ctrl+click in the scene list), in addition to the modifier keys "
+                "held by `viewer_sendKeyboardEvent` `down` (e.g. Ctrl during a drag, until its `up`). "
                 "`click` is shorthand for `down` + `up` at the same position. "
                 "Waits until the UI has processed the events, at most 20 seconds; if an action they started keeps "
-                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`.",
+                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
+                "Not available in -noWindow mode.",
         /*input_schema*/Schema::Object{}
             .addMember(    "type",        Schema::String{} )
             .addMemberOpt( "button",      Schema::String{} )
             .addMemberOpt( "x",           Schema::Number{} )
             .addMemberOpt( "y",           Schema::Number{} )
             .addMemberOpt( "scrollDelta", Schema::Number{} )
+            .addMemberOpt( "path",        Schema::Array( Schema::Base( Schema::Array( Schema::Number{} ) ) ) )
+            .addMemberOpt( "steps",       Schema::Number{} )
+            .addMemberOpt( "interval",    Schema::Number{} )
             .addMemberOpt( "modifiers",   Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
         /*func*/mcpViewerSendMouseEvent
@@ -581,18 +747,68 @@ MR_ON_INIT{
         /*desc*/"Queue a keyboard event on the viewer's event loop. `type` is one of `down`, `up`, `press`, `repeat`. "
                 "`key` is either a single printable character (e.g. `\"a\"`, `\"A\"`, `\"5\"`) or a named key "
                 "(`Escape`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, "
-                "`ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `F1`…`F25`). `press` is for text input — it emits a "
+                "`ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `F1`…`F25`) or a modifier key (`Ctrl`/`Shift`/`Alt`/`Super`: "
+                "the left one; `down` holds it until its `up`, for UI widgets and later mouse and key events too). "
+                "`press` is for text input — it emits a "
                 "unicode character event and requires a single printable character. `down`/`up`/`repeat` send raw "
                 "key events (use these for shortcuts like Ctrl+S, or for keys that don't produce text). `modifiers` "
                 "is an array of any of `ctrl`/`shift`/`alt`/`super`. "
                 "Waits until the UI has processed the event, at most 20 seconds; if an action it started keeps "
-                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`.",
+                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
+                "Not available in -noWindow mode.",
         /*input_schema*/Schema::Object{}
             .addMember(    "type",      Schema::String{} )
             .addMember(    "key",       Schema::String{} )
             .addMemberOpt( "modifiers", Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
         /*func*/mcpViewerSendKeyboardEvent
+    );
+
+    server.addTool(
+        /*id*/  "viewer_sendDragDropEvent",
+        /*name*/"Inject a file drag-and-drop event",
+        /*desc*/"Queue an event of files dragged from the OS over the viewer's window, as the OS sends it. `type` is one of "
+                "`enter` (a drag enters the window), `over` (it moves to `x`/`y`), `leave` (it leaves without dropping), "
+                "`drop` (drops `paths`, an array of file paths). `x`/`y` are window pixels, top-left origin, as in "
+                "`viewer_sendMouseEvent`: required for `over`; with any other `type` an `over` to them is sent too. "
+                "The drop lands where the last `over` was, e.g. on the scene list (files are added) or on the viewport "
+                "(the scene is replaced); a mouse move in between forgets that position. Between `enter` and "
+                "`drop`/`leave` the drop zones are highlighted. "
+                "Waits until the UI has processed the events, at most 20 seconds; if an action they started keeps "
+                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
+                "Not available in -noWindow mode.",
+        /*input_schema*/Schema::Object{}
+            .addMember(    "type",  Schema::String( std::vector<std::string>{ "enter", "over", "leave", "drop" } ) )
+            .addMemberOpt( "x",     Schema::Number{} )
+            .addMemberOpt( "y",     Schema::Number{} )
+            .addMemberOpt( "paths", Schema::Array( Schema::String{} ) ),
+        /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
+        /*func*/mcpViewerSendDragDropEvent
+    );
+
+    server.addTool(
+        /*id*/  "viewer_sendTouchpadEvent",
+        /*name*/"Inject a touchpad gesture event",
+        /*desc*/"Queue a touchpad gesture event, as a precision touchpad or a Mac trackpad sends it. `gesture` is `rotate` "
+                "(two fingers turning), `swipe` (two fingers moving) or `zoom` (pinch); `phase` is `begin`, `update` or `end`: "
+                "send one `begin`, any number of `update`s, one `end`. `begin` acts on the viewport under the mouse, so send a "
+                "`viewer_sendMouseEvent` `move` there first. `update` takes: for `rotate`, `angle` in radians since `begin`; "
+                "for `swipe`, the move `dx`/`dy` in pixels since the previous `update`; for `zoom`, `scale` relative to "
+                "`begin` (1 = unchanged, above 1 zooms in). `kinetic` (default false) marks momentum `update`s sent after "
+                "the fingers left the touchpad (ignored by default settings). "
+                "Waits until the UI has processed the event, at most 20 seconds; if an action it started keeps "
+                "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
+                "Not available in -noWindow mode.",
+        /*input_schema*/Schema::Object{}
+            .addMember(    "gesture", Schema::String( std::vector<std::string>{ "rotate", "swipe", "zoom" } ) )
+            .addMember(    "phase",   Schema::String( std::vector<std::string>{ "begin", "update", "end" } ) )
+            .addMemberOpt( "angle",   Schema::Number{} )
+            .addMemberOpt( "dx",      Schema::Number{} )
+            .addMemberOpt( "dy",      Schema::Number{} )
+            .addMemberOpt( "scale",   Schema::Number{} )
+            .addMemberOpt( "kinetic", Schema::Bool{} ),
+        /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
+        /*func*/mcpViewerSendTouchpadEvent
     );
 
     server.addTool(

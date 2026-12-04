@@ -2,6 +2,9 @@
 #include "miniply.h"
 #include "MRVector3.h"
 #include "MRVector.h"
+#include "MRAffineXf3.h"
+#include "MRComputeBoundingBox.h"
+#include "MRParallelFor.h"
 #include "MRColor.h"
 #include "MRStringConvert.h"
 #include "MRImageLoad.h"
@@ -99,7 +102,20 @@ Expected<VertCoords> loadPly( std::istream& in, const PlyLoadParams& params )
                 Timer t( "extractPoints" );
                 signalString += 'P';
                 res.resize( numVerts );
-                reader.extract_properties( indecies, 3, miniply::PLYPropertyType::Float, res.data() );
+                if ( params.xf && reader.element()->properties[indecies[0]].type == miniply::PLYPropertyType::Double )
+                {
+                    Vector<Vector3d, VertId> points( numVerts );
+                    reader.extract_properties( indecies, 3, miniply::PLYPropertyType::Double, points.data() );
+                    // shift the reference frame to the center of bounding box for best relative precision of float point coordinates,
+                    // with the exception when boundary box already contains the origin point (0,0,0);
+                    // the shift is rounded to float to be exactly representable in the output transform
+                    const auto box = computeBoundingBox( points );
+                    const auto shift = box.contains( Vector3d{} ) ? Vector3f{} : Vector3f( box.center() );
+                    *params.xf = AffineXf3f::translation( shift );
+                    ParallelFor( res, [&] ( VertId v ) { res[v] = Vector3f( points[v] - Vector3d( shift ) ); } );
+                }
+                else
+                    reader.extract_properties( indecies, 3, miniply::PLYPropertyType::Float, res.data() );
                 gotVerts = true;
             }
             if ( reader.find_normal( indecies ) )

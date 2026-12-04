@@ -43,6 +43,11 @@
     <ClCompile Include="MRCudaAccessor.cpp" />
     <ClCompile Include="MRDepthPeelingGL.cpp" />
     <ClCompile Include="MRDirectionWidget.cpp" />
+    <ClCompile Include="MRICPDialog.cpp" />
+    <ClCompile Include="MRBestView.cpp" />
+    <ClCompile Include="MRRayWidget.cpp" />
+    <ClCompile Include="MRScannerSchemaUi.cpp" />
+    <ClCompile Include="MRScannerBackend.cpp" />
     <ClCompile Include="MRDragDropHandler.cpp" />
     <ClCompile Include="MRDragDropWasmHandler.cpp" />
     <ClCompile Include="MRDragDropWin32Handler.cpp" />
@@ -174,6 +179,7 @@
     <ClCompile Include="MRFileDialogPortal.cpp" />
     <ClCompile Include="MRWin32MessageHandler.cpp" />
     <ClCompile Include="MRI18n.cpp" />
+    <ClCompile Include="MRTranslationFormat.cpp" />
     <ClCompile Include="MRUITestEngineControl.cpp" />
     <ClCompile Include="MRSceneStateCheck.cpp" />
     <ClCompile Include="MRUiMcp.cpp" />
@@ -212,6 +218,11 @@
     <ClInclude Include="MRCreateShader.h" />
     <ClInclude Include="MRCudaAccessor.h" />
     <ClInclude Include="MRDirectionWidget.h" />
+    <ClInclude Include="MRICPDialog.h" />
+    <ClInclude Include="MRBestView.h" />
+    <ClInclude Include="MRRayWidget.h" />
+    <ClInclude Include="MRScannerSchemaUi.h" />
+    <ClInclude Include="MRScannerBackend.h" />
     <ClInclude Include="MRFitData.h" />
     <ClInclude Include="MRGLTexture.h" />
     <ClInclude Include="MRHistoryStore.h" />
@@ -361,6 +372,7 @@
     <ClInclude Include="MRFileDialogPortal.h" />
     <ClInclude Include="MRWin32MessageHandler.h" />
     <ClInclude Include="MRI18n.h" />
+    <ClInclude Include="MRTranslationFormat.h" />
     <ClInclude Include="MRLocaleMacos.h" />
     <ClInclude Include="MRUITestEngineControl.h" />
     <ClInclude Include="MRMcpCommon.h" />

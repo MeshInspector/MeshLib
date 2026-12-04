@@ -139,14 +139,20 @@ static const Vector<int>& getContourSizes( const Contours2f& contours, Vector<in
     return sizes;
 }
 
+int dominantAxis( const Vector3f& normal )
+{
+    int res = 0;
+    for ( int i = 1; i < 3; ++i )
+        if ( normal[i] * normal[i] > normal[res] * normal[res] )
+            res = i;
+    return res;
+}
+
 // the two axes kept by the projection along the axis most aligned with `normal`, ordered so that the 2D ccw
 // of the projection equals the 3D orientation around +normal (swapped when normal points the other way)
 static Vector2i projectionAxes( const Vector3f& normal )
 {
-    int dropAx = 0;
-    for ( int i = 1; i < 3; ++i )
-        if ( normal[i] * normal[i] > normal[dropAx] * normal[dropAx] )
-            dropAx = i;
+    const int dropAx = dominantAxis( normal );
     const Vector2i axes( ( dropAx + 1 ) % 3, ( dropAx + 2 ) % 3 );
     return normal[dropAx] < 0 ? Vector2i( axes.y, axes.x ) : axes;
 }
@@ -156,15 +162,21 @@ static Vector2i projectionAxes( const Vector3f& normal )
 // predicates via setPts2Predicates). point() restores each output vertex's exact original mesh position
 // through `patchToInEdges`, the patch->input edge map (no separate coordinate copy, no projection round-trip).
 // `mesh`, `loops` and `patchToInEdges` only need to outlive the run; the map may be filled after construction.
+// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
-    Vector<Vector2i, VertId>* pts2 ) // storage for the dominant-axis projection that drives every predicate
+    Vector<Vector2i, VertId>* pts2, // storage for the dominant-axis projection that drives every predicate
+    std::function<Vector3d( VertId )> pointOf = {} )
 {
-    Box3f box;
+    auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
+    {
+        return pointOf ? pointOf( mesh.topology.org( e ) ) : Vector3d( mesh.orgPnt( e ) );
+    };
+    Box3d box;
     int pointsSize = 0;
     for ( const auto& loop : loops )
     {
         for ( EdgeId e : loop )
-            box.include( mesh.orgPnt( e ) );
+            box.include( pnt( e ) );
         if ( loop.size() >= 3 )
             pointsSize += int( loop.size() );
     }
@@ -172,13 +184,13 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
     const auto axes = projectionAxes( normal );
     pts2->clear();
     pts2->reserve( pointsSize );
-    auto toInt = getToIntConverter( Box3d( box ) ); // Vector3f -> Vector3i
+    auto toInt = getToIntConverter( box );
 
     SweepLinePredicates p;
     setPts2Predicates( p, pts2 );
-    p.addInputPoint = [&mesh, &loops, pts2, toInt, axes] ( VertId v, int contourId, int pointId )
+    p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
     {
-        const Vector3i q = toInt( mesh.orgPnt( loops[contourId][pointId] ) );
+        const Vector3i q = toInt( pnt( loops[contourId][pointId] ) );
         pts2->autoResizeSet( v, Vector2i( q[axes.x], q[axes.y] ) );
     };
     p.addIntersectionPoint = [pts2] ( VertId v, VertId a, VertId b, VertId c, VertId d )
@@ -1928,9 +1940,15 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
+    return getMonotonePlan( mesh, loops, normal, {} );
+}
+
+std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf )
+{
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
 }
 
@@ -2061,11 +2079,12 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
     } );
 }
 
-std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf )
 {
     return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
 }
 

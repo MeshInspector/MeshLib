@@ -49,6 +49,9 @@ namespace MR
  */
 [[nodiscard]] MRMESH_API std::vector<std::string> split( const std::string& string, const std::string& delimiter );
 
+/// Same as `split()`, but returns the segments as views of the given string.
+[[nodiscard]] MR_BIND_IGNORE MRMESH_API std::vector<std::string_view> split_view( std::string_view string, std::string_view delimiter );
+
 // This version of `split()` passes the segments to a callback, to avoid heap allocations.
 // If the callback returns true, stops immediately and also returns true.
 template <typename F>

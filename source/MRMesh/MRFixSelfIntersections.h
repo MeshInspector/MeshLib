@@ -21,13 +21,18 @@ struct Settings
         Relax,
         /// Cut and re-fill regions around self-intersections (may fall back to `Relax`)
         CutAndFill,
-        /// Cut the mesh along the exact contours of its self-intersections (see selfBoolean) and keep only the largest by area part
-        /// of every connected component; colliding components get united, and the holes that the contours reach are closed for the cut.
+        /// Cut the mesh along the exact contours of its self-intersections (see selfBoolean) and keep only the part with the largest
+        /// absolute volume of every connected component, or the largest by area if the component has holes not closed for the cut;
+        /// colliding components get united (see `perComponent`), and the holes that the contours reach are closed for the cut.
         /// The cut is made once and can leave degenerate faces and tiny self-intersections: call fixMeshDegeneracies after it,
-        /// and repeat both if needed. Of the other settings only `callback` and `new2Old` are used
+        /// and repeat both if needed. Of the other settings only `callback`, `new2Old` and `perComponent` are used
         SelfBoolean
     };
     Method method = Method::Relax;
+    /// only for `Method::SelfBoolean`: cut every connected component alone, so the collisions between different components stay;
+    /// the components without self-intersections keep their face and vertex ids and points, while the fixed ones are deleted, leaving gaps,
+    /// and appended, or the mesh is built anew if every component is fixed (by default, the faces that are not cut keep their ids)
+    bool perComponent = false;
     /// Maximum relax iterations
     int relaxIterations = 5;
     /// Maximum expand count (edge steps from self-intersecting faces), should be >= 0

@@ -17,7 +17,7 @@ it.path_to_copyright_header = os.path.join(os.path.dirname(os.path.abspath(__fil
 path_to_imgui = os.path.join(os.path.join(it.base_path,'thirdparty'),'imgui')
 path_to_phmap = os.path.join(os.path.join(it.base_path,'thirdparty'),'parallel-hashmap')
 
-not_app_extentions = ['.lib','.obj','.pdb','.obj','.exp','.iobj','.ipdb']
+not_app_extentions = ['.lib','.obj','.pdb','.obj','.exp','.iobj','.ipdb','.spdx.json']
 
 def vcpkg_triplet_name():
 	if len(sys.argv) > 2:
@@ -49,7 +49,10 @@ print (vcpkg_directory)
 def prepare_includes_list():
 	it.includes_src_dst.clear()
 	it.includes_src_dst_thirdparty.clear()
-	it.append_includes_list(os.path.join(vcpkg_directory,"include"), True)
+	# Eigen installs into include/eigen3, but MeshLib headers include <Eigen/...>: put it in the root so install/include is enough
+	it.append_includes_list(os.path.join(vcpkg_directory,"include"), True, skipped_dir_regexes = [re.compile('eigen3(/|$)')])
+	# only its subfolders: the root holds just signature_of_eigen3_matrix_library
+	it.append_includes_list(os.path.join(vcpkg_directory,"include","eigen3"), True, skipped_dir_regexes = [re.compile(r'\.$')])
 	it.append_includes_list(it.path_to_sources, skipped_dir_regexes = [re.compile(target_arch() + '(/.*)?'), re.compile('TempOutput(/.*)?'), re.compile('MeshLibC2(/.*)?'), re.compile('MeshLibC2Cuda(/.*)?'), re.compile('MeshLibC2PythonViewer(/.*)?'), re.compile('MRPythonViewer(/.*)?')])
 	it.append_includes_list(os.path.join(it.path_to_sources, "MeshLibC2/include"))
 	it.append_includes_list(os.path.join(it.path_to_sources, "MeshLibC2Cuda/include"))
@@ -128,6 +131,9 @@ def copy_lib():
 def copy_licenses():
 	src = os.path.join(it.base_path, 'thirdparty', 'licenses', 'THIRD-PARTY-NOTICES.txt')
 	shutil.copyfile(src, os.path.join(it.path_to_install_folder, 'THIRD-PARTY-NOTICES.txt'))
+	sbom = os.path.join(it.path_to_sources, target_arch(), 'Release', 'MeshLib.spdx.json')
+	if os.path.isfile(sbom):
+		shutil.copyfile(sbom, os.path.join(it.path_to_install_folder, 'MeshLib.spdx.json'))
 
 it.prepare_includes_list = prepare_includes_list
 it.copy_includes = copy_includes

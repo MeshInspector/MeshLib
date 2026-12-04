@@ -1,9 +1,16 @@
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshTopology.h"
+#include "MRMesh.h"
+#include "MRRegionBoundary.h"
+#include "MREdgeMetric.h"
+#include "MRMapOrHashMap.h"
+#include "MRPartMapping.h"
+#include "MRMeshComponents.h"
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
 #include "MRBitSet.h"
 #include "MRTimer.h"
+#include <algorithm>
 #include <cfloat>
 #include <deque>
 
@@ -363,12 +370,162 @@ FaceBitSet fillContourLeftByGraphCut( const MeshTopology & topology, const std::
     return filler.fillLeft( progress );
 }
 
+void orientContoursEvenOdd( const MeshTopology & topology, std::vector<EdgePath> & contours, const EdgeMetric & metric )
+{
+    MR_TIMER;
+    UndirectedEdgeBitSet bd( topology.undirectedEdgeSize() ); // the edges passed an odd number of times
+    for ( const auto & contour : contours )
+        for ( auto e : contour )
+            bd.flip( e.undirected() );
+    if ( contours.size() == 1 && bd.count() == contours[0].size() )
+    {
+        // one contour without repeated vertices or edges and off the mesh border has the left side defined, or one region on both sides
+        VertBitSet passed( topology.vertSize() );
+        if ( std::none_of( contours[0].begin(), contours[0].end(), [&] ( EdgeId e ) { return topology.isBdEdge( e ) || passed.test_set( topology.org( e ) ); } ) )
+            return;
+    }
+    // the other edges separate nothing, and the graph cut would get seeds on both their sides in one region
+    for ( auto & contour : contours )
+        std::erase_if( contour, [&] ( EdgeId e ) { return !bd.test( e.undirected() ); } );
+    if ( bd.none() )
+        return;
+
+    // the regions between the contours: the faces connected across other edges, numbered in the order of the contours
+    auto unionFind = MeshComponents::getUnionFindStructureFacesPerEdge( topology, nullptr, &bd );
+    Vector<int, FaceId> rootRegion( unionFind.size(), -1 );
+    int numRegions = 0;
+    for ( const auto & contour : contours )
+        for ( auto e : contour )
+            for ( auto f : { topology.left( e ), topology.right( e ) } )
+                if ( f && rootRegion[unionFind.find( f )] < 0 )
+                    rootRegion[unionFind.find( f )] = numRegions++;
+    auto region = [&] ( FaceId f ) { return rootRegion[unionFind.find( f )]; };
+
+    // the pairs of different regions on both sides of the edges, both ways
+    Vector<std::pair<int, int>> links;
+    for ( const auto & contour : contours )
+    {
+        for ( auto e : contour )
+        {
+            const auto l = topology.left( e ), r = topology.right( e );
+            if ( l && r && region( l ) != region( r ) )
+            {
+                links.push_back( { region( l ), region( r ) } );
+                links.push_back( { region( r ), region( l ) } );
+            }
+        }
+    }
+    std::sort( links.begin(), links.end() );
+
+    // 2 * (connected set of regions) + parity, alternating across the links of a spanning tree of the set
+    Vector<int> color( size_t( numRegions ), -1 );
+    int numSets = 0;
+    Vector<int> todo;
+    for ( int r = 0; r < numRegions; ++r )
+    {
+        if ( color[r] >= 0 )
+            continue;
+        color[r] = 2 * numSets++;
+        todo.push_back( r );
+        while ( !todo.empty() )
+        {
+            const int a = todo.back();
+            todo.pop_back();
+            for ( auto it = std::lower_bound( links.begin(), links.end(), std::pair( a, -1 ) ); it != links.end() && it->first == a; ++it )
+            {
+                if ( color[it->second] >= 0 )
+                    continue;
+                color[it->second] = color[a] ^ 1;
+                todo.push_back( it->second );
+            }
+        }
+    }
+
+    // the colors to the left and to the right of an edge, beyond the mesh border the other parity than the face on the edge;
+    // equal colors for an edge that separates nothing: it neither counts nor turns
+    auto colors = [&] ( EdgeId e )
+    {
+        const auto l = topology.left( e ), r = topology.right( e );
+        if ( !l && !r )
+            return std::pair( 0, 0 );
+        const int cl = l ? color[region( l )] : color[region( r )] ^ 1;
+        return std::pair( cl, r ? color[region( r )] : cl ^ 1 );
+    };
+
+    // in every set, the parity to the right of the most of the contours' length is outside, on a tie parity 1
+    Vector<double> rightLength( size_t( 2 * numSets ), 0.0 );
+    for ( const auto & contour : contours )
+        for ( auto e : contour )
+            if ( const auto [cl, cr] = colors( e ); cl != cr )
+            {
+                assert( metric( e ) >= 0 );
+                rightLength[cr] += metric( e );
+            }
+
+    // an edge with the outside on its left goes the other way
+    for ( auto & contour : contours )
+        for ( auto & e : contour )
+            if ( const auto [cl, cr] = colors( e ); cl != cr && ( cl & 1 ) == int( rightLength[cl | 1] >= rightLength[cl & ~1] ) )
+                e = e.sym();
+}
+
 FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& source, const FaceBitSet& sink, const EdgeMetric& metric, const ProgressCallback& progress )
 {
     MR_TIMER;
     GraphCut filler( topology, metric );
     filler.addFaces( source, sink );
     return filler.fillLeft( progress );
+}
+
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region,
+    const std::function<void( UndirectedEdgeId )>& onCutEdge )
+{
+    MR_TIMER;
+    const auto& topology = mesh.topology;
+
+    // the paths of region boundary loops between hole edges, or whole loops without hole edges
+    Vector<EdgePath> boundaries;
+    for ( auto loop : findLeftBoundary( topology, region ) )
+    {
+        std::rotate( loop.begin(), std::find_if( loop.begin(), loop.end(), [&] ( EdgeId e ) { return !topology.right( e ); } ), loop.end() );
+        for ( size_t i = 0; i < loop.size(); ++i )
+        {
+            if ( !topology.right( loop[i] ) )
+                continue;
+            if ( i == 0 || !topology.right( loop[i - 1] ) )
+                boundaries.emplace_back();
+            boundaries.back().push_back( loop[i] );
+        }
+    }
+    if ( boundaries.size() != 2 )
+        return false;
+
+    auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
+    auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
+    const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
+
+    auto leftPartFaces = [&] ( const EdgePath& boundary )
+    {
+        FaceBitSet res( part.topology.faceSize() );
+        for ( auto e : boundary )
+            res.set( getAt( src2tgtFaces, topology.left( e ) ) );
+        return res;
+    };
+    const auto source = leftPartFaces( boundaries[0] );
+    const auto sink = leftPartFaces( boundaries[1] );
+    if ( source.intersects( sink ) )
+        return false;
+
+    const auto segment = segmentByGraphCut( part.topology, source, sink, edgeLengthMetric( part ) );
+
+    for ( auto ue : undirectedEdges( part.topology ) )
+    {
+        const auto l = part.topology.left( ue );
+        const auto r = part.topology.right( ue );
+        if ( l && r && segment.test( l ) != segment.test( r ) )
+            onCutEdge( getAt( tgt2srcEdges, ue ).undirected() );
+    }
+    return true;
 }
 
 } // namespace MR

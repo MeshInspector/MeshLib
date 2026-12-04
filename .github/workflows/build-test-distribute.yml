@@ -136,6 +136,7 @@ jobs:
     needs: [ config, prepare-image ]
     uses: ./.github/workflows/build-test-windows.yml
     with:
+      app_version:           ${{ needs.config.outputs.app_version }}
       config_matrix:         ${{ needs.config.outputs.windows_x64_config_matrix }}
       full_config_build:     ${{ needs.config.outputs.full_config_build == 'true' }}
       internal_build:        ${{ needs.config.outputs.internal_build == 'true' }}
@@ -173,15 +174,14 @@ jobs:
     secrets: inherit
 
   emscripten-build-test:
-    if: ${{ needs.config.outputs.build_enable_emscripten == 'true' || needs.config.outputs.update_doc == 'true' }}
-    needs: [ config, prepare-image ]
+    if: ${{ needs.config.outputs.build_enable_emscripten == 'true' }}
+    needs: [ config, prepare-image, generate-c-bindings ]
     uses: ./.github/workflows/build-test-emscripten.yml
     with:
       app_version:       ${{ needs.config.outputs.app_version }}
       docker_image_tag:  ${{ needs.config.outputs.docker_image_tag }}
       internal_build:    ${{ needs.config.outputs.internal_build == 'true' }}
       upload_artifacts:  ${{ needs.config.outputs.upload_artifacts == 'true' }}
-      definitions_only:  ${{ needs.config.outputs.build_enable_emscripten != 'true' && needs.config.outputs.update_doc == 'true' }}
 
   emscripten-c-bindings-build-test:
     if: ${{ needs.config.outputs.build_enable_emscripten == 'true' }}

@@ -157,7 +157,9 @@ void disableUnsafeTranslations( std::vector<char>& file, const std::string& file
     std::vector<std::string> mismatches;
     for ( const auto& entry : *entries )
     {
-        auto original = entry.key.substr( entry.key.find( '\x04' ) + 1 );
+        auto original = entry.key;
+        if ( const auto ctx = original.find( '\x04' ); ctx != std::string_view::npos )
+            original.remove_prefix( ctx + 1 );
         std::string_view plural;
         if ( const auto pos = original.find( '\0' ); pos != std::string_view::npos )
         {

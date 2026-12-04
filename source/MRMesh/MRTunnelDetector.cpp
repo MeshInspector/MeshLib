@@ -597,7 +597,7 @@ Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region, const Det
     return eliminateTunnels( mesh, {}, region, detectSettings );
 }
 
-Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float radius, const ProgressCallback& cb )
+Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -607,20 +607,23 @@ Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float
     {
         EdgePathsBuilder builder;
         VertBitSet reached;
-        std::vector<VertId> reachedList;
+        Vector<VertId> reachedList;
         FaceBitSet region;
-        std::vector<FaceId> regionList;
+        Vector<FaceId> regionList;
         EdgeLoop loop;
+        FaceBitSet res;
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
-    VertBitSet res( topology.vertSize() );
     if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
     {
         if ( td.reached.size() != topology.vertSize() )
             td.reached.resize( topology.vertSize() );
         if ( td.region.size() != topology.faceSize() )
+        {
             td.region.resize( topology.faceSize() );
+            td.res.resize( topology.faceSize() );
+        }
 
         td.builder.reset( metric );
         td.builder.addStart( v, 0 );
@@ -631,21 +634,14 @@ Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float
             td.reachedList.push_back( u );
         }
 
-        // same as getInnerFaces( topology, td.reached ), but in time proportional to the region size and not to the mesh size
+        // same as getIncidentFaces( topology, td.reached ), but in time proportional to the region size and not to the mesh size
         for ( auto u : td.reachedList )
         {
             for ( auto e : orgRing( topology, u ) )
             {
                 const auto f = topology.left( e );
-                if ( !f || td.region.test( f ) )
-                    continue;
-                VertId a, b, c;
-                topology.getLeftTriVerts( e, a, b, c );
-                if ( td.reached.test( b ) && td.reached.test( c ) )
-                {
-                    td.region.set( f );
+                if ( f && !td.region.test_set( f ) )
                     td.regionList.push_back( f );
-                }
             }
         }
 
@@ -668,7 +664,8 @@ Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float
         {
             trackLeftBoundaryLoop( topology, firstBd, td.loop, &td.region );
             if ( td.loop.size() < numBd )
-                res.set( v );
+                for ( auto f : td.regionList )
+                    td.res.set( f );
         }
 
         for ( auto u : td.reachedList )
@@ -680,6 +677,10 @@ Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float
     }, cb ) )
         return unexpectedOperationCanceled();
 
+    FaceBitSet res( topology.faceSize() );
+    for ( auto& td : tls )
+        if ( !td.res.empty() )
+            res |= td.res;
     return res;
 }
 

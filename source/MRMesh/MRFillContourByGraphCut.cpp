@@ -1,5 +1,10 @@
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshTopology.h"
+#include "MRMesh.h"
+#include "MRRegionBoundary.h"
+#include "MREdgeMetric.h"
+#include "MRMapOrHashMap.h"
+#include "MRPartMapping.h"
 #include "MRMeshComponents.h"
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
@@ -470,6 +475,50 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     GraphCut filler( topology, metric );
     filler.addFaces( source, sink );
     return filler.fillLeft( progress );
+}
+
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
+{
+    MR_TIMER;
+    const auto loops = findLeftBoundary( mesh.topology, region );
+    if ( loops.size() != 2 )
+        return false;
+
+    auto leftFaces = [&] ( const EdgeLoop& loop )
+    {
+        FaceBitSet res( mesh.topology.faceSize() );
+        for ( auto e : loop )
+            res.set( mesh.topology.left( e ) );
+        return res;
+    };
+    const auto source = leftFaces( loops[0] );
+    const auto sink = leftFaces( loops[1] );
+    if ( source.intersects( sink ) )
+        return false;
+
+    auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
+    auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
+    const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
+
+    auto toPart = [&] ( const FaceBitSet& fs )
+    {
+        FaceBitSet res( part.topology.faceSize() );
+        for ( auto f : fs )
+            res.set( getAt( src2tgtFaces, f ) );
+        return res;
+    };
+    const auto segment = segmentByGraphCut( part.topology, toPart( source ), toPart( sink ), edgeLengthMetric( part ) );
+
+    if ( cut.size() < mesh.topology.undirectedEdgeSize() )
+        cut.resize( mesh.topology.undirectedEdgeSize() );
+    for ( auto ue : undirectedEdges( part.topology ) )
+    {
+        const auto l = part.topology.left( ue );
+        const auto r = part.topology.right( ue );
+        if ( l && r && segment.test( l ) != segment.test( r ) )
+            cut.set( getAt( tgt2srcEdges, ue ).undirected() );
+    }
+    return true;
 }
 
 } // namespace MR

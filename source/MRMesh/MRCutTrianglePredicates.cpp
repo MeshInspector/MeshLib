@@ -281,25 +281,31 @@ SosPolyOf<C> sosCoord( const PointDegree & v, int i )
     return SosPolyOf<C>( std::move( terms ) );
 }
 
-/// the polynomial with the coefficients converted into 256 bits
-SosPoly256 widen( const SosPolyOf<FastInt128> & p )
+/// the default degree cap of the functions below: all terms, known at compile time, so that their default paths compare no degrees (see mulAs)
+using AllDegrees = std::integral_constant<std::int64_t, cMaxPolyDAll>;
+
+/// the polynomial with the coefficients converted into To, which hold them, without the terms of degrees above an integer maxDeg
+template <typename To, typename From, typename MaxDeg = AllDegrees>
+SosPolyOf<To> convertPoly( const SosPolyOf<From> & p, MaxDeg maxDeg = {} )
 {
-    std::vector<SosPoly256::Term> terms;
+    std::vector<typename SosPolyOf<To>::Term> terms;
     terms.reserve( p.get().size() );
     for ( const auto & [deg, c] : p.get() )
-        terms.emplace_back( deg, FastInt256( c ) );
-    return SosPoly256( std::move( terms ) );
+    {
+        if constexpr ( std::is_integral_v<decltype( maxDeg )> )
+        {
+            if ( deg > maxDeg )
+                break;
+        }
+        terms.emplace_back( deg, To( c ) );
+    }
+    return SosPolyOf<To>( std::move( terms ) );
 }
 
 /// the product of two polynomials whose coefficients fit in 256 bits, as the bounds of the caller prove
 SosPoly256 mul256( const SosPoly256 & a, const SosPoly256 & b )
 {
-    const auto p = mulAs<FastInt256>( a, b );
-    std::vector<SosPoly256::Term> terms;
-    terms.reserve( p.get().size() );
-    for ( const auto & [deg, c] : p.get() )
-        terms.emplace_back( deg, FastInt256( c ) );
-    return SosPoly256( std::move( terms ) );
+    return convertPoly<FastInt256>( mulAs<FastInt256>( a, b ) );
 }
 
 // the perturbed vectors of the directions of segments and lines, which only the rare points with zero exact directions need;
@@ -322,12 +328,12 @@ SosVec<C> sub( const SosVec<C> & a, const SosVec<C> & b )
     return { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
 }
 
-/// the cross product, with the coefficients converted into T before multiplication
-template <typename T, typename C>
-auto cross( const SosVec<C> & a, const SosVec<C> & b )
+/// the cross product, with the coefficients converted into T before multiplication, without the terms of degrees above an integer maxDeg
+template <typename T, typename C, typename MaxDeg = AllDegrees>
+auto cross( const SosVec<C> & a, const SosVec<C> & b, MaxDeg maxDeg = {} )
 {
-    return std::array{ mulAs<T>( a[1], b[2] ) - mulAs<T>( a[2], b[1] ), mulAs<T>( a[2], b[0] ) - mulAs<T>( a[0], b[2] ),
-        mulAs<T>( a[0], b[1] ) - mulAs<T>( a[1], b[0] ) };
+    return std::array{ mulAs<T>( a[1], b[2], maxDeg ) - mulAs<T>( a[2], b[1], maxDeg ), mulAs<T>( a[2], b[0], maxDeg ) - mulAs<T>( a[0], b[2], maxDeg ),
+        mulAs<T>( a[0], b[1], maxDeg ) - mulAs<T>( a[1], b[0], maxDeg ) };
 }
 
 /// the vertices of a predicate perturbed at stage s (see PerturbationStagesOf), or with only the vertex of stage s perturbed (alone):
@@ -376,9 +382,9 @@ SosCrossing sosCrossing( const Stage & st, const SosPointVerts & v )
     const auto nt = sosNormal( st, i[0], i[1], i[2] );
     const auto nP = sosNormal( st, i[3], i[4], i[5] );
     const auto nQ = sosNormal( st, i[6], i[7], i[8] );
-    const auto at = widen( sosOffset( st, nt, i[0] ) );
-    const auto aP = widen( sosOffset( st, nP, i[3] ) );
-    const auto aQ = widen( sosOffset( st, nQ, i[6] ) );
+    const auto at = convertPoly<FastInt256>( sosOffset( st, nt, i[0] ) );
+    const auto aP = convertPoly<FastInt256>( sosOffset( st, nP, i[3] ) );
+    const auto aQ = convertPoly<FastInt256>( sosOffset( st, nQ, i[6] ) );
     const auto cPQ = cross<Int128Mul256>( nP, nQ );
     const auto cQt = cross<Int128Mul256>( nQ, nt );
     const auto ctP = cross<Int128Mul256>( nt, nP );
@@ -386,7 +392,7 @@ SosCrossing sosCrossing( const Stage & st, const SosPointVerts & v )
     for ( int k = 0; k < 3; ++k )
     {
         res.n[k] = mul256( at, cPQ[k] ) + mul256( aP, cQt[k] ) + mul256( aQ, ctP[k] );
-        res.d += mul256( widen( nt[k] ), cPQ[k] );
+        res.d += mul256( convertPoly<FastInt256>( nt[k] ), cPQ[k] );
     }
     return res;
 }
@@ -445,7 +451,7 @@ std::optional<SosFraction> sosPoint( const PreciseCutPoint & p, const Stage & st
         // and a coefficient of a product sums at most two products of them
         res.nx = mulAs<Int128Mul256>( oa, sosCoord<FastInt128>( b, kx ) ) - mulAs<Int128Mul256>( ob, sosCoord<FastInt128>( a, kx ) );
         res.ny = mulAs<Int128Mul256>( oa, sosCoord<FastInt128>( b, ky ) ) - mulAs<Int128Mul256>( ob, sosCoord<FastInt128>( a, ky ) );
-        res.d = widen( oa - ob );
+        res.d = convertPoly<FastInt256>( oa - ob );
         if ( res.d.empty() )
             return {};
     }
@@ -860,20 +866,23 @@ struct CutPoint
     ExactCoords exact; // found once in addPoint, since a sort compares the same points many times where their rounded coordinates cannot decide
     int sides = 0; // bit i is set if the point is on side i of the triangle, from vertex i to vertex i+1
     int crossing = -1; // the index of the data of a crossing of two cuts, whose exact coordinates are not in exact
-    // a crossing of two cuts by triangles with a common edge, kept as the crossing of that edge (def) moved by its own shift
+    // a crossing of two cuts by triangles with a common edge, kept as the crossing of that edge (def) moved by its own shift,
+    // with the third vertices of the triangles of its two cuts
     bool delta = false;
-    std::array<std::array<PreciseVertCoords, 3>, 2> cuts{};
+    std::array<PreciseVertCoords, 2> thirds{};
 };
+
+/// whether the vertices of t have valid distinct ids
+bool distinctIds( const std::array<PreciseVertCoords, 3> & t )
+{
+    return t[0].id.valid() && t[1].id.valid() && t[2].id.valid() && t[0].id != t[1].id && t[1].id != t[2].id && t[2].id != t[0].id;
+}
 
 /// for a crossing of two cuts by distinct triangles with exactly two common vertices a, b, the crossing of segment ab with triangle t,
 /// which the crossing of the cuts is before the shifts; an empty point otherwise
 PreciseCutPoint commonEdgeCrossing( const PreciseCutPoint & x, const std::array<PreciseVertCoords, 3> & t )
 {
-    auto distinct = [] ( const std::array<PreciseVertCoords, 3> & s )
-    {
-        return s[0].id.valid() && s[1].id.valid() && s[2].id.valid() && s[0].id != s[1].id && s[1].id != s[2].id && s[2].id != s[0].id;
-    };
-    if ( !distinct( x.tri ) || !distinct( x.tri2 ) )
+    if ( !distinctIds( x.tri ) || !distinctIds( x.tri2 ) )
         return {};
     PreciseCutPoint res;
     int num = 0;
@@ -1040,25 +1049,29 @@ Vector3i64 shiftSegment( const PreciseCutPoint & def )
     return Vector3i64( 0, 0, def.seg[1].id < def.seg[0].id ? 1 : -1 );
 }
 
+/// the sign of the perturbed n.d for the normal n of triangle t and the segment ab of a point, which crosses its plane: that of n.( b - t0 ),
+/// as orient3dVolume( t0, t1, t2, x ) = -n.( x - t0 )
+int ndSignOf( const std::array<PreciseVertCoords, 3> & t, const PreciseCutPoint & def )
+{
+    return orient3d( { t[0], t[1], t[2], def.seg[1] } ) ? -1 : 1;
+}
+
 /// finds the crossings X_P and X_Q of the edges ab of the cut triangles P and Q of crossing p of two cuts at their common edge ab
-/// (see CutTrianglePredicates::deltaShift_), as the edge crossings defined alike with the wedge that has the third vertex of the cut,
-/// and those third vertices; false if they are not found, or not unique
+/// (see CutTrianglePredicates::deltaShift_), as the edge crossings defined alike with the wedge that has the third vertex of the cut;
+/// false if they are not found, or not unique
 template <typename Points>
-bool deltaEdges( const Points & points, VertId p, std::array<VertId, 2> & xs, std::array<PreciseVertCoords, 2> & thirds )
+bool deltaEdges( const Points & points, VertId p, std::array<VertId, 2> & xs )
 {
     const auto & pt = points[p];
     for ( int k = 0; k < 2; ++k )
     {
-        for ( const auto & c : pt.cuts[k] )
-            if ( c.id != pt.def.seg[0].id && c.id != pt.def.seg[1].id )
-                thirds[k] = c;
         int num = 0;
         for ( auto x = points.beginId(); x < points.endId(); ++x )
         {
             const auto & y = points[x];
             if ( x == p || y.delta || y.sides != 0 || !hasWedge( y.def ) || !definedAlike( pt.def, y.def ) )
                 continue;
-            if ( y.def.wedge[0].id == thirds[k].id || y.def.wedge[1].id == thirds[k].id )
+            if ( y.def.wedge[0].id == pt.thirds[k].id || y.def.wedge[1].id == pt.thirds[k].id )
             {
                 xs[k] = x;
                 ++num;
@@ -1091,8 +1104,9 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
     if ( pt.delta )
     {
         std::array<VertId, 2> xs;
-        if ( !deltaEdges( points, p, xs, res.thirds ) )
+        if ( !deltaEdges( points, p, xs ) )
             return {};
+        res.thirds = pt.thirds;
         for ( int k = 0; k < 2; ++k )
         {
             res.w[2 * k] = points[xs[k]].def.wedge[0];
@@ -1112,49 +1126,6 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
 }
 
 using SosPolyW = SosPolyOf<FastInt512>;
-
-/// the polynomial with the coefficients converted into To, which hold them, without the terms of degrees above maxDeg
-template <typename To, typename From>
-SosPolyOf<To> convertPoly( const SosPolyOf<From> & p, std::int64_t maxDeg = cMaxPolyDAll )
-{
-    std::vector<typename SosPolyOf<To>::Term> terms;
-    terms.reserve( p.get().size() );
-    for ( const auto & [deg, c] : p.get() )
-    {
-        if ( deg > maxDeg )
-            break;
-        terms.emplace_back( deg, To( c ) );
-    }
-    return SosPolyOf<To>( std::move( terms ) );
-}
-
-/// the product of two polynomials without the terms of degrees above maxDeg, with the coefficients converted into T before
-/// multiplication (see mulAs); its terms up to maxDeg are those of the full product, since the degrees of all terms are not negative
-template <typename T, typename C>
-auto mulTo( const SosPolyOf<C> & a, const SosPolyOf<C> & b, std::int64_t maxDeg )
-{
-    using Res = SosPolyOf<decltype( std::declval<T>() * std::declval<T>() )>;
-    std::vector<typename Res::Term> terms;
-    for ( const auto & [degA, cfA] : a.get() )
-    {
-        if ( degA > maxDeg )
-            break;
-        for ( const auto & [degB, cfB] : b.get() )
-        {
-            if ( degA + degB > maxDeg )
-                break;
-            terms.emplace_back( degA + degB, T( cfA ) * T( cfB ) );
-        }
-    }
-    return Res::fromUnsortedTerms( std::move( terms ) );
-}
-
-template <typename T, typename C>
-auto crossTo( const SosVec<C> & a, const SosVec<C> & b, std::int64_t maxDeg )
-{
-    return std::array{ mulTo<T>( a[1], b[2], maxDeg ) - mulTo<T>( a[2], b[1], maxDeg ), mulTo<T>( a[2], b[0], maxDeg ) - mulTo<T>( a[0], b[2], maxDeg ),
-        mulTo<T>( a[0], b[1], maxDeg ) - mulTo<T>( a[1], b[0], maxDeg ) };
-}
 
 /// the indices among those of SosVerts of the vertices of the cut triangle and of the segment ab of the points defined alike
 struct GroupVerts
@@ -1213,7 +1184,7 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
         const auto u = sub( std::array{ w0[0] + w1[0], w0[1] + w1[1], w0[2] + w1[2] }, ab );
         return s.away[k] ? sub( SosVec<FastInt128>{}, u ) : u;
     };
-    auto numOf = [&] ( const SosVec<FastInt128> & u ) { return crossTo<Int128Mul256>( n, crossTo<FastInt128>( u, d, maxDeg ), maxDeg ); };
+    auto numOf = [&] ( const SosVec<FastInt128> & u ) { return cross<Int128Mul256>( n, cross<FastInt128>( u, d, maxDeg ), maxDeg ); };
     SosShift res;
     if ( !s.delta )
     {
@@ -1224,16 +1195,16 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     }
     const auto uP = wedge( 0 ), uQ = wedge( 1 );
     const auto p = sub( sosCoords( st.at( v.thirds[0] ) ), a ), q = sub( sosCoords( st.at( v.thirds[1] ) ), a );
-    const auto nP = crossTo<FastInt128>( d, p, maxDeg ), nQ = crossTo<FastInt128>( d, q, maxDeg );
+    const auto nP = cross<FastInt128>( d, p, maxDeg ), nQ = cross<FastInt128>( d, q, maxDeg );
     auto dot = [&] ( const SosVec<FastInt128> & x, const SosVec<FastInt128> & y )
     {
-        return mulTo<Int128Mul256>( x[0], y[0], maxDeg ) + mulTo<Int128Mul256>( x[1], y[1], maxDeg ) + mulTo<Int128Mul256>( x[2], y[2], maxDeg );
+        return mulAs<Int128Mul256>( x[0], y[0], maxDeg ) + mulAs<Int128Mul256>( x[1], y[1], maxDeg ) + mulAs<Int128Mul256>( x[2], y[2], maxDeg );
     };
     const auto c = dot( nP, q ), k = dot( nQ, sub( uQ, uP ) );
-    const auto tP = crossTo<Int128Mul256>( n, nP, maxDeg );
+    const auto tP = cross<Int128Mul256>( n, nP, maxDeg );
     const auto S = numOf( uP );
-    res.num = { mulTo<FastInt256>( S[kx], c, maxDeg ) + mulTo<FastInt256>( tP[kx], k, maxDeg ),
-        mulTo<FastInt256>( S[ky], c, maxDeg ) + mulTo<FastInt256>( tP[ky], k, maxDeg ) };
+    res.num = { mulAs<FastInt256>( S[kx], c, maxDeg ) + mulAs<FastInt256>( tP[kx], k, maxDeg ),
+        mulAs<FastInt256>( S[ky], c, maxDeg ) + mulAs<FastInt256>( tP[ky], k, maxDeg ) };
     res.c = convertPoly<FastInt512>( c );
     return res;
 }
@@ -1305,8 +1276,8 @@ auto sosAlike( const std::array<PreciseVertCoords, 3> & tri, const std::array<Pr
 /// below 2 * 2^228 * 2^97, without the terms of degrees above maxDeg
 std::array<SosPolyOf<FastInt1024>, 2> sosShiftDiff( const SosShift & p, const SosShift & q, std::int64_t maxDeg )
 {
-    return { mulTo<FastInt512>( q.num[0], p.c, maxDeg ) - mulTo<FastInt512>( p.num[0], q.c, maxDeg ),
-        mulTo<FastInt512>( q.num[1], p.c, maxDeg ) - mulTo<FastInt512>( p.num[1], q.c, maxDeg ) };
+    return { mulAs<FastInt512>( q.num[0], p.c, maxDeg ) - mulAs<FastInt512>( p.num[0], q.c, maxDeg ),
+        mulAs<FastInt512>( q.num[1], p.c, maxDeg ) - mulAs<FastInt512>( p.num[1], q.c, maxDeg ) };
 }
 
 /// the sign of the lowest term of cross( a, b ) for the projected vectors a and b, or 0 if it has a degree above maxDeg,
@@ -1420,8 +1391,10 @@ void CutTrianglePredicates::addPoint( VertId v, const PreciseCutPoint & in )
         impl_->clearCaches();
     pt.def = p;
     pt.delta = delta;
-    if ( delta )
-        pt.cuts = { in.tri, in.tri2 };
+    for ( int k = 0; k < 2 && delta; ++k )
+        for ( const auto & x : k == 0 ? in.tri : in.tri2 )
+            if ( x.id != p.seg[0].id && x.id != p.seg[1].id )
+                pt.thirds[k] = x;
     if ( p.isCrossing() )
     {
         addCrossing_( v, p );
@@ -1525,10 +1498,6 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
     }
     auto & c = impl_->crossings[pt.crossing];
     c = {};
-    auto distinct = [] ( const std::array<PreciseVertCoords, 3> & t )
-    {
-        return t[0].id.valid() && t[1].id.valid() && t[2].id.valid() && t[0].id != t[1].id && t[1].id != t[2].id && t[2].id != t[0].id;
-    };
     // a triangle with two corners of this triangle cuts it along a side, where a crossing is on the side, and this triangle does not cut itself
     auto alongSide = [&] ( const std::array<PreciseVertCoords, 3> & t )
     {
@@ -1545,7 +1514,7 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
                 return true;
         return false;
     };
-    bool valid = distinct( p.tri ) && distinct( p.tri2 ) && numCommon < 2 && !alongSide( p.tri ) && !alongSide( p.tri2 ) && !atCorner();
+    bool valid = distinctIds( p.tri ) && distinctIds( p.tri2 ) && numCommon < 2 && !alongSide( p.tri ) && !alongSide( p.tri2 ) && !atCorner();
     if ( valid )
         c.parts = crossingExact( tri_, p.tri, p.tri2 );
     if ( valid && c.parts.d.sign() != 0 )
@@ -1842,7 +1811,7 @@ std::optional<Vector2i> CutTrianglePredicates::shiftDirection_( VertId p, VertId
         if ( !dp || !dq )
             return {};
         const auto & def = points[p].def;
-        const int ndSign = orient3d( { tri_[0], tri_[1], tri_[2], def.seg[1] } ) ? -1 : 1;
+        const int ndSign = ndSignOf( tri_, def );
         return sosAlike<2, 0>( tri_, { def.seg[0], def.seg[1] }, kx_, ky_, { &*dp, &*dq }, { 1, 1 }, {},
             [&] ( const std::array<SosShift, 2> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<Vector2i>
         {
@@ -1890,15 +1859,13 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertI
         return {};
     const Vector3i64 n = *on;
     const FastInt128 nd = normalDot( n, d ), nu = normalDot( n, u );
-    // the sign of the perturbed n.d: the segment crosses the plane, so it is that of n.( b - t0 ), and orient3dVolume( t0, t1, t2, x ) = -n.( x - t0 )
-    const bool ndNegative = orient3d( { tri_[0], tri_[1], tri_[2], def.seg[1] } );
     // the numerator n x ( u x d ) = ( n.d ) * u - ( n.u ) * d of the shift, which is also the term of degree 0 of the perturbed one;
     // for a segment in the plane (n.d == 0), which the perturbation tilts by an infinitesimal n.d, the shift moves the crossing along
     // the segment infinitely farther than delta * u, and the scale is infinitesimal (0)
     auto coord = [&] ( int k ) { return Int128Mul256( nd ) * Int128Mul256( u[k] ) - Int128Mul256( nu ) * Int128Mul256( d[k] ); };
     Shift res{ FastInt512( coord( kx_ ) ), FastInt512( coord( ky_ ) ), FastInt256( 1 ), nd < 0 ? -nd : nd };
-    // away from the wedge if the triangles of another point defined alike are in its angle
-    if ( ndNegative != awayOf( points, p ) )
+    // the sign of the perturbed n.d, and away from the wedge if the triangles of another point defined alike are in its angle
+    if ( ( ndSignOf( tri_, def ) < 0 ) != awayOf( points, p ) )
     {
         res.x = -res.x;
         res.y = -res.y;
@@ -1946,8 +1913,7 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::deltaShift_( 
     const auto & points = impl_->points;
     const auto & pt = points[p];
     std::array<VertId, 2> xs;
-    std::array<PreciseVertCoords, 2> thirds;
-    if ( !deltaEdges( points, p, xs, thirds ) )
+    if ( !deltaEdges( points, p, xs ) )
         return {};
     const auto sP = shift_( xs[0] ), sQ = shift_( xs[1] );
     if ( !sP || !sQ )
@@ -1963,7 +1929,7 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::deltaShift_( 
     const auto & def = pt.def;
     const Vector3i64 a( def.seg[0].pt );
     const auto d = shiftSegment( def );
-    const Vector3i64 nP = cross( d, Vector3i64( thirds[0].pt ) - a ), nQ = cross( d, Vector3i64( thirds[1].pt ) - a );
+    const Vector3i64 nP = cross( d, Vector3i64( pt.thirds[0].pt ) - a ), nQ = cross( d, Vector3i64( pt.thirds[1].pt ) - a );
     auto wedgeOf = [&] ( VertId x )
     {
         const auto & e = points[x].def;
@@ -1971,13 +1937,14 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::deltaShift_( 
         return awayOf( points, x ) ? -u : u;
     };
     // the components of nP and nQ below 2^63, of dU below 2^33, so c below 3 * 2^63 * 2^31 < 2^96 and k below 3 * 2^63 * 2^33 < 2^98;
-    // tP below 2 * 2^126 = 2^127, so the numerators below 2^130 * 2^96 + 2^127 * 2^98 < 2^226
-    const FastInt128 c = normalDot( nP, Vector3i64( thirds[1].pt ) - a );
+    // with sP below 6 * 2^126 (see shift_) and tP below 2 * 2^126 = 2^127, the numerators are below 6 * 2^126 * 3 * 2^94 + 2^127 * 3 * 2^96
+    // = 21 * 2^221 < 2^226
+    const FastInt128 c = normalDot( nP, Vector3i64( pt.thirds[1].pt ) - a );
     const FastInt128 k = normalDot( nQ, wedgeOf( xs[1] ) - wedgeOf( xs[0] ) );
     if ( c == 0 )
         return Shift{ {}, {}, {}, sP->scale }; // P and Q are on one plane before the perturbation: only the perturbed shift tells (see sosShift)
     const auto tP = cross( Vector3i64mul( n ), Vector3i64mul( nP ) );
-    const bool ndNegative = orient3d( { tri_[0], tri_[1], tri_[2], def.seg[1] } );
+    const bool ndNegative = ndSignOf( tri_, def ) < 0;
     auto coord = [&] ( const FastInt512 & s, const FastInt128 & t )
     {
         const auto tk = FastInt512( Int128Mul256( t ) * Int128Mul256( k ) );
@@ -2311,10 +2278,8 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     const auto dw = exact ? shiftDiff( *sp, *sq ) : DiffTerm{};
     const auto & dx = dw.x;
     const auto & dy = dw.y;
-    const auto dp = shiftDefOf( points, p ), dq = shiftDefOf( points, q );
     const auto & def = points[p].def;
     const std::array<PreciseVertCoords, 2> ab{ def.seg[0], def.seg[1] };
-    const int ndSign = orient3d( { tri_[0], tri_[1], tri_[2], ab[1] } ) ? -1 : 1;
     const bool alikeR = definedAlike( def, points[r].def );
     // the shift of a crossing of two cuts at their common edge ab is that of the crossing of the edge of either cut plus a move
     // along that cut (see sosShift), so the two are points of the line of that cut at every stage of the perturbation: the first-order term
@@ -2326,27 +2291,25 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
         {
             std::array<VertId, 2> xs;
-            std::array<PreciseVertCoords, 2> thirds;
-            if ( points[x].delta && !points[y].delta && deltaEdges( points, x, xs, thirds ) )
+            if ( points[x].delta && !points[y].delta && deltaEdges( points, x, xs ) )
                 for ( int k = 0; k < 2; ++k )
                     if ( xs[k] == y )
-                        return Line{ .plane = { ab[0], ab[1], thirds[k] } };
+                        return Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
         }
         return {};
     };
     // the first-order term with the perturbed r - P: cross( q.num * p.c - p.num * q.c, r - P ) / ( ( n.d ) * p.c * q.c )
     auto sosFirst = [&] () -> int
     {
-        if ( !dp || !dq )
-            return 0;
-        return sosAlike<2, 2>( tri_, ab, kx_, ky_, { &*dp, &*dq }, { 1, 1 }, { &def, &points[r].def },
+        const auto dp = *shiftDefOf( points, p ), dq = *shiftDefOf( points, q ); // found, as the shifts are
+        return sosAlike<2, 2>( tri_, ab, kx_, ky_, { &dp, &dq }, { 1, 1 }, { &def, &points[r].def },
             [&] ( const std::array<SosShift, 2> & sh, const std::array<SosFraction, 2> & x, std::int64_t maxDeg ) -> std::optional<int>
         {
             const auto diff = sosShiftDiff( sh[0], sh[1], maxDeg );
-            const std::array<SosPoly512, 2> e{ mulTo<FastInt256>( x[1].nx, x[0].d, maxDeg ) - mulTo<FastInt256>( x[0].nx, x[1].d, maxDeg ),
-                mulTo<FastInt256>( x[1].ny, x[0].d, maxDeg ) - mulTo<FastInt256>( x[0].ny, x[1].d, maxDeg ) };
+            const std::array<SosPoly512, 2> e{ mulAs<FastInt256>( x[1].nx, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].nx, x[1].d, maxDeg ),
+                mulAs<FastInt256>( x[1].ny, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].ny, x[1].d, maxDeg ) };
             if ( const int s = sosCross<FastInt1024, FastInt512>( diff, e, maxDeg ) )
-                return ndSign * leadOf( sh[0].c ).second * leadOf( sh[1].c ).second * s;
+                return ndSignOf( tri_, def ) * leadOf( sh[0].c ).second * leadOf( sh[1].c ).second * s;
             return {};
         } ).value_or( 0 );
     };
@@ -2354,14 +2317,13 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     // (see sosShiftDiff), over ( n.d )^2 * p.c^2 * q.c * r.c; for r without a shift, -cross( q - p, p.num ) over ( n.d )^2 * p.c^2 * q.c
     auto sosSecond = [&] () -> int
     {
-        if ( !dp || !dq )
-            return 0;
+        const auto dp = *shiftDefOf( points, p ), dq = *shiftDefOf( points, q ); // found, as the shifts are
         if ( alikeR )
         {
             const auto dr = shiftDefOf( points, r );
             if ( !dr )
                 return 0;
-            return sosAlike<3, 0>( tri_, ab, kx_, ky_, { &*dp, &*dq, &*dr }, { 2, 1, 1 }, {},
+            return sosAlike<3, 0>( tri_, ab, kx_, ky_, { &dp, &dq, &*dr }, { 2, 1, 1 }, {},
                 [&] ( const std::array<SosShift, 3> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
             {
                 if ( const int s = sosCross<FastInt1024, FastInt1024>( sosShiftDiff( sh[0], sh[1], maxDeg ), sosShiftDiff( sh[0], sh[2], maxDeg ), maxDeg ) )
@@ -2369,7 +2331,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
                 return {};
             } ).value_or( 0 );
         }
-        return sosAlike<2, 0>( tri_, ab, kx_, ky_, { &*dp, &*dq }, { 2, 1 }, {},
+        return sosAlike<2, 0>( tri_, ab, kx_, ky_, { &dp, &dq }, { 2, 1 }, {},
             [&] ( const std::array<SosShift, 2> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
         {
             if ( const int s = sosCross<FastInt1024, FastInt512>( sosShiftDiff( sh[0], sh[1], maxDeg ), sh[0].num, maxDeg ) )

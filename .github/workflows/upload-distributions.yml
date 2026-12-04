@@ -96,12 +96,42 @@ jobs:
             mv "$PKG_FILE" "${PKG_FILE/meshlib/meshlib_${{ inputs.app_version }}}"
           done
 
+      - name: Download SBOMs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: SBOM_*
+          path: sboms
+          merge-multiple: true
+
+      - name: Combine SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          sboms=(sboms/*.spdx.json)
+          if [ ${#sboms[@]} -eq 0 ] ; then
+            echo "The run has no SBOM artifacts."
+            exit 0
+          fi
+          jq --null-input --compact-output \
+            'reduce inputs as $sbom ({}; .[input_filename | ltrimstr("sboms/") | rtrimstr(".spdx.json")] = $sbom)' \
+            "${sboms[@]}" > sboms.json
+          thirdparty=meshlib_${{ inputs.app_version }}_thirdparty.json
+          assets=$(gh release view ${{ inputs.release_tag }} --json assets --jq '.assets[].name')
+          # a restarted run and distro-release.yml rebuild only some packages, so the file keeps the SBOMs of the others
+          if grep -qxF "$thirdparty" <<< "$assets" ; then
+            gh release download ${{ inputs.release_tag }} --pattern "$thirdparty" --output previous.json
+            jq --slurp --compact-output add previous.json sboms.json > "$thirdparty"
+          else
+            mv sboms.json "$thirdparty"
+          fi
+
       - name: Upload Distributives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          PKG_FILES="MeshLibDist*.zip MeshLib*.nupkg meshlib*-dev.deb meshlib*.pkg meshlib_*.zip meshlib_*.tar.xz js-meshlib-*.tgz"
+          PKG_FILES="MeshLibDist*.zip MeshLib*.nupkg meshlib*-dev.deb meshlib*.pkg meshlib_*.zip meshlib_*.tar.xz meshlib_*_thirdparty.json js-meshlib-*.tgz"
           if [ -n "$(echo $PKG_FILES)" ] ; then
             gh release upload ${{ inputs.release_tag }} $PKG_FILES --clobber
           fi
@@ -109,5 +139,7 @@ jobs:
       - name: Delete consumed Distribution artifacts
         uses: geekyeggo/delete-artifact@176a747ab7e287e3ff4787bf8a148716375ca118 # v6.0.0
         with:
-          name: Distributives*
+          name: |
+            Distributives*
+            SBOM_*
           failOnError: false

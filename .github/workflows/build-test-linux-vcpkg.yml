@@ -243,7 +243,16 @@ jobs:
             --manifest thirdparty/vcpkg/vcpkg.json \
             --version "${APP_VERSION#v}" \
             --cuda-version "${CUDA_VERSION:?nvcc reported no CUDA release}" \
-            --output build/Release/MeshLib.spdx.json
+            --output linux-vcpkg-${{ matrix.arch }}.spdx.json
+          cp linux-vcpkg-${{ matrix.arch }}.spdx.json build/Release/MeshLib.spdx.json
+
+      - name: Upload SBOM
+        if: ${{ inputs.upload_artifacts && matrix.config == 'Release' && matrix.compiler == 'Clang' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: SBOM_linux-vcpkg-${{ matrix.arch }}
+          path: linux-vcpkg-${{ matrix.arch }}.spdx.json
+          retention-days: 1
 
       - name: Create Package
         if: ${{ matrix.config == 'Release' && matrix.compiler == 'Clang' }}

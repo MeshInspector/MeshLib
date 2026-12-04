@@ -54,3 +54,15 @@ macOS, manifest mode:
 ```
 python3 scripts/sbom/generate_sbom.py --installed vcpkg_installed --triplet arm64-osx-meshlib --manifest thirdparty/vcpkg/vcpkg.json --version 3.1.3.429 --output meshlib-arm64-osx.spdx.json
 ```
+
+## Third-party file
+
+The Windows, Linux vcpkg and macOS vcpkg jobs upload their SBOMs as `<label>.spdx.json` in the `SBOM_<label>` artifacts, with the labels `MeshLibDist<VS tag>`, `linux-vcpkg-<arch>` and `macos-<arch>`. `upload-distributions.yml` writes them to `meshlib_<version>_thirdparty.json`, a JSON object that maps each label to its SBOM, and uploads that file to the release for vulnerability monitoring. The file is not an SBOM.
+
+When the release already has the file, the step downloads it and replaces the SBOMs of the labels the run built, so a restarted run or `distro-release.yml` keeps the SBOMs of the other packages. A run without SBOM artifacts leaves the file as it is.
+
+The labels and the SBOM names, `MeshLib-<version>-<triplet>`, in a third-party file:
+
+```
+jq -r 'to_entries[] | "\(.key) \(.value.name)"' meshlib_v3.1.3.429_thirdparty.json
+```

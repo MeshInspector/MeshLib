@@ -33,12 +33,6 @@ static Mesh makeNeckTube( int numSegments, bool gap )
     return Mesh::fromTriangles( std::move( points ), t );
 }
 
-static bool findCut( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
-{
-    const Vector<FaceId> regionList( begin( region ), end( region ) );
-    return findMinCutBetweenRegionBoundaries( mesh, region, regionList, cut );
-}
-
 // the faces of the tube between z = -0.5 and z = 0.5
 static FaceBitSet middleFaces( const Mesh& mesh )
 {
@@ -65,24 +59,24 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
     // the middle of the tube is bounded by two loops of not-region faces
     const auto tube = makeNeckTube( numSegments, false );
     UndirectedEdgeBitSet cut;
-    EXPECT_TRUE( findCut( tube, middleFaces( tube ), cut ) );
+    EXPECT_TRUE( findMinCutBetweenRegionBoundaries( tube, middleFaces( tube ), cut ) );
     checkNeckCut( tube, cut, numSegments );
 
     // the whole tube is bounded only by holes
     UndirectedEdgeBitSet wholeCut;
-    EXPECT_FALSE( findCut( tube, tube.topology.getValidFaces(), wholeCut ) );
+    EXPECT_FALSE( findMinCutBetweenRegionBoundaries( tube, tube.topology.getValidFaces(), wholeCut ) );
     EXPECT_EQ( wholeCut.count(), 0 );
 
     // with a gap along the tube, the region is bounded by two paths of not-region faces separated by the gap's hole
     const auto gapTube = makeNeckTube( numSegments, true );
     UndirectedEdgeBitSet gapCut;
-    EXPECT_TRUE( findCut( gapTube, middleFaces( gapTube ), gapCut ) );
+    EXPECT_TRUE( findMinCutBetweenRegionBoundaries( gapTube, middleFaces( gapTube ), gapCut ) );
     checkNeckCut( gapTube, gapCut, numSegments - 1 );
 
     // closed mesh has no boundaries
     const auto cube = makeCube();
     UndirectedEdgeBitSet cubeCut;
-    EXPECT_FALSE( findCut( cube, cube.topology.getValidFaces(), cubeCut ) );
+    EXPECT_FALSE( findMinCutBetweenRegionBoundaries( cube, cube.topology.getValidFaces(), cubeCut ) );
     EXPECT_EQ( cubeCut.count(), 0 );
 }
 

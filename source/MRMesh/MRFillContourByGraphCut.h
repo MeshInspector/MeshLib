@@ -71,14 +71,11 @@ MRMESH_API FaceBitSet segmentByGraphCut( const MeshTopology& topology, const Fac
  * \brief Finds the edges of minimal total length separating two boundaries of given region.
  * \details A boundary is formed by the edges between region faces and not-region faces: a whole boundary loop if it has no hole edges,
  * otherwise each path of the loop between hole edges. Source and sink are the region faces to the left of the first and of the second boundary;
- * the graph cut runs with \ref edgeLengthMetric on a copy of the region; the time is proportional to the region size and not to the mesh size.
- * \param region the faces of the region, must contain exactly the faces of \p regionList
- * \param regionList the faces of the region as a list
+ * the graph cut runs with \ref edgeLengthMetric on a copy of the region, which is faster for small regions.
  * \param cut on success, the edges of the original mesh between region faces on different sides are added to it
  * \return false if the region has not exactly two boundaries, or if a face is incident to both of them
  * \ingroup MeshSegmentationGroup
  */
-MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const Vector<FaceId>& regionList,
-    UndirectedEdgeBitSet& cut );
+MRMESH_API bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut );
 
 } //namespace MR

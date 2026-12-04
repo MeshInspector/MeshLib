@@ -3,7 +3,8 @@
 #include "MRMesh.h"
 #include "MRRegionBoundary.h"
 #include "MREdgeMetric.h"
-#include "MRphmap.h"
+#include "MRMapOrHashMap.h"
+#include "MRPartMapping.h"
 #include "MRMeshComponents.h"
 #include "MREdgeIterator.h"
 #include "MRRingIterator.h"
@@ -476,87 +477,37 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
     return filler.fillLeft( progress );
 }
 
-bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const Vector<FaceId>& regionList,
-    UndirectedEdgeBitSet& cut )
+bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
-    // the edges with a region face on the left and a not-region face or a hole on the right
-    EdgePath bdEdges;
-    for ( auto f : regionList )
-        for ( auto e : leftRing( topology, f ) )
-            if ( const auto r = topology.right( e ); !r || !region.test( r ) )
-                bdEdges.push_back( e );
-    std::sort( bdEdges.begin(), bdEdges.end() );
 
-    // the boundaries are the paths of the loops between holes, or whole loops without holes
-    EdgePath boundaries[2];
-    int numBoundaries = 0;
-    BitSet tracked( bdEdges.size() );
-    EdgeLoop loop;
-    for ( size_t i = 0; i < bdEdges.size(); ++i )
+    // the paths of region boundary loops between hole edges, or whole loops without hole edges
+    std::vector<EdgePath> boundaries;
+    for ( auto loop : findLeftBoundary( topology, region ) )
     {
-        if ( tracked.test( i ) )
-            continue;
-        trackLeftBoundaryLoop( topology, bdEdges[i], loop, &region );
-        for ( auto e : loop )
-        {
-            const auto it = std::lower_bound( bdEdges.begin(), bdEdges.end(), e );
-            assert( it != bdEdges.end() && *it == e );
-            tracked.set( size_t( it - bdEdges.begin() ) );
-        }
-        // start the loop from a hole edge, if any, so that no boundary passes over the loop's end
         std::rotate( loop.begin(), std::find_if( loop.begin(), loop.end(), [&] ( EdgeId e ) { return !topology.right( e ); } ), loop.end() );
-        bool inBoundary = false;
-        for ( auto e : loop )
+        for ( size_t i = 0; i < loop.size(); ++i )
         {
-            if ( !topology.right( e ) )
-            {
-                inBoundary = false;
+            if ( !topology.right( loop[i] ) )
                 continue;
-            }
-            if ( !inBoundary )
-            {
-                if ( numBoundaries == 2 )
-                    return false;
-                ++numBoundaries;
-                inBoundary = true;
-            }
-            boundaries[numBoundaries - 1].push_back( e );
+            if ( i == 0 || !topology.right( loop[i - 1] ) )
+                boundaries.emplace_back();
+            boundaries.back().push_back( loop[i] );
         }
     }
-    if ( numBoundaries != 2 )
+    if ( boundaries.size() != 2 )
         return false;
 
-    // copy of the region, part face i is regionList[i]
-    VertHashMap src2tgtVerts;
-    Vector<VertId, VertId> tgt2srcVerts;
-    Triangulation t;
-    t.reserve( regionList.size() );
-    for ( auto f : regionList )
-    {
-        auto vs = topology.getTriVerts( f );
-        for ( auto& v : vs )
-        {
-            auto [it, inserted] = src2tgtVerts.insert( { v, tgt2srcVerts.endId() } );
-            if ( inserted )
-                tgt2srcVerts.push_back( v );
-            v = it->second;
-        }
-        t.push_back( vs );
-    }
-    VertCoords points;
-    points.reserve( tgt2srcVerts.size() );
-    for ( auto v : tgt2srcVerts )
-        points.push_back( mesh.points[v] );
-    const auto part = Mesh::fromTriangles( std::move( points ), t );
+    auto src2tgtFaces = FaceMapOrHashMap::createHashMap();
+    auto tgt2srcEdges = WholeEdgeMapOrHashMap::createMap();
+    const auto part = mesh.cloneRegion( region, false, { .src2tgtFaces = &src2tgtFaces, .tgt2srcEdges = &tgt2srcEdges } );
 
     auto leftPartFaces = [&] ( const EdgePath& boundary )
     {
         FaceBitSet res( part.topology.faceSize() );
         for ( auto e : boundary )
-            res.set( part.topology.left( part.topology.findEdge(
-                src2tgtVerts.at( topology.org( e ) ), src2tgtVerts.at( topology.dest( e ) ) ) ) );
+            res.set( getAt( src2tgtFaces, topology.left( e ) ) );
         return res;
     };
     const auto source = leftPartFaces( boundaries[0] );
@@ -573,7 +524,7 @@ bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& regi
         const auto l = part.topology.left( ue );
         const auto r = part.topology.right( ue );
         if ( l && r && segment.test( l ) != segment.test( r ) )
-            cut.set( topology.findEdge( tgt2srcVerts[part.topology.org( ue )], tgt2srcVerts[part.topology.dest( ue )] ).undirected() );
+            cut.set( getAt( tgt2srcEdges, ue ).undirected() );
     }
     return true;
 }

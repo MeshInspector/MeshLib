@@ -13,7 +13,7 @@ struct MultiBoundaryNeighborhoodsSettings
     float radius = 0.5f;
 
     /// a triangle is returned only if it belongs to at least this number of neighborhoods with several boundaries
-    int minNeighborhoods = 5;
+    int minNeighborhoods = 3;
 
     /// if false, every boundary loop of a neighborhood is counted, including the ones passing along mesh holes or surrounding them;
     /// if true, only the boundaries with not-neighborhood triangles are counted, so a neighborhood touching holes can have several boundary paths instead of loops

@@ -479,6 +479,7 @@ FaceBitSet segmentByGraphCut( const MeshTopology& topology, const FaceBitSet& so
 bool findMinCutBetweenRegionBoundaries( const Mesh& mesh, const FaceBitSet& region, const Vector<FaceId>& regionList,
     UndirectedEdgeBitSet& cut )
 {
+    MR_TIMER;
     const auto& topology = mesh.topology;
     auto isLeftBd = [&] ( EdgeId e )
     {

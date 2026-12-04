@@ -13,6 +13,7 @@
 #include "MRBitSetParallelFor.h"
 #include "MRRingIterator.h"
 #include "MRPch/MRTBB.h"
+#include <atomic>
 
 namespace MR
 {
@@ -597,7 +598,7 @@ Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region, const Det
     return eliminateTunnels( mesh, {}, region, detectSettings );
 }
 
-Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, const ProgressCallback& cb )
+Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, int minNeighborhoods, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -613,19 +614,18 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
         EdgeBitSet bd;
         Vector<EdgeId> bdList;
         EdgeLoop loop;
-        FaceBitSet res;
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
+
+    // the number of multi-boundary neighborhoods containing each face
+    Vector<std::atomic<int>, FaceId> numContaining( topology.faceSize() );
 
     if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
     {
         if ( td.reached.size() != topology.vertSize() )
             td.reached.resize( topology.vertSize() );
         if ( td.region.size() != topology.faceSize() )
-        {
             td.region.resize( topology.faceSize() );
-            td.res.resize( topology.faceSize() );
-        }
         if ( td.bd.size() != topology.edgeSize() )
             td.bd.resize( topology.edgeSize() );
 
@@ -687,7 +687,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
         }
         if ( numBds > 1 )
             for ( auto f : td.regionList )
-                td.res.set( f );
+                numContaining[f].fetch_add( 1, std::memory_order_relaxed );
 
         for ( auto u : td.reachedList )
             td.reached.reset( u );
@@ -702,9 +702,11 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float rad
         return unexpectedOperationCanceled();
 
     FaceBitSet res( topology.faceSize() );
-    for ( auto& td : tls )
-        if ( !td.res.empty() )
-            res |= td.res;
+    BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
+    {
+        if ( numContaining[f].load( std::memory_order_relaxed ) >= minNeighborhoods )
+            res.set( f );
+    } );
     return res;
 }
 

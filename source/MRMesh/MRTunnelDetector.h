@@ -99,9 +99,9 @@ MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region
 MRMESH_API Expected<void> eliminateTunnels( Mesh& mesh, const FillHoleNicelySettings& fillSettings, const FaceBitSet* region = {}, const DetectTunnelSettings& detectSettings = {} );
 
 /// for each vertex v, considers its neighborhood: the region of all triangles incident to the vertices within given edge-path distance from v;
-/// returns the union of the neighborhoods having more than one boundary with not-neighborhood triangles (e.g. wrapping around a thin handle or tunnel);
+/// returns the triangles belonging to at least minNeighborhoods neighborhoods having more than one boundary with not-neighborhood triangles (e.g. wrapping around a thin handle or tunnel);
 /// mesh holes are not boundaries, so a neighborhood touching a hole can have several boundary paths instead of loops
-[[nodiscard]] MRMESH_API Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, const ProgressCallback& cb = {} );
+[[nodiscard]] MRMESH_API Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, float radius, int minNeighborhoods = 3, const ProgressCallback& cb = {} );
 
 /// \}
 

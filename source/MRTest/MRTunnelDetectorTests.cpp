@@ -67,6 +67,14 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
     for ( auto f : strip.topology.getValidFaces() )
         if ( const auto x = strip.triCenter( f ).x; x > 0.5f && x < 0.1f * nx - 0.5f )
             EXPECT_TRUE( stripRes->test( f ) );
+
+    // with a smaller minimum, more triangles near the ends of the strip are selected; no triangle is in that many neighborhoods
+    const auto stripRes1 = findMultiBoundaryNeighborhoods( strip, 0.5f, 1 );
+    ASSERT_TRUE( stripRes1.has_value() );
+    EXPECT_TRUE( stripRes->is_subset_of( *stripRes1 ) );
+    const auto stripResMany = findMultiBoundaryNeighborhoods( strip, 0.5f, strip.topology.numValidVerts() );
+    ASSERT_TRUE( stripResMany.has_value() );
+    EXPECT_TRUE( stripResMany->none() );
 }
 
 TEST( MRMesh, FindMinimalSpanningTree )

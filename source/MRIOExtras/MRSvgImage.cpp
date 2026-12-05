@@ -3,6 +3,7 @@
 #include <MRMesh/MRBuffer.h>
 #include <MRMesh/MRIOParsing.h>
 #include <MRMesh/MRStringConvert.h>
+#include <MRPch/MRFmt.h>
 
 #include <lunasvg/lunasvg.h>
 
@@ -39,6 +40,9 @@ Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resoluti
     const float height = doc->height();
     if ( !( width > 0 && height > 0 ) )
         return unexpected( "SVG has empty size" );
+    // lunasvg 3.5.0 renders a missing width or height as 100% of the viewBox, not as the reported size
+    doc->documentElement().setAttribute( "width", fmt::format( "{}", width ) );
+    doc->documentElement().setAttribute( "height", fmt::format( "{}", height ) );
 
     // plutovg needs each side below 2^15 and computes byte sizes of the image in int
     if ( resolution.x <= 0 || resolution.y <= 0 || resolution.x >= 32768 || resolution.y >= 32768

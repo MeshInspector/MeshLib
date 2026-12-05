@@ -3,6 +3,7 @@
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -118,6 +119,14 @@ TEST( MRIOExtras, SvgImageViewBox )
     for ( int y = 0; y < 6; ++y )
         for ( int x = 0; x < 12; ++x )
             EXPECT_EQ( ( *image )[Vector2i( x, y )], x >= 2 && x < 4 && y >= 3 && y < 5 ? Color::red() : x >= 8 && x < 10 && y >= 1 && y < 3 ? Color::blue() : Color::transparent() ) << x << ' ' << y;
+
+    // with only width or only height, the other side follows the aspect ratio of the viewBox
+    for ( const std::string size : { R"(width="4")", R"(height="2")" } )
+    {
+        const auto filled = rasterize( "<svg " + size + R"( viewBox="0 0 2 1"><rect width="2" height="1" fill="#f00"/></svg>)", { 4, 2 } );
+        ASSERT_TRUE( filled ) << filled.error();
+        EXPECT_EQ( std::ranges::count( filled->pixels, Color::red() ), 8 ) << size;
+    }
 }
 
 // currentColor is the color property of the element, even if it is inherited or set after it

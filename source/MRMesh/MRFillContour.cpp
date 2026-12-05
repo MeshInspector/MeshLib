@@ -33,14 +33,12 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     // each edge here has a filled face on the left, and its two other edges are still to be crossed
     Vector<EdgeId> front, prevFront;
 
-    // fills the face to the left from e; returns false if the filling must stop
+    // fills the face to the left from e
     auto fillLeft = [&]( EdgeId e )
     {
         auto f = topology.left( e );
-        if ( !f || filled.test_set( f ) )
-            return true;
-        front.push_back( e );
-        return onLeftFace( e );
+        if ( f && !filled.test_set( f ) )
+            front.push_back( e );
     };
 
     // all faces to the left from the contour are filled first,
@@ -48,16 +46,23 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     // the contour can pass back and forth an edge, then neither side of it is filled from that edge
     for ( const auto & contour : contours )
         for ( EdgeId e : contour )
-            if ( !contourEdges.contains( e.sym() ) && !fillLeft( e ) )
+        {
+            if ( contourEdges.contains( e.sym() ) )
+                continue;
+            const auto frontSize = front.size();
+            fillLeft( e );
+            if ( front.size() > frontSize && !onLeftFace( e ) )
                 return false;
+        }
 
     front.swap( prevFront );
     for ( EdgeId e : prevFront )
         for ( EdgeId n : { topology.next( e ), topology.prev( e.sym() ).sym() } )
-            if ( !contourEdges.contains( n.sym() ) && !fillLeft( n ) )
-                return false;
+            if ( !contourEdges.contains( n.sym() ) )
+                fillLeft( n );
 
-    // the filling goes front by front, so the records of the edges in the current front can be prefetched
+    // the filling goes front by front, so the records of the edges in the current front can be prefetched,
+    // and the faces are passed to onLeftFace when their records are already loaded
     constexpr size_t cAhead = 16;
     while ( !front.empty() )
     {
@@ -72,8 +77,17 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
                 topology.prefetchEdge( topology.prev( a.sym() ) );
             }
             const EdgeId e = prevFront[i];
-            if ( !fillLeft( topology.next( e ) ) || !fillLeft( topology.prev( e.sym() ).sym() ) )
+            if ( !onLeftFace( e ) )
+            {
+                // unfill the faces not passed to onLeftFace yet
+                for ( size_t j = i + 1; j < prevFront.size(); ++j )
+                    filled.reset( topology.left( prevFront[j] ) );
+                for ( EdgeId u : front )
+                    filled.reset( topology.left( u ) );
                 return false;
+            }
+            fillLeft( topology.next( e ) );
+            fillLeft( topology.prev( e.sym() ).sym() );
         }
     }
     return true;

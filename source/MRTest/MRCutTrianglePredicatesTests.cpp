@@ -2261,7 +2261,7 @@ bool crossesAtY( const CutTrianglePredicates& preds, int xp, int r, int xq, int 
 } // anonymous namespace
 
 // The crossing Y of the cuts by triangles P = abo and Q = abw of a multiple edge ab with f, defined alike with the crossings XP and XQ
-// of its edges with the wedges o, o2 and w, w2 (see CutTrianglePredicates::deltaShift_), with the end R of the cut by P, its crossing X
+// of its edges with the wedges o, o2 and w, w2 (see CutTrianglePredicates::shift_), with the end R of the cut by P, its crossing X
 // with the cut by u, the ends of that cut and the end RQ of the cut by Q: Y moves from XP along the cut by P, and from XQ along the cut by Q,
 // so the side of a point off the line of that cut decides the triangle of the two with it, and with a point of the line, the bulge
 // of the line with X on it; ccw must be consistent (see checkCcw), the same for Y with its cuts swapped or rotated, and with all coordinates
@@ -2474,7 +2474,7 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
 }
 
 // The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
-// and XS of its edges with distinct wedges (see CutTrianglePredicates::deltaShift_): Y1 of P and Q and Y2 of P and S, which are on the line
+// and XS of its edges with distinct wedges (see CutTrianglePredicates::shift_): Y1 of P and Q and Y2 of P and S, which are on the line
 // of the cut by P with XP at every stage, and Y3 of Q and S, with the ends R, RQ and RS of the cuts, and with the crossing X of the cut by P
 // with the cut by u or without it: the side of a point off the line of a cut decides the triangles of two points of the line with it,
 // the bulge (the order along the sweep) the triangles of three points of the line defined alike, and with X, of any three points of the line
@@ -2595,7 +2595,7 @@ TEST( MRMesh, CutTrianglePredicatesTripleEdge )
 }
 
 // The crossings Y1 of the cuts by P = abo and Q = abw, which overlap in one plane, and Y2 of the cuts by S = abs and T = abt of a quadruple edge ab
-// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::deltaShift_), on no common cut, where the cuts
+// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::shift_), on no common cut, where the cuts
 // cross as ccw sees them, between their ends (see crossesAtY), and the crossing r of two other cuts: only the perturbation of a, b, o or w
 // turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r by the first-order term; the expansion of that term takes
 // 19 vertices, whose degrees do not fit in int64, so it ends before the stages of the largest ids: with a, b, o and w of the smallest ids,

@@ -183,7 +183,6 @@ private:
     std::optional<Vector2i> perturbedDirection_( VertId p, VertId q, bool alike ) const;
     std::optional<Vector2i> shiftDirection_( VertId p, VertId q ) const;
     std::optional<Shift> shift_( VertId p ) const;
-    std::optional<Shift> deltaShift_( VertId p ) const;
     Vector3i64 shiftNormal_() const;
     std::optional<Line> commonLine_( VertId p, VertId q, bool withVertex ) const;
     Vector2i lineDirection_( const Line & l ) const;

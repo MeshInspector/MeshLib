@@ -255,6 +255,7 @@ template <typename T, typename C, typename D, D M, typename MaxDeg>
     using Term = typename Res::Term;
     // a cap at run time may keep few of all the products, which are not reserved then
     constexpr bool capped = std::is_integral_v<decltype( maxDeg )>;
+    static_assert( capped || std::is_same_v<MaxDeg, std::integral_constant<D, M>> ); // M is the only cap at compile time
     std::vector<Term> res;
     if constexpr ( !capped )
         res.reserve( a.terms_.size() * b.terms_.size() );

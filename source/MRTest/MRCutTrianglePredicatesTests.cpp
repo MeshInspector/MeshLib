@@ -2430,7 +2430,7 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
             preds.addPoint( VertId( i ), pts.defs[i] );
         EXPECT_FALSE( preds.failed() );
         // Debug checks the consistency with the first wedges only, since the flat f with the last ones takes seconds there
-        if ( cTrialDivisor == 1 || wedges == wedgeSets[0] )
+        if ( wedges == wedgeSets[0] || cTrialDivisor == 1 )
             checkCcw( preds, pts, [] ( int, int, int ) { return 0; }, 0, ccwStats );
         numCrossing += crossesAtY( preds, xp, ends[0], xq, ends[1], y );
     };
@@ -2603,7 +2603,7 @@ TEST( MRMesh, CutTrianglePredicatesTripleEdge )
 // cross as ccw sees them, between their ends (see crossesAtY), and the crossing r of two other cuts: only the perturbation of a, b, o or w
 // turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r by the first-order term; the expansion of that term takes
 // 19 vertices, whose degrees do not fit in int64, so it ends before the stages of the largest ids: with a, b, o and w of the smallest ids,
-// it decides, the same in every order of the points, and ccw must be consistent (see checkCcw, in Release only), and with them of the largest
+// it decides, the same in every order of the points, and ccw must be consistent (see checkCcw), and with them of the largest
 // ids, it ends before their stages, and ccw must fail instead of leaving the triangle to the second-order term
 TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
 {
@@ -2657,8 +2657,6 @@ TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
             EXPECT_EQ( preds.ccw( VertId( order[0] ), VertId( order[1] ), VertId( order[2] ) ), c == ( ( order[1] - order[0] + 3 ) % 3 == 1 ) );
             EXPECT_FALSE( preds.failed() );
         }
-        if ( cTrialDivisor > 1 )
-            continue; // a third of a second in Debug
         std::vector<std::optional<Fraction<std::int64_t>>> pos;
         for ( const auto& def : pts.defs )
             pos.push_back( fractionOf<std::int64_t>( def ) );

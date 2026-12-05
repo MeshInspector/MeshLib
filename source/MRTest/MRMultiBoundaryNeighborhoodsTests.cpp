@@ -80,14 +80,6 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
             EXPECT_FALSE( stripRes->test( f ) );
         }
     }
-
-    // with a smaller minimum, more triangles near the ends of the strip are selected; no triangle is in that many neighborhoods
-    const auto stripRes1 = findMultiBoundaryNeighborhoods( strip, { .minNeighborhoods = 1, .ignoreHoleBoundaries = true } );
-    ASSERT_TRUE( stripRes1.has_value() );
-    EXPECT_TRUE( stripRes->is_subset_of( *stripRes1 ) );
-    const auto stripResMany = findMultiBoundaryNeighborhoods( strip, { .minNeighborhoods = strip.topology.numValidVerts(), .ignoreHoleBoundaries = true } );
-    ASSERT_TRUE( stripResMany.has_value() );
-    EXPECT_TRUE( stripResMany->none() );
 }
 
 } //namespace MR

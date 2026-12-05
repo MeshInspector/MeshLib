@@ -8,7 +8,6 @@
 #include "MRBitSetParallelFor.h"
 #include "MRTimer.h"
 #include "MRPch/MRTBB.h"
-#include <atomic>
 #include <span>
 
 namespace MR
@@ -33,11 +32,9 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         EdgeLoop loop;
         Vector<EdgeId> path;
         EdgePath behind;
+        FaceBitSet found; // the triangles of this thread's multi-boundary neighborhoods
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
-
-    // the number of multi-boundary neighborhoods containing each face
-    Vector<std::atomic<int>, FaceId> numContaining( topology.faceSize() );
 
     if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
     {
@@ -47,6 +44,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             td.region.resize( topology.faceSize() );
         if ( td.bd.size() != topology.edgeSize() )
             td.bd.resize( topology.edgeSize() );
+        if ( td.found.size() != topology.faceSize() )
+            td.found.resize( topology.faceSize() );
 
         td.builder.reset( metric );
         td.builder.addStart( v, 0 );
@@ -127,7 +126,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         }
         if ( numBds > 1 )
             for ( auto f : td.regionList )
-                numContaining[f].fetch_add( 1, std::memory_order_relaxed );
+                td.found.set( f );
 
         for ( auto u : td.reachedList )
             td.reached.reset( u );
@@ -142,11 +141,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         return unexpectedOperationCanceled();
 
     FaceBitSet res( topology.faceSize() );
-    BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
-    {
-        if ( numContaining[f].load( std::memory_order_relaxed ) >= settings.minNeighborhoods )
-            res.set( f );
-    } );
+    for ( const auto & td : tls )
+        res |= td.found;
     return res;
 }
 

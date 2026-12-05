@@ -603,6 +603,15 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     }
     cachePath_ = {};
 
+    // global relabeling starts only from the source faces having other neighbors
+    std::erase_if( seeds_[Left].vec, [&]( FaceId f )
+    {
+        for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
+            if ( const auto r = slots_[s].nei; r && state_[r] != Left + 1 )
+                return false;
+        return true;
+    } );
+
     n_ = int( szF );
     nodes_.resize( szF );
     cur_.resize( szF );
@@ -631,7 +640,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     int stagesLeft = 16;
     release_( stagesLeft-- );
 
-    const size_t relabelsBetweenGlobal = 4 * szF;
+    const size_t relabelsBetweenGlobal = szF;
     for ( ;; )
     {
         if ( aMax_ <= 0 )
@@ -818,15 +827,10 @@ void GraphCut::globalRelabel_()
     std::fill( inactiveHead_.vec.begin(), inactiveHead_.vec.begin() + dMax_ + 1, FaceId{} );
     ParallelFor( nodes_, [&]( FaceId f )
     {
-        nodes_[f].label = n_;
+        nodes_[f].label = state_[f] == Left + 1 ? 0 : n_;
         cur_[f] = 0;
     } );
-    queue_.clear();
-    for ( auto f : seeds_[Left] )
-    {
-        nodes_[f].label = 0;
-        queue_.push_back( f );
-    }
+    queue_.assign( seeds_[Left].vec.begin(), seeds_[Left].vec.end() );
     aMax_ = dMax_ = 0;
     for ( size_t i = 0; i < queue_.size(); ++i )
     {

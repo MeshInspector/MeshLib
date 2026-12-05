@@ -288,6 +288,7 @@ using AllDegrees = std::integral_constant<std::int64_t, cMaxPolyDAll>;
 template <typename To, typename From, typename MaxDeg = AllDegrees>
 SosPolyOf<To> convertPoly( const SosPolyOf<From> & p, MaxDeg maxDeg = {} )
 {
+    static_assert( std::is_integral_v<MaxDeg> || std::is_same_v<MaxDeg, AllDegrees> ); // no other cap at compile time
     std::vector<typename SosPolyOf<To>::Term> terms;
     terms.reserve( p.get().size() );
     for ( const auto & [deg, c] : p.get() )
@@ -879,8 +880,8 @@ bool distinctIds( const std::array<PreciseVertCoords, 3> & t )
 }
 
 /// for a crossing of two cuts by distinct triangles with exactly two common vertices a, b, the crossing of segment ab with triangle t,
-/// which the crossing of the cuts is before the shifts; an empty point otherwise
-PreciseCutPoint commonEdgeCrossing( const PreciseCutPoint & x, const std::array<PreciseVertCoords, 3> & t )
+/// which the crossing of the cuts is before the shifts; nullopt otherwise
+std::optional<PreciseCutPoint> commonEdgeCrossing( const PreciseCutPoint & x, const std::array<PreciseVertCoords, 3> & t )
 {
     if ( !distinctIds( x.tri ) || !distinctIds( x.tri2 ) )
         return {};
@@ -1379,9 +1380,9 @@ void CutTrianglePredicates::addPoint( VertId v, const PreciseCutPoint & in )
     assert( !in.isCrossing() || std::all_of( in.tri2.begin(), in.tri2.end(), inRange ) );
     // a crossing of two cuts by triangles with a common edge ab is the crossing of ab with this triangle moved by its own shift,
     // so it is defined alike with the crossings of the edges of the multiple edge ab (see deltaShift_)
-    const PreciseCutPoint base = in.isCrossing() ? commonEdgeCrossing( in, tri_ ) : PreciseCutPoint{};
-    const bool delta = base.seg[1].id.valid();
-    const PreciseCutPoint & p = delta ? base : in;
+    const auto base = in.isCrossing() ? commonEdgeCrossing( in, tri_ ) : std::nullopt;
+    const bool delta = base.has_value();
+    const PreciseCutPoint & p = delta ? *base : in;
     auto & points = impl_->points;
     if ( points.size() <= v )
     {
@@ -1842,7 +1843,7 @@ std::optional<Vector2i> CutTrianglePredicates::shiftDirection_( VertId p, VertId
 /// of the vertices, and so its crossing with the plane of normal n by delta * ( u - ( n.u ) / ( n.d ) * d ), d = b - a, along the cut of the plane
 /// by the plane of ab and u, into the angle between the cuts by the triangles of the edge (the same for either direction of the segment and
 /// either orientation of the triangle); or by -delta * u if the triangles of another edge defined alike are in that angle, so that the sheets
-/// of the edges that touch along the segment give contours that do not cross; nullopt without a wedge, or without a normal (see shiftNormal_)
+/// of the edges that touch along the segment give contours that do not cross; nullopt without a wedge
 std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertId p ) const
 {
     const auto & points = impl_->points;
@@ -1858,10 +1859,7 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertI
     const auto u = Vector3i64( def.wedge[0].pt ) + Vector3i64( def.wedge[1].pt ) - a - b;
     // with the components of the normal below 2^63 (see normalOf), those of d below 2^31 and those of u below 2^32,
     // n.d and n.u are below 3 * 2^95, and the projected coordinates below 6 * 2^126
-    const auto on = shiftNormal_();
-    if ( !on )
-        return {};
-    const Vector3i64 n = *on;
+    const auto n = shiftNormal_();
     const FastInt128 nd = normalDot( n, d ), nu = normalDot( n, u );
     // the numerator n x ( u x d ) = ( n.d ) * u - ( n.u ) * d of the shift, which is also the term of degree 0 of the perturbed one;
     // for a segment in the plane (n.d == 0), which the perturbation tilts by an infinitesimal n.d, the shift moves the crossing along
@@ -1879,8 +1877,8 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertI
 }
 
 /// the normal of the triangle for the shifts: the exact one, or for a zero one the terms of the lowest degree of the perturbed one,
-/// whose direction it tends to, with the coefficients below 2^63 (see SosVec) and zero components at that degree; nullopt if none is found
-std::optional<Vector3i64> CutTrianglePredicates::shiftNormal_() const
+/// whose direction it tends to, with the coefficients below 2^63 (see SosVec) and zero components at that degree
+Vector3i64 CutTrianglePredicates::shiftNormal_() const
 {
     if ( normal_ != Vector3i64() )
         return normal_;
@@ -1902,9 +1900,8 @@ std::optional<Vector3i64> CutTrianglePredicates::shiftNormal_() const
                 lead[k] = std::int64_t( v[k].get().front().second );
         return lead;
     } );
-    if ( !n || *n == Vector3i64() )
-        return {};
-    return n;
+    assert( n ); // the perturbed points of distinct ids are not on one line (see reset)
+    return *n;
 }
 
 /// the shift of a crossing of the cuts by triangles P and Q with the common edge ab, which coincides with the crossings X_P and X_Q
@@ -1923,7 +1920,7 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::deltaShift_( 
     if ( !sP || !sQ )
         return {};
     assert( sP->den == FastInt256( 1 ) && sQ->den == FastInt256( 1 ) && sP->scale == sQ->scale );
-    const auto n = *shiftNormal_(); // found for the shifts
+    const auto n = shiftNormal_();
     // the cuts cross where the cut of P through X_P + delta * sP meets the cut of Q through X_Q + delta * sQ, with directions
     // tP = n x nP and tQ = n x nQ; for the normals nP = d x p and nQ = d x q of the planes through ab and the third vertices a + p, a + q,
     // cross( tP, tQ ) is ( n.d ) * det( d, p, q ) * n, and cross( sQ - sP, tQ ) is det( dU, d, q ) * n for the difference dU
@@ -2405,9 +2402,8 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         // the shift of another multiple edge: only the exact shifts
         if ( exact && sr->den != 0 )
         {
-            const FastInt<384> ap = sp->den * sp->scale, ar = sr->den * sr->scale;
-            const FastInt1024 fx = sr->x * ap - sp->x * ar, fy = sr->y * ap - sp->y * ar;
-            const DiffTerm fw{ FastInt<768>( fx ), FastInt<768>( fy ) }; // below 2 * 2^226 * 2^193
+            auto scaled = [] ( const Shift & s ) { return Shift{ s.x, s.y, FastInt256( s.den * s.scale ), {} }; };
+            const auto fw = shiftDiff( scaled( *sp ), scaled( *sr ) ); // over den * scale below 2^96 * 2^97, so below 2 * 2^226 * 2^193
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;
         }

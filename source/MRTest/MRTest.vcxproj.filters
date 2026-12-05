@@ -349,6 +349,9 @@
     <ClCompile Include="MRFillContourByGraphCutTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRFillContourTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRFillContours2DTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

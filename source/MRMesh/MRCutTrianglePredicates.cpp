@@ -1002,11 +1002,12 @@ struct CutTrianglePredicates::Impl
 };
 
 /// the shift of the edge of a point defined alike with others (see CutTrianglePredicates): x and y are the projected coordinates
-/// of the direction in which the point moves, times scale > 0, which is the same for all points defined alike
+/// of the direction in which the point moves, times scale = |n.d| (see shift_), which is the same for all points defined alike,
+/// and 0 for a segment in the plane of the triangle, along which they move then
 struct CutTrianglePredicates::Shift
 {
-    // the position ( x, y ) / den with den > 0 among the points defined alike, which share the scale;
-    // den is 1 for the crossing of an edge, and det( d, p, q ) for a crossing of two cuts (see deltaShift_), or 0 if only the perturbed shift tells
+    // the position ( x, y ) / den among the points defined alike, which share the scale; den is 1 for the crossing of an edge,
+    // and |det( d, p, q )| for a crossing of two cuts (see deltaShift_), or 0 if only the perturbed shift tells
     FastInt512 x, y;
     FastInt256 den;
     FastInt128 scale;
@@ -1800,8 +1801,8 @@ std::optional<Vector2i> CutTrianglePredicates::directionByPerturbation( VertId p
     return sosDirection( impl_->points[p].def, impl_->points[q].def, tri_, kx_, ky_ );
 }
 
-/// the signs of the projected coordinates of q - p for points p and q defined alike: of the difference of their shifts, with the same scale;
-/// nullopt if they have no shifts, or equal ones
+/// the signs of the projected coordinates of q - p for points p and q defined alike: of the difference of their shifts, or of the perturbed
+/// ones where that is zero or unknown (den 0), as the sweep sees them; nullopt if they have no shifts, or equal ones also after the perturbation
 std::optional<Vector2i> CutTrianglePredicates::shiftDirection_( VertId p, VertId q ) const
 {
     const auto sp = shift_( p ), sq = shift_( q );
@@ -2251,10 +2252,11 @@ std::optional<bool> CutTrianglePredicates::ccwByPlanes_( VertId a, VertId b, Ver
 /// or not: then the points of the line bulge (see ccwByPlanes_), so the bulge decides before the second-order term for the triangles of the two
 /// points defined alike with that crossing, while neither the order along the line, as for the other points of the line, nor the second-order term,
 /// as for the triangles of a third point without a crossing, keeps the axioms of CC systems in every set; that needs the difference of the shifts
-/// along the line also after the perturbation, which turns the line; a crossing of two cuts at their common edge has it with the crossing
-/// of the edge of either cut and the other such crossings of that cut, on the line of the cut (see deltaShift_), so two of them are points
-/// of that line, as for ccwByPlanes_, and the order along the line decides with the third point on it as for the other points of the line,
-/// also for three of them; without a known line, the second-order term decides then
+/// along the line also after the perturbation, which turns the line; without a known line, the second-order term decides then; a crossing
+/// of two cuts at their common edge has it with the crossing of the edge of either cut and the other such crossings of that cut, on the line
+/// of the cut (see deltaShift_), so the side of the third point of the plane of the cut decides the triangle of two of them, as for ccwByPlanes_,
+/// and the bulge that of three; with a third point of the line not defined alike, the bulge decides if a crossing of two cuts not at a common edge
+/// is on the line, and the second-order term otherwise
 std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, VertId c, const Line * line ) const
 {
     const auto & points = impl_->points;
@@ -2379,8 +2381,9 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         const int sos = along ? 0 : sosFirst();
         if ( sos )
             return sos > 0;
-        // a crossing of two cuts is on the line iff the line is a cut of it, as sideOfPlane_ finds it, also for a made-up plane;
-        // the scan is rare, as this path is
+        // a crossing of two cuts is on the line iff the line is a cut of it, as sideOfPlane_ finds it, also for a made-up plane; one at a common edge
+        // (as p or q may be) does not count, so it does not make the line of its cut bulge: without another one there, the second-order term decides
+        // (as for the crossing of the edge of a cut, the crossing at that edge and the other end of the cut); the scan is rare, as this path is
         auto onLine = [&] ( const CutPoint & x )
         {
             return x.crossing >= 0 && ( sameTriangle( line->plane, x.def.tri ) || sameTriangle( line->plane, x.def.tri2 ) );

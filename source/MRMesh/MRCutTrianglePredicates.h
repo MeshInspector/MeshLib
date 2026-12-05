@@ -103,7 +103,10 @@ public:
     /// whether triangle abc of distinct points is counterclockwise in the projection, for any three points: the first rule that applies
     /// decides, of the rounded coordinates (if their errors cannot change the sign), a side through two of the points, and, with the answers
     /// kept till reset since the sweep asks about the same triangles often, a plane line through two of them (the lines of ccwByLines),
-    /// the exact positions, and the expansion of the perturbation; where several rules apply, they agree
+    /// the exact positions, and the expansion of the perturbation; where several rules apply, they agree; the shifts of the edges of two points
+    /// defined alike decide their triangles with a third point (see ccwByLines), and a crossing of two cuts by triangles with a common edge
+    /// is on the line of each cut at every stage, with the crossing of the edge of that cut and the other such crossings of it, so the side
+    /// of the third point of the plane of the cut decides the triangle of two of them, and the bulge that of three
     [[nodiscard]] MRMESH_API bool ccw( VertId a, VertId b, VertId c ) const;
 
     /// the same as ccw, decided by a line through two of the points known from their definitions, as the ends of every edge
@@ -114,15 +117,15 @@ public:
     /// a crossing of two cuts is on both of them;
     /// the points on one side stay on one line after the perturbation, and they are taken
     /// as bulging inward a little, so three of them make a counterclockwise triangle if they come in the order
-    /// from vertex i+1 to vertex i of side i, up to a cyclic shift; so are the points on a cut with a crossing of two cuts among them,
-    /// as the pieces of a cut split at its crossings are, bulging to the left of the cut in the direction that the sweep goes along it;
+    /// from vertex i+1 to vertex i of side i, up to a cyclic shift; so are the points on a cut with a crossing of two cuts among them
+    /// (not counting one by triangles with a common edge), as the pieces of a cut split at its crossings are, bulging to the left of the cut
+    /// in the direction that the sweep goes along it;
     /// where the line has the third point too otherwise, two of the points are defined alike in valid input, and the shifts of their edges decide;
     /// with a crossing of two cuts among the points, the first-order term of the shifts decides before the bulge, since only the shifts
     /// move those two apart (a failure if that term is zero, as with the difference of the shifts along the cut also after the perturbation,
-    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line); a crossing of two cuts
-    /// by triangles with a common edge is on the line of each cut at every stage, with the crossing of the edge of that cut and the other
-    /// such crossings of it, so the side of the third point decides the triangle of two of them, and the bulge that of three;
-    /// nullopt if no two of the points are on a known line
+    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line); the rule of ccw
+    /// for a crossing of two cuts by triangles with a common edge applies here only where a line goes through two of the points;
+    /// nullopt if no two of the points are on a known line, as two points defined alike are not
     [[nodiscard]] MRMESH_API std::optional<bool> ccwByLines( VertId a, VertId b, VertId c ) const;
 
     /// the same as ccw found by expanding the perturbation alone, which is slow, while ccw decides most triangles by faster rules;
@@ -136,8 +139,9 @@ public:
 
     /// whether the input broke a precondition that reset or addPoint checks, or a predicate met points it cannot tell apart: two points
     /// defined alike that the shifts of their edges do not tell apart (a vertex twice, crossings of a side, crossings without wedges or
-    /// with the same one, or crossings of the same two cuts), three points defined alike with their shifts on one line but not on the line
-    /// of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
+    /// with the same one, crossings of the same two cuts, or a crossing of two cuts by triangles with a common edge without exactly one
+    /// crossing of the edge of each of them, with the third vertex of that triangle in its wedge), three points defined alike with their shifts
+    /// on one line but not on the line of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
     /// the perturbation, three points off the sides on one line also after the perturbation and without a crossing of two cuts among them
     /// (as three crossings of one cut by edges, while valid input has two at most, apart from points defined alike), or points whose expansion

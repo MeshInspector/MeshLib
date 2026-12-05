@@ -123,8 +123,10 @@ public:
     /// where the line has the third point too otherwise, two of the points are defined alike in valid input, and the shifts of their edges decide;
     /// with a crossing of two cuts among the points, the first-order term of the shifts decides before the bulge, since only the shifts
     /// move those two apart (a failure if that term is zero, as with the difference of the shifts along the cut also after the perturbation,
-    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line); the rule of ccw
-    /// for a crossing of two cuts by triangles with a common edge applies here only where a line goes through two of the points;
+    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line, but not for two points
+    /// on a cut of a crossing at their common edge among them, where the bulge decides, or the second-order term without a crossing of two
+    /// cuts on the line); the rule of ccw for a crossing of two cuts by triangles with a common edge applies here only where a line goes
+    /// through two of the points;
     /// nullopt if no two of the points are on a known line, as two crossings of one segment are not
     [[nodiscard]] MRMESH_API std::optional<bool> ccwByLines( VertId a, VertId b, VertId c ) const;
 
@@ -143,9 +145,10 @@ public:
     /// crossing of the edge of each of them, with the third vertex of that triangle in its wedge), three points defined alike with their shifts
     /// on one line but not on the line of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
-    /// the perturbation, three points off the sides on one line also after the perturbation and without a crossing of two cuts among them
-    /// (as three crossings of one cut by edges, while valid input has two at most, apart from points defined alike), or points whose expansion
-    /// of the perturbation, also of the shifts of points defined alike, reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation);
+    /// the perturbation, unless it is a cut of a crossing at their common edge among them (see ccw), three points off the sides on one line
+    /// also after the perturbation and without a crossing of two cuts among them (as three crossings of one cut by edges, while valid input
+    /// has two at most, apart from points defined alike), or points whose expansion of the perturbation, also of the shifts of points
+    /// defined alike, reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation);
     /// it stays set till reset; the caller checks it after the addPoint calls and calls no predicate on the point of a failed addPoint, since
     /// they take the points as valid (less may be cyclic then, and Debug asserts may fire), while predicates on the other points stay callable;
     /// a failure that a predicate finds leaves the predicates callable, with arbitrary answers that the caller discards, and less a strict total

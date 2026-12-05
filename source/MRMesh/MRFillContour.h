@@ -16,10 +16,10 @@ MRMESH_API FaceBitSet fillContourLeft( const MeshTopology & topology, const std:
 /// the faces to the left from contour(s), filled until their area exceeded the limit
 struct ContourLeftFill
 {
-    /// all faces to the left from the contour(s) if !exceeded, otherwise only a part of them
+    /// all faces to the left from the contour(s) if !exceeded, otherwise a part of them (possibly all)
     FaceBitSet region;
 
-    /// total area of the faces in region if !exceeded, otherwise the area that exceeded the limit
+    /// total area of the faces in region
     double area = 0;
 
     /// the filling was stopped because the area of filled faces became larger than the limit

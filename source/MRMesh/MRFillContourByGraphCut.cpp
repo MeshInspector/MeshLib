@@ -12,7 +12,9 @@
 #include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
 #include "MRTimer.h"
+#include "MRPch/MRTBB.h"
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <deque>
 
@@ -58,10 +60,51 @@ struct Node
 };
 static_assert( sizeof( Node ) == 16 );
 
+/// completes the maximal flow by push-relabel method with the highest label selection, global relabeling and gap heuristics;
+/// it pushes the flow backward from sink faces to source faces, so in the end the faces that can reach a source face
+/// are exactly the faces reachable from source faces in the residual graph, same as Left tree of augmenting paths
+class PushRelabel
+{
+public:
+    /// \param slots with residual capacities exchanged in every pair of opposite dual edges
+    /// \param state Left + 1 for source faces, Right + 1 for sink faces, 0 for other faces
+    PushRelabel( const Vector<SlotId, FaceId> & firstSlot, Vector<Slot, SlotId> slots, Vector<std::uint8_t, FaceId> state,
+        Vector<FaceId> sources, const Vector<FaceId> & sinks );
+    /// returns the faces on the left side of the minimal cut, or nothing if stopped from outside
+    FaceBitSet run( const ProgressCallback& progress, size_t numCycles, const std::atomic<bool> & stop );
+
+private:
+    const Vector<SlotId, FaceId> & firstSlot_;
+    Vector<Slot, SlotId> slots_;
+    Vector<std::uint8_t, FaceId> state_;
+    Vector<FaceId> sources_; // only the source faces having other neighbors, where global relabeling starts
+    Vector<Node, FaceId> nodes_;
+    Vector<std::uint8_t, FaceId> cur_; // local index of the first slot of the face not yet found inadmissible
+    Vector<FaceId> activeHead_, inactiveHead_; // per label: the lists of faces with and without excess
+    Vector<FaceId> queue_;
+    Vector<SlotId> sinkSlots_; // not saturated dual edges from sink faces
+    int n_ = 0;    // the label of faces that cannot reach source faces
+    int aMax_ = 0; // no active faces have larger label
+    int dMax_ = 0; // no listed faces have larger label
+    size_t relabels_ = 0; // after the last global relabeling
+
+    void addActive_( FaceId f, int label );
+    void addInactive_( FaceId f, int label );
+    void removeInactive_( FaceId f, int label );
+    // pushes the excess of f to its neighbors with relabeling of f as necessary
+    void discharge_( FaceId f );
+    // layer g became empty, so all faces with larger labels cannot reach source faces
+    void gap_( int g );
+    // sets exact distances to source faces in the residual graph as labels
+    void globalRelabel_();
+    // pushes 1/parts of remaining capacities of the edges from sink faces;
+    // all capacities at once would make much more excess than the maximal flow, and it takes long to find that it cannot reach sources
+    void release_( int parts );
+};
+
 /// finds the minimal cut between source (Left) and sink (Right) faces:
 /// starts by augmenting paths between two search trees, which is the fastest while the paths are short,
-/// and if that takes too much work, continues from the same flow by push-relabel method
-/// with the highest label selection, global relabeling and gap heuristics
+/// and if that takes too much work, push-relabel method starts from the same flow in parallel, and the first to finish gives the result
 class GraphCut
 {
 public:
@@ -85,18 +128,6 @@ private:
     size_t work_ = 0; // the number of orphans and path steps processed
     size_t augmentations_ = 0;
 
-    // push-relabel pushes the flow backward from sink faces to source faces, so in the end the faces that can reach a source face
-    // are exactly the faces reachable from source faces in the residual graph, same as Left tree of augmenting paths
-    Vector<Node, FaceId> nodes_;
-    Vector<std::uint8_t, FaceId> cur_; // local index of the first slot of the face not yet found inadmissible
-    Vector<FaceId> activeHead_, inactiveHead_; // per label: the lists of faces with and without excess
-    Vector<FaceId> queue_;
-    Vector<SlotId> sinkSlots_; // not saturated dual edges from sink faces
-    int n_ = 0;    // the label of faces that cannot reach source faces
-    int aMax_ = 0; // no active faces have larger label
-    int dMax_ = 0; // no listed faces have larger label
-    size_t relabels_ = 0; // after the last global relabeling
-
     // returns true if face f is on given side
     bool isSide_( FaceId f, int side ) const { return ( state_[f] & 3 ) == side + 1; }
     // returns true if face f is on no side
@@ -107,6 +138,10 @@ private:
     SlotId slotOf_( EdgeId e ) const;
     // residual capacity of the dual edge in given slot from the side of the tree root
     float treeCapacity_( SlotId s, int side ) const { return side == Left ? slots_[slots_[s].back].cap : slots_[s].cap; }
+    // process one active face from each side
+    void step_();
+    // returns the faces on the left side
+    FaceBitSet leftFaces_() const;
     // process given active face which should belong to given side (left or right)
     void processActive_( FaceId f, int side );
     // augment the path joined at the dual edge going from a left face l in slot s
@@ -121,21 +156,8 @@ private:
     bool isGrandparent_( FaceId child, FaceId grand ) const;
     // checks that there is not saturated path from f to a root
     bool checkNotSaturatedPath_( FaceId f, int side ) const;
-
-    // completes the flow by push-relabel method, returns the faces on the left side of the minimal cut
-    FaceBitSet pushRelabel_( const ProgressCallback& progress, size_t numCycles );
-    void addActive_( FaceId f, int label );
-    void addInactive_( FaceId f, int label );
-    void removeInactive_( FaceId f, int label );
-    // pushes the excess of f to its neighbors with relabeling of f as necessary
-    void discharge_( FaceId f );
-    // layer g became empty, so all faces with larger labels cannot reach source faces
-    void gap_( int g );
-    // sets exact distances to source faces in the residual graph as labels
-    void globalRelabel_();
-    // pushes 1/parts of remaining capacities of the edges from sink faces;
-    // all capacities at once would make much more excess than the maximal flow, and it takes long to find that it cannot reach sources
-    void release_( int parts );
+    // races push-relabel method against further path augmentation, returns the faces on the left side of the minimal cut
+    FaceBitSet race_( const ProgressCallback& progress, size_t numCycles );
 };
 
 GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) : topology_( topology )
@@ -289,7 +311,7 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
         active_[side].assign( seeds_[side].vec.begin(), seeds_[side].vec.end() );
     }
 
-    // too much work in total, or some work with long paths and many orphans per augmentation: push-relabel is faster
+    // too much work in total, or some work with long paths and many orphans per augmentation: push-relabel is typically faster
     const size_t maxWork = 16 * state_.size();
     const size_t minWork = 4 * state_.size();
     const size_t maxWorkPerAugmentation = 500;
@@ -297,19 +319,9 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
     while ( !active_[Left].empty() )
     {
         if ( work_ > maxWork || ( work_ > minWork && work_ > maxWorkPerAugmentation * augmentations_ ) )
-            return pushRelabel_( progress, numCycles );
+            return race_( progress, numCycles );
 
-        auto lf = active_[Left].front();
-        active_[Left].pop_front();
-        processActive_( lf, Left );
-
-        if ( !active_[Right].empty() )
-        {
-            auto rf = active_[Right].front();
-            active_[Right].pop_front();
-            processActive_( rf, Right );
-        }
-
+        step_();
         ++numCycles;
         if ( !reportProgress( progress,
             [numCycles]() { return std::erf( numCycles * 1e-7f ); }, // report 84% for numCycles == 10'000'000
@@ -321,6 +333,25 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
     // if ( active_[Right].empty() )
     //    return topology_.getValidFaces() - (faces on Right side);
 
+    return leftFaces_();
+}
+
+inline void GraphCut::step_()
+{
+    auto lf = active_[Left].front();
+    active_[Left].pop_front();
+    processActive_( lf, Left );
+
+    if ( !active_[Right].empty() )
+    {
+        auto rf = active_[Right].front();
+        active_[Right].pop_front();
+        processActive_( rf, Right );
+    }
+}
+
+FaceBitSet GraphCut::leftFaces_() const
+{
     FaceBitSet res( state_.size() );
     BitSetParallelForAll( res, [&]( FaceId f )
     {
@@ -568,43 +599,76 @@ bool GraphCut::checkNotSaturatedPath_( FaceId f, [[maybe_unused]] int side ) con
     }
 }
 
-FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numCycles )
+FaceBitSet GraphCut::race_( const ProgressCallback& progress, size_t numCycles )
 {
     MR_TIMER;
 
-    const auto szF = state_.size();
-    // return the capacities of tree edges in slots_ (each edge is written from its child face only), and leave only seed faces in state_
+    // push-relabel gets a copy of the residual graph with the capacities of opposite dual edges exchanged,
+    // to continue with the same flow in backward direction
+    Vector<Slot, SlotId> slots;
+    slots.resizeNoInit( slots_.size() );
     ParallelFor( state_, [&]( FaceId f )
     {
-        if ( const auto s = parentSlot_( f ) )
-        {
-            const int side = isSide_( f, Left ) ? Left : Right;
-            const auto bs = slots_[s].back;
-            auto & treeCapacity = slots_[side == Left ? bs : s].cap;
-            auto & backCapacity = slots_[side == Left ? s : bs].cap;
-            const auto cached = cachePath_[f].capacityToParent;
-            backCapacity += treeCapacity - cached;
-            treeCapacity = cached;
-        }
-        state_[f] = 0;
-    } );
-    // exchange the capacities of opposite dual edges to continue with the same flow in backward direction
-    ParallelFor( state_, [&]( FaceId f )
-    {
+        const auto parent = parentSlot_( f );
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
-            if ( const auto bs = slots_[s].back; s < bs )
-                std::swap( slots_[s].cap, slots_[bs].cap );
+        {
+            const auto & slot = slots_[s];
+            auto & res = slots[s];
+            res.nei = slot.nei;
+            res.back = slot.back;
+            res.cap = 0;
+            const auto r = slot.nei;
+            if ( !r )
+                continue;
+            res.cap = slots_[slot.back].cap;
+            // actual capacity of a tree edge from the side of the root is in the cache of the child face
+            if ( s == parent )
+            {
+                const auto cached = cachePath_[f].capacityToParent;
+                res.cap = isSide_( f, Left ) ? cached : res.cap + ( slot.cap - cached );
+            }
+            else if ( slot.back == parentSlot_( r ) )
+            {
+                const auto cached = cachePath_[r].capacityToParent;
+                res.cap = isSide_( r, Left ) ? res.cap + ( slot.cap - cached ) : cached;
+            }
+        }
     } );
-    for ( int side : { Left, Right } )
+    // path augmentation continues in another thread: it can be near the end, where push-relabel takes longer
+    std::atomic<bool> stop{ false };
+    bool augmented = false;
+    tbb::task_group group;
+    group.run( [&]
     {
-        for ( auto f : seeds_[side] )
-            state_[f] = std::uint8_t( side + 1 );
-        active_[side] = {};
-    }
-    cachePath_ = {};
+        while ( !active_[Left].empty() )
+        {
+            if ( stop.load( std::memory_order_relaxed ) )
+                return;
+            step_();
+        }
+        augmented = true;
+        stop = true;
+    } );
+    // isolation prevents this thread from taking the above task while it waits for parallel loops
+    auto res = tbb::this_task_arena::isolate( [&]
+    {
+        Vector<std::uint8_t, FaceId> state( state_.size() );
+        for ( int side : { Left, Right } )
+            for ( auto f : seeds_[side] )
+                state[f] = std::uint8_t( side + 1 );
+        PushRelabel pr( firstSlot_, std::move( slots ), std::move( state ), std::move( seeds_[Left] ), seeds_[Right] );
+        return pr.run( progress, numCycles, stop );
+    } );
+    stop = true;
+    group.wait();
+    return augmented ? leftFaces_() : res;
+}
 
-    // global relabeling starts only from the source faces having other neighbors
-    std::erase_if( seeds_[Left].vec, [&]( FaceId f )
+PushRelabel::PushRelabel( const Vector<SlotId, FaceId> & firstSlot, Vector<Slot, SlotId> slots, Vector<std::uint8_t, FaceId> state,
+    Vector<FaceId> sources, const Vector<FaceId> & sinks )
+    : firstSlot_( firstSlot ), slots_( std::move( slots ) ), state_( std::move( state ) ), sources_( std::move( sources ) )
+{
+    std::erase_if( sources_.vec, [&]( FaceId f )
     {
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
             if ( const auto r = slots_[s].nei; r && state_[r] != Left + 1 )
@@ -612,6 +676,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
         return true;
     } );
 
+    const auto szF = state_.size();
     n_ = int( szF );
     nodes_.resize( szF );
     cur_.resize( szF );
@@ -619,7 +684,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     inactiveHead_.resize( szF + 1 );
     queue_.reserve( szF );
 
-    for ( auto f : seeds_[Right] )
+    for ( auto f : sinks )
     {
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
@@ -636,13 +701,21 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
             }
         }
     }
+}
+
+FaceBitSet PushRelabel::run( const ProgressCallback& progress, size_t numCycles, const std::atomic<bool> & stop )
+{
+    MR_TIMER;
+
     globalRelabel_();
     int stagesLeft = 16;
     release_( stagesLeft-- );
 
-    const size_t relabelsBetweenGlobal = szF;
+    const size_t relabelsBetweenGlobal = state_.size();
     for ( ;; )
     {
+        if ( stop.load( std::memory_order_relaxed ) )
+            return {};
         if ( aMax_ <= 0 )
         {
             if ( stagesLeft <= 0 )
@@ -669,7 +742,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     }
 
     globalRelabel_();
-    FaceBitSet res( szF );
+    FaceBitSet res( state_.size() );
     BitSetParallelForAll( res, [&]( FaceId f )
     {
         if ( nodes_[f].label < n_ )
@@ -678,7 +751,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     return res;
 }
 
-inline void GraphCut::addActive_( FaceId f, int label )
+inline void PushRelabel::addActive_( FaceId f, int label )
 {
     nodes_[f].next = activeHead_[label];
     activeHead_[label] = f;
@@ -686,7 +759,7 @@ inline void GraphCut::addActive_( FaceId f, int label )
         aMax_ = label;
 }
 
-inline void GraphCut::addInactive_( FaceId f, int label )
+inline void PushRelabel::addInactive_( FaceId f, int label )
 {
     auto & n = nodes_[f];
     auto & head = inactiveHead_[label];
@@ -697,7 +770,7 @@ inline void GraphCut::addInactive_( FaceId f, int label )
     head = f;
 }
 
-inline void GraphCut::removeInactive_( FaceId f, int label )
+inline void PushRelabel::removeInactive_( FaceId f, int label )
 {
     const auto & n = nodes_[f];
     if ( n.next )
@@ -708,7 +781,7 @@ inline void GraphCut::removeInactive_( FaceId f, int label )
         inactiveHead_[label] = n.next;
 }
 
-void GraphCut::discharge_( FaceId f )
+void PushRelabel::discharge_( FaceId f )
 {
     auto & nf = nodes_[f];
     assert( nf.excess > 0 );
@@ -784,7 +857,7 @@ void GraphCut::discharge_( FaceId f )
     }
 }
 
-void GraphCut::release_( int parts )
+void PushRelabel::release_( int parts )
 {
     for ( auto s : sinkSlots_ )
     {
@@ -806,7 +879,7 @@ void GraphCut::release_( int parts )
     }
 }
 
-void GraphCut::gap_( int g )
+void PushRelabel::gap_( int g )
 {
     for ( int l = g + 1; l <= dMax_; ++l )
     {
@@ -820,7 +893,7 @@ void GraphCut::gap_( int g )
     dMax_ = aMax_ = g - 1;
 }
 
-void GraphCut::globalRelabel_()
+void PushRelabel::globalRelabel_()
 {
     relabels_ = 0;
     std::fill( activeHead_.vec.begin(), activeHead_.vec.begin() + dMax_ + 1, FaceId{} );
@@ -830,7 +903,7 @@ void GraphCut::globalRelabel_()
         nodes_[f].label = state_[f] == Left + 1 ? 0 : n_;
         cur_[f] = 0;
     } );
-    queue_.assign( seeds_[Left].vec.begin(), seeds_[Left].vec.end() );
+    queue_.assign( sources_.vec.begin(), sources_.vec.end() );
     aMax_ = dMax_ = 0;
     for ( size_t i = 0; i < queue_.size(); ++i )
     {

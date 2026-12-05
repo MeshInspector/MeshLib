@@ -20,12 +20,17 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
     ASSERT_TRUE( none.has_value() );
     EXPECT_TRUE( none->none() );
 
+    // the whole torus has less area than 20 * sqr( 0.5 ), so no boundary has enough area behind it
+    const auto small = findMultiBoundaryNeighborhoods( torus, { .minAreaBehindFactor = 20 } );
+    ASSERT_TRUE( small.has_value() );
+    EXPECT_TRUE( small->none() );
+
     const auto sphere = makeUVSphere( 1.0f, 32, 32 );
     const auto sphereRes = findMultiBoundaryNeighborhoods( sphere );
     ASSERT_TRUE( sphereRes.has_value() );
     EXPECT_TRUE( sphereRes->none() );
 
-    // by default, the neighborhoods surrounding the hole have two boundaries
+    // the neighborhoods surrounding the hole have two boundary loops, but there are no triangles behind the loop along the hole
     auto holed = makeUVSphere( 1.0f, 32, 32 );
     FaceBitSet cap( holed.topology.faceSize() );
     for ( auto f : holed.topology.getValidFaces() )
@@ -35,9 +40,8 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
     ASSERT_EQ( holed.topology.findHoleRepresentiveEdges().size(), 1 );
     const auto holedRes = findMultiBoundaryNeighborhoods( holed, { .radius = 1.0f } );
     ASSERT_TRUE( holedRes.has_value() );
-    EXPECT_TRUE( holedRes->any() );
+    EXPECT_TRUE( holedRes->none() );
 
-    // if the hole is not a boundary, then the neighborhoods around it or touching it have only one boundary
     const auto holedIgnoreRes = findMultiBoundaryNeighborhoods( holed, { .radius = 1.0f, .ignoreHoleBoundaries = true } );
     ASSERT_TRUE( holedIgnoreRes.has_value() );
     EXPECT_TRUE( holedIgnoreRes->none() );
@@ -63,12 +67,17 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
     EXPECT_TRUE( stripLoopsRes->none() );
     const auto stripRes = findMultiBoundaryNeighborhoods( strip, { .ignoreHoleBoundaries = true } );
     ASSERT_TRUE( stripRes.has_value() );
-    // near the ends of the strip, a neighborhood has a boundary only on one side
+    // near the ends of the strip, a neighborhood has less than sqr( 0.5 ) area behind one of its boundaries
     for ( auto f : strip.topology.getValidFaces() )
     {
-        if ( const auto x = strip.triCenter( f ).x; x > 0.5f && x < 0.1f * nx - 0.5f )
+        const auto x = std::min( strip.triCenter( f ).x, 0.1f * nx - strip.triCenter( f ).x );
+        if ( x > 2.5f )
         {
             EXPECT_TRUE( stripRes->test( f ) );
+        }
+        if ( x < 1.0f )
+        {
+            EXPECT_FALSE( stripRes->test( f ) );
         }
     }
 

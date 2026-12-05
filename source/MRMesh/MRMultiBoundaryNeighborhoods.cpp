@@ -2,6 +2,7 @@
 #include "MRMesh.h"
 #include "MREdgeMetric.h"
 #include "MREdgePathsBuilder.h"
+#include "MRFillContour.h"
 #include "MRRegionBoundary.h"
 #include "MRRingIterator.h"
 #include "MRBitSetParallelFor.h"
@@ -17,6 +18,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
     MR_TIMER;
     const auto& topology = mesh.topology;
     const auto metric = edgeLengthMetric( mesh );
+    const double maxAreaBehind = double( settings.minAreaBehindFactor ) * sqr( settings.radius );
 
     struct ThreadData
     {
@@ -28,6 +30,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         EdgeBitSet bd;
         Vector<EdgeId> bdList;
         EdgeLoop loop;
+        EdgePath path;
+        std::vector<EdgePath> behind = std::vector<EdgePath>( 1 );
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
@@ -76,9 +80,18 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             }
         }
 
-        // count the boundaries of the region; if hole edges are ignored,
-        // then a loop of the region boundary passing through holes splits in several paths
+        // count the boundaries of the region with more area than maxAreaBehind on their other side;
+        // if hole edges are ignored, then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
+        auto countIfEnoughBehind = [&]( const EdgePath & bdPath )
+        {
+            auto & behind = td.behind[0];
+            behind.clear();
+            for ( auto it = bdPath.rbegin(); it != bdPath.rend(); ++it )
+                behind.push_back( it->sym() );
+            if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind ).exceeded )
+                ++numBds;
+        };
         for ( auto e0 : td.bdList )
         {
             if ( numBds > 1 )
@@ -86,25 +99,31 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             if ( !td.bd.test( e0 ) )
                 continue; // already in a tracked loop
             trackLeftBoundaryLoop( topology, e0, td.loop, &td.region );
-            if ( !settings.ignoreHoleBoundaries )
-            {
-                for ( auto e : td.loop )
-                    td.bd.reset( e );
-                ++numBds;
-                continue;
-            }
-            bool hasHole = false;
+            size_t holeEdge = td.loop.size();
             for ( size_t i = 0; i < td.loop.size(); ++i )
             {
-                const auto e = td.loop[i];
-                td.bd.reset( e );
-                if ( !topology.right( e ) )
-                    hasHole = true;
-                else if ( !topology.right( td.loop[( i + 1 ) % td.loop.size()] ) )
-                    ++numBds; // end of a path before a hole
+                td.bd.reset( td.loop[i] );
+                if ( !topology.right( td.loop[i] ) )
+                    holeEdge = i;
             }
-            if ( !hasHole )
-                ++numBds; // closed loop
+            if ( !settings.ignoreHoleBoundaries || holeEdge == td.loop.size() )
+            {
+                countIfEnoughBehind( td.loop );
+                continue;
+            }
+            // the paths between holes, starting after a hole edge
+            td.path.clear();
+            for ( size_t j = 1; j <= td.loop.size() && numBds <= 1; ++j )
+            {
+                const auto e = td.loop[( holeEdge + j ) % td.loop.size()];
+                if ( topology.right( e ) )
+                    td.path.push_back( e );
+                else if ( !td.path.empty() )
+                {
+                    countIfEnoughBehind( td.path );
+                    td.path.clear();
+                }
+            }
         }
         if ( numBds > 1 )
             for ( auto f : td.regionList )

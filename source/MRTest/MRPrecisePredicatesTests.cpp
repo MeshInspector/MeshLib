@@ -1213,6 +1213,23 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
     EXPECT_EQ( lowestTermOfProductsDiff<std::int64_t>( a64, one64, one64, d64, 2 ), ( std::pair<std::int64_t, int>( 2, -1 ) ) );
 }
 
+// mulAs with a degree cap at run time keeps the terms of the full product up to the cap: none for a cap below the lowest degree,
+// and for a cap between two degrees the same as for the lower one
+TEST( MRMesh, mulAsMaxDeg )
+{
+    using P = SparsePolynomial<std::int64_t, int, 1000>;
+    const P a( 1, 2, 1, 4, 1 ); // 1 + x^2 + x^4
+    const P b( 0, 3, 2, 5, 1 ); // 2x^3 + x^5
+    const auto full = mulAs<std::int64_t>( a, b ); // 2x^3 + 3x^5 + 3x^7 + x^9, with the products of equal degrees summed
+    EXPECT_EQ( full.get().size(), 4 );
+    for ( int maxDeg = 0; maxDeg <= 10; ++maxDeg )
+    {
+        auto terms = full.get();
+        std::erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
+        EXPECT_EQ( mulAs<std::int64_t>( a, b, maxDeg ).get(), terms );
+    }
+}
+
 TEST( MRMesh, PerturbationStages )
 {
     // ids 7, 3, 7, 5: the stages of 3, 5, 7 with the degrees 1, r(3), r(3) * r(5)

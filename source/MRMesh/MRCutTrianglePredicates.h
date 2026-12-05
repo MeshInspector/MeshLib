@@ -125,7 +125,7 @@ public:
     /// move those two apart (a failure if that term is zero, as with the difference of the shifts along the cut also after the perturbation,
     /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line); the rule of ccw
     /// for a crossing of two cuts by triangles with a common edge applies here only where a line goes through two of the points;
-    /// nullopt if no two of the points are on a known line, as two points defined alike are not
+    /// nullopt if no two of the points are on a known line, as two crossings of one segment are not
     [[nodiscard]] MRMESH_API std::optional<bool> ccwByLines( VertId a, VertId b, VertId c ) const;
 
     /// the same as ccw found by expanding the perturbation alone, which is slow, while ccw decides most triangles by faster rules;

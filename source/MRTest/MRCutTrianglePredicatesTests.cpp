@@ -2457,6 +2457,71 @@ TEST( MRMesh, CutTrianglePredicatesTripleEdge )
     }
 }
 
+// The crossings Y1 of the cuts by P = abo and Q = abw, which are in one plane, and Y2 of the cuts by S = abs and T = abt of a quadruple edge ab
+// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::deltaShift_), on no common cut, and the crossing
+// r of two other cuts: only the perturbation of a, b, o or w turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r
+// by the first-order term; the expansion of that term takes 19 vertices, whose degrees do not fit in int64, so it ends before the stages
+// of the largest ids: with a, b, o and w of the smallest ids, it decides, the same in every order of the points, and ccw must be consistent
+// (see checkCcw), and with them of the largest ids, it ends before their stages, and ccw must fail
+TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
+{
+    CcwStats ccwStats;
+    for ( bool last : { false, true } )
+    {
+        // a, b, o and w take the ids from first, and the other vertices those from next
+        const int first = last ? 15 : 0;
+        int next = last ? 0 : 4;
+        auto v = [&] ( int x, int y, int z ) { return vert( next++, x, y, z ); };
+        const Tri f = { v( -16, -16, 0 ), v( 32, -16, 0 ), v( -16, 32, 0 ) };
+        // ab crosses f at ( 1, 1 ), P and Q cut it along y = 1, S along x = 1 and T along y = x, and u and u2 along x = -5 and y = -7
+        const auto a = vert( first, 1, 1, -1 ), b = vert( first + 1, 1, 1, 1 ), o = vert( first + 2, 9, 1, 1 ), w = vert( first + 3, -7, 1, 1 );
+        const auto o2 = v( -11, 8, 2 ), w2 = v( 7, -10, -2 ), s = v( 1, 9, 1 ), s2 = v( 6, 8, -2 ), t = v( -2, -2, 1 ), t2 = v( 10, 5, -2 );
+        const Tri u = { v( -5, -12, -1 ), v( -5, 6, -1 ), v( -5, -3, 2 ) }, u2 = { v( -12, -7, -1 ), v( 8, -7, -1 ), v( -2, -7, 2 ) };
+        auto pts = cutPoints( f, {} );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { s, s2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { t2, t } }, 0 );
+        pts.add( { .tri = { a, b, o }, .tri2 = { a, b, w } }, 0 );
+        pts.add( { .tri = { b, a, s }, .tri2 = { a, b, t } }, 0 );
+        pts.add( { .tri = u, .tri2 = u2 }, 0 );
+        const int n = int( pts.defs.size() );
+        CutTrianglePredicates preds;
+        auto start = [&]
+        {
+            preds.reset( f );
+            for ( int i = 0; i < n; ++i )
+                preds.addPoint( VertId( i ), pts.defs[i] );
+            EXPECT_FALSE( preds.failed() );
+        };
+        // Y1, Y2 and r (points 7, 8, 9), and if it decides, in every other order, each from the start, so that no cached orientation decides it:
+        // the rotations of 7, 8, 9 keep the orientation, and the other orders flip it
+        start();
+        const bool c = preds.ccw( 7_v, 8_v, 9_v );
+        EXPECT_EQ( preds.failed(), last );
+        if ( last )
+            continue;
+        std::array<int, 3> order = { 7, 8, 9 };
+        while ( std::next_permutation( order.begin(), order.end() ) )
+        {
+            start();
+            EXPECT_EQ( preds.ccw( VertId( order[0] ), VertId( order[1] ), VertId( order[2] ) ), c == ( ( order[1] - order[0] + 3 ) % 3 == 1 ) );
+            EXPECT_FALSE( preds.failed() );
+        }
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<std::int64_t>( def ) );
+        pos[7] = pos[8] = pos[3]; // Y1 and Y2 are at ( 1, 1 ) before the shifts
+        pos[9] = Fraction<std::int64_t>{ { -5, -7, 0 }, 1 };
+        start();
+        checkCcw( preds, pts, [&] ( int i, int j, int k )
+        {
+            const int numAlike = ( i >= 3 && i <= 8 ) + ( j >= 3 && j <= 8 ) + ( k >= 3 && k <= 8 );
+            return numAlike < 2 ? orientFractions( *pos[i], *pos[j], *pos[k], 0, 1 ) : 0;
+        }, 0, ccwStats );
+    }
+}
+
 namespace
 {
 

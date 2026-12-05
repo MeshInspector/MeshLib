@@ -1214,10 +1214,12 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
 /// as SosFraction x (see sosPoint); at every stage, the shifts and the points are found without the terms of degrees above maxDeg,
 /// which keeps their other terms, from 0 up to the largest degree of the stage, since the polynomials of all vertices are too big to multiply,
 /// and f gives a value only from a term not above maxDeg; a stage where the denominator of a shift or of a point is zero is skipped,
-/// since every polynomial keeps its leading term at the later stages; the empty value if none
+/// since every polynomial keeps its leading term at the later stages; the empty value if none; cutShort, if given, tells whether the stages
+/// end before the first one whose degrees do not fit in int64 (see SosStages), after which the empty value may hide a later term
 template <int N, int M, typename F>
 auto sosAlike( const std::array<PreciseVertCoords, 3> & tri, const std::array<PreciseVertCoords, 2> & ab, int kx, int ky,
-    const std::array<const ShiftDef *, N> & defs, const std::array<int, N> & uses, const std::array<const PreciseCutPoint *, M> & pts, const F & f )
+    const std::array<const ShiftDef *, N> & defs, const std::array<int, N> & uses, const std::array<const PreciseCutPoint *, M> & pts, const F & f,
+    bool * cutShort = nullptr )
 {
     SosVerts r;
     GroupVerts g;
@@ -1229,6 +1231,8 @@ auto sosAlike( const std::array<PreciseVertCoords, 3> & tri, const std::array<Pr
     for ( int i = 0; i < M; ++i )
         pv[i] = r.add( *pts[i], tri );
     const auto ps = r.stages();
+    if ( cutShort )
+        *cutShort = ps.numStages() < r.num;
     using Res = decltype( f( std::array<SosShift, N>{}, std::array<SosFraction, M>{}, std::int64_t{} ) );
     std::int64_t lowest = 0; // the polynomial of f has no terms below it: it was zero at the last stage with all shifts and points defined
     return ps.firstStage( [&] ( int s ) -> Res
@@ -2244,8 +2248,9 @@ std::optional<bool> CutTrianglePredicates::ccwByPlanes_( VertId a, VertId b, Ver
 }
 
 /// the orientation of triangle abc with two points defined alike, by the shifts of their edges (see shift_), or nullopt if no two of them are;
-/// line is the known line of all three points that ccwByPlanes_ found, or null; the failure if the shifts do not tell it either, or if
-/// the first-order term of the third point is zero also after the perturbation, and a crossing of two cuts is on the line, among the points
+/// line is the known line of all three points that ccwByPlanes_ found, or null; the failure if the shifts do not tell it either, if the expansion
+/// of the first-order term ends zero before a stage whose degrees do not fit in int64 (see SosStages), or if the first-order term of the third
+/// point is zero also after the perturbation, and a crossing of two cuts is on the line, among the points
 /// or not: then the points of the line bulge (see ccwByPlanes_), so the bulge decides before the second-order term for the triangles of the two
 /// points defined alike with that crossing, while neither the order along the line, as for the other points of the line, nor the second-order term,
 /// as for the triangles of a third point without a crossing, keeps the axioms of CC systems in every set; that needs the difference of the shifts
@@ -2311,7 +2316,8 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     auto sosFirst = [&] () -> int
     {
         const auto dp = *shiftDefOf( points, p ), dq = *shiftDefOf( points, q ); // found, as the shifts are
-        return sosAlike<2, 2>( tri_, ab, kx_, ky_, { &dp, &dq }, { 1, 1 }, { &def, &points[r].def },
+        bool cutShort = false;
+        const int res = sosAlike<2, 2>( tri_, ab, kx_, ky_, { &dp, &dq }, { 1, 1 }, { &def, &points[r].def },
             [&] ( const std::array<SosShift, 2> & sh, const std::array<SosFraction, 2> & x, std::int64_t maxDeg ) -> std::optional<int>
         {
             const auto diff = sosShiftDiff( sh[0], sh[1], maxDeg );
@@ -2320,7 +2326,11 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( const int s = sosCross<FastInt1024, FastInt512>( diff, e, maxDeg ) )
                 return ndSignOf( tri_, def ) * leadOf( sh[0].c ).second * leadOf( sh[1].c ).second * s;
             return {};
-        } ).value_or( 0 );
+        }, &cutShort ).value_or( 0 );
+        if ( res != 0 || !cutShort )
+            return res;
+        fail_(); // the term may not be zero at a stage whose degrees do not fit (see SosStages), so the second-order one cannot decide
+        return -1;
     };
     // the second-order term with the perturbed shifts: for r defined alike, cross( q - p, r - p ) of the differences of the shifts
     // (see sosShiftDiff), over ( n.d )^2 * p.c^2 * q.c * r.c; for r without a shift, -cross( q - p, p.num ) over ( n.d )^2 * p.c^2 * q.c

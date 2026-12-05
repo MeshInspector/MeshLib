@@ -23,6 +23,7 @@ libe57format
 libharu
 libjpeg-turbo
 libzip
+lunasvg
 mimalloc
 opencascade-minimal
 openctm

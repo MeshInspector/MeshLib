@@ -19,6 +19,7 @@ laz-perf
 libe57format
 libharu
 libzip
+lunasvg
 mimalloc[override]
 opencascade-minimal
 openctm

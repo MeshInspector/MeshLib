@@ -55,6 +55,8 @@ Below is a summary of all modules and their dependencies, so you can see what ea
 |<a rel="nofollow" href="https://github.com/google/draco">Draco</a>                  |library for compressing and decompressing 3D meshes and point clouds         |Apache 2.0                                 |
 |<a rel="nofollow" href="https://github.com/asmaloney/libE57Format">libe57format</a> |library for reading & writing the E57 file format                            |Boost Software License                     |
 |<a rel="nofollow" href="https://leethomason.github.io/tinyxml2/">tinyxml2</a>       |an efficient, C++ XML parser                                                 |zlib                                       |
+|<a rel="nofollow" href="https://github.com/sammycage/lunasvg">lunasvg</a>           |SVG rendering library in C++                                                 |MIT                                        |
+|<a rel="nofollow" href="https://github.com/sammycage/plutovg">plutovg</a>           |tiny 2D vector graphics library in C, used by lunasvg                        |MIT, FTL (FreeType License)                |
 |<a rel="nofollow" href="https://github.com/nlohmann/json">nlohmann-json</a>       |JSON for Modern C++ — used by the glTF reader/writer                         |MIT                                        |
 
 ### MRSymbolMesh

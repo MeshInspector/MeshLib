@@ -232,6 +232,7 @@ if(MESHLIB_USE_VCPKG)
     opencascade xercesc openssl curl cpr
     gdcm[^/]* socketxx openjph openjpeg-[^/]*
     E57Format hpdf[^/]* tiff[^/]* tinyxml2\\.h tiny_?gltf[^/]* stb_[^/]*
+    lunasvg plutovg
   )
   list(JOIN VCPKG_PRIVATE_HEADERS "|" VCPKG_PRIVATE_HEADERS)
   install(

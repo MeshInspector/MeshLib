@@ -207,6 +207,14 @@ if(NOT draco_FOUND)
   add_draco()
 endif()
 
+function(add_lunasvg)
+  set(LUNASVG_BUILD_EXAMPLES OFF)
+  # loads no fonts, as vcpkg's plutovg by default
+  set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON)
+  meshlib_add_package(lunasvg)
+endfunction()
+add_lunasvg()
+
 if(EMSCRIPTEN)
   find_package(libjpeg-turbo)
   if(NOT libjpeg-turbo_FOUND)

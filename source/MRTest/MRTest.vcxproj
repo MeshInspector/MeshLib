@@ -74,6 +74,7 @@
     <ClCompile Include="MRDracoTests.cpp" />
     <ClCompile Include="MRLasTests.cpp" />
     <ClCompile Include="MRPdfTests.cpp" />
+    <ClCompile Include="MRSvgImageTests.cpp" />
     <ClCompile Include="MRSvgTests.cpp" />
     <ClCompile Include="MRPointCloudRadiusTests.cpp" />
     <ClCompile Include="MRPointCloudVariadicOffsetTests.cpp" />

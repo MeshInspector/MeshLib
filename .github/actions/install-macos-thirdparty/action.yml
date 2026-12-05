@@ -90,6 +90,7 @@ runs:
             thirdparty/tinygltf \
             thirdparty/laz-perf \
             thirdparty/draco \
+            thirdparty/lunasvg \
             thirdparty/clip \
             thirdparty/fastmcpp
           shasum -a 256 \

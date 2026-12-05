@@ -201,3 +201,8 @@ IF(NOT draco_FOUND)
   ENDIF()
   add_subdirectory(./draco)
 ENDIF()
+
+set(LUNASVG_BUILD_EXAMPLES OFF)
+# loads no fonts, as vcpkg's plutovg by default
+set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON)
+add_subdirectory(./lunasvg)

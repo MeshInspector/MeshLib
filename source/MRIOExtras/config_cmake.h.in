@@ -6,6 +6,7 @@
 #cmakedefine MRIOEXTRAS_NO_GLTF
 #cmakedefine MRIOEXTRAS_NO_JPEG
 #cmakedefine MRIOEXTRAS_NO_LAS
+#cmakedefine MRIOEXTRAS_NO_LUNASVG
 #cmakedefine MRIOEXTRAS_NO_PDF
 #cmakedefine MRIOEXTRAS_NO_PNG
 #cmakedefine MRIOEXTRAS_NO_STEP

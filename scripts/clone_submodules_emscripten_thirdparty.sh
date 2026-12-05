@@ -18,6 +18,7 @@ SCRIPT_DIR="$(dirname "$BASH_SOURCE")"
     thirdparty/libE57Format \
     thirdparty/libjpeg-turbo \
     thirdparty/libzip \
+    thirdparty/lunasvg \
     thirdparty/mbedtls \
     thirdparty/onetbb \
     thirdparty/OpenCTM-git \

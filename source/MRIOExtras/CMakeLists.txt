@@ -6,6 +6,7 @@ option(MRIOEXTRAS_NO_E57 "Disable E57 support" OFF)
 option(MRIOEXTRAS_NO_GLTF "Disable glTF support" OFF)
 option(MRIOEXTRAS_NO_JPEG "Disable JPEG support" OFF)
 option(MRIOEXTRAS_NO_LAS "Disable LAS/LAZ support" OFF)
+option(MRIOEXTRAS_NO_LUNASVG "Disable SVG rasterization" OFF)
 option(MRIOEXTRAS_NO_PDF "Disable PDF support" OFF)
 option(MRIOEXTRAS_NO_PNG "Disable PNG support" OFF)
 option(MRIOEXTRAS_NO_STEP "Disable STEP support" OFF)
@@ -72,6 +73,19 @@ IF(NOT MRIOEXTRAS_NO_LAS)
     HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
   )
   target_link_libraries(${PROJECT_NAME} PRIVATE LAZPERF::lazperf)
+ENDIF()
+
+IF(NOT MRIOEXTRAS_NO_LUNASVG)
+  # static plutovg 1.3.1 links Threads::Threads, but its config does not find it
+  find_package(Threads)
+  # found first with the hints, since lunasvg's config looks for it without them
+  find_package(plutovg CONFIG REQUIRED
+    HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
+  )
+  find_package(lunasvg CONFIG REQUIRED
+    HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
+  )
+  target_link_libraries(${PROJECT_NAME} PRIVATE lunasvg::lunasvg)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_PDF)

@@ -45,6 +45,7 @@
     <ClCompile Include="MRStep.cpp" />
     <ClCompile Include="MRTiff.cpp" />
     <ClCompile Include="MRSvg.cpp" />
+    <ClCompile Include="MRSvgImage.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="config.h" />
@@ -65,6 +66,7 @@
     <ClInclude Include="MRZlib.h" />
     <ClInclude Include="MRTiff.h" />
     <ClInclude Include="MRSvg.h" />
+    <ClInclude Include="MRSvgImage.h" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>15.0</VCProjectVersion>

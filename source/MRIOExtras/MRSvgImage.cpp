@@ -1,6 +1,5 @@
 #include "MRSvgImage.h"
 #ifndef MRIOEXTRAS_NO_LUNASVG
-#include <MRMesh/MRBuffer.h>
 #include <MRMesh/MRIOParsing.h>
 #include <MRMesh/MRStringConvert.h>
 #include <MRPch/MRFmt.h>

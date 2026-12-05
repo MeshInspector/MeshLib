@@ -125,7 +125,7 @@ TEST( MRIOExtras, SvgImageViewBox )
     {
         const auto filled = rasterize( "<svg " + size + R"( viewBox="0 0 2 1"><rect width="2" height="1" fill="#f00"/></svg>)", { 4, 2 } );
         ASSERT_TRUE( filled ) << filled.error();
-        EXPECT_EQ( std::ranges::count( filled->pixels, Color::red() ), 8 ) << size;
+        EXPECT_EQ( std::count( filled->pixels.begin(), filled->pixels.end(), Color::red() ), 8 ) << size;
     }
 }
 
@@ -218,7 +218,7 @@ TEST( MRIOExtras, SvgImageErrors )
     // the largest side is accepted
     const auto widest = rasterize( R"(<svg viewBox="0 0 32767 1"><rect width="32767" height="1" fill="#f00"/></svg>)", { 32767, 1 } );
     ASSERT_TRUE( widest ) << widest.error();
-    EXPECT_TRUE( std::ranges::all_of( widest->pixels, [] ( const Color& c ) { return c == Color::red(); } ) );
+    EXPECT_TRUE( std::all_of( widest->pixels.begin(), widest->pixels.end(), [] ( const Color& c ) { return c == Color::red(); } ) );
 }
 
 // inputs that made other rasterizers fail or loop: deep and cyclic references, too many dashes

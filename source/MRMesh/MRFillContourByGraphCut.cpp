@@ -33,7 +33,9 @@ struct Slot
 {
     FaceId nei;   // the face to the right of the primal edge, invalid for boundary edges
     SlotId back;  // the slot of the opposite dual edge from nei to this face
-    float cap = 0; // residual capacity of this dual edge
+    float cap;    // residual capacity of this dual edge
+    Slot() : cap( 0 ) {}
+    Slot( NoInit ) : nei( noInit ), back( noInit ) {}
 };
 static_assert( sizeof( Slot ) == 12 );
 
@@ -113,8 +115,7 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
         firstSlot_[f + 1] += firstSlot_[f];
     const auto n = firstSlot_[FaceId( szF )];
 
-    slots_.resize( n );
-    Vector<EdgeId, SlotId> slotEdge( n );
+    slots_.resizeNoInit( n );
     ParallelFor( 0_f, FaceId( szF ), [&]( FaceId f )
     {
         if ( !topology.hasFace( f ) )
@@ -122,28 +123,25 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
         auto s = firstSlot_[f];
         for ( EdgeId e : leftRing( topology, f ) )
         {
-            slots_[s].nei = topology.right( e );
-            slotEdge[s] = e;
-            ++s;
-        }
-        assert( s == firstSlot_[f + 1] );
-    } );
-    ParallelFor( 0_f, FaceId( szF ), [&]( FaceId f )
-    {
-        for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
-        {
-            const auto r = slots_[s].nei;
+            auto & slot = slots_[s++];
+            const auto r = slot.nei = topology.right( e );
             if ( !r )
+            {
+                slot.back = SlotId{};
+                slot.cap = 0;
                 continue;
-            const auto e = slotEdge[s];
+            }
+            // the position of e.sym() among the edges of r
             auto bs = firstSlot_[r];
-            while ( slotEdge[bs] != e.sym() )
+            for ( auto x = topology.edgeWithLeft( r ); x != e.sym(); x = topology.prev( x.sym() ) )
                 ++bs;
             assert( bs < firstSlot_[r + 1] );
-            slots_[s].back = bs;
+            slot.back = bs;
+            // both capacities of an edge are written by one thread
             if ( e.even() )
-                slots_[s].cap = slots_[bs].cap = metric( e );
+                slot.cap = slots_[bs].cap = metric( e );
         }
+        assert( s == firstSlot_[f + 1] );
     } );
 }
 

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: MeshLib\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 04:09+0000\n"
+"POT-Creation-Date: 2026-12-05 04:10+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2071,14 +2071,6 @@ msgstr ""
 #: source/MRMesh/MRVisualObject.h:130
 msgid "Visual Objects"
 msgstr ""
-
-#: source/MRTest/MRTranslationFormatTests.cpp:200
-#: source/MRTest/MRTranslationFormatTests.cpp:206
-#, c++-format
-msgid "Menu"
-msgid_plural "Open {}"
-msgstr[0] ""
-msgstr[1] ""
 
 #: source/MRViewer/ImGuiHelpers.cpp:98
 #, c-format

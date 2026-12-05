@@ -2168,6 +2168,27 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeOnCut )
     }
 }
 
+namespace
+{
+
+// whether the cuts from XP to R and from XQ to RQ cross as ccw sees them; if so, their crossing Y at the common edge of the cuts
+// must be between XP and R and between XQ and RQ along the sweep, as the boolean's sweep needs it
+bool crossesAtY( const CutTrianglePredicates& preds, int xp, int r, int xq, int rq, int y )
+{
+    auto ccw = [&] ( int i, int j, int k ) { return preds.ccw( VertId( i ), VertId( j ), VertId( k ) ); };
+    auto less = [&] ( int i, int j ) { return preds.less( VertId( i ), VertId( j ) ); };
+    const bool res = ccw( xp, r, xq ) != ccw( xp, r, rq ) && ccw( xq, rq, xp ) != ccw( xq, rq, r );
+    if ( res )
+    {
+        EXPECT_EQ( less( xp, y ), less( y, r ) );
+        EXPECT_EQ( less( xq, y ), less( y, rq ) );
+    }
+    EXPECT_FALSE( preds.failed() );
+    return res;
+}
+
+} // anonymous namespace
+
 // The crossing Y of the cuts by triangles P = abo and Q = abw of a multiple edge ab with f, defined alike with the crossings XP and XQ
 // of its edges with the wedges o, o2 and w, w2 (see CutTrianglePredicates::deltaShift_), with the end R of the cut by P, its crossing X
 // with the cut by u, the ends of that cut and the end RQ of the cut by Q: Y moves from XP along the cut by P, and from XQ along the cut by Q,
@@ -2178,8 +2199,8 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeOnCut )
 // and with the wedge of XQ in the angle of that of XP, which reverses the shift of XP; also with P and Q in one plane, where only
 // the perturbation turns the cuts apart; and the multiple edge in the plane of f, also of zero length, and f with a zero normal,
 // where only the perturbation gives the shifts and the cuts, with the ids that make ab cross f after it, with ccw consistent;
-// without the model (P and Q in one plane, whose cuts on one line before the perturbation do not cross, and the degenerate edges),
-// Y must be between the ends of the cuts where ccw finds them crossing, as with the model
+// without the model (P and Q in one plane, on both sides of ab or overlapping, and the degenerate edges), Y must be between the ends
+// of the cuts where ccw finds them crossing, as with the model, which some of them, as the overlapping P and Q, must give
 TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
 {
     struct Case
@@ -2193,28 +2214,16 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
         { { -11, 8, 2 }, { 1, 9, 1 }, { 7, -10, -2 }, true }, // interleaved
         { { -11, 8, 2 }, { 1, 9, 1 }, { 6, 8, -2 } }, // nested
         { { -11, 8, 2 }, { -7, 1, 1 }, { 7, -10, -2 }, false, true }, // in one plane
+        { { -11, 8, 2 }, { 7, 1, 1 }, { 2, 9, -2 }, false, true }, // in one plane, overlapping
     };
-    // whether the cuts from XP to R and from XQ to RQ cross as ccw sees them; if so, their crossing Y must be between XP and R and between
-    // XQ and RQ along the sweep, as the boolean's sweep needs it: checked against the model below where it applies, and alone elsewhere
-    auto crossesAtY = [] ( const CutTrianglePredicates& preds, int xp, int r, int xq, int rq, int y )
-    {
-        auto ccw = [&] ( int i, int j, int k ) { return preds.ccw( VertId( i ), VertId( j ), VertId( k ) ); };
-        auto less = [&] ( int i, int j ) { return preds.less( VertId( i ), VertId( j ) ); };
-        const bool res = ccw( xp, r, xq ) != ccw( xp, r, rq ) && ccw( xq, rq, xp ) != ccw( xq, rq, r );
-        if ( res )
-        {
-            EXPECT_EQ( less( xp, y ), less( y, r ) );
-            EXPECT_EQ( less( xq, y ), less( y, rq ) );
-        }
-        return res;
-    };
+    int numInOnePlane = 0; // tables with P and Q in one plane where the cuts cross
     // the table of ccw for the points with the coordinates x and y times m and z times mz, and with Y by the cuts in the order of variant
     auto table = [&] ( const Case& c, int m, int mz, int variant, CcwStats& ccwStats )
     {
         auto v = [&] ( int id, const Vector3i& p ) { return vert( id, p.x * m, p.y * m, p.z * mz ); };
         const Tri f = { v( 0, { -16, -16, 0 } ), v( 1, { 32, -16, 0 } ), v( 2, { -16, 32, 0 } ) };
         // ab crosses f at ( 1, 1 ); P cuts f along y = 1 to R = ( 5, 1 ) through X = ( 3, 1 ), and Q along x = 1 to RQ = ( 1, 5 ),
-        // or in the plane of P along y = 1 to RQ = ( -3, 1 )
+        // or in the plane of P along y = 1 to RQ = ( -3, 1 ), or to RQ = ( 4, 1 ) overlapping P
         const auto a = v( 3, { 1, 1, -1 } ), b = v( 4, { 1, 1, 1 } ), o = v( 5, { 9, 1, 1 } ), o2 = v( 6, c.o2 );
         const auto w = v( 7, c.w ), w2 = v( 8, c.w2 );
         const Tri p = { a, b, o }, q = { a, b, w };
@@ -2264,7 +2273,9 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
         }
         // on the line, the bulge
         EXPECT_EQ( preds.ccw( 3_v, 5_v, 6_v ), preds.ccw( 3_v, 5_v, 7_v ) );
+        // Y between the ends of the cuts where they cross, which the model below must give where it applies
         const bool crosses = crossesAtY( preds, 3, 6, 4, 10, 5 );
+        numInOnePlane += c.parallel && crosses;
         if ( m == 1 && !c.parallel )
         {
             // the model: the shifts sP and sQ of XP and XQ, the first one reversed if the triangles of XQ are in its angle, and the other way round,
@@ -2300,6 +2311,8 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
     for ( const auto& c : cases )
     {
         const auto base = table( c, 1, 1, 0, ccwStats );
+        if ( &c == &cases[3] && cTrialDivisor > 1 )
+            continue; // Debug takes the overlapping P and Q only as they are, since their tables are slow there
         for ( int variant = 1; variant < 3; ++variant )
             EXPECT_EQ( table( c, 1, 1, variant, ccwStats ), base );
         EXPECT_EQ( table( c, ( 1 << 25 ) - 1, ( 1 << 29 ) - 1, 0, ccwStats ), base );
@@ -2386,6 +2399,7 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
     {
         EXPECT_GE( num, 1 );
     }
+    EXPECT_GE( numInOnePlane, 1 );
 }
 
 // The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
@@ -2509,12 +2523,13 @@ TEST( MRMesh, CutTrianglePredicatesTripleEdge )
     }
 }
 
-// The crossings Y1 of the cuts by P = abo and Q = abw, which are in one plane, and Y2 of the cuts by S = abs and T = abt of a quadruple edge ab
-// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::deltaShift_), on no common cut, and the crossing
-// r of two other cuts: only the perturbation of a, b, o or w turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r
-// by the first-order term; the expansion of that term takes 19 vertices, whose degrees do not fit in int64, so it ends before the stages
-// of the largest ids: with a, b, o and w of the smallest ids, it decides, the same in every order of the points, and ccw must be consistent
-// (see checkCcw), and with them of the largest ids, it ends before their stages, and ccw must fail
+// The crossings Y1 of the cuts by P = abo and Q = abw, which overlap in one plane, and Y2 of the cuts by S = abs and T = abt of a quadruple edge ab
+// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::deltaShift_), on no common cut, where the cuts
+// cross as ccw sees them, between their ends (see crossesAtY), and the crossing r of two other cuts: only the perturbation of a, b, o or w
+// turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r by the first-order term; the expansion of that term takes
+// 19 vertices, whose degrees do not fit in int64, so it ends before the stages of the largest ids: with a, b, o and w of the smallest ids,
+// it decides, the same in every order of the points, and ccw must be consistent (see checkCcw, in Release only), and with them of the largest
+// ids, it ends before their stages, and ccw must fail instead of leaving the triangle to the second-order term
 TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
 {
     CcwStats ccwStats;
@@ -2525,9 +2540,10 @@ TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
         int next = last ? 0 : 4;
         auto v = [&] ( int x, int y, int z ) { return vert( next++, x, y, z ); };
         const Tri f = { v( -16, -16, 0 ), v( 32, -16, 0 ), v( -16, 32, 0 ) };
-        // ab crosses f at ( 1, 1 ), P and Q cut it along y = 1, S along x = 1 and T along y = x, and u and u2 along x = -5 and y = -7
-        const auto a = vert( first, 1, 1, -1 ), b = vert( first + 1, 1, 1, 1 ), o = vert( first + 2, 9, 1, 1 ), w = vert( first + 3, -7, 1, 1 );
-        const auto o2 = v( -11, 8, 2 ), w2 = v( 7, -10, -2 ), s = v( 1, 9, 1 ), s2 = v( 6, 8, -2 ), t = v( -2, -2, 1 ), t2 = v( 10, 5, -2 );
+        // ab crosses f at ( 1, 1 ), P and Q cut it along y = 1 to ( 5, 1 ) and ( 4, 1 ), S along x = 1 to ( 1, 5 ) and T along y = x
+        // to ( -0.5, -0.5 ), and u and u2 along x = -5 and y = -7
+        const auto a = vert( first, 1, 1, -1 ), b = vert( first + 1, 1, 1, 1 ), o = vert( first + 2, 9, 1, 1 ), w = vert( first + 3, 7, 1, 1 );
+        const auto o2 = v( -11, 8, 2 ), w2 = v( 2, 9, -2 ), s = v( 1, 9, 1 ), s2 = v( -7, 0, -2 ), t = v( -2, -2, 1 ), t2 = v( -3, 13, -2 );
         const Tri u = { v( -5, -12, -1 ), v( -5, 6, -1 ), v( -5, -3, 2 ) }, u2 = { v( -12, -7, -1 ), v( 8, -7, -1 ), v( -2, -7, 2 ) };
         auto pts = cutPoints( f, {} );
         pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
@@ -2537,18 +2553,24 @@ TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
         pts.add( { .tri = { a, b, o }, .tri2 = { a, b, w } }, 0 );
         pts.add( { .tri = { b, a, s }, .tri2 = { a, b, t } }, 0 );
         pts.add( { .tri = u, .tri2 = u2 }, 0 );
-        const int n = int( pts.defs.size() );
         CutTrianglePredicates preds;
-        auto start = [&]
+        auto start = [&] ( const CutPoints& set )
         {
             preds.reset( f );
-            for ( int i = 0; i < n; ++i )
-                preds.addPoint( VertId( i ), pts.defs[i] );
+            for ( int i = 0; i < int( set.defs.size() ); ++i )
+                preds.addPoint( VertId( i ), set.defs[i] );
             EXPECT_FALSE( preds.failed() );
         };
+        // with the other ends of the cuts by P, Q, S and T, the crossings of ao, aw, as and at (points 10 to 13)
+        auto withEnds = pts;
+        for ( const auto& e : { o, w, s, t } )
+            withEnds.add( { .seg = { a, e }, .tri = f }, 0 );
+        start( withEnds );
+        EXPECT_TRUE( crossesAtY( preds, 3, 10, 4, 11, 7 ) );
+        EXPECT_TRUE( crossesAtY( preds, 5, 12, 6, 13, 8 ) );
         // Y1, Y2 and r (points 7, 8, 9), and if it decides, in every other order, each from the start, so that no cached orientation decides it:
         // the rotations of 7, 8, 9 keep the orientation, and the other orders flip it
-        start();
+        start( pts );
         const bool c = preds.ccw( 7_v, 8_v, 9_v );
         EXPECT_EQ( preds.failed(), last );
         if ( last )
@@ -2556,16 +2578,18 @@ TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
         std::array<int, 3> order = { 7, 8, 9 };
         while ( std::next_permutation( order.begin(), order.end() ) )
         {
-            start();
+            start( pts );
             EXPECT_EQ( preds.ccw( VertId( order[0] ), VertId( order[1] ), VertId( order[2] ) ), c == ( ( order[1] - order[0] + 3 ) % 3 == 1 ) );
             EXPECT_FALSE( preds.failed() );
         }
+        if ( cTrialDivisor > 1 )
+            continue; // a third of a second in Debug
         std::vector<std::optional<Fraction<std::int64_t>>> pos;
         for ( const auto& def : pts.defs )
             pos.push_back( fractionOf<std::int64_t>( def ) );
         pos[7] = pos[8] = pos[3]; // Y1 and Y2 are at ( 1, 1 ) before the shifts
         pos[9] = Fraction<std::int64_t>{ { -5, -7, 0 }, 1 };
-        start();
+        start( pts );
         checkCcw( preds, pts, [&] ( int i, int j, int k )
         {
             const int numAlike = ( i >= 3 && i <= 8 ) + ( j >= 3 && j <= 8 ) + ( k >= 3 && k <= 8 );

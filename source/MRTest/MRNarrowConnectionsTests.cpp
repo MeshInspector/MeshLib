@@ -1,4 +1,4 @@
-#include <MRMesh/MRMultiBoundaryNeighborhoods.h>
+#include <MRMesh/MRNarrowConnections.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTorus.h>
@@ -8,25 +8,25 @@
 namespace MR
 {
 
-TEST( MRMesh, FindMultiBoundaryNeighborhoods )
+TEST( MRMesh, FindNarrowConnections )
 {
     // tube circumference is 2*pi*0.1, so a neighborhood of radius 0.5 wraps around it, and one of radius 0.2 does not
     const auto torus = makeTorus( 1.0f, 0.1f, 64, 16 );
-    const auto all = findMultiBoundaryNeighborhoods( torus );
+    const auto all = findNarrowConnections( torus );
     ASSERT_TRUE( all.has_value() );
     EXPECT_EQ( *all, torus.topology.getValidFaces() );
 
-    const auto none = findMultiBoundaryNeighborhoods( torus, { .radius = 0.2f } );
+    const auto none = findNarrowConnections( torus, { .radius = 0.2f } );
     ASSERT_TRUE( none.has_value() );
     EXPECT_TRUE( none->none() );
 
     // the whole torus has less area than 20 * sqr( 0.5 ), so no boundary has enough area behind it
-    const auto small = findMultiBoundaryNeighborhoods( torus, { .minAreaBehindFactor = 20 } );
+    const auto small = findNarrowConnections( torus, { .minAreaBehindFactor = 20 } );
     ASSERT_TRUE( small.has_value() );
     EXPECT_TRUE( small->none() );
 
     const auto sphere = makeUVSphere( 1.0f, 32, 32 );
-    const auto sphereRes = findMultiBoundaryNeighborhoods( sphere );
+    const auto sphereRes = findNarrowConnections( sphere );
     ASSERT_TRUE( sphereRes.has_value() );
     EXPECT_TRUE( sphereRes->none() );
 
@@ -38,16 +38,16 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
             cap.set( f );
     holed.topology.deleteFaces( cap );
     ASSERT_EQ( holed.topology.findHoleRepresentiveEdges().size(), 1 );
-    const auto holedRes = findMultiBoundaryNeighborhoods( holed, { .radius = 1.0f } );
+    const auto holedRes = findNarrowConnections( holed, { .radius = 1.0f } );
     ASSERT_TRUE( holedRes.has_value() );
     EXPECT_TRUE( holedRes->none() );
 
-    const auto holedIgnoreRes = findMultiBoundaryNeighborhoods( holed, { .radius = 1.0f, .ignoreHoleBoundaries = true } );
-    ASSERT_TRUE( holedIgnoreRes.has_value() );
-    EXPECT_TRUE( holedIgnoreRes->none() );
+    const auto holedBetweenRes = findNarrowConnections( holed, { .radius = 1.0f, .findBetweenHoles = true } );
+    ASSERT_TRUE( holedBetweenRes.has_value() );
+    EXPECT_TRUE( holedBetweenRes->none() );
 
     // a strip of width 0.2: a neighborhood across it has two boundary paths between the holes on its sides,
-    // but only one boundary loop if the holes are not ignored
+    // but only one boundary loop without findBetweenHoles
     constexpr int nx = 100, ny = 2;
     VertCoords points;
     for ( int y = 0; y <= ny; ++y )
@@ -62,10 +62,10 @@ TEST( MRMesh, FindMultiBoundaryNeighborhoods )
             t.push_back( { id( x, y ), id( x + 1, y + 1 ), id( x, y + 1 ) } );
         }
     const auto strip = Mesh::fromTriangles( points, t );
-    const auto stripLoopsRes = findMultiBoundaryNeighborhoods( strip );
+    const auto stripLoopsRes = findNarrowConnections( strip );
     ASSERT_TRUE( stripLoopsRes.has_value() );
     EXPECT_TRUE( stripLoopsRes->none() );
-    const auto stripRes = findMultiBoundaryNeighborhoods( strip, { .ignoreHoleBoundaries = true } );
+    const auto stripRes = findNarrowConnections( strip, { .findBetweenHoles = true } );
     ASSERT_TRUE( stripRes.has_value() );
     // near the ends of the strip, a neighborhood has less than sqr( 0.5 ) area behind one of its boundaries
     for ( auto f : strip.topology.getValidFaces() )

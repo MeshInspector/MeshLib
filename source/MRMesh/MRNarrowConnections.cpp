@@ -1,4 +1,4 @@
-#include "MRMultiBoundaryNeighborhoods.h"
+#include "MRNarrowConnections.h"
 #include "MRMesh.h"
 #include "MREdgeMetric.h"
 #include "MREdgePathsBuilder.h"
@@ -13,7 +13,7 @@
 namespace MR
 {
 
-Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const MultiBoundaryNeighborhoodsSettings& settings, const ProgressCallback& cb )
+Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnectionsSettings& settings, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -81,7 +81,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         }
 
         // count the boundaries of the region with more area than maxAreaBehind on their other side;
-        // if hole edges are ignored, then a loop of the region boundary passing through holes splits in several paths
+        // if settings.findBetweenHoles, then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
         auto countIfEnoughBehind = [&]( std::span<const EdgeId> bdPath )
         {
@@ -105,7 +105,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
                 if ( !topology.right( td.loop[i] ) )
                     holeEdge = i;
             }
-            if ( !settings.ignoreHoleBoundaries || holeEdge == td.loop.size() )
+            if ( !settings.findBetweenHoles || holeEdge == td.loop.size() )
             {
                 countIfEnoughBehind( td.loop );
                 continue;

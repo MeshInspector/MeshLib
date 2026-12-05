@@ -80,7 +80,6 @@ private:
     Vector<CachePath, FaceId> cachePath_;
     std::deque<FaceId, Allocator<FaceId>> active_[2];
     Vector<FaceId> orphans_;
-    Vector<FaceId> seeds_[2];
     Vector<SlotId> contourSlots_;
     size_t work_ = 0; // the number of orphans and path steps processed
 
@@ -90,6 +89,7 @@ private:
     Vector<std::uint8_t, FaceId> cur_; // local index of the first slot of the face not yet found inadmissible
     Vector<FaceId> activeHead_, inactiveHead_; // per label: the lists of faces with and without excess
     Vector<FaceId> queue_;
+    Vector<FaceId> sourceSeeds_; // source faces having other neighbors, global relabeling starts from them
     Vector<SlotId> sinkSlots_; // not saturated dual edges from sink faces
     int n_ = 0;    // the label of faces that cannot reach source faces
     int aMax_ = 0; // no active faces have larger label
@@ -231,18 +231,18 @@ void GraphCut::addContour( const EdgePath & contour )
         if ( l && !( state_[l] & 1 ) )
         {
             state_[l] |= 1;
-            seeds_[Left].push_back( l );
+            active_[Left].push_back( l );
         }
         if ( r && !( state_[r] & 2 ) )
         {
             state_[r] |= 2;
-            seeds_[Right].push_back( r );
+            active_[Right].push_back( r );
         }
     }
 
     // faces on both sides belong to none
     for ( int side : { Left, Right } )
-        for ( auto f : seeds_[side] )
+        for ( auto f : active_[side] )
             if ( state_[f] == 3 )
                 state_[f] = 0;
 }
@@ -262,7 +262,7 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
         if ( isFree_( f ) )
         {
             state_[f] = Left + 1;
-            seeds_[Left].push_back( f );
+            active_[Left].push_back( f );
         }
     }
     for ( auto f : sink )
@@ -270,7 +270,7 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
         if ( isFree_( f ) )
         {
             state_[f] = Right + 1;
-            seeds_[Right].push_back( f );
+            active_[Right].push_back( f );
         }
     }
 }
@@ -282,11 +282,6 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
     // the flow does not pass through contour edges
     for ( auto s : contourSlots_ )
         slots_[s].cap = 0;
-    for ( int side : { Left, Right } )
-    {
-        std::erase_if( seeds_[side].vec, [&]( FaceId f ) { return state_[f] != side + 1; } );
-        active_[side].assign( seeds_[side].vec.begin(), seeds_[side].vec.end() );
-    }
 
     // after that much work, push-relabel is faster; with an earlier switch it loses where the paths are about to finish
     const size_t maxWork = 32 * state_.size();
@@ -569,7 +564,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     MR_TIMER;
 
     const auto szF = state_.size();
-    // return the capacities of tree edges in slots_ (each edge is written from its child face only), and leave only seed faces in state_
+    // return the capacities of tree edges in slots_ (each edge is written from its child face only), and leave only seed faces (tree roots) in state_
     ParallelFor( state_, [&]( FaceId f )
     {
         if ( const auto s = parentSlot_( f ) )
@@ -581,8 +576,8 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
             const auto cached = cachePath_[f].capacityToParent;
             backCapacity += treeCapacity - cached;
             treeCapacity = cached;
+            state_[f] = 0;
         }
-        state_[f] = 0;
     } );
     // exchange the capacities of opposite dual edges to continue with the same flow in backward direction
     ParallelFor( state_, [&]( FaceId f )
@@ -592,21 +587,8 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
                 std::swap( slots_[s].cap, slots_[bs].cap );
     } );
     for ( int side : { Left, Right } )
-    {
-        for ( auto f : seeds_[side] )
-            state_[f] = std::uint8_t( side + 1 );
         active_[side] = {};
-    }
     cachePath_ = {};
-
-    // global relabeling starts only from the source faces having other neighbors
-    std::erase_if( seeds_[Left].vec, [&]( FaceId f )
-    {
-        for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
-            if ( const auto r = slots_[s].nei; r && state_[r] != Left + 1 )
-                return false;
-        return true;
-    } );
 
     n_ = int( szF );
     nodes_.resize( szF );
@@ -615,8 +597,20 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     inactiveHead_.resize( szF + 1 );
     queue_.reserve( szF );
 
-    for ( auto f : seeds_[Right] )
+    for ( FaceId f{ 0 }; f < state_.endId(); ++f )
     {
+        if ( state_[f] == Left + 1 )
+        {
+            for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
+                if ( const auto r = slots_[s].nei; r && state_[r] != Left + 1 )
+                {
+                    sourceSeeds_.push_back( f );
+                    break;
+                }
+            continue;
+        }
+        if ( state_[f] != Right + 1 )
+            continue;
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
             auto & slot = slots_[s];
@@ -826,7 +820,7 @@ void GraphCut::globalRelabel_()
         nodes_[f].label = state_[f] == Left + 1 ? 0 : n_;
         cur_[f] = 0;
     } );
-    queue_.assign( seeds_[Left].vec.begin(), seeds_[Left].vec.end() );
+    queue_.assign( sourceSeeds_.vec.begin(), sourceSeeds_.vec.end() );
     aMax_ = dMax_ = 0;
     for ( size_t i = 0; i < queue_.size(); ++i )
     {

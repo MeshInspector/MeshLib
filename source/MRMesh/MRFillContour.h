@@ -27,6 +27,7 @@ struct ContourLeftFill
 };
 
 /// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea
+[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea );
 [[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea );
 
 } //namespace MR

@@ -32,7 +32,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         Vector<EdgeId> bdList;
         EdgeLoop loop;
         Vector<EdgeId> path;
-        std::vector<EdgePath> behind = std::vector<EdgePath>( 1 );
+        EdgePath behind;
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
@@ -86,10 +86,9 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         int numBds = 0;
         auto countIfEnoughBehind = [&]( std::span<const EdgeId> bdPath )
         {
-            auto & behind = td.behind[0];
-            behind.clear();
+            td.behind.clear();
             for ( auto it = bdPath.rbegin(); it != bdPath.rend(); ++it )
-                behind.push_back( it->sym() );
+                td.behind.push_back( it->sym() );
             if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind ).exceeded )
                 ++numBds;
         };

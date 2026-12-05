@@ -113,6 +113,7 @@ class MRMESH_CLASS TextureTag;
 class MRMESH_CLASS GraphVertTag;
 class MRMESH_CLASS GraphEdgeTag;
 class MRMESH_CLASS LocaleDomainTag;
+class MRMESH_CLASS CadFaceTag;
 
 MR_CANONICAL_TYPEDEFS( (template <typename T> class MRMESH_CLASS), Id,
     ( EdgeId,           Id<EdgeTag>           )
@@ -128,6 +129,7 @@ MR_CANONICAL_TYPEDEFS( (template <typename T> class MRMESH_CLASS), Id,
     ( GraphVertId,      Id<GraphVertTag>      )
     ( GraphEdgeId,      Id<GraphEdgeTag>      )
     ( LocaleDomainId,   Id<LocaleDomainTag>   )
+    ( CadFaceId,        Id<CadFaceTag>        )
 )
 // Those are full specializations in `MRId.h`, so `MR_CANONICAL_TYPEDEFS` doesn't work on them.
 // Have to add this too.
@@ -570,6 +572,7 @@ MR_CANONICAL_TYPEDEFS( (template <typename T, typename I> class MRMESH_CLASS), V
     ( UndirectedEdge2RegionMap,  Vector<RegionId, UndirectedEdgeId> )
     ( Face2RegionMap,  Vector<RegionId, FaceId> )
     ( Vert2RegionMap,  Vector<RegionId, VertId> )
+    ( Face2CadFaceMap,  Vector<CadFaceId, FaceId> )
 
     ( VertCoords,  Vector<Vector3f, VertId> )
     ( VertCoords2, Vector<Vector2f, VertId> )

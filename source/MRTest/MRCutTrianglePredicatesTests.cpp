@@ -1135,30 +1135,58 @@ TEST( MRMesh, CutTrianglePredicatesFailed )
         EXPECT_TRUE( preds.failed() );
     }
 
+    // the number of the pairs and triples of points 0 to n-1 that break a strict total order by less: irreflexive, asymmetric, total
+    // and transitive, so a strict weak order too, whose incomparability (of a point with itself only) is transitive
+    auto numNotOrdered = [&] ( int n )
+    {
+        std::vector<char> lt( n * n );
+        for ( int p = 0; p < n; ++p )
+            for ( int q = 0; q < n; ++q )
+                lt[p * n + q] = preds.less( VertId( p ), VertId( q ) );
+        int num = 0;
+        for ( int p = 0; p < n; ++p )
+            for ( int q = 0; q < n; ++q )
+            {
+                num += p == q ? lt[p * n + q] : lt[p * n + q] == lt[q * n + p];
+                for ( int r = 0; r < n; ++r )
+                    num += lt[p * n + q] && lt[q * n + r] && !lt[p * n + r];
+            }
+        return num;
+    };
+
     // two points defined alike without wedges, the second one with the segment backward, which less cannot order: it orders them by their ids,
     // and alike with the other points, also with a third point at their position, so it stays a strict total order
+    const PreciseCutPoint other{ { vert( 12, 1, 0, -1 ), vert( 13, 3, 2, 1 ) }, f };
     auto alike = [&]
     {
         start();
         preds.addPoint( 3_v, x );
         preds.addPoint( 4_v, { { x.seg[1], x.seg[0] }, x.tri } );
-        preds.addPoint( 5_v, { { vert( 12, 1, 0, -1 ), vert( 13, 3, 2, 1 ) }, f } );
+        preds.addPoint( 5_v, other );
         EXPECT_FALSE( preds.failed() );
     };
     alike();
-    for ( int p = 0; p < 6; ++p )
-        for ( int q = 0; q < 6; ++q )
-        {
-            if ( p != q )
-            {
-                EXPECT_NE( preds.less( VertId( p ), VertId( q ) ), preds.less( VertId( q ), VertId( p ) ) );
-            }
-            for ( int r = 0; r < 6; ++r )
-            {
-                EXPECT_FALSE( preds.less( VertId( p ), VertId( q ) ) && preds.less( VertId( q ), VertId( r ) ) && !preds.less( VertId( p ), VertId( r ) ) );
-            }
-        }
+    EXPECT_EQ( numNotOrdered( 6 ), 0 );
     EXPECT_TRUE( preds.failed() );
+    // the crossings of the edges of a multiple edge with twin faces abo, from x toward o, o2 and o, w, which their shifts order, and between
+    // them by id, the crossing of the cuts by abo and abw, which gets no shift, since both edges have the third vertex of abo: less puts it after
+    // them, also where the shifts order them against their ids, and alike with the other points, so it stays a strict total order
+    const auto o = vert( 14, 6, 1, 1 ), o2 = vert( 15, 2, 5, 1 ), w = vert( 16, 2, -3, 1 );
+    const std::array<PreciseCutPoint, 2> edges = { PreciseCutPoint{ .seg = x.seg, .tri = f, .wedge = { o, o2 } },
+        PreciseCutPoint{ .seg = { x.seg[1], x.seg[0] }, .tri = f, .wedge = { o, w } } };
+    for ( int first = 0; first < 2; ++first )
+    {
+        start();
+        preds.addPoint( 3_v, edges[first] );
+        preds.addPoint( 4_v, { .tri = { x.seg[0], x.seg[1], o }, .tri2 = { x.seg[0], x.seg[1], w } } );
+        preds.addPoint( 5_v, edges[1 - first] );
+        preds.addPoint( 6_v, other );
+        EXPECT_FALSE( preds.failed() );
+        EXPECT_EQ( preds.less( 3_v, 5_v ), first == 1 ); // by the shifts, the second edge first
+        EXPECT_FALSE( preds.failed() );
+        EXPECT_EQ( numNotOrdered( 7 ), 0 );
+        EXPECT_TRUE( preds.failed() );
+    }
     // nor can ccw tell them apart: with a vertex of f, on the plane line through it and either of them, and with a third point defined
     // alike, on no known line with them, where the expansion of the perturbation finds the three on one line after all its stages
     // (with a third point of other vertices, about 50 times slower); nor can ccwFromBehind

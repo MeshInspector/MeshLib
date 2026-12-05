@@ -1663,7 +1663,10 @@ bool CutTrianglePredicates::less( VertId p, VertId q ) const
         return c < 0;
     if ( const auto dir = coincidentDirection_( p, q ) )
         return sweepForward( *dir );
-    return p < q; // the failure: points defined alike, not told apart by their shifts, ordered by their ids
+    // the failure: points defined alike that their shifts do not tell apart, those with a shift first and then by their ids,
+    // so that the order by the shifts stays transitive with them (see failed)
+    const bool sp = shift_( p ).has_value(), sq = shift_( q ).has_value();
+    return sp != sq ? sp : p < q;
 }
 
 /// the signs of the projected coordinates of perturbed q - p for points p and q that coincide before the perturbation,

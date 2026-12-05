@@ -149,7 +149,8 @@ public:
     /// it stays set till reset; the caller checks it after the addPoint calls and calls no predicate on the point of a failed addPoint, since
     /// they take the points as valid (less may be cyclic then, and Debug asserts may fire), while predicates on the other points stay callable;
     /// a failure that a predicate finds leaves the predicates callable, with arbitrary answers that the caller discards, and less a strict total
-    /// order (points defined alike compare alike with every other point, and by their ids with one another if their shifts do not tell them apart)
+    /// order (points defined alike compare alike with every other point, and with one another by their shifts, or where those do not tell them
+    /// apart, those with a shift first and then by their ids)
     [[nodiscard]] MRMESH_API bool failed() const;
 
 private:

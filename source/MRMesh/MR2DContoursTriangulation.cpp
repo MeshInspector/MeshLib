@@ -1978,7 +1978,9 @@ static bool setLoopPredicates( SweepLinePredicates& p, LoopPoints& lp, const Mes
     // two vertices defined alike make the predicates fail only if the sweep compares them, unless the shifts of their edges tell them apart
     // (as the crossings of the edges of a multiple edge of the other mesh with their wedges), so every two of them are compared before
     // the sweep, and the loops are rejected if that fails: a vertex point by its id, a crossing by the ids of its segment and triangle
-    // in any order (of its two triangles for a crossing of two cuts), with the index of the point
+    // in any order (of its two triangles for a crossing of two cuts), with the index of the point; a crossing of two cuts by triangles
+    // with a common edge, defined alike with the crossings of that edge, is keyed by its triangles, so its comparisons with them come
+    // in the sweep, where less stays a strict weak order and the failure is still found
     Vector<std::pair<std::array<int, 6>, int>> keys( verts.size() );
     for ( int i = 0; i < verts.size(); ++i )
     {

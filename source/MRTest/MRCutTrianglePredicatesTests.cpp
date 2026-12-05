@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <random>
 #include <tuple>
 
@@ -1133,30 +1135,58 @@ TEST( MRMesh, CutTrianglePredicatesFailed )
         EXPECT_TRUE( preds.failed() );
     }
 
+    // the number of the pairs and triples of points 0 to n-1 that break a strict total order by less: irreflexive, asymmetric, total
+    // and transitive, so a strict weak order too, whose incomparability (of a point with itself only) is transitive
+    auto numNotOrdered = [&] ( int n )
+    {
+        std::vector<char> lt( n * n );
+        for ( int p = 0; p < n; ++p )
+            for ( int q = 0; q < n; ++q )
+                lt[p * n + q] = preds.less( VertId( p ), VertId( q ) );
+        int num = 0;
+        for ( int p = 0; p < n; ++p )
+            for ( int q = 0; q < n; ++q )
+            {
+                num += p == q ? lt[p * n + q] : lt[p * n + q] == lt[q * n + p];
+                for ( int r = 0; r < n; ++r )
+                    num += lt[p * n + q] && lt[q * n + r] && !lt[p * n + r];
+            }
+        return num;
+    };
+
     // two points defined alike without wedges, the second one with the segment backward, which less cannot order: it orders them by their ids,
     // and alike with the other points, also with a third point at their position, so it stays a strict total order
+    const PreciseCutPoint other{ { vert( 12, 1, 0, -1 ), vert( 13, 3, 2, 1 ) }, f };
     auto alike = [&]
     {
         start();
         preds.addPoint( 3_v, x );
         preds.addPoint( 4_v, { { x.seg[1], x.seg[0] }, x.tri } );
-        preds.addPoint( 5_v, { { vert( 12, 1, 0, -1 ), vert( 13, 3, 2, 1 ) }, f } );
+        preds.addPoint( 5_v, other );
         EXPECT_FALSE( preds.failed() );
     };
     alike();
-    for ( int p = 0; p < 6; ++p )
-        for ( int q = 0; q < 6; ++q )
-        {
-            if ( p != q )
-            {
-                EXPECT_NE( preds.less( VertId( p ), VertId( q ) ), preds.less( VertId( q ), VertId( p ) ) );
-            }
-            for ( int r = 0; r < 6; ++r )
-            {
-                EXPECT_FALSE( preds.less( VertId( p ), VertId( q ) ) && preds.less( VertId( q ), VertId( r ) ) && !preds.less( VertId( p ), VertId( r ) ) );
-            }
-        }
+    EXPECT_EQ( numNotOrdered( 6 ), 0 );
     EXPECT_TRUE( preds.failed() );
+    // the crossings of the edges of a multiple edge with twin faces abo, from x toward o, o2 and o, w, which their shifts order, and between
+    // them by id, the crossing of the cuts by abo and abw, which gets no shift, since both edges have the third vertex of abo: less puts it after
+    // them, also where the shifts order them against their ids, and alike with the other points, so it stays a strict total order
+    const auto o = vert( 14, 6, 1, 1 ), o2 = vert( 15, 2, 5, 1 ), w = vert( 16, 2, -3, 1 );
+    const std::array<PreciseCutPoint, 2> edges = { PreciseCutPoint{ .seg = x.seg, .tri = f, .wedge = { o, o2 } },
+        PreciseCutPoint{ .seg = { x.seg[1], x.seg[0] }, .tri = f, .wedge = { o, w } } };
+    for ( int first = 0; first < 2; ++first )
+    {
+        start();
+        preds.addPoint( 3_v, edges[first] );
+        preds.addPoint( 4_v, { .tri = { x.seg[0], x.seg[1], o }, .tri2 = { x.seg[0], x.seg[1], w } } );
+        preds.addPoint( 5_v, edges[1 - first] );
+        preds.addPoint( 6_v, other );
+        EXPECT_FALSE( preds.failed() );
+        EXPECT_EQ( preds.less( 3_v, 5_v ), first == 1 ); // by the shifts, the second edge first
+        EXPECT_FALSE( preds.failed() );
+        EXPECT_EQ( numNotOrdered( 7 ), 0 );
+        EXPECT_TRUE( preds.failed() );
+    }
     // nor can ccw tell them apart: with a vertex of f, on the plane line through it and either of them, and with a third point defined
     // alike, on no known line with them, where the expansion of the perturbation finds the three on one line after all its stages
     // (with a third point of other vertices, about 50 times slower); nor can ccwFromBehind
@@ -1475,6 +1505,401 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlike )
     EXPECT_GE( ccwStats.exact, atLeast( 110000, 21000 ) );
 }
 
+// an expansion of the perturbation of orient3d of its own, for the models of the tests: coordinate i of a vertex gets eps^( w_i * D ),
+// w = 9, 3, 1 for x, y, z, with D growing so fast with the id that a term is keyed by the weights (the sums of w over its coordinates)
+// of its vertices by rank, compared from the largest id down (see getPointDegrees), without the degrees themselves; at most 16 vertices,
+// and a weight of a vertex in a term below 256
+class SosModel
+{
+public:
+    using Key = std::array<std::uint8_t, 16>;
+    struct KeyLess
+    {
+        bool operator()( const Key& a, const Key& b ) const
+        {
+            for ( size_t i = a.size(); i-- > 0; )
+                if ( a[i] != b[i] )
+                    return a[i] < b[i];
+            return false;
+        }
+    };
+    using Poly = std::map<Key, std::int64_t, KeyLess>;
+    using Vec = std::array<Poly, 3>;
+
+    explicit SosModel( const std::vector<PreciseVertCoords>& verts )
+    {
+        for ( const auto& v : verts )
+            ids_.push_back( v.id );
+        std::sort( ids_.begin(), ids_.end() );
+        ids_.erase( std::unique( ids_.begin(), ids_.end() ), ids_.end() );
+        EXPECT_LE( ids_.size(), Key().size() );
+    }
+
+    Poly constant( std::int64_t c ) const
+    {
+        Poly res;
+        if ( c != 0 )
+            res[Key{}] = c;
+        return res;
+    }
+
+    // the perturbed coordinates of v
+    Vec coords( const PreciseVertCoords& v ) const
+    {
+        const auto rank = std::lower_bound( ids_.begin(), ids_.end(), v.id ) - ids_.begin();
+        Vec res;
+        for ( int i = 0; i < 3; ++i )
+        {
+            res[i] = constant( v.pt[i] );
+            Key key{};
+            key[rank] = std::uint8_t( i == 0 ? 9 : ( i == 1 ? 3 : 1 ) );
+            res[i][key] = 1;
+        }
+        return res;
+    }
+
+    static Poly add( Poly a, const Poly& b, std::int64_t s = 1 )
+    {
+        for ( const auto& [k, c] : b )
+            if ( ( a[k] += s * c ) == 0 )
+                a.erase( k );
+        return a;
+    }
+    static Poly mul( const Poly& a, const Poly& b )
+    {
+        Poly res;
+        for ( const auto& [ka, ca] : a )
+            for ( const auto& [kb, cb] : b )
+            {
+                auto k = ka;
+                for ( size_t i = 0; i < k.size(); ++i )
+                {
+                    assert( k[i] + kb[i] < 256 );
+                    k[i] = std::uint8_t( k[i] + kb[i] );
+                }
+                if ( ( res[k] += ca * cb ) == 0 )
+                    res.erase( k );
+            }
+        return res;
+    }
+    static Vec add( const Vec& a, const Vec& b ) { return { add( a[0], b[0] ), add( a[1], b[1] ), add( a[2], b[2] ) }; }
+    static Vec sub( const Vec& a, const Vec& b ) { return { add( a[0], b[0], -1 ), add( a[1], b[1], -1 ), add( a[2], b[2], -1 ) }; }
+    static Vec scale( const Vec& a, const Poly& s ) { return { mul( a[0], s ), mul( a[1], s ), mul( a[2], s ) }; }
+    static Poly dot( const Vec& a, const Vec& b ) { return add( add( mul( a[0], b[0] ), mul( a[1], b[1] ) ), mul( a[2], b[2] ) ); }
+    static Vec cross( const Vec& a, const Vec& b )
+    {
+        return { add( mul( a[1], b[2] ), mul( a[2], b[1] ), -1 ), add( mul( a[2], b[0] ), mul( a[0], b[2] ), -1 ),
+            add( mul( a[0], b[1] ), mul( a[1], b[0] ), -1 ) };
+    }
+    // the sign for infinitesimal eps: of the lowest term
+    static int sign( const Poly& p ) { return p.empty() ? 0 : ( p.begin()->second < 0 ? -1 : 1 ); }
+
+    // the sign of a * b - c * d, without the products: the products of their terms in the increasing order of the keys, which adding a key keeps,
+    // up to the first key whose sum is not zero
+    static int productsDiffSign( const Poly& a, const Poly& b, const Poly& c, const Poly& d )
+    {
+        struct Cursor
+        {
+            Key key;
+            Poly::const_iterator x, y, yEnd;
+            std::int64_t s = 1;
+        };
+        auto later = [] ( const Cursor& u, const Cursor& v ) { return KeyLess()( v.key, u.key ); };
+        std::priority_queue<Cursor, std::vector<Cursor>, decltype( later )> heap( later );
+        auto push = [&] ( Poly::const_iterator x, Poly::const_iterator y, Poly::const_iterator yEnd, std::int64_t s )
+        {
+            if ( y == yEnd )
+                return;
+            Key k = x->first;
+            for ( size_t i = 0; i < k.size(); ++i )
+            {
+                assert( k[i] + y->first[i] < 256 );
+                k[i] = std::uint8_t( k[i] + y->first[i] );
+            }
+            heap.push( { k, x, y, yEnd, s } );
+        };
+        for ( auto x = a.begin(); x != a.end(); ++x )
+            push( x, b.begin(), b.end(), 1 );
+        for ( auto x = c.begin(); x != c.end(); ++x )
+            push( x, d.begin(), d.end(), -1 );
+        while ( !heap.empty() )
+        {
+            const Key key = heap.top().key;
+            std::int64_t sum = 0;
+            while ( !heap.empty() && heap.top().key == key )
+            {
+                const auto u = heap.top();
+                heap.pop();
+                sum += u.s * u.x->second * u.y->second;
+                push( u.x, std::next( u.y ), u.yEnd, u.s );
+            }
+            if ( sum != 0 )
+                return sum < 0 ? -1 : 1;
+        }
+        return 0;
+    }
+
+private:
+    std::vector<VertId> ids_;
+};
+
+// two crossings of one segment ab with f defined alike, as of the two edges of a multiple edge, with ab along a side of f
+// (or of zero length on it) but with other vertex ids, so that n.d is zero before the perturbation and the shifts go along ab
+// (see CutTrianglePredicates::shift_); wedges with other n.u, with the same n.u (where the perturbation of the wedge vertices decides),
+// and sharing a vertex; also a segment off the sides with wedges whose difference is parallel to it, where the exact shifts are equal;
+// for every segment that crosses f after the perturbation, less must be a strict total order without a failure, the same with the segment
+// backward, the triangle rotated or reversed, or the wedge swapped in either point, and with f rotated; and less and ccw must agree
+// with a model of the perturbed shifts of its own (see SosModel)
+TEST( MRMesh, CutTrianglePredicatesDefinedAlikeAlongSide )
+{
+    const Tri f = { vert( 1, 0, 0, 0 ), vert( 3, 8, 0, 0 ), vert( 4, 0, 8, 0 ) };
+    const auto [kx, ky] = projectionAxes( f );
+    CutTrianglePredicates preds;
+    OrderStats orderStats;
+    CcwStats ccwStats;
+    int numModel = 0;
+
+    // the points defined alike, crossings of ab with wedges w0 and w1, with the vertices of f and another crossing
+    auto check = [&] ( const PreciseVertCoords& a, const PreciseVertCoords& b, const std::array<PreciseVertCoords, 2>& w0,
+        const std::array<PreciseVertCoords, 2>& w1 )
+    {
+        CutPoints pts;
+        for ( int i = 0; i < 3; ++i )
+            pts.add( vertexPoint( f[i] ), ( 1 << i ) | ( 1 << ( ( i + 2 ) % 3 ) ) );
+        pts.add( { { vert( 20, 2, 1, -1 ), vert( 21, 2, 1, 1 ) }, f }, 0 );
+        const int i0 = int( pts.defs.size() ), i1 = i0 + 1;
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = w0 }, 0 );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = w1 }, 0 );
+        const int num = int( pts.defs.size() );
+
+        // the table of less with the points i0 and i1 in variants v0 and v1: bit 0 swaps the segment, bit 1 rotates the triangle,
+        // bit 2 reverses it, bit 3 swaps the wedge; and with f rotated by r in reset
+        auto variant = [] ( PreciseCutPoint p, int v )
+        {
+            if ( v & 1 )
+                std::swap( p.seg[0], p.seg[1] );
+            if ( v & 2 )
+                std::rotate( p.tri.begin(), p.tri.begin() + 1, p.tri.end() );
+            if ( v & 4 )
+                std::swap( p.tri[1], p.tri[2] );
+            if ( v & 8 )
+                std::swap( p.wedge[0], p.wedge[1] );
+            return p;
+        };
+        auto lessTable = [&] ( int v0, int v1, int r )
+        {
+            Tri g = f;
+            std::rotate( g.begin(), g.begin() + r, g.end() );
+            preds.reset( g );
+            for ( int i = 0; i < num; ++i )
+                preds.addPoint( VertId( i ), i == i0 ? variant( pts.defs[i], v0 ) : ( i == i1 ? variant( pts.defs[i], v1 ) : pts.defs[i] ) );
+            EXPECT_FALSE( preds.failed() );
+            std::vector<char> res( num * num );
+            for ( int p = 0; p < num; ++p )
+                for ( int q = 0; q < num; ++q )
+                    res[p * num + q] = preds.less( VertId( p ), VertId( q ) );
+            EXPECT_FALSE( preds.failed() ) << "seg " << a.id << " " << b.id << " wedges " << w0[0].id << w0[1].id << " " << w1[0].id << w1[1].id
+                << " variants " << v0 << " " << v1 << " r " << r;
+            return res;
+        };
+        const auto base = lessTable( 0, 0, 0 );
+        for ( int v = 0; v < 16; ++v )
+        {
+            EXPECT_EQ( lessTable( v, 0, 0 ), base );
+            EXPECT_EQ( lessTable( 0, v, 0 ), base );
+            EXPECT_EQ( lessTable( v, v, 0 ), base );
+        }
+        for ( int r = 1; r < 3; ++r )
+            EXPECT_EQ( lessTable( 0, 0, r ), base );
+
+        // the model of the shifts by an expansion of the perturbation of its own (see SosModel): X1 - X0 = delta * F / ( n.d ) for the perturbed
+        // normal n of f and d = b - a, with F = n x ( dU x d ), dU = u1 - u0 for the wedge vectors u = w0 + w1 - a - b, each reversed
+        // if the triangles of the other point are in the angle of the point's ones (see CutTrianglePredicates::shift_); the sweep sees
+        // the coordinate of the lower leading term, or both if they are equal (see sweepSigns); and the first-order term of the orientation
+        // of X0, X1, z is cross( F, z - P ) / ( n.d ) for the perturbed position P of the points defined alike and z
+        (void)lessTable( 0, 0, 0 );
+        auto nestedIn = [&] ( const PreciseCutPoint& p, const PreciseCutPoint& q )
+        {
+            auto o = [&] ( const PreciseVertCoords& x, const PreciseVertCoords& y ) { return orient3d( { p.seg[0], p.seg[1], x, y } ); };
+            int numShared = 0;
+            for ( const auto& y : q.wedge )
+            {
+                if ( y.id == p.wedge[0].id || y.id == p.wedge[1].id )
+                    ++numShared;
+                else if ( o( p.wedge[0], y ) != o( p.wedge[0], p.wedge[1] ) || o( p.wedge[1], y ) != o( p.wedge[1], p.wedge[0] ) )
+                    return false;
+            }
+            return numShared < 2;
+        };
+        const PreciseVertCoords s0 = vert( 20, 2, 1, -1 ), s1 = vert( 21, 2, 1, 1 );
+        const SosModel m( { f[0], f[1], f[2], a, b, w0[0], w0[1], w1[0], w1[1], s0, s1 } );
+        using M = SosModel;
+        const auto f0 = m.coords( f[0] );
+        const auto nf = M::cross( M::sub( m.coords( f[1] ), f0 ), M::sub( m.coords( f[2] ), f0 ) );
+        const auto ca = m.coords( a ), cb = m.coords( b );
+        const auto d = M::sub( cb, ca );
+        auto wedgeVec = [&] ( int k )
+        {
+            const auto& p = pts.defs[k == 0 ? i0 : i1];
+            const auto u = M::sub( M::sub( M::add( m.coords( p.wedge[0] ), m.coords( p.wedge[1] ) ), ca ), cb );
+            return nestedIn( p, pts.defs[k == 0 ? i1 : i0] ) ? M::sub( {}, u ) : u;
+        };
+        const auto F = M::cross( nf, M::cross( M::sub( wedgeVec( 1 ), wedgeVec( 0 ) ), d ) );
+        const int ndSign = M::sign( M::dot( nf, d ) );
+        Vector2i dir( M::sign( F[kx] ), M::sign( F[ky] ) );
+        if ( dir.x != 0 && dir.y != 0 )
+        {
+            if ( M::KeyLess()( F[kx].begin()->first, F[ky].begin()->first ) )
+                dir.y = 0;
+            else if ( M::KeyLess()( F[ky].begin()->first, F[kx].begin()->first ) )
+                dir.x = 0;
+        }
+        if ( ndSign < 0 )
+            dir = -dir;
+        // the positions num / den: of a vertex, and of the crossing of segment st with f, ( vs * t - vt * s ) / ( vs - vt ) for v( x ) = n.( x - f0 )
+        struct Pos
+        {
+            M::Vec num;
+            M::Poly den;
+        };
+        auto vertexPos = [&] ( const PreciseVertCoords& v ) { return Pos{ m.coords( v ), m.constant( 1 ) }; };
+        auto crossingPos = [&] ( const PreciseVertCoords& s, const PreciseVertCoords& t )
+        {
+            const auto cs = m.coords( s ), ct = m.coords( t );
+            const auto vs = M::dot( nf, M::sub( cs, f0 ) ), vt = M::dot( nf, M::sub( ct, f0 ) );
+            return Pos{ M::sub( M::scale( ct, vs ), M::scale( cs, vt ) ), M::add( vs, vt, -1 ) };
+        };
+        const auto P = crossingPos( a, b );
+        const std::array<Pos, 4> known = { vertexPos( f[0] ), vertexPos( f[1] ), vertexPos( f[2] ), crossingPos( s0, s1 ) };
+        // the sign of cross( X1 - X0, z - P ), with z - P = ( z.num * P.den - P.num * z.den ) / ( z.den * P.den )
+        std::array<int, 4> crossSigns{};
+        for ( int z = 0; z < 4; ++z )
+        {
+            const auto& Z = known[z];
+            const auto e = M::sub( M::scale( Z.num, P.den ), M::scale( P.num, Z.den ) );
+            crossSigns[z] = ndSign * M::sign( Z.den ) * M::sign( P.den ) * M::productsDiffSign( F[kx], e[ky], F[ky], e[kx] );
+        }
+
+        std::vector<std::optional<Fraction<FastInt256>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<FastInt256>( def ) );
+        auto compare = [&] ( int p, int q, int c ) -> std::optional<int>
+        {
+            if ( p >= i0 && q >= i0 )
+                return p == i0 ? -( c == kx ? dir.x : dir.y ) : ( c == kx ? dir.x : dir.y );
+            if ( !pos[p] || !pos[q] )
+                return {};
+            return compareFractions( *pos[p], *pos[q], c );
+        };
+        auto orient = [&] ( int p, int q, int r )
+        {
+            const int numAlike = ( p >= i0 ) + ( q >= i0 ) + ( r >= i0 );
+            if ( numAlike == 0 )
+                return orientFractions( *pos[p], *pos[q], *pos[r], kx, ky );
+            if ( numAlike == 1 )
+                return 0;
+            // rotate the triangle to z last, which keeps the orientation
+            while ( r >= i0 )
+                std::tie( p, q, r ) = std::tuple( q, r, p );
+            const int s = crossSigns[r];
+            numModel += s != 0;
+            return p == i0 ? s : -s;
+        };
+        checkOrder( preds, f, pts, kx, ky, false, compare, orderStats );
+        checkCcw( preds, pts, orient, 0, ccwStats );
+        // the expansion of the perturbation on the triangles with at most one of the points defined alike, which it does not move
+        for ( int p = 0; p < num; ++p )
+            for ( int q = p + 1; q < num; ++q )
+                for ( int r = q + 1; r < i1; ++r )
+                    EXPECT_EQ( preds.ccwByPerturbation( VertId( p ), VertId( q ), VertId( r ) ), preds.ccw( VertId( p ), VertId( q ), VertId( r ) ) );
+        EXPECT_FALSE( preds.failed() );
+    };
+
+    // segments along every side of f, f[s] + t / 4 * ( f[s+1] - f[s] ), which are integer since the coordinates of f are multiples of 8,
+    // with ids below, between and above those of f, that cross f after the perturbation
+    const PreciseVertCoords w[] = { vert( 10, 3, 5, 4 ), vert( 11, 5, -4, 3 ), vert( 12, 2, 3, -5 ), vert( 13, 6, -2, -2 ),
+        vert( 14, 4, 6, 3 ), vert( 15, 1, -3, 12 ), vert( 16, -2, 5, 3 ) };
+    const int wedges[][2][2] = { { { 0, 1 }, { 2, 3 } }, { { 0, 1 }, { 4, 3 } }, { { 0, 1 }, { 2, 5 } }, { { 0, 1 }, { 0, 3 } }, { { 0, 1 }, { 0, 6 } } };
+    const int segIds[] = { 0, 2, 5, 6 };
+    int numSegs = 0, numZeroLength = 0;
+    for ( int s = 0; s < 3; ++s )
+    {
+        auto onSide = [&] ( int id, int t )
+        {
+            return PreciseVertCoords{ VertId( id ), ( f[s].pt * ( 4 - t ) + f[( s + 1 ) % 3].pt * t ) / 4 };
+        };
+        for ( int ia : segIds )
+        for ( int ib : segIds )
+        for ( int ta = -1; ta <= 5; ta += 2 )
+        for ( int tb = -1; tb <= 5; tb += 2 )
+        {
+            const auto a = onSide( ia, ta ), b = onSide( ib, tb );
+            if ( ia == ib || !doTriangleSegmentIntersect( { f[0], f[1], f[2], a, b } ) )
+                continue;
+            ++numSegs;
+            numZeroLength += ta == tb;
+            // Debug takes one of the five wedge sets with every segment, in turn
+            for ( int k = 0; k < 5; ++k )
+                if ( ( numSegs + k ) % cTrialDivisor == 0 )
+                    check( a, b, { w[wedges[k][0][0]], w[wedges[k][0][1]] }, { w[wedges[k][1][0]], w[wedges[k][1][1]] } );
+        }
+    }
+    EXPECT_GE( numSegs, 10 );
+    EXPECT_GE( numZeroLength, 1 );
+
+    // a segment off the sides, crossing f at ( 2, 2 ), with u1 - u0 parallel to d = ( 0, 2, 2 ), so that the exact shifts are equal
+    // and only the perturbed ones differ; with the wedges in either order
+    const PreciseVertCoords v0 = vert( 10, 5, 2, 3 ), v1 = vert( 11, -1, 2, 2 );
+    const PreciseVertCoords v2 = vert( 12, 5, 3, 4 ), v3 = vert( 13, -1, 3, 3 );
+    check( vert( 5, 2, 1, -1 ), vert( 6, 2, 3, 1 ), { v0, v1 }, { v2, v3 } );
+    check( vert( 5, 2, 1, -1 ), vert( 6, 2, 3, 1 ), { v2, v3 }, { v0, v1 } );
+
+    EXPECT_GT( numModel, 0 );
+}
+
+// Crossings of one segment ab with f defined alike, four with wedges and one without (as of a boundary edge), which has no shift: the second-order
+// term of the triangle of two others with it takes it at their common position P, also by the perturbed shifts where the exact shifts of the two
+// are parallel; with it last by index, as ccw takes the points of a triangle in that order and fails if one of the first two has no shift, all triangles
+// of these points are decided, and ccw must agree with a model of the perturbed shifts of its own (see SosModel) and be consistent (see checkCcw)
+TEST( MRMesh, CutTrianglePredicatesUnshiftedAlike )
+{
+    const Tri f = { vert( 0, 0, 0, 0 ), vert( 1, 8, 0, 0 ), vert( 2, 0, 8, 0 ) };
+    const auto [kx, ky] = projectionAxes( f );
+    // ab crosses f at P = ( 2, 1 ), and the wedges go from P along ( 4, 0 ) and ( 0, 4 ), ( 3, 1 ) and ( -1, 1 ), ( -3, -1 ) and ( 1, -3 ),
+    // ( -3, 2 ) and ( -4, -2 ), none in the angle of another, so every point moves toward the sum of its two, the first two of them parallel
+    const auto a = vert( 3, 2, 1, -1 ), b = vert( 4, 2, 1, 1 );
+    const PreciseVertCoords w[] = { vert( 5, 6, 1, 1 ), vert( 6, 2, 5, 1 ), vert( 7, 5, 2, 1 ), vert( 8, 1, 2, 1 ),
+        vert( 9, -1, 0, 1 ), vert( 10, 3, -2, 1 ), vert( 11, -1, 3, 1 ), vert( 12, -2, -1, 1 ) };
+    CutPoints pts;
+    for ( int k = 0; k < 4; ++k )
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { w[2 * k], w[2 * k + 1] } }, 0 );
+    pts.add( { .seg = { a, b }, .tri = f }, 0 );
+    EXPECT_EQ( cross2( shiftOf( f, pts.defs[0], kx, ky ), shiftOf( f, pts.defs[1], kx, ky ) ), 0 );
+    CutTrianglePredicates preds;
+    preds.reset( f );
+    for ( int i = 0; i < 5; ++i )
+        preds.addPoint( VertId( i ), pts.defs[i] );
+    EXPECT_FALSE( preds.failed() );
+
+    // the model: every point with a wedge at P + delta * F / ( n.d ) for F = n x ( u x d ), with the perturbed normal n of f, d = b - a
+    // and u = w0 + w1 - a - b (see shiftOf), and the last one at P, so the orientation is the sign of cross( Fq - Fp, Fr - Fp )
+    const SosModel m( { f[0], f[1], f[2], a, b, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7] } );
+    using M = SosModel;
+    const auto f0 = m.coords( f[0] );
+    const auto nf = M::cross( M::sub( m.coords( f[1] ), f0 ), M::sub( m.coords( f[2] ), f0 ) );
+    const auto ca = m.coords( a ), cb = m.coords( b );
+    std::array<M::Vec, 5> shifts;
+    for ( int k = 0; k < 4; ++k )
+        shifts[k] = M::cross( nf, M::cross( M::sub( M::sub( M::add( m.coords( w[2 * k] ), m.coords( w[2 * k + 1] ) ), ca ), cb ), M::sub( cb, ca ) ) );
+    CcwStats ccwStats;
+    checkCcw( preds, pts, [&] ( int p, int q, int r )
+    {
+        const auto u = M::sub( shifts[q], shifts[p] ), v = M::sub( shifts[r], shifts[p] );
+        return M::productsDiffSign( u[kx], v[ky], u[ky], v[kx] );
+    }, 0, ccwStats );
+    EXPECT_EQ( ccwStats.exact, 10 );
+}
+
 // The crossings of the cuts of f by other triangles in general position, which cross f in long segments, so that many of them cross:
 // with coordinates in the whole range of 2^30, where the exact positions in 512-bit integers decide every pair and every triangle, and up
 // to 2^20, where the rounded coordinates decide most of them; the predicates must agree with the exact positions, which the test finds
@@ -1709,9 +2134,11 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     EXPECT_FALSE( preds.failed() );
 
     // the definitions that make addPoint fail: a triangle twice (also with its vertices in another order), a triangle with two vertices of f
-    // (whose cut is a side), f itself, repeated ids in a triangle, and two cuts whose crossing is another point also after the perturbation:
-    // by triangles through a vertex of f, which they cross at, as two folds from it, and by triangles with a common edge, which they cross
-    // where that edge crosses f
+    // (whose cut is a side), f itself, repeated ids in a triangle, and two cuts by triangles through a vertex of f, as two folds from it,
+    // whose crossing is that vertex also after the perturbation, also with a common edge from that vertex, at either end of the edge, whose
+    // crossing with f is that vertex too (while the crossing of two cuts by triangles with a common edge is otherwise that of the edge moved
+    // along them, see CutTrianglePredicatesDeltaCrossing)
+    const auto e = vert( 24, 2, -2, 2 );
     const PreciseCutPoint broken[] =
     {
         crossing( p, p ),
@@ -1720,7 +2147,8 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
         crossing( f, p ),
         crossing( p, { q[0], q[1], q[0] } ),
         crossing( { f[0], vert( 20, -2, -4, 2 ), vert( 21, -4, -2, -2 ) }, { vert( 22, 2, -6, 1 ), f[0], vert( 23, -4, 2, -1 ) } ),
-        crossing( { vert( 24, 1, 2, -3 ), vert( 25, 1, 2, 3 ), vert( 26, 6, 0, 1 ) }, { vert( 25, 1, 2, 3 ), vert( 24, 1, 2, -3 ), vert( 27, -3, 5, 2 ) } ),
+        crossing( { f[0], e, vert( 25, 4, -6, -1 ) }, { e, f[0], vert( 26, -6, 4, -1 ) } ),
+        crossing( { e, f[1], vert( 25, 4, -6, -1 ) }, { f[1], vert( 26, -6, 4, -1 ), e } ),
     };
     for ( const auto& x : broken )
     {
@@ -1812,6 +2240,434 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeOnCut )
         EXPECT_EQ( preds.ccwByLines( 3_v, 4_v, 8_v ), withR );
         EXPECT_EQ( preds.ccwByLines( 8_v, 4_v, 3_v ), !withR );
         EXPECT_FALSE( preds.failed() );
+    }
+}
+
+namespace
+{
+
+// whether the cuts from XP to R and from XQ to RQ cross as ccw sees them; if so, their crossing Y at the common edge of the cuts
+// must be between XP and R and between XQ and RQ along the sweep, as the boolean's sweep needs it
+bool crossesAtY( const CutTrianglePredicates& preds, int xp, int r, int xq, int rq, int y )
+{
+    auto ccw = [&] ( int i, int j, int k ) { return preds.ccw( VertId( i ), VertId( j ), VertId( k ) ); };
+    auto less = [&] ( int i, int j ) { return preds.less( VertId( i ), VertId( j ) ); };
+    const bool res = ccw( xp, r, xq ) != ccw( xp, r, rq ) && ccw( xq, rq, xp ) != ccw( xq, rq, r );
+    if ( res )
+    {
+        EXPECT_EQ( less( xp, y ), less( y, r ) );
+        EXPECT_EQ( less( xq, y ), less( y, rq ) );
+    }
+    EXPECT_FALSE( preds.failed() );
+    return res;
+}
+
+} // anonymous namespace
+
+// The crossing Y of the cuts by triangles P = abo and Q = abw of a multiple edge ab with f, defined alike with the crossings XP and XQ
+// of its edges with the wedges o, o2 and w, w2 (see CutTrianglePredicates::shift_), with the end R of the cut by P, its crossing X
+// with the cut by u, the ends of that cut and the end RQ of the cut by Q: Y moves from XP along the cut by P, and from XQ along the cut by Q,
+// so the side of a point off the line of that cut decides the triangle of the two with it, and with a point of the line, the bulge
+// of the line with X on it; ccw must be consistent (see checkCcw), the same for Y with its cuts swapped or rotated, and with all coordinates
+// scaled to near 2^30; less must order XP, XQ and Y as the model of the shifts (see shiftOf) where Y is the crossing of the lines of the cuts
+// through the shifted XP and XQ: with interleaved wedges, whose shifted cuts from XP and XQ cross at Y, between XP and R and between XQ and RQ,
+// and with the wedge of XQ in the angle of that of XP, which reverses the shift of XP; also with P and Q in one plane, where only
+// the perturbation turns the cuts apart; and the multiple edge in the plane of f, also of zero length, and f with a zero normal,
+// where only the perturbation gives the shifts and the cuts, with the ids that make ab cross f after it, with ccw consistent;
+// without the model (P and Q in one plane, on both sides of ab or overlapping, and the degenerate edges), Y must be between the ends
+// of the cuts where ccw finds them crossing, as with the model, which some of them, as the overlapping P and Q, must give
+TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
+{
+    struct Case
+    {
+        Vector3i o2, w, w2;
+        bool crossing = false; // whether the shifted cuts cross, from XP to R and from XQ to RQ
+        bool parallel = false; // whether P and Q are in one plane, where the model of the shifts has no crossing of the cuts
+    };
+    const Case cases[] =
+    {
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 7, -10, -2 }, true }, // interleaved
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 6, 8, -2 } }, // nested
+        { { -11, 8, 2 }, { -7, 1, 1 }, { 7, -10, -2 }, false, true }, // in one plane
+        { { -11, 8, 2 }, { 7, 1, 1 }, { 2, 9, -2 }, false, true }, // in one plane, overlapping
+    };
+    int numInOnePlane = 0; // tables with P and Q in one plane where the cuts cross
+    // the table of ccw for the points with the coordinates x and y times m and z times mz, and with Y by the cuts in the order of variant
+    auto table = [&] ( const Case& c, int m, int mz, int variant, CcwStats& ccwStats )
+    {
+        auto v = [&] ( int id, const Vector3i& p ) { return vert( id, p.x * m, p.y * m, p.z * mz ); };
+        const Tri f = { v( 0, { -16, -16, 0 } ), v( 1, { 32, -16, 0 } ), v( 2, { -16, 32, 0 } ) };
+        // ab crosses f at ( 1, 1 ); P cuts f along y = 1 to R = ( 5, 1 ) through X = ( 3, 1 ), and Q along x = 1 to RQ = ( 1, 5 ),
+        // or in the plane of P along y = 1 to RQ = ( -3, 1 ), or to RQ = ( 4, 1 ) overlapping P
+        const auto a = v( 3, { 1, 1, -1 } ), b = v( 4, { 1, 1, 1 } ), o = v( 5, { 9, 1, 1 } ), o2 = v( 6, c.o2 );
+        const auto w = v( 7, c.w ), w2 = v( 8, c.w2 );
+        const Tri p = { a, b, o }, q = { a, b, w };
+        const Tri u = { v( 9, { 3, -4, -1 } ), v( 10, { 3, 6, -1 } ), v( 11, { 3, 1, 1 } ) };
+        auto pts = cutPoints( f, {} );
+        // XP, XQ and Y, marked on no cut, since their shifts move them off the cuts
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        const PreciseCutPoint ys[] = { { .tri = p, .tri2 = q }, { .tri = q, .tri2 = p }, { .tri = { b, o, a }, .tri2 = { w, a, b } } };
+        pts.add( ys[variant], 0 );
+        pts.add( { .seg = { a, o }, .tri = f }, cutBit( 0 ) );
+        pts.add( { .tri = p, .tri2 = u }, cutBit( 0 ) | cutBit( 2 ) );
+        pts.add( { .seg = { u[0], u[2] }, .tri = f }, cutBit( 2 ) );
+        pts.add( { .seg = { u[1], u[2] }, .tri = f }, cutBit( 2 ) );
+        pts.add( { .seg = { a, w }, .tri = f }, cutBit( 1 ) );
+        const int n = int( pts.defs.size() );
+        std::vector<std::optional<Fraction<FastInt256>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<FastInt256>( def ) );
+        pos[5] = pos[3]; // Y is at ( 1, 1 ) before the shifts
+        pos[7] = Fraction<FastInt256>{ { FastInt256( 3 * m ), FastInt256( m ), FastInt256( 0 ) }, FastInt256( 1 ) };
+        CutTrianglePredicates preds;
+        preds.reset( f );
+        for ( int i = 0; i < n; ++i )
+            preds.addPoint( VertId( i ), pts.defs[i] );
+        EXPECT_FALSE( preds.failed() );
+        // the exact orientations of the triangles with at most one of XP, XQ and Y, at ( 1, 1 )
+        checkCcw( preds, pts, [&] ( int i, int j, int k )
+        {
+            const int numAlike = ( i >= 3 && i <= 5 ) + ( j >= 3 && j <= 5 ) + ( k >= 3 && k <= 5 );
+            return numAlike < 2 ? orientFractions( *pos[i], *pos[j], *pos[k], 0, 1 ) : 0;
+        }, 0, ccwStats );
+        // the side of the line of the cut decides, the same for all points on one side of it: of y = 1 for P, and of x = 1 for Q
+        // (or y = 1 in the plane of P)
+        for ( int k = 0; k < 2; ++k )
+        {
+            const int axis = k == 0 || c.parallel ? 1 : 0;
+            int numOff = 0, numAgree = 0;
+            for ( int z = 0; z < n; ++z )
+            {
+                const int side = z < 3 || z > 5 ? compareFractions( *pos[z], *pos[3], axis ) : 0;
+                numOff += side != 0;
+                numAgree += side != 0 && preds.ccw( VertId( 3 + k ), 5_v, VertId( z ) ) == ( side > 0 );
+            }
+            EXPECT_GE( numOff, 5 );
+            EXPECT_TRUE( numAgree == 0 || numAgree == numOff );
+        }
+        // on the line, the bulge
+        EXPECT_EQ( preds.ccw( 3_v, 5_v, 6_v ), preds.ccw( 3_v, 5_v, 7_v ) );
+        // Y between the ends of the cuts where they cross, which the model below must give where it applies
+        const bool crosses = crossesAtY( preds, 3, 6, 4, 10, 5 );
+        numInOnePlane += c.parallel && crosses;
+        if ( m == 1 && !c.parallel )
+        {
+            // the model: the shifts sP and sQ of XP and XQ, the first one reversed if the triangles of XQ are in its angle, and the other way round,
+            // and Y = XP + alpha * tP = XQ + beta * tQ for the directions tP and tQ of the cuts by P and Q from ( 1, 1 ) toward o and w
+            const auto [kx, ky] = projectionAxes( f );
+            auto ray = [&] ( const PreciseVertCoords& x ) { return shiftOf( f, { .seg = { a, b }, .wedge = { x, x } }, kx, ky ); };
+            const Vector2i64 rays[] = { ray( o ), ray( o2 ), ray( w ), ray( w2 ) };
+            auto shift = [&] ( int k )
+            {
+                const bool nested = insideAngle2( rays[2 * k], rays[2 * k + 1], rays[2 - 2 * k] ) && insideAngle2( rays[2 * k], rays[2 * k + 1], rays[3 - 2 * k] );
+                const auto s = shiftOf( f, pts.defs[3 + k], kx, ky );
+                return nested ? -s : s;
+            };
+            const auto tP = rays[0], tQ = rays[2], ds = shift( 1 ) - shift( 0 );
+            const int alpha = sgn( cross2( ds, tQ ) ) * sgn( cross2( tP, tQ ) ), beta = sgn( cross2( ds, tP ) ) * sgn( cross2( tP, tQ ) );
+            EXPECT_TRUE( alpha != 0 && beta != 0 );
+            auto forward = [] ( const Vector2i64& d ) { return d.x != 0 ? d.x > 0 : d.y > 0; };
+            EXPECT_EQ( preds.less( 3_v, 4_v ), forward( ds ) );
+            EXPECT_EQ( preds.less( 3_v, 5_v ), forward( alpha > 0 ? tP : -tP ) );
+            EXPECT_EQ( preds.less( 4_v, 5_v ), forward( beta > 0 ? tQ : -tQ ) );
+            EXPECT_EQ( c.crossing, alpha > 0 && beta > 0 );
+            EXPECT_EQ( crosses, c.crossing );
+        }
+        std::vector<char> res;
+        for ( int i = 0; i < n; ++i )
+            for ( int j = 0; j < n; ++j )
+                for ( int k = 0; k < n; ++k )
+                    res.push_back( i != j && j != k && k != i && preds.ccw( VertId( i ), VertId( j ), VertId( k ) ) );
+        EXPECT_FALSE( preds.failed() );
+        return res;
+    };
+    CcwStats ccwStats;
+    for ( const auto& c : cases )
+    {
+        const auto base = table( c, 1, 1, 0, ccwStats );
+        if ( &c == &cases[3] && cTrialDivisor > 1 )
+            continue; // Debug takes the overlapping P and Q only as they are, since their tables are slow there
+        for ( int variant = 1; variant < 3; ++variant )
+            EXPECT_EQ( table( c, 1, 1, variant, ccwStats ), base );
+        EXPECT_EQ( table( c, ( 1 << 25 ) - 1, ( 1 << 29 ) - 1, 0, ccwStats ), base );
+    }
+
+    // the wedges o, o2, w, w2 of DefinedAlikeAlongSide, and two sets that interleave around ab with other projections of their wedge vectors
+    // along ab, so that the shifted cuts cross, made for ab of zero length at ( 2, 0, 0 ) and for ab from ( 12, -1, -1 ) to ( 12, 1, 1 ) across
+    // the flat f; every segment takes all of them, and the cuts must cross with some
+    const std::array<Vector3i, 4> wedgeSets[] = { { Vector3i( 3, 5, 4 ), Vector3i( 5, -4, 3 ), Vector3i( 2, 3, -5 ), Vector3i( 6, -2, -2 ) },
+        { Vector3i( 3, 5, 4 ), Vector3i( -2, -2, 3 ), Vector3i( -1, 4, -5 ), Vector3i( 6, -5, -2 ) },
+        { Vector3i( 13, 3, 4 ), Vector3i( 10, -3, -5 ), Vector3i( 11, 3, 4 ), Vector3i( 14, -3, -5 ) } };
+    // the multiple edge in the plane of f along a side, of zero length or not, and f with a zero normal, with the vertices of f, XP, XQ, Y
+    // and the other points of the cuts by P and Q, where only the perturbation gives the shifts and the cuts and no model the order:
+    // ccw must be consistent (see checkCcw), and Y between the ends of the cuts where they cross (see crossesAtY), counted in numCrossing
+    auto degenerate = [&] ( const Tri& f, const PreciseVertCoords& a, const PreciseVertCoords& b, const std::array<Vector3i, 4>& wedges, int& numCrossing )
+    {
+        auto v = [&] ( int k ) { return PreciseVertCoords{ VertId( 10 + k ), wedges[k] }; };
+        const auto o = v( 0 ), o2 = v( 1 ), w = v( 2 ), w2 = v( 3 );
+        auto pts = cutPoints( f, { { a, b, o }, { a, b, w } } );
+        // the crossing of ab with f, on both cuts, becomes XP, and the other end of each cut is its only other point
+        const auto it = std::find_if( pts.defs.begin(), pts.defs.end(), [&] ( const PreciseCutPoint& p ) { return p.seg[0].id == a.id && p.seg[1].id == b.id; } );
+        ASSERT_TRUE( it != pts.defs.end() );
+        const int xp = int( it - pts.defs.begin() ), xq = int( pts.defs.size() ), y = xq + 1;
+        pts.defs[xp].wedge = { o, o2 };
+        pts.lines[xp] = 0;
+        std::array<int, 2> ends{};
+        for ( int j = 0; j < 2; ++j )
+        {
+            int num = 0;
+            for ( int i = 0; i < xq; ++i )
+                if ( pts.lines[i] & cutBit( j ) )
+                    ends[j] = i, ++num;
+            ASSERT_EQ( num, 1 );
+        }
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .tri = { a, b, o }, .tri2 = { a, b, w } }, 0 );
+        CutTrianglePredicates preds;
+        preds.reset( f );
+        for ( int i = 0; i < int( pts.defs.size() ); ++i )
+            preds.addPoint( VertId( i ), pts.defs[i] );
+        EXPECT_FALSE( preds.failed() );
+        // Debug checks the consistency with the first wedges only, since the flat f with the last ones takes seconds there
+        if ( wedges == wedgeSets[0] || cTrialDivisor == 1 )
+            checkCcw( preds, pts, [] ( int, int, int ) { return 0; }, 0, ccwStats );
+        numCrossing += crossesAtY( preds, xp, ends[0], xq, ends[1], y );
+    };
+    const Tri g = { vert( 1, 0, 0, 0 ), vert( 3, 8, 0, 0 ), vert( 4, 0, 8, 0 ) }, flat = { vert( 1, 0, 0, 0 ), vert( 3, 8, 0, 0 ), vert( 4, 16, 0, 0 ) };
+    const int ids[] = { 0, 2, 5, 6 };
+    int numInPlane = 0, numZeroLength = 0, numFlat = 0;
+    std::array<int, 3> numCrossing{}; // in the plane, of zero length, flat
+    for ( int ia : ids )
+        for ( int ib : ids )
+        {
+            if ( ia == ib )
+                continue;
+            for ( int ta = -2; ta <= 10; ta += 4 )
+                for ( int tb = -2; tb <= 10; tb += 4 )
+                {
+                    const auto a = vert( ia, ta, 0, 0 ), b = vert( ib, tb, 0, 0 );
+                    int& num = ta == tb ? numZeroLength : numInPlane;
+                    if ( num == 0 && doTriangleSegmentIntersect( { g[0], g[1], g[2], a, b } ) )
+                    {
+                        for ( const auto& ws : wedgeSets )
+                            degenerate( g, a, b, ws, numCrossing[ta == tb] );
+                        ++num;
+                    }
+                }
+            for ( const Vector3i d : { Vector3i( 0, 1, 1 ), Vector3i( 0, 1, -1 ), Vector3i( 0, 1, 0 ), Vector3i( 0, 0, 1 ), Vector3i( 1, 1, 1 ) } )
+                for ( int x : { 4, 12 } )
+                {
+                    const PreciseVertCoords a{ VertId( ia ), Vector3i( x, 0, 0 ) - d }, b{ VertId( ib ), Vector3i( x, 0, 0 ) + d };
+                    if ( numFlat == 0 && doTriangleSegmentIntersect( { flat[0], flat[1], flat[2], a, b } ) )
+                    {
+                        for ( const auto& ws : wedgeSets )
+                            degenerate( flat, a, b, ws, numCrossing[2] );
+                        ++numFlat;
+                    }
+                }
+        }
+    EXPECT_EQ( numInPlane, 1 );
+    EXPECT_EQ( numZeroLength, 1 );
+    EXPECT_EQ( numFlat, 1 );
+    for ( int num : numCrossing )
+    {
+        EXPECT_GE( num, 1 );
+    }
+    EXPECT_GE( numInOnePlane, 1 );
+}
+
+// The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
+// and XS of its edges with distinct wedges (see CutTrianglePredicates::shift_): Y1 of P and Q and Y2 of P and S, which are on the line
+// of the cut by P with XP at every stage, and Y3 of Q and S, with the ends R, RQ and RS of the cuts, and with the crossing X of the cut by P
+// with the cut by u or without it: the side of a point off the line of a cut decides the triangles of two points of the line with it,
+// the bulge (the order along the sweep) the triangles of three points of the line defined alike, and with X, of any three points of the line
+// of P; ccw must be consistent (see checkCcw), the same with the cuts of every crossing swapped and with the points in another order
+TEST( MRMesh, CutTrianglePredicatesTripleEdge )
+{
+    const Tri f = { vert( 0, -16, -16, 0 ), vert( 1, 32, -16, 0 ), vert( 2, -16, 32, 0 ) };
+    // ab crosses f at ( 1, 1 ), and P, Q and S cut f from there toward o, w and v to the crossings R = ( 5, 1 ), RQ = ( 1, 5 ) and RS = ( -3, -2 )
+    // of ao, aw and av, and the cut by u crosses that by P at X = ( 3, 1 ); the wedges of XP, XQ and XS interleave, none in the angle of another
+    const auto a = vert( 3, 1, 1, -1 ), b = vert( 4, 1, 1, 1 );
+    const auto o = vert( 5, 9, 1, 1 ), o2 = vert( 6, -11, 8, 2 ), w = vert( 7, 1, 9, 1 ), w2 = vert( 8, 7, -10, -2 );
+    const auto v = vert( 9, -7, -5, 1 ), v2 = vert( 10, 10, 5, -2 );
+    const Tri p = { a, b, o }, q = { a, b, w }, s = { a, b, v };
+    const Tri u = { vert( 11, 3, -4, -1 ), vert( 12, 3, 6, -1 ), vert( 13, 3, 1, 1 ) };
+    CcwStats ccwStats;
+    // the table of ccw for the points 0 to 11 (and 12 to 14 with X), with the cuts of the crossings swapped or not, set in reverse order
+    // after the vertices of f or not
+    auto table = [&] ( bool withX, bool swapped, bool reversed )
+    {
+        auto pts = cutPoints( f, {} );
+        // XP, XQ, XS, Y1, Y2 and Y3, marked on no cut, since their shifts move them off the cuts
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { v2, v } }, 0 );
+        auto crossing = [&] ( const Tri& x, const Tri& y ) { return swapped ? PreciseCutPoint{ .tri = y, .tri2 = x } : PreciseCutPoint{ .tri = x, .tri2 = y }; };
+        pts.add( crossing( p, q ), 0 );
+        pts.add( crossing( p, s ), 0 );
+        pts.add( crossing( q, s ), 0 );
+        pts.add( { .seg = { a, o }, .tri = f }, cutBit( 0 ) );
+        pts.add( { .seg = { a, w }, .tri = f }, cutBit( 1 ) );
+        pts.add( { .seg = { a, v }, .tri = f }, cutBit( 2 ) );
+        if ( withX )
+        {
+            pts.add( { .tri = p, .tri2 = u }, cutBit( 0 ) | cutBit( 3 ) );
+            pts.add( { .seg = { u[0], u[2] }, .tri = f }, cutBit( 3 ) );
+            pts.add( { .seg = { u[1], u[2] }, .tri = f }, cutBit( 3 ) );
+        }
+        const int n = int( pts.defs.size() );
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<std::int64_t>( def ) );
+        for ( int i = 6; i < 9; ++i )
+            pos[i] = pos[3]; // Y1, Y2 and Y3 are at ( 1, 1 ) before the shifts
+        if ( withX )
+            pos[12] = Fraction<std::int64_t>{ { 3, 1, 0 }, 1 };
+        // point i is set as id[i]
+        std::vector<int> id( n );
+        auto set = pts;
+        for ( int i = 0; i < n; ++i )
+        {
+            id[i] = reversed && i >= 3 ? n + 2 - i : i;
+            set.defs[id[i]] = pts.defs[i];
+            set.lines[id[i]] = pts.lines[i];
+        }
+        CutTrianglePredicates preds;
+        preds.reset( f );
+        for ( int i = 0; i < n; ++i )
+            preds.addPoint( VertId( i ), set.defs[i] );
+        EXPECT_FALSE( preds.failed() );
+        // the exact orientations of the triangles with at most one point defined alike, at ( 1, 1 )
+        std::vector<int> layout( n );
+        for ( int i = 0; i < n; ++i )
+            layout[id[i]] = i;
+        checkCcw( preds, set, [&] ( int i, int j, int k )
+        {
+            auto alike = [&] ( int x ) { return layout[x] >= 3 && layout[x] <= 8; };
+            return int( alike( i ) ) + int( alike( j ) ) + int( alike( k ) ) < 2
+                ? orientFractions( *pos[layout[i]], *pos[layout[j]], *pos[layout[k]], 0, 1 ) : 0;
+        }, 0, ccwStats );
+        auto ccw = [&] ( int i, int j, int k ) { return preds.ccw( VertId( id[i] ), VertId( id[j] ), VertId( id[k] ) ); };
+        auto less = [&] ( int i, int j ) { return preds.less( VertId( id[i] ), VertId( id[j] ) ); };
+        auto bulge = [&] ( int i, int j, int k ) { return int( less( i, j ) ) + int( less( j, k ) ) + int( less( k, i ) ) == 1; };
+        // the lines of the cuts by P, Q and S with their points defined alike, and their ends
+        const int lines[3][4] = { { 3, 6, 7, 9 }, { 4, 6, 8, 10 }, { 5, 7, 8, 11 } };
+        for ( const auto& l : lines )
+        {
+            // the side of a point off the line decides, the same for all points on one side of it
+            for ( const auto& [x, y] : { std::pair{ l[0], l[1] }, std::pair{ l[0], l[2] }, std::pair{ l[1], l[2] } } )
+            {
+                int numOff = 0, numAgree = 0;
+                for ( int z = 0; z < n; ++z )
+                {
+                    const int side = z < 3 || z > 8 ? orientFractions( *pos[3], *pos[l[3]], *pos[z], 0, 1 ) : 0;
+                    numOff += side != 0;
+                    numAgree += side != 0 && ccw( x, y, z ) == ( side > 0 );
+                }
+                EXPECT_GE( numOff, 5 );
+                EXPECT_TRUE( numAgree == 0 || numAgree == numOff );
+            }
+            EXPECT_EQ( ccw( l[0], l[1], l[2] ), bulge( l[0], l[1], l[2] ) );
+        }
+        // with X, the bulge of all points of the line of P
+        if ( withX )
+        {
+            const int onP[] = { 3, 6, 7, 9, 12 };
+            for ( int i : onP )
+                for ( int j : onP )
+                    for ( int k : onP )
+                        if ( i < j && j < k )
+                        {
+                            EXPECT_EQ( ccw( i, j, k ), bulge( i, j, k ) );
+                        }
+        }
+        std::vector<char> res;
+        for ( int i = 0; i < n; ++i )
+            for ( int j = 0; j < n; ++j )
+                for ( int k = 0; k < n; ++k )
+                    res.push_back( i != j && j != k && k != i && ccw( i, j, k ) );
+        EXPECT_FALSE( preds.failed() );
+        return res;
+    };
+    for ( bool withX : { false, true } )
+    {
+        const auto base = table( withX, false, false );
+        EXPECT_EQ( table( withX, true, false ), base );
+        EXPECT_EQ( table( withX, false, true ), base );
+    }
+}
+
+// The crossings Y1 of the cuts by P = abo and Q = abw, which overlap in one plane, and Y2 of the cuts by S = abs and T = abt of a quadruple edge ab
+// with f, defined alike with the crossings XP, XQ, XS and XT of its edges (see CutTrianglePredicates::shift_), on no common cut, where the cuts
+// cross as ccw sees them, between their ends (see crossesAtY), and the crossing r of two other cuts: only the perturbation of a, b, o or w
+// turns P and Q apart and gives Y1 its shift, which decides the triangle Y1, Y2, r by the first-order term; the expansion of that term takes
+// 19 vertices, whose degrees do not fit in int64, so it ends before the stages of the largest ids: with a, b, o and w of the smallest ids,
+// it decides, the same in every order of the points, and ccw must be consistent (see checkCcw), and with them of the largest
+// ids, it ends before their stages, and ccw must fail instead of leaving the triangle to the second-order term
+TEST( MRMesh, CutTrianglePredicatesQuadrupleEdge )
+{
+    CcwStats ccwStats;
+    for ( bool last : { false, true } )
+    {
+        // a, b, o and w take the ids from first, and the other vertices those from next
+        const int first = last ? 15 : 0;
+        int next = last ? 0 : 4;
+        auto v = [&] ( int x, int y, int z ) { return vert( next++, x, y, z ); };
+        const Tri f = { v( -16, -16, 0 ), v( 32, -16, 0 ), v( -16, 32, 0 ) };
+        // ab crosses f at ( 1, 1 ), P and Q cut it along y = 1 to ( 5, 1 ) and ( 4, 1 ), S along x = 1 to ( 1, 5 ) and T along y = x
+        // to ( -0.5, -0.5 ), and u and u2 along x = -5 and y = -7
+        const auto a = vert( first, 1, 1, -1 ), b = vert( first + 1, 1, 1, 1 ), o = vert( first + 2, 9, 1, 1 ), w = vert( first + 3, 7, 1, 1 );
+        const auto o2 = v( -11, 8, 2 ), w2 = v( 2, 9, -2 ), s = v( 1, 9, 1 ), s2 = v( -7, 0, -2 ), t = v( -2, -2, 1 ), t2 = v( -3, 13, -2 );
+        const Tri u = { v( -5, -12, -1 ), v( -5, 6, -1 ), v( -5, -3, 2 ) }, u2 = { v( -12, -7, -1 ), v( 8, -7, -1 ), v( -2, -7, 2 ) };
+        auto pts = cutPoints( f, {} );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { s, s2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { t2, t } }, 0 );
+        pts.add( { .tri = { a, b, o }, .tri2 = { a, b, w } }, 0 );
+        pts.add( { .tri = { b, a, s }, .tri2 = { a, b, t } }, 0 );
+        pts.add( { .tri = u, .tri2 = u2 }, 0 );
+        CutTrianglePredicates preds;
+        auto start = [&] ( const CutPoints& set )
+        {
+            preds.reset( f );
+            for ( int i = 0; i < int( set.defs.size() ); ++i )
+                preds.addPoint( VertId( i ), set.defs[i] );
+            EXPECT_FALSE( preds.failed() );
+        };
+        // with the other ends of the cuts by P, Q, S and T, the crossings of ao, aw, as and at (points 10 to 13)
+        auto withEnds = pts;
+        for ( const auto& e : { o, w, s, t } )
+            withEnds.add( { .seg = { a, e }, .tri = f }, 0 );
+        start( withEnds );
+        EXPECT_TRUE( crossesAtY( preds, 3, 10, 4, 11, 7 ) );
+        EXPECT_TRUE( crossesAtY( preds, 5, 12, 6, 13, 8 ) );
+        // Y1, Y2 and r (points 7, 8, 9), and if it decides, in every other order, each from the start, so that no cached orientation decides it:
+        // the rotations of 7, 8, 9 keep the orientation, and the other orders flip it
+        start( pts );
+        const bool c = preds.ccw( 7_v, 8_v, 9_v );
+        EXPECT_EQ( preds.failed(), last );
+        if ( last )
+            continue;
+        std::array<int, 3> order = { 7, 8, 9 };
+        while ( std::next_permutation( order.begin(), order.end() ) )
+        {
+            start( pts );
+            EXPECT_EQ( preds.ccw( VertId( order[0] ), VertId( order[1] ), VertId( order[2] ) ), c == ( ( order[1] - order[0] + 3 ) % 3 == 1 ) );
+            EXPECT_FALSE( preds.failed() );
+        }
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<std::int64_t>( def ) );
+        pos[7] = pos[8] = pos[3]; // Y1 and Y2 are at ( 1, 1 ) before the shifts
+        pos[9] = Fraction<std::int64_t>{ { -5, -7, 0 }, 1 };
+        start( pts );
+        checkCcw( preds, pts, [&] ( int i, int j, int k )
+        {
+            const int numAlike = ( i >= 3 && i <= 8 ) + ( j >= 3 && j <= 8 ) + ( k >= 3 && k <= 8 );
+            return numAlike < 2 ? orientFractions( *pos[i], *pos[j], *pos[k], 0, 1 ) : 0;
+        }, 0, ccwStats );
     }
 }
 

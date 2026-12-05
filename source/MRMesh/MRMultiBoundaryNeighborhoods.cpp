@@ -9,6 +9,7 @@
 #include "MRTimer.h"
 #include "MRPch/MRTBB.h"
 #include <atomic>
+#include <span>
 
 namespace MR
 {
@@ -30,7 +31,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         EdgeBitSet bd;
         Vector<EdgeId> bdList;
         EdgeLoop loop;
-        EdgePath path;
+        Vector<EdgeId> path;
         std::vector<EdgePath> behind = std::vector<EdgePath>( 1 );
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
@@ -83,7 +84,7 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         // count the boundaries of the region with more area than maxAreaBehind on their other side;
         // if hole edges are ignored, then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
-        auto countIfEnoughBehind = [&]( const EdgePath & bdPath )
+        auto countIfEnoughBehind = [&]( std::span<const EdgeId> bdPath )
         {
             auto & behind = td.behind[0];
             behind.clear();

@@ -1667,7 +1667,7 @@ bool CutTrianglePredicates::less( VertId p, VertId q ) const
         return sweepForward( *dir );
     // the failure: points defined alike that their shifts do not tell apart, those with a shift first and then by their ids,
     // so that the order by the shifts stays transitive with them (see failed)
-    const bool sp = shift_( p ).has_value(), sq = shift_( q ).has_value();
+    const bool sp = shiftDefOf( impl_->points, p ).has_value(), sq = shiftDefOf( impl_->points, q ).has_value();
     return sp != sq ? sp : p < q;
 }
 
@@ -2362,7 +2362,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         // the shift of another multiple edge: only the exact shifts
         if ( exact && sr->den != 0 )
         {
-            auto scaled = [] ( const Shift & s ) { return Shift{ s.x, s.y, FastInt256( s.den * s.scale ), {} }; };
+            auto scaled = [] ( const Shift & s ) { return Shift{ .x = s.x, .y = s.y, .den = FastInt256( s.den * s.scale ) }; };
             const auto fw = shiftDiff( scaled( *sp ), scaled( *sr ) ); // over den * scale below 2^96 * 2^97, so below 2 * 2^226 * 2^193
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;

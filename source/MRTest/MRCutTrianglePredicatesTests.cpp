@@ -1857,6 +1857,49 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeAlongSide )
     EXPECT_GT( numModel, 0 );
 }
 
+// Crossings of one segment ab with f defined alike, four with wedges and one without (as of a boundary edge), which has no shift: the second-order
+// term of the triangle of two others with it takes it at their common position P, also by the perturbed shifts where the exact shifts of the two
+// are parallel; with it last by index, as ccw takes the points of a triangle in that order and fails if one of the first two has no shift, all triangles
+// of these points are decided, and ccw must agree with a model of the perturbed shifts of its own (see SosModel) and be consistent (see checkCcw)
+TEST( MRMesh, CutTrianglePredicatesUnshiftedAlike )
+{
+    const Tri f = { vert( 0, 0, 0, 0 ), vert( 1, 8, 0, 0 ), vert( 2, 0, 8, 0 ) };
+    const auto [kx, ky] = projectionAxes( f );
+    // ab crosses f at P = ( 2, 1 ), and the wedges go from P along ( 4, 0 ) and ( 0, 4 ), ( 3, 1 ) and ( -1, 1 ), ( -3, -1 ) and ( 1, -3 ),
+    // ( -3, 2 ) and ( -4, -2 ), none in the angle of another, so every point moves toward the sum of its two, the first two of them parallel
+    const auto a = vert( 3, 2, 1, -1 ), b = vert( 4, 2, 1, 1 );
+    const PreciseVertCoords w[] = { vert( 5, 6, 1, 1 ), vert( 6, 2, 5, 1 ), vert( 7, 5, 2, 1 ), vert( 8, 1, 2, 1 ),
+        vert( 9, -1, 0, 1 ), vert( 10, 3, -2, 1 ), vert( 11, -1, 3, 1 ), vert( 12, -2, -1, 1 ) };
+    CutPoints pts;
+    for ( int k = 0; k < 4; ++k )
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { w[2 * k], w[2 * k + 1] } }, 0 );
+    pts.add( { .seg = { a, b }, .tri = f }, 0 );
+    EXPECT_EQ( cross2( shiftOf( f, pts.defs[0], kx, ky ), shiftOf( f, pts.defs[1], kx, ky ) ), 0 );
+    CutTrianglePredicates preds;
+    preds.reset( f );
+    for ( int i = 0; i < 5; ++i )
+        preds.addPoint( VertId( i ), pts.defs[i] );
+    EXPECT_FALSE( preds.failed() );
+
+    // the model: every point with a wedge at P + delta * F / ( n.d ) for F = n x ( u x d ), with the perturbed normal n of f, d = b - a
+    // and u = w0 + w1 - a - b (see shiftOf), and the last one at P, so the orientation is the sign of cross( Fq - Fp, Fr - Fp )
+    const SosModel m( { f[0], f[1], f[2], a, b, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7] } );
+    using M = SosModel;
+    const auto f0 = m.coords( f[0] );
+    const auto nf = M::cross( M::sub( m.coords( f[1] ), f0 ), M::sub( m.coords( f[2] ), f0 ) );
+    const auto ca = m.coords( a ), cb = m.coords( b );
+    std::array<M::Vec, 5> shifts;
+    for ( int k = 0; k < 4; ++k )
+        shifts[k] = M::cross( nf, M::cross( M::sub( M::sub( M::add( m.coords( w[2 * k] ), m.coords( w[2 * k + 1] ) ), ca ), cb ), M::sub( cb, ca ) ) );
+    CcwStats ccwStats;
+    checkCcw( preds, pts, [&] ( int p, int q, int r )
+    {
+        const auto u = M::sub( shifts[q], shifts[p] ), v = M::sub( shifts[r], shifts[p] );
+        return M::productsDiffSign( u[kx], v[ky], u[ky], v[kx] );
+    }, 0, ccwStats );
+    EXPECT_EQ( ccwStats.exact, 10 );
+}
+
 // The crossings of the cuts of f by other triangles in general position, which cross f in long segments, so that many of them cross:
 // with coordinates in the whole range of 2^30, where the exact positions in 512-bit integers decide every pair and every triangle, and up
 // to 2^20, where the rounded coordinates decide most of them; the predicates must agree with the exact positions, which the test finds

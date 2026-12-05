@@ -2334,16 +2334,14 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         fail_(); // the term may not be zero at a stage whose degrees do not fit (see SosStages), so the second-order one cannot decide
         return -1;
     };
-    // the second-order term with the perturbed shifts: for r defined alike, cross( q - p, r - p ) of the differences of the shifts
-    // (see sosShiftDiff), over ( n.d )^2 * p.c^2 * q.c * r.c; for r without a shift, -cross( q - p, p.num ) over ( n.d )^2 * p.c^2 * q.c
+    // the second-order term with the perturbed shifts: for r defined alike with a shift, cross( q - p, r - p ) of the differences of the shifts
+    // (see sosShiftDiff), over ( n.d )^2 * p.c^2 * q.c * r.c; for r without a shift, unshifted as in the exact term, -cross( q - p, p.num )
+    // over ( n.d )^2 * p.c^2 * q.c
     auto sosSecond = [&] () -> int
     {
         const auto dp = *shiftDefOf( points, p ), dq = *shiftDefOf( points, q ); // found, as the shifts are
-        if ( alikeR )
+        if ( const auto dr = alikeR ? shiftDefOf( points, r ) : std::nullopt )
         {
-            const auto dr = shiftDefOf( points, r );
-            if ( !dr )
-                return 0;
             return sosAlike<3, 0>( tri_, ab, kx_, ky_, { &dp, &dq, &*dr }, { 2, 1, 1 }, {},
                 [&] ( const std::array<SosShift, 3> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
             {

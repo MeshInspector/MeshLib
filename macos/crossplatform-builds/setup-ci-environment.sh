@@ -3,12 +3,12 @@
 # building x86_64 on the arm64 runner with the native toolchain, see README.md.
 # Must run before the compiler setup and any other `brew --prefix`.
 #
-# Puts a shim directory first on the job's PATH ($GITHUB_PATH) with
-#   cmake, ninja - the native arm64 ones, so that clang is not run under Rosetta;
-#   brew         - the x86_64 Homebrew at /usr/local, when the runner has one (the
-#                  self-hosted runner): the llvm-pgo keg and the GNU make that build
-#                  the bindings are then the x86_64 ones. Without it (a GitHub-hosted
-#                  runner) the native Homebrew stays in use;
+# Puts a shim directory first on the job's PATH ($GITHUB_PATH) with the native arm64
+#   cmake, ninja - so that the compiler is not run under Rosetta;
+#   brew         - so that every `brew --prefix` in the job resolves to the native
+#                  Homebrew: its llvm-pgo keg compiles MeshLib and the bindings, its
+#                  GNU make drives the latter. An x86_64 Homebrew at /usr/local, if
+#                  the runner has one, stays out of the job;
 # and exports CMAKE_OSX_ARCHITECTURES and CMAKE_MAKE_PROGRAM ($GITHUB_ENV), which
 # scripts/build_source.sh forwards to cmake.
 #
@@ -21,7 +21,6 @@ fail() {
   exit 1
 }
 
-X64_BREW=/usr/local/bin/brew
 SHIM="$RUNNER_TEMP/x86_64-cross-shim"
 
 # Rosetta 2 runs the x86_64 host tools of vcpkg and the built binaries in the tests.
@@ -42,19 +41,15 @@ for prefix in /opt/homebrew "$HOME/.homebrew"; do
   fi
 done
 [ -n "$ARM_BREW" ] || fail "no arm64 Homebrew cmake and ninja found"
+[ -x "$ARM_BREW/bin/brew" ] || fail "no brew in $ARM_BREW/bin"
 
 mkdir -p "$SHIM"
 ln -sf "$ARM_BREW/bin/cmake" "$SHIM/cmake"
 ln -sf "$ARM_BREW/bin/ninja" "$SHIM/ninja"
-if [ -x "$X64_BREW" ]; then
-  # A wrapper, not a symlink: a symlink to a symlink breaks Homebrew's self-location.
-  printf '#!/bin/bash\nexec %s "$@"\n' "$X64_BREW" > "$SHIM/brew"
-  chmod +x "$SHIM/brew"
-  echo "brew: the x86_64 one, $X64_BREW"
-else
-  rm -f "$SHIM/brew"
-  echo "brew: no $X64_BREW, the native $(command -v brew) stays in use"
-fi
+# A wrapper, not a symlink: a symlink to a symlink breaks Homebrew's self-location.
+printf '#!/bin/bash\nexec %s "$@"\n' "$ARM_BREW/bin/brew" > "$SHIM/brew"
+chmod +x "$SHIM/brew"
+echo "native Homebrew: $ARM_BREW"
 
 echo "$SHIM" >> "$GITHUB_PATH"
 {

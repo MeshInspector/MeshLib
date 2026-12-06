@@ -49,6 +49,14 @@ about 10 minutes).
   first, and `CMAKE_MAKE_PROGRAM` pins that ninja: CMake's `find_program` would otherwise pick an
   x86_64 ninja from `/usr/local/bin`, which spawns clang under Rosetta and silently loses the
   speed. A translated parent makes every child translated.
+- **The compiler is our LLVM build**: the arm64 llvm-pgo keg of the native Homebrew
+  ([MeshInspector/toolchains](https://github.com/MeshInspector/toolchains/releases)), the one
+  the arm64 Debug leg uses. MeshLib and the bindings are thus compiled by the same compiler on
+  every runner, whatever Command Line Tools or Xcode it has; those still provide the SDK and the
+  AppleClang that builds the vcpkg ports.
+- **Only the native Homebrew is used.** The shim's `brew` wrapper makes every `brew --prefix` in
+  the job resolve to it, also on a runner that has an x86_64 Homebrew at `/usr/local`: the keg
+  of that one would compile under Rosetta.
 - **`-D MR_PLATFORM=APPLE_x86_64`** labels the binaries: cmake is native, so
   `CMAKE_SYSTEM_PROCESSOR` stays `arm64`.
 - **vcpkg** uses the triplet
@@ -60,13 +68,8 @@ about 10 minutes).
   the host triplet CPython is configured in cross mode and fails on an undeclared `sendfile`.
   The first run builds every port from source (about 10 minutes on the self-hosted runner, 27
   on a GitHub-hosted one); later runs restore them.
-- **The x86_64 Homebrew at `/usr/local`** (next to the native arm64 one) is used when the runner
-  has it, which the self-hosted one does: it provides the x86_64 llvm-pgo keg and the GNU `make`
-  for the bindings, and the shim's `brew` wrapper makes every `brew --prefix` in the job resolve
-  to it. A GitHub-hosted runner has none: the native Homebrew stays in use there, with the arm64
-  keg and `make`.
 - **The Python bindings** are compiled with an explicit `-arch x86_64` (`EXTRA_CFLAGS` and
-  `EXTRA_LDFLAGS` of `scripts/mrbind/generate.mk`), so that either keg emits x86_64 modules.
+  `EXTRA_LDFLAGS` of `scripts/mrbind/generate.mk`): the keg's clang targets the host otherwise.
 - **Rust bindings** are built with `CARGO_BUILD_TARGET=x86_64-apple-darwin` (the `target` input
   of `build-rust-bindings`). **Java bindings** are skipped: the host's arm64 JVM cannot load
   x86_64 libraries.
@@ -74,22 +77,18 @@ about 10 minutes).
 ## What still runs under Rosetta
 
 1. The x86_64 host tools of vcpkg.
-2. With the `/usr/local` brew: that brew itself (its Ruby is x86_64) and the compilation of the
-   Python bindings, where the x86_64 `make` and the x86_64 keg's clang run translated. On a
-   GitHub-hosted runner both are native.
-3. Running the Intel output: MRTest, MRTestC2, MeshViewer, the Python tests (with vcpkg's x86_64
+2. Running the Intel output: MRTest, MRTestC2, MeshViewer, the Python tests (with vcpkg's x86_64
    `python3`), the Rust examples and tests. On the self-hosted runner `DYLD_*` variables set in
    a step's `env` are stripped by System Integrity Protection; export them inside the script.
 
 ## Provisioning a self-hosted runner
 
-Run [`provision-runner.sh`](provision-runner.sh) as the CI service account (no sudo). Where root
-is needed (Rosetta 2, the `/usr/local` directory skeleton owned by the account) it prints the
-one-time command for an administrator and exits; re-run it afterwards. It then clones Homebrew
-into `/usr/local/Homebrew` and installs the few formulae CI uses. Homebrew moved Intel macOS to
-Tier 3 in 2026-09 (no new bottles, end of support planned for 2027), so keep that prefix
-pinned: CI sets `HOMEBREW_NO_AUTO_UPDATE` and `HOMEBREW_NO_INSTALL_UPGRADE`; never
-`brew upgrade` it by hand.
+Run [`provision-runner.sh`](provision-runner.sh) as the CI service account (no sudo). It checks
+the Command Line Tools and Rosetta 2, printing the one-time command for an administrator where
+root is needed, and installs the arm64 `cmake` and `ninja` into the native Homebrew. No x86_64
+Homebrew is needed. The first CI run fetches the llvm-pgo keg into a Homebrew at `/opt/homebrew`;
+under another prefix the keg has to be there already, the published one is built for that
+prefix. The runner gets the labels `[self-hosted, macos, arm64, crossplatform-build]`.
 
 ## Reproducing locally
 
@@ -98,6 +97,7 @@ With a vcpkg tree for the triplet installed by `scripts/build_vcpkg_thirdparty.s
 ```bash
 export VCPKG_TRIPLET=x64-cross-osx-meshlib MESHLIB_USE_VCPKG=ON VCPKG_MANIFEST_MODE=ON
 export CMAKE_OSX_ARCHITECTURES=x86_64 CMAKE_MAKE_PROGRAM="$(brew --prefix)/bin/ninja"
+export CMAKE_CXX_COMPILER="$(brew --prefix)/Cellar/llvm-pgo/22.1.8_2/bin/clang++"
 export MESHLIB_BUILD_RELEASE=ON MESHLIB_BUILD_DEBUG=OFF
 MR_CMAKE_OPTIONS="-D MR_PLATFORM=APPLE_x86_64 -D MR_CXX_STANDARD=23" ./scripts/build_source.sh
 lipo -archs build/Release/bin/libMRMesh.dylib   # x86_64

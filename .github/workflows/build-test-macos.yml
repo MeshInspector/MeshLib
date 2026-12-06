@@ -228,7 +228,7 @@ jobs:
             DEPS_BASE_DIR=.
           fi
           # The cross leg names its target: the keg's clang defaults to the architecture
-          # it runs as, which is the host's unless the x86_64 Homebrew is in use.
+          # it runs as, which is the host's.
           ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"
           # No distribution carries these; only this job's own tests use them.
           make -f scripts/mrbind/generate.mk \

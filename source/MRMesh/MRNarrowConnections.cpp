@@ -1,22 +1,26 @@
-#include "MRMultiBoundaryNeighborhoods.h"
+#include "MRNarrowConnections.h"
 #include "MRMesh.h"
 #include "MREdgeMetric.h"
 #include "MREdgePathsBuilder.h"
+#include "MRFillContour.h"
+#include "MRPointCloud.h"
+#include "MRUniformSampling.h"
 #include "MRRegionBoundary.h"
 #include "MRRingIterator.h"
 #include "MRBitSetParallelFor.h"
 #include "MRTimer.h"
 #include "MRPch/MRTBB.h"
-#include <atomic>
+#include <span>
 
 namespace MR
 {
 
-Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const MultiBoundaryNeighborhoodsSettings& settings, const ProgressCallback& cb )
+Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnectionsSettings& settings, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
     const auto metric = edgeLengthMetric( mesh );
+    const double maxAreaBehind = double( settings.minAreaBehindFactor ) * sqr( settings.radius );
 
     struct ThreadData
     {
@@ -28,13 +32,28 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         EdgeBitSet bd;
         Vector<EdgeId> bdList;
         EdgeLoop loop;
+        Vector<EdgeId> path;
+        EdgePath behind;
+        FaceBitSet found; // the triangles of this thread's multi-boundary neighborhoods
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
-    // the number of multi-boundary neighborhoods containing each face
-    Vector<std::atomic<int>, FaceId> numContaining( topology.faceSize() );
+    // the neighborhoods of nearby vertices overlap a lot, so they are analyzed only around
+    // the vertices uniformly sampled with the distance of half radius between them
+    VertBitSet centers;
+    {
+        PointCloud cloud;
+        cloud.points = mesh.points;
+        cloud.validPoints = topology.getValidVerts();
+        auto maybeCenters = pointUniformSampling( cloud, {
+            .distance = settings.radius / 2,
+            .progress = subprogress( cb, 0.0f, 0.2f ) } );
+        if ( !maybeCenters )
+            return unexpectedOperationCanceled();
+        centers = std::move( *maybeCenters );
+    }
 
-    if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
+    if ( !BitSetParallelFor( centers, tls, [&]( VertId v, ThreadData& td )
     {
         if ( td.reached.size() != topology.vertSize() )
             td.reached.resize( topology.vertSize() );
@@ -42,6 +61,8 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             td.region.resize( topology.faceSize() );
         if ( td.bd.size() != topology.edgeSize() )
             td.bd.resize( topology.edgeSize() );
+        if ( td.found.size() != topology.faceSize() )
+            td.found.resize( topology.faceSize() );
 
         td.builder.reset( metric );
         td.builder.addStart( v, 0 );
@@ -76,9 +97,17 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             }
         }
 
-        // count the boundaries of the region; if hole edges are ignored,
-        // then a loop of the region boundary passing through holes splits in several paths
+        // count the boundaries of the region with more area than maxAreaBehind on their other side;
+        // if settings.findBetweenHoles, then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
+        auto countIfEnoughBehind = [&]( std::span<const EdgeId> bdPath )
+        {
+            td.behind.clear();
+            for ( auto it = bdPath.rbegin(); it != bdPath.rend(); ++it )
+                td.behind.push_back( it->sym() );
+            if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind ).exceeded )
+                ++numBds;
+        };
         for ( auto e0 : td.bdList )
         {
             if ( numBds > 1 )
@@ -86,29 +115,35 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
             if ( !td.bd.test( e0 ) )
                 continue; // already in a tracked loop
             trackLeftBoundaryLoop( topology, e0, td.loop, &td.region );
-            if ( !settings.ignoreHoleBoundaries )
-            {
-                for ( auto e : td.loop )
-                    td.bd.reset( e );
-                ++numBds;
-                continue;
-            }
-            bool hasHole = false;
+            size_t holeEdge = td.loop.size();
             for ( size_t i = 0; i < td.loop.size(); ++i )
             {
-                const auto e = td.loop[i];
-                td.bd.reset( e );
-                if ( !topology.right( e ) )
-                    hasHole = true;
-                else if ( !topology.right( td.loop[( i + 1 ) % td.loop.size()] ) )
-                    ++numBds; // end of a path before a hole
+                td.bd.reset( td.loop[i] );
+                if ( !topology.right( td.loop[i] ) )
+                    holeEdge = i;
             }
-            if ( !hasHole )
-                ++numBds; // closed loop
+            if ( !settings.findBetweenHoles || holeEdge == td.loop.size() )
+            {
+                countIfEnoughBehind( td.loop );
+                continue;
+            }
+            // the paths between holes, starting after a hole edge
+            td.path.clear();
+            for ( size_t j = 1; j <= td.loop.size() && numBds <= 1; ++j )
+            {
+                const auto e = td.loop[( holeEdge + j ) % td.loop.size()];
+                if ( topology.right( e ) )
+                    td.path.push_back( e );
+                else if ( !td.path.empty() )
+                {
+                    countIfEnoughBehind( td.path );
+                    td.path.clear();
+                }
+            }
         }
         if ( numBds > 1 )
             for ( auto f : td.regionList )
-                numContaining[f].fetch_add( 1, std::memory_order_relaxed );
+                td.found.set( f );
 
         for ( auto u : td.reachedList )
             td.reached.reset( u );
@@ -119,15 +154,12 @@ Expected<FaceBitSet> findMultiBoundaryNeighborhoods( const Mesh& mesh, const Mul
         for ( auto e : td.bdList )
             td.bd.reset( e );
         td.bdList.clear();
-    }, cb ) )
+    }, subprogress( cb, 0.2f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
     FaceBitSet res( topology.faceSize() );
-    BitSetParallelFor( topology.getValidFaces(), [&]( FaceId f )
-    {
-        if ( numContaining[f].load( std::memory_order_relaxed ) >= settings.minNeighborhoods )
-            res.set( f );
-    } );
+    for ( const auto & td : tls )
+        res |= td.found;
     return res;
 }
 

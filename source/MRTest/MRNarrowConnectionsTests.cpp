@@ -38,11 +38,11 @@ TEST( MRMesh, FindNarrowConnections )
             cap.set( f );
     holed.topology.deleteFaces( cap );
     ASSERT_EQ( holed.topology.findHoleRepresentiveEdges().size(), 1 );
-    const auto holedRes = findNarrowConnections( holed, { .radius = 1.0f } );
+    const auto holedRes = findNarrowConnections( holed, { .radius = 1.0f, .findBetweenHoles = false } );
     ASSERT_TRUE( holedRes.has_value() );
     EXPECT_TRUE( holedRes->none() );
 
-    const auto holedBetweenRes = findNarrowConnections( holed, { .radius = 1.0f, .findBetweenHoles = true } );
+    const auto holedBetweenRes = findNarrowConnections( holed, { .radius = 1.0f } );
     ASSERT_TRUE( holedBetweenRes.has_value() );
     EXPECT_TRUE( holedBetweenRes->none() );
 
@@ -62,10 +62,10 @@ TEST( MRMesh, FindNarrowConnections )
             t.push_back( { id( x, y ), id( x + 1, y + 1 ), id( x, y + 1 ) } );
         }
     const auto strip = Mesh::fromTriangles( points, t );
-    const auto stripLoopsRes = findNarrowConnections( strip );
+    const auto stripLoopsRes = findNarrowConnections( strip, { .findBetweenHoles = false } );
     ASSERT_TRUE( stripLoopsRes.has_value() );
     EXPECT_TRUE( stripLoopsRes->none() );
-    const auto stripRes = findNarrowConnections( strip, { .findBetweenHoles = true } );
+    const auto stripRes = findNarrowConnections( strip );
     ASSERT_TRUE( stripRes.has_value() );
     // near the ends of the strip, a neighborhood has less than sqr( 0.5 ) area behind one of its boundaries
     for ( auto f : strip.topology.getValidFaces() )

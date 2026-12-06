@@ -14,7 +14,7 @@ struct NarrowConnectionsSettings
 
     /// if false, only narrow parts surrounded by the mesh surface are found (e.g. thin handles and tunnels);
     /// if true, narrow parts between mesh holes are found as well (e.g. a thin strip of an open mesh or a bridge between two holes)
-    bool findBetweenHoles = false;
+    bool findBetweenHoles = true;
 
     /// a boundary of a neighborhood is counted only if the area of triangles behind it (outside the neighborhood)
     /// is larger than this factor multiplied by radius squared, so small pockets and holes don't make several boundaries

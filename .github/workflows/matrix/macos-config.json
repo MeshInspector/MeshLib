@@ -12,6 +12,7 @@
         "self-hosted",
         "macos",
         "arm64",
+        "crossplatform-build",
         "crossplatform-build-test"
       ],
       "instance": "self-hosted-arm-x64-native",

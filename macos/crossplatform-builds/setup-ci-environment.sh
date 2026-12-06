@@ -4,13 +4,13 @@
 # Must run before the compiler setup and any other `brew --prefix`.
 #
 # Puts a shim directory first on the job's PATH ($GITHUB_PATH) with the native arm64
-#   cmake, ninja - so that the compiler is not run under Rosetta;
-#   brew         - so that every `brew --prefix` in the job resolves to the native
-#                  Homebrew: its llvm-pgo keg compiles MeshLib and the bindings, its
-#                  GNU make drives the latter. An x86_64 Homebrew at /usr/local, if
-#                  the runner has one, stays out of the job;
-# and exports CMAKE_OSX_ARCHITECTURES and CMAKE_MAKE_PROGRAM ($GITHUB_ENV), which
+# cmake and ninja, so that the compiler is not run under Rosetta, and exports
+# CMAKE_OSX_ARCHITECTURES and CMAKE_MAKE_PROGRAM ($GITHUB_ENV), which
 # scripts/build_source.sh forwards to cmake.
+#
+# The Homebrew is the runner's own, the one its other legs use: its llvm-pgo keg
+# compiles MeshLib and the bindings, its GNU make drives the latter. It has to be a
+# native one; the keg of an x86_64 Homebrew at /usr/local would compile under Rosetta.
 #
 # VCPKG_DEFAULT_HOST_TRIPLET is deliberately left alone: the host triplet stays
 # equal to the target one (README.md, "How it works").
@@ -41,15 +41,17 @@ for prefix in /opt/homebrew "$HOME/.homebrew"; do
   fi
 done
 [ -n "$ARM_BREW" ] || fail "no arm64 Homebrew cmake and ninja found"
-[ -x "$ARM_BREW/bin/brew" ] || fail "no brew in $ARM_BREW/bin"
+
+# Not necessarily $ARM_BREW: a runner may have more than one native prefix, and only
+# the one on its PATH is known to carry a working keg.
+BREW_PREFIX="$(brew --prefix)"
+[ "$BREW_PREFIX" != /usr/local ] ||
+  fail "the brew on PATH is the x86_64 Homebrew at /usr/local, the job needs a native one"
+echo "Homebrew: $BREW_PREFIX; cmake and ninja: $ARM_BREW"
 
 mkdir -p "$SHIM"
 ln -sf "$ARM_BREW/bin/cmake" "$SHIM/cmake"
 ln -sf "$ARM_BREW/bin/ninja" "$SHIM/ninja"
-# A wrapper, not a symlink: a symlink to a symlink breaks Homebrew's self-location.
-printf '#!/bin/bash\nexec %s "$@"\n' "$ARM_BREW/bin/brew" > "$SHIM/brew"
-chmod +x "$SHIM/brew"
-echo "native Homebrew: $ARM_BREW"
 
 echo "$SHIM" >> "$GITHUB_PATH"
 {

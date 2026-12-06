@@ -4,7 +4,7 @@
       "arch": "x64-cross",
       "config": "Release",
       "lib-source": "vcpkg",
-      "compiler": "AppleClang",
+      "compiler": "brew-llvm22",
       "llvm-keg-version": "22.1.8_2",
       "runner": [
         "self-hosted",
@@ -14,7 +14,9 @@
       ],
       "instance": "self-hosted-arm-x64-native",
       "cross-osx-arch": "x86_64",
-      "cross-runner": "self-hosted"
+      "cross-runner": "self-hosted",
+      "cxx-compiler-template": "LLVM_PREFIX/bin/clang++",
+      "c-compiler-template": "LLVM_PREFIX/bin/clang"
     }
   ]
 }

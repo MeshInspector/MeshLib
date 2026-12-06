@@ -35,6 +35,7 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
         EdgeLoop loop;
         Vector<EdgeId> path;
         EdgePath behind;
+        FaceBitSet behindRegion;
         FaceBitSet found; // the triangles of this thread's multi-boundary neighborhoods
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
@@ -106,7 +107,7 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
         {
             td.behind.assign( bdPath.begin(), bdPath.end() );
             reverse( td.behind );
-            if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind, &td.region ).exceeded )
+            if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind, td.behindRegion, &td.region ) > maxAreaBehind )
                 ++numBds;
         };
         for ( auto e0 : td.bdList )

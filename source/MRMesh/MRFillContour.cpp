@@ -95,15 +95,16 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     return true;
 }
 
-ContourLeftFill fillLeftUpToArea( const Mesh & mesh, std::span<const EdgePath> contours, double maxArea, const FaceBitSet * ignoredFaces )
+double fillLeftUpToArea( const Mesh & mesh, std::span<const EdgePath> contours, double maxArea, FaceBitSet & region, const FaceBitSet * ignoredFaces )
 {
-    ContourLeftFill res;
-    res.exceeded = !fillLeftOfContours( mesh.topology, contours, res.region, [&]( EdgeId e )
+    region.clear(); // keeps the memory
+    double area = 0;
+    fillLeftOfContours( mesh.topology, contours, region, [&]( EdgeId e )
     {
-        res.area += 0.5 * mesh.leftDirDblArea( e ).length();
-        return res.area <= maxArea;
+        area += 0.5 * mesh.leftDirDblArea( e ).length();
+        return area <= maxArea;
     }, ignoredFaces );
-    return res;
+    return area;
 }
 
 } // anonymous namespace
@@ -124,16 +125,16 @@ FaceBitSet fillContourLeft( const MeshTopology & topology, const std::vector<Edg
     return res;
 }
 
-ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea, const FaceBitSet * ignoredFaces )
+double fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea, FaceBitSet & region, const FaceBitSet * ignoredFaces )
 {
     MR_TIMER;
-    return fillLeftUpToArea( mesh, std::span( &contour, 1 ), maxArea, ignoredFaces );
+    return fillLeftUpToArea( mesh, std::span( &contour, 1 ), maxArea, region, ignoredFaces );
 }
 
-ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea, const FaceBitSet * ignoredFaces )
+double fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea, FaceBitSet & region, const FaceBitSet * ignoredFaces )
 {
     MR_TIMER;
-    return fillLeftUpToArea( mesh, contours, maxArea, ignoredFaces );
+    return fillLeftUpToArea( mesh, contours, maxArea, region, ignoredFaces );
 }
 
 } // namespace MR

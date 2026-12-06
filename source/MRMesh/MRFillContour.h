@@ -26,7 +26,11 @@ struct ContourLeftFill
     bool exceeded = false;
 };
 
-/// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea
-[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea );
+/// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea;
+/// the faces from \p ignoredFaces are never filled, and the filling does not pass through them
+[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea,
+    const FaceBitSet * ignoredFaces = nullptr );
+[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea,
+    const FaceBitSet * ignoredFaces = nullptr );
 
 } //namespace MR

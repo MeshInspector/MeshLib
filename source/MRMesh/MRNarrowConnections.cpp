@@ -1,7 +1,9 @@
 #include "MRNarrowConnections.h"
 #include "MRMesh.h"
 #include "MREdgeMetric.h"
+#include "MREdgePaths.h"
 #include "MREdgePathsBuilder.h"
+#include "MRFillContour.h"
 #include "MRPointCloud.h"
 #include "MRUniformSampling.h"
 #include "MRRegionBoundary.h"
@@ -32,8 +34,7 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
         Vector<EdgeId> bdList;
         EdgeLoop loop;
         Vector<EdgeId> path;
-        FaceBitSet behind;
-        Vector<FaceId> behindList;
+        EdgePath behind;
         FaceBitSet found; // the triangles of this thread's multi-boundary neighborhoods
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
@@ -61,8 +62,6 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
             td.region.resize( topology.faceSize() );
         if ( td.bd.size() != topology.edgeSize() )
             td.bd.resize( topology.edgeSize() );
-        if ( td.behind.size() != topology.faceSize() )
-            td.behind.resize( topology.faceSize() );
         if ( td.found.size() != topology.faceSize() )
             td.found.resize( topology.faceSize() );
 
@@ -100,29 +99,15 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
         }
 
         // count the boundaries of the region with more area than maxAreaBehind on their other side,
-        // flooding from a boundary over the triangles not in the region until that area is exceeded;
+        // filling from a boundary over the triangles not in the region until that area is exceeded;
         // if settings.findBetweenHoles, then a loop of the region boundary passing through holes splits in several paths
         int numBds = 0;
         auto countIfEnoughBehind = [&]( std::span<const EdgeId> bdPath )
         {
-            double area = 0;
-            auto add = [&]( FaceId f )
-            {
-                if ( !f || td.region.test( f ) || td.behind.test_set( f ) )
-                    return;
-                td.behindList.push_back( f );
-                area += mesh.area( f );
-            };
-            for ( auto e : bdPath )
-                add( topology.right( e ) );
-            for ( size_t i = 0; i < td.behindList.size() && area <= maxAreaBehind; ++i )
-                for ( auto e : leftRing( topology, td.behindList[i] ) )
-                    add( topology.right( e ) );
-            if ( area > maxAreaBehind )
+            td.behind.assign( bdPath.begin(), bdPath.end() );
+            reverse( td.behind );
+            if ( fillContourLeftUpToArea( mesh, td.behind, maxAreaBehind, &td.region ).exceeded )
                 ++numBds;
-            for ( auto f : td.behindList )
-                td.behind.reset( f );
-            td.behindList.clear();
         };
         for ( auto e0 : td.bdList )
         {

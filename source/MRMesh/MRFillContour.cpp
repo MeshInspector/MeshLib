@@ -15,9 +15,11 @@ namespace
 /// fills the faces to the left from the contours;
 /// onLeftFace( e ) is called once for each filled face with an edge having that face on the left,
 /// and the filling stops as soon as it returns false;
-/// returns false if the filling was stopped
+/// returns false if the filling was stopped;
+/// the faces from ignored (if given) are never filled
 template <typename OnLeftFace>
-bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath> contours, FaceBitSet & filled, OnLeftFace && onLeftFace )
+bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath> contours, FaceBitSet & filled, OnLeftFace && onLeftFace,
+    const FaceBitSet * ignored = nullptr )
 {
     size_t numEdges = 0;
     for ( const auto & contour : contours )
@@ -37,7 +39,7 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     auto fillLeft = [&]( EdgeId e )
     {
         auto f = topology.left( e );
-        if ( f && !filled.test_set( f ) )
+        if ( f && !( ignored && ignored->test( f ) ) && !filled.test_set( f ) )
             front.push_back( e );
     };
 
@@ -93,6 +95,17 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     return true;
 }
 
+ContourLeftFill fillLeftUpToArea( const Mesh & mesh, std::span<const EdgePath> contours, double maxArea, const FaceBitSet * ignoredFaces )
+{
+    ContourLeftFill res;
+    res.exceeded = !fillLeftOfContours( mesh.topology, contours, res.region, [&]( EdgeId e )
+    {
+        res.area += 0.5 * mesh.leftDirDblArea( e ).length();
+        return res.area <= maxArea;
+    }, ignoredFaces );
+    return res;
+}
+
 } // anonymous namespace
 
 FaceBitSet fillContourLeft( const MeshTopology & topology, const EdgePath & contour )
@@ -111,16 +124,16 @@ FaceBitSet fillContourLeft( const MeshTopology & topology, const std::vector<Edg
     return res;
 }
 
-ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea )
+ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea, const FaceBitSet * ignoredFaces )
 {
     MR_TIMER;
-    ContourLeftFill res;
-    res.exceeded = !fillLeftOfContours( mesh.topology, contours, res.region, [&]( EdgeId e )
-    {
-        res.area += 0.5 * mesh.leftDirDblArea( e ).length();
-        return res.area <= maxArea;
-    } );
-    return res;
+    return fillLeftUpToArea( mesh, std::span( &contour, 1 ), maxArea, ignoredFaces );
+}
+
+ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea, const FaceBitSet * ignoredFaces )
+{
+    MR_TIMER;
+    return fillLeftUpToArea( mesh, contours, maxArea, ignoredFaces );
 }
 
 } // namespace MR

@@ -57,9 +57,6 @@ TEST( MRMesh, FillContourLeft )
 
     const auto cut = findLeftBoundary( mesh.topology, cap );
     EXPECT_EQ( fillContourLeft( mesh.topology, cut[0] ).count(), cap.count() );
-    const auto capFill = fillContourLeftUpToArea( mesh, cut[0], mesh.area( cap ) * 0.5 );
-    EXPECT_TRUE( capFill.exceeded );
-    EXPECT_NEAR( capFill.area, mesh.area( capFill.region ), 1e-6 );
 
     // a path followed by the same path in the opposite direction encloses nothing
     EdgePath backAndForth( cut[0].begin(), cut[0].begin() + 5 );

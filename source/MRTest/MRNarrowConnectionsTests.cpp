@@ -3,6 +3,10 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRConstants.h>
+#include <MRMesh/MRVector2.h>
+#include <algorithm>
+#include <cmath>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -20,10 +24,13 @@ TEST( MRMesh, FindNarrowConnections )
     ASSERT_TRUE( none.has_value() );
     EXPECT_TRUE( none->none() );
 
-    // the whole torus has less area than 20 * sqr( 0.5 ), so no boundary has enough area behind it
-    const auto small = findNarrowConnections( torus, { .minAreaBehindFactor = 20 } );
-    ASSERT_TRUE( small.has_value() );
-    EXPECT_TRUE( small->none() );
+    // the torus area is about 3.95, and the area outside a neighborhood is about 3.3
+    const auto enough = findNarrowConnections( torus, { .minAreaBehindFactor = 12 } );
+    ASSERT_TRUE( enough.has_value() );
+    EXPECT_EQ( *enough, torus.topology.getValidFaces() );
+    const auto notEnough = findNarrowConnections( torus, { .minAreaBehindFactor = 14 } );
+    ASSERT_TRUE( notEnough.has_value() );
+    EXPECT_TRUE( notEnough->none() );
 
     const auto sphere = makeUVSphere( 1.0f, 32, 32 );
     const auto sphereRes = findNarrowConnections( sphere );
@@ -45,6 +52,57 @@ TEST( MRMesh, FindNarrowConnections )
     const auto holedBetweenRes = findNarrowConnections( holed, { .radius = 1.0f } );
     ASSERT_TRUE( holedBetweenRes.has_value() );
     EXPECT_TRUE( holedBetweenRes->none() );
+
+    // the upper and the lower parts of a sphere connected only by a bridge between the ends of one hole
+    auto bridged = makeUVSphere( 1.0f, 32, 32 );
+    FaceBitSet band( bridged.topology.faceSize() );
+    for ( auto f : bridged.topology.getValidFaces() )
+    {
+        const auto c = bridged.triCenter( f );
+        if ( std::abs( c.z ) < 0.2f && !( c.y > 0 && std::abs( c.x ) < 0.25f ) )
+            band.set( f );
+    }
+    bridged.topology.deleteFaces( band );
+    ASSERT_EQ( bridged.topology.findHoleRepresentiveEdges().size(), 1 );
+    const auto bridgeLoopsRes = findNarrowConnections( bridged, { .findBetweenHoles = false } );
+    ASSERT_TRUE( bridgeLoopsRes.has_value() );
+    EXPECT_TRUE( bridgeLoopsRes->none() );
+    const auto bridgeRes = findNarrowConnections( bridged );
+    ASSERT_TRUE( bridgeRes.has_value() );
+    for ( auto f : bridged.topology.getValidFaces() )
+    {
+        const auto c = bridged.triCenter( f );
+        if ( std::abs( c.z ) < 0.2f )
+        {
+            EXPECT_TRUE( bridgeRes->test( f ) );
+        }
+        if ( std::abs( c.z ) > 0.9f )
+        {
+            EXPECT_FALSE( bridgeRes->test( f ) );
+        }
+    }
+
+    // a thin spike on a sphere: the neighborhoods at its base don't reach its tip, which is too small to count
+    auto spiked = makeUVSphere( 1.0f, 32, 32 );
+    for ( auto & p : spiked.points )
+    {
+        const int ring = (int)std::lround( std::acos( std::clamp( p.z, -1.0f, 1.0f ) ) * 32 / PI_F );
+        if ( ring > 4 )
+            continue;
+        const auto xy = Vector2f( p.x, p.y );
+        const auto dir = xy.length() > 0 ? xy.normalized() : Vector2f();
+        p = Vector3f( 0.05f * dir.x, 0.05f * dir.y, 1.0f + 0.1f * ( 4 - ring ) );
+    }
+    const auto spikedRes = findNarrowConnections( spiked, { .radius = 0.3f } );
+    ASSERT_TRUE( spikedRes.has_value() );
+    EXPECT_TRUE( spikedRes->none() );
+    const auto spikedAnyRes = findNarrowConnections( spiked, { .radius = 0.3f, .minAreaBehindFactor = 0 } );
+    ASSERT_TRUE( spikedAnyRes.has_value() );
+    EXPECT_TRUE( spikedAnyRes->any() );
+    for ( auto f : *spikedAnyRes )
+    {
+        EXPECT_GT( spiked.triCenter( f ).z, 0.9f );
+    }
 
     // a strip of width 0.2: a neighborhood across it has two boundary paths between the holes on its sides,
     // but only one boundary loop without findBetweenHoles

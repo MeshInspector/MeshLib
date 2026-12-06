@@ -16,13 +16,16 @@ struct NarrowConnectionsSettings
     /// if true, narrow parts between mesh holes are found as well (e.g. a thin strip of an open mesh or a bridge between two holes)
     bool findBetweenHoles = true;
 
-    /// a boundary of a neighborhood is counted only if the area of triangles behind it (outside the neighborhood)
-    /// is larger than this factor multiplied by radius squared, so small pockets and holes don't make several boundaries
+    /// a boundary of a neighborhood is counted only if the area of the triangles outside the neighborhood connected to it
+    /// is larger than this factor multiplied by radius squared, so small pockets, arches and holes don't make several boundaries
     float minAreaBehindFactor = 1.0f;
 };
 
 /// returns the triangles of narrow mesh parts connecting larger parts of the mesh:
-/// the triangles belonging to at least one vertex neighborhood having more than one boundary with enough area behind it
+/// the triangles of the vertex neighborhoods having more than one boundary with enough area behind it;
+/// only the neighborhoods of the vertices uniformly sampled with the Euclidean distance radius/2 between them are checked,
+/// so a narrow part is found reliably if it is narrower than about radius, and it may be missed
+/// if it lies within radius/2 from another part of the mesh (e.g. touching or not welded components)
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnectionsSettings& settings = {}, const ProgressCallback& cb = {} );
 
 } // namespace MR

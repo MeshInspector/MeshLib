@@ -93,17 +93,6 @@ bool fillLeftOfContours( const MeshTopology & topology, std::span<const EdgePath
     return true;
 }
 
-ContourLeftFill fillLeftUpToArea( const Mesh & mesh, std::span<const EdgePath> contours, double maxArea )
-{
-    ContourLeftFill res;
-    res.exceeded = !fillLeftOfContours( mesh.topology, contours, res.region, [&]( EdgeId e )
-    {
-        res.area += 0.5 * mesh.leftDirDblArea( e ).length();
-        return res.area <= maxArea;
-    } );
-    return res;
-}
-
 } // anonymous namespace
 
 FaceBitSet fillContourLeft( const MeshTopology & topology, const EdgePath & contour )
@@ -122,16 +111,16 @@ FaceBitSet fillContourLeft( const MeshTopology & topology, const std::vector<Edg
     return res;
 }
 
-ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea )
-{
-    MR_TIMER;
-    return fillLeftUpToArea( mesh, std::span( &contour, 1 ), maxArea );
-}
-
 ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea )
 {
     MR_TIMER;
-    return fillLeftUpToArea( mesh, contours, maxArea );
+    ContourLeftFill res;
+    res.exceeded = !fillLeftOfContours( mesh.topology, contours, res.region, [&]( EdgeId e )
+    {
+        res.area += 0.5 * mesh.leftDirDblArea( e ).length();
+        return res.area <= maxArea;
+    } );
+    return res;
 }
 
 } // namespace MR

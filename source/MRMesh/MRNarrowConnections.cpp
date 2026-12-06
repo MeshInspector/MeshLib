@@ -3,6 +3,7 @@
 #include "MREdgeMetric.h"
 #include "MREdgePathsBuilder.h"
 #include "MRFillContour.h"
+#include "MRMeshDecimate.h"
 #include "MRRegionBoundary.h"
 #include "MRRingIterator.h"
 #include "MRBitSetParallelFor.h"
@@ -36,7 +37,20 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
-    if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
+    // the neighborhoods of nearby vertices overlap a lot, so they are analyzed only around the vertices
+    // left after decimating a copy of the mesh until no edge is shorter than radius
+    VertBitSet centers;
+    {
+        Mesh decimated = mesh;
+        if ( decimateMesh( decimated, {
+            .strategy = DecimateStrategy::ShortestEdgeFirst,
+            .maxError = settings.radius,
+            .progressCallback = subprogress( cb, 0.0f, 0.2f ) } ).cancelled )
+            return unexpectedOperationCanceled();
+        centers = decimated.topology.getValidVerts();
+    }
+
+    if ( !BitSetParallelFor( centers, tls, [&]( VertId v, ThreadData& td )
     {
         if ( td.reached.size() != topology.vertSize() )
             td.reached.resize( topology.vertSize() );
@@ -137,7 +151,7 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
         for ( auto e : td.bdList )
             td.bd.reset( e );
         td.bdList.clear();
-    }, cb ) )
+    }, subprogress( cb, 0.2f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
     FaceBitSet res( topology.faceSize() );

@@ -4,9 +4,9 @@ Builds the **Intel (`x86_64`)** macOS target of MeshLib on an **Apple Silicon (`
 runner with the **native arm64 toolchain cross-targeting x86_64**: cmake, ninja and clang run
 natively and emit x86_64 (`CMAKE_OSX_ARCHITECTURES=x86_64`), the dependencies come from vcpkg.
 The binaries run on Intel Macs, and on the build host under Rosetta, which is how CI tests
-them. On the self-hosted runner the Build step takes about 2 minutes against 12-17 on the
+them. On a self-hosted runner the Build step takes about 1.5 minutes against 12-17 on the
 GitHub-hosted Intel runner; the leg can also run on a GitHub-hosted arm64 runner (Build step
-about 10 minutes).
+about 7 minutes).
 
 ## Where it lives in CI
 
@@ -20,8 +20,8 @@ about 10 minutes).
   ([`config.yml`](../../.github/workflows/config.yml), step `set-macos-matrix`):
   - `self-hosted`, the default: a runner labelled
     `[self-hosted, macos, arm64, crossplatform-build]`;
-  - `github-hosted`: the `macos-15` runner of GitHub. Slower (about 20 minutes with a warm
-    vcpkg cache, 45 with a cold one), and independent of the self-hosted runner;
+  - `github-hosted`: the `macos-15` runner of GitHub. Slower (about 18 minutes with a warm
+    vcpkg cache, 45 with a cold one), and independent of the self-hosted runners;
   - `none`: no leg, and no distribution tests of its package.
 - Two switches choose, so that a down or busy self-hosted runner blocks neither the hosted
   macOS legs nor a release:

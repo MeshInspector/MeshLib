@@ -233,7 +233,7 @@ std::vector<VertId> PointCloud::getLexicographicalOrder() const
     {
         const auto& ptL = points[l];
         const auto& ptR = points[r];
-        return std::tuple{ ptL.x, ptL.y, ptL.z } < std::tuple{ ptR.x, ptR.y, ptR.z };
+        return std::tuple{ ptL.x, ptL.y, ptL.z, l } < std::tuple{ ptR.x, ptR.y, ptR.z, r };
     } );
     return lexyOrder;
 }

@@ -6,6 +6,7 @@
 #include "MRBitSetParallelFor.h"
 #include "MRBuffer.h"
 #include "MRParallelFor.h"
+#include "MRResizeNoInit.h"
 #include "MRTimer.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
@@ -226,9 +227,10 @@ std::vector<VertId> PointCloud::getLexicographicalOrder() const
 {
     MR_TIMER;
     std::vector<VertId> lexyOrder;
-    lexyOrder.reserve( validPoints.count() );
+    resizeNoInit( lexyOrder, validPoints.count() );
+    size_t n = 0;
     for ( auto v : validPoints )
-        lexyOrder.push_back( v );
+        lexyOrder[n++] = v;
     tbb::parallel_sort( lexyOrder.begin(), lexyOrder.end(), [&] ( VertId l, VertId r )
     {
         const auto& ptL = points[l];

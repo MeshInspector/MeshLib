@@ -3,8 +3,7 @@
 #include "MREdgeMetric.h"
 #include "MREdgePathsBuilder.h"
 #include "MRFillContour.h"
-#include "MRPointCloud.h"
-#include "MRUniformSampling.h"
+#include "MRMeshDecimate.h"
 #include "MRRegionBoundary.h"
 #include "MRRingIterator.h"
 #include "MRBitSetParallelFor.h"
@@ -38,19 +37,20 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
     };
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
-    // the neighborhoods of nearby vertices overlap a lot, so they are analyzed only around
-    // the vertices uniformly sampled with the distance of half radius between them
+    // the neighborhoods of nearby vertices overlap a lot, so they are analyzed only around the vertices
+    // left after decimating a copy of the mesh until no edge is shorter than half radius
     VertBitSet centers;
     {
-        PointCloud cloud;
-        cloud.points = mesh.points;
-        cloud.validPoints = topology.getValidVerts();
-        auto maybeCenters = pointUniformSampling( cloud, {
-            .distance = settings.radius / 2,
-            .progress = subprogress( cb, 0.0f, 0.2f ) } );
-        if ( !maybeCenters )
+        Mesh decimated = mesh;
+        if ( decimateMesh( decimated, {
+            .strategy = DecimateStrategy::ShortestEdgeFirst,
+            .maxError = settings.radius / 2,
+            .optimizeVertexPos = true,
+            .progressCallback = subprogress( cb, 0.0f, 0.2f ),
+            .subdivideParts = 64,
+            .partsMode = DecimatePartsMode::AABBTree } ).cancelled )
             return unexpectedOperationCanceled();
-        centers = std::move( *maybeCenters );
+        centers = decimated.topology.getValidVerts();
     }
 
     if ( !BitSetParallelFor( centers, tls, [&]( VertId v, ThreadData& td )

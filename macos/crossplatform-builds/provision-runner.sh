@@ -60,12 +60,5 @@ echo "==> 3/3  Rosetta 2 (runs the x86_64 host tools of vcpkg and the built x86_
   need_admin "Rosetta 2 is not installed" "sudo softwareupdate --install-rosetta --agree-to-license"
 echo "    present"
 
-KEG_DIR="$ARM_BREW/Cellar/llvm-pgo"
-if [[ -d "$KEG_DIR" ]]; then
-  echo "==> done. llvm-pgo keg: $(ls "$KEG_DIR" | tr '\n' ' ')"
-elif [[ "$ARM_BREW" == /opt/homebrew ]]; then
-  echo "==> done. The llvm-pgo keg is installed by the first CI run."
-else
-  echo "==> done, except for the llvm-pgo keg: CI installs the published one into"
-  echo "    /opt/homebrew only. Put it into $KEG_DIR by hand."
-fi
+echo "==> done. The llvm-pgo keg is looked up in the Homebrew first on the runner's PATH:"
+echo "    the first CI run installs it into /opt/homebrew, another prefix must have it."

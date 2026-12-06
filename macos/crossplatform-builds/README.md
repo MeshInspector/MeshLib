@@ -54,9 +54,9 @@ about 10 minutes).
   the arm64 Debug leg uses. MeshLib and the bindings are thus compiled by the same compiler on
   every runner, whatever Command Line Tools or Xcode it has; those still provide the SDK and the
   AppleClang that builds the vcpkg ports.
-- **Only the native Homebrew is used.** The shim's `brew` wrapper makes every `brew --prefix` in
-  the job resolve to it, also on a runner that has an x86_64 Homebrew at `/usr/local`: the keg
-  of that one would compile under Rosetta.
+- **The Homebrew is the runner's own**, the one its other legs use, and it has to be a native
+  one. With the x86_64 Homebrew of `/usr/local` first on PATH the setup step fails: the keg of
+  that one would compile under Rosetta.
 - **`-D MR_PLATFORM=APPLE_x86_64`** labels the binaries: cmake is native, so
   `CMAKE_SYSTEM_PROCESSOR` stays `arm64`.
 - **vcpkg** uses the triplet
@@ -88,7 +88,8 @@ the Command Line Tools and Rosetta 2, printing the one-time command for an admin
 root is needed, and installs the arm64 `cmake` and `ninja` into the native Homebrew. No x86_64
 Homebrew is needed. The first CI run fetches the llvm-pgo keg into a Homebrew at `/opt/homebrew`;
 under another prefix the keg has to be there already, the published one is built for that
-prefix. The runner gets the labels `[self-hosted, macos, arm64, crossplatform-build]`.
+prefix. The keg is looked up in the Homebrew that is first on the runner's PATH. The runner gets
+the labels `[self-hosted, macos, arm64, crossplatform-build]`.
 
 ## Reproducing locally
 

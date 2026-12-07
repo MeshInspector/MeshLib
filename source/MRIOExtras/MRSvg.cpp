@@ -14,6 +14,7 @@
 #include <tinyxml2.h>
 
 #include <fstream>
+#include <limits>
 
 #include <variant>
 
@@ -190,6 +191,9 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         return { p2 };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
+    // a small arc is its chord if it deviates from it (by at most max radius * lam) less than its points are rounded, e.g. with a radius 1e8 times the chord
+    if ( !cmd.largeArc && std::max( r.x, r.y ) * lam < std::numeric_limits<float>::epsilon() * ( c.length() + std::max( r.x, r.y ) ) )
+        return { p2 };
 
     const auto u = div( +p0_ - c_, r );
     const auto v = div( -p0_ - c_, r );

@@ -151,6 +151,14 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
     const auto minRingCost = minRingCutCost( mesh, metric );
     EXPECT_LE( cost, minRingCost * ( 1 + 1e-4 ) );
     EXPECT_GT( cost, 0.5 * minRingCost );
+
+    // with FLT_MAX metric of every third edge, the cut is the same from both ends and passes none of these edges
+    const EdgeMetric sparseMetric = [&] ( EdgeId e ) { return unsigned( e.undirected() ) % 3 == 0 ? FLT_MAX : metric( e ); };
+    const auto sparseLo = segmentByGraphCut( topology, lo, hi, sparseMetric );
+    EXPECT_EQ( sparseLo, topology.getValidFaces() - segmentByGraphCut( topology, hi, lo, sparseMetric ) );
+    const auto sparseCost = cutCost( topology, sparseMetric, sparseLo );
+    EXPECT_GT( sparseCost, cost );
+    EXPECT_LT( sparseCost, 10 * cost );
 }
 
 TEST( MRMesh, FillContourLeftByGraphCutLongPaths )

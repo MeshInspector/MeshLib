@@ -22,8 +22,13 @@ namespace MR
 static constexpr int Left = 0;
 static constexpr int Right = 1;
 
-// the capacity of contour edges before the search; the edges with this or larger metric value pass no flow
 static constexpr float ContourEdge = FLT_MAX;
+// larger metric values are reduced to it; the sum of two opposite capacities of an edge stays constant during the search,
+// and it must be below ContourEdge, so that after any flow no capacity overflows or is taken for a contour edge
+static constexpr float MaxCapacity = FLT_MAX * 0.499f;
+// larger residual capacities are reduced to it at the switch to push-relabel, where the excess of a face can reach the sum of the capacities
+// of its three edges and must not overflow; that changes nothing if the minimal cut costs less
+static constexpr float MaxPushRelabelCapacity = FLT_MAX / 4;
 
 class SlotTag;
 /// id of a dual edge going out of a face; the dual edges of each face have consecutive ids
@@ -129,8 +134,7 @@ private:
     void addActive_( FaceId f, int label );
     void addInactive_( FaceId f, int label );
     void removeInactive_( FaceId f, int label );
-    // pushes the excess of f to its neighbors with relabeling of f as necessary;
-    // here and below not-a-number capacity, possible after an overflow of huge metric values, is not residual
+    // pushes the excess of f to its neighbors with relabeling of f as necessary
     void discharge_( FaceId f );
     // layer g became empty, so all faces with larger labels cannot reach source faces
     void gap_( int g );
@@ -154,7 +158,7 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
     ParallelFor( 0_f, FaceId( szF ), [&]( FaceId f )
     {
         const int d = topology.hasFace( f ) ? topology.getFaceDegree( f ) : 0;
-        assert( d < 63 ); // local slot index must fit in state_
+        assert( d <= 3 ); // only triangular faces are supported
         firstSlot_[f + 1] = SlotId( d );
     } );
     firstSlot_[0_f] = SlotId( 0 );
@@ -186,10 +190,7 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
             slot.back = bs;
             // both capacities of an edge are written by one thread
             if ( e.even() )
-            {
-                const auto m = metric( e );
-                slot.cap = slots_[bs].cap = m < ContourEdge ? m : 0;
-            }
+                slot.cap = slots_[bs].cap = std::min( metric( e ), MaxCapacity );
         }
         assert( s == firstSlot_[f + 1] );
     } );
@@ -590,7 +591,11 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     {
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
             if ( const auto bs = slots_[s].back; s < bs )
-                std::swap( slots_[s].cap, slots_[bs].cap );
+            {
+                const auto cap = slots_[s].cap;
+                slots_[s].cap = std::min( slots_[bs].cap, MaxPushRelabelCapacity );
+                slots_[bs].cap = std::min( cap, MaxPushRelabelCapacity );
+            }
     } );
     for ( int side : { Left, Right } )
         active_[side] = {};
@@ -620,7 +625,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
             auto & slot = slots_[s];
-            if ( !( slot.cap > 0 ) || state_[slot.nei] == Right + 1 )
+            if ( slot.cap <= 0 || state_[slot.nei] == Right + 1 )
                 continue;
             if ( state_[slot.nei] == 0 )
                 sinkSlots_.push_back( s );
@@ -717,7 +722,7 @@ void GraphCut::discharge_( FaceId f )
         for ( ; s < s1; ++s )
         {
             auto & slot = slots_[s];
-            if ( !( slot.cap > 0 ) )
+            if ( slot.cap <= 0 )
                 continue;
             const auto r = slot.nei;
             auto & nr = nodes_[r];
@@ -753,7 +758,7 @@ void GraphCut::discharge_( FaceId f )
         for ( s = s0; s < s1; ++s )
         {
             const auto & slot = slots_[s];
-            if ( !( slot.cap > 0 ) )
+            if ( slot.cap <= 0 )
                 continue;
             const auto l = nodes_[slot.nei].label;
             if ( l < minLabel )
@@ -786,10 +791,10 @@ void GraphCut::release_( int parts )
     {
         auto & slot = slots_[s];
         auto & n = nodes_[slot.nei];
-        if ( n.label >= n_ || !( slot.cap > 0 ) )
+        if ( n.label >= n_ || slot.cap <= 0 )
             continue;
         const auto d = parts > 1 ? slot.cap / parts : slot.cap;
-        if ( !( d > 0 ) )
+        if ( d <= 0 )
             continue;
         if ( n.excess == 0 )
         {
@@ -839,7 +844,7 @@ void GraphCut::globalRelabel_()
             if ( !r )
                 continue;
             auto & nr = nodes_[r];
-            if ( nr.label != n_ || !( slots_[slot.back].cap > 0 ) || state_[r] != 0 )
+            if ( nr.label != n_ || slots_[slot.back].cap <= 0 || state_[r] != 0 )
                 continue;
             nr.label = label;
             queue_.push_back( r );

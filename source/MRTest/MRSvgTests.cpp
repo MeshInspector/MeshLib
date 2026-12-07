@@ -349,10 +349,11 @@ TEST( MRIOExtras, SvgRasterizeSmallCircle )
     EXPECT_NEAR( area, PI_F, 0.15f );
 }
 
-// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and gives an image instead of a crash; its points are not checked here
+// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and gives an image instead of a crash; its points are not checked here;
+// its diagonal chord gives both ends the same atan2 arguments, while a horizontal one gives a full circle with atan2f of glibc 2.39
 TEST( MRIOExtras, SvgRasterizeDegenerateCurves )
 {
-    const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M0 0 A1e8 1e8 0 0 1 1 0" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
+    const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M0 0 A1e8 1e8 0 0 1 1 1" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
     EXPECT_TRUE( image ) << image.error();
 }
 
@@ -480,6 +481,8 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<path d="M0 0L1 0" stroke="#000" stroke-width="1e9"/>)", "SVG coordinates out of range" },
         { R"(<path d="M0 0Lnan 0" stroke="#000"/>)", "SVG coordinates out of range" },
         { R"(<path d="M0 0 A nan 1 0 0 1 1 0"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0 A inf 1 0 0 1 1 0"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0 A1 1 nan 0 1 1 0"/>)", "SVG coordinates out of range" },
         { R"(<path d="M0 0 C nan 0 1 1 2 0"/>)", "SVG coordinates out of range" },
         // FreeType's rasterizer never ends on an edge of 32768 pixels or longer, as in this fill or the caps of this stroke
         { R"(<path d="M0 10 L32800 11 L0 12 Z"/>)", "SVG coordinates out of range" },

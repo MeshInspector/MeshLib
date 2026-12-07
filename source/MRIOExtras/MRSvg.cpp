@@ -8,6 +8,7 @@
 #include "MRMesh/MRFinally.h"
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
+#include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMatrix2.h"
 #include "MRMesh/MRphmap.h"
 #include "MRMesh/MRString.h"
@@ -217,9 +218,9 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float
     // slightly negative from rounding errors if the radius is half of the chord; NaN goes first, so std::max keeps it for the check below
     const auto k1Sq = std::max( sqr( r.x * r.y ) / rp_.lengthSq() - 1, 0.f );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
-    // the endpoints are too close for float, e.g. 1e-20 apart, or the radii are huge, e.g. 1e20 (inf / inf)
+    // the endpoints are too close for float, e.g. 1e-20 apart, or the radii are huge, e.g. 1e20 (inf / inf); non-finite radii or rotation give NaN, which the rasterizer rejects
     if ( !std::isfinite( k1 ) )
-        return { p2 };
+        return { cmd.radii.isFinite() && std::isfinite( cmd.xAxisRot ) ? p2 : Vector2f::diagonal( cQuietNan ) };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
 

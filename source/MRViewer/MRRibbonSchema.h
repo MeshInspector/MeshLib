@@ -2,11 +2,13 @@
 #include "MRViewerFwd.h"
 #include "MRRibbonRegisterItem.h"
 #include "MRShortcutKey.h"
+#include "MRMesh/MRExpected.h"
 #include "MRMesh/MRId.h"
 #include "MRMesh/MRMeshFwd.h"
 #include "MRMesh/MRphmap.h"
 #include <json/forwards.h>
 #include <filesystem>
+#include <functional>
 #include <vector>
 #include <string>
 #include <memory>
@@ -37,6 +39,7 @@ struct MenuItemShortcut
 struct MenuItemInfo
 {
     std::shared_ptr<RibbonMenuItem> item;
+    std::function<std::shared_ptr<RibbonMenuItem>()> factory; // makes a new instance of the item, if set; see RibbonSchemaHolder::resetItem
     std::string caption;
     std::string tooltip;
     std::string icon;
@@ -57,6 +60,7 @@ public:
 
 protected:
     friend class RibbonSchemaLoader;
+    friend class RibbonSchemaHolder;
     virtual void onRibbonSchemaLoad_() = 0;
 };
 
@@ -104,7 +108,8 @@ public:
 
     /// adds item to static holder (needed to be independent of construction time)
     /// returns false if item with such name is already present
-    MRVIEWER_API static bool addItem( const std::shared_ptr<RibbonMenuItem>& item );
+    /// \param factory if given, makes a new instance of the item for resetItem
+    MRVIEWER_API static bool addItem( const std::shared_ptr<RibbonMenuItem>& item, std::function<std::shared_ptr<RibbonMenuItem>()> factory = {} );
 
     /// removes item from the static holder
     /// returns false if item was not present
@@ -112,6 +117,11 @@ public:
 
     /// returns the information about the item with given name, or nullptr if there is no such item
     MRVIEWER_API static MenuItemInfo * findItem( const std::string& name );
+
+    /// replaces the state plugin with given name by its new instance, so that all its settings return to their defaults:
+    /// closes the plugin if it is open, and forgets which sections of its dialog were expanded;
+    /// the settings that the plugin keeps outside of itself (e.g. in the config file) are not reset
+    MRVIEWER_API static Expected<void> resetItem( const std::string& name );
 
     /// struct to hold information for search result presentation
     struct SearchResult

@@ -118,6 +118,8 @@ struct ImproveDirectionParameters
     float maxBaseAngle{30.0f*PI_F / 180.0f};
     // Polar angle step
     float polarAngleStep{20.0f*PI_F / 180.0f};
+    // To report progress and to cancel the search; a canceled search returns normalized hintDirection
+    ProgressCallback cb;
 };
 
 struct DistMapImproveDirectionParameters : ImproveDirectionParameters

@@ -17,6 +17,9 @@
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRJson.h"
+#include "imgui_internal.h"
+#include <algorithm>
+#include <cassert>
 
 namespace MR
 {
@@ -77,13 +80,13 @@ RibbonSchema& RibbonSchemaHolder::schema()
     return schemaInst;
 }
 
-bool RibbonSchemaHolder::addItem( const std::shared_ptr<RibbonMenuItem>& item )
+bool RibbonSchemaHolder::addItem( const std::shared_ptr<RibbonMenuItem>& item, std::function<std::shared_ptr<RibbonMenuItem>()> factory )
 {
     auto& staticMap = schema().items;
     if ( !item )
         return false;
 
-    auto [it, inserted] = staticMap.insert( { item->name(), MenuItemInfo{ item } } );
+    auto [it, inserted] = staticMap.insert( { item->name(), MenuItemInfo{ item, std::move( factory ) } } );
     if ( !inserted )
     {
         spdlog::warn( "Attempt to register again ribbon item {}", item->name() );
@@ -386,6 +389,53 @@ MenuItemInfo * RibbonSchemaHolder::findItem( const std::string& name )
     auto& items = schema().items;
     const auto it = items.find( name );
     return it != items.end() ? &it->second : nullptr;
+}
+
+Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
+{
+    auto* info = findItem( name );
+    if ( !info || !info->item )
+        return unexpected( "not found" );
+    // keep the old instance alive till the end of this function
+    const auto old = info->item;
+    const auto oldPlugin = std::dynamic_pointer_cast<StateBasePlugin>( old );
+    if ( !oldPlugin || !info->factory || old->type() != RibbonItemType::Button )
+        return unexpected( "only a tool with a dialog, registered by MR_REGISTER_RIBBON_ITEM, can be reset" );
+    if ( old->isActive() )
+    {
+        old->action();
+        if ( old->isActive() )
+            return unexpected( "the tool refused to close" );
+    }
+
+    if ( auto* ctx = ImGui::GetCurrentContext() )
+        if ( const auto* window = ImGui::FindWindowByName( oldPlugin->uiName().c_str() ) )
+            for ( auto* w : ctx->Windows )
+                if ( w->RootWindow == window )
+                    w->StateStorage.Clear();
+
+    info->item = info->factory();
+    assert( info->item && info->item->name() == name );
+    if ( auto plugin = std::dynamic_pointer_cast<StateBasePlugin>( info->item ) )
+        plugin->setUIName( Locale::translate( info->getCaption().c_str(), info->localeDomainId ) );
+    if ( auto loadListener = std::dynamic_pointer_cast<RibbonSchemaLoadListener>( info->item ) )
+        loadListener->onRibbonSchemaLoad_();
+
+    // drop lists of other items keep pointers on their items
+    for ( auto& [_, other] : schema().items )
+    {
+        if ( !other.item || other.item->type() != RibbonItemType::ButtonWithDrop )
+            continue;
+        const auto& dropItems = other.item->dropItems();
+        if ( std::find( dropItems.begin(), dropItems.end(), old ) == dropItems.end() )
+            continue;
+        MenuItemsList names;
+        for ( const auto& dropItem : dropItems )
+            if ( dropItem )
+                names.push_back( dropItem->name() );
+        other.item->setDropItemsFromItemList( names );
+    }
+    return {};
 }
 
 int RibbonSchemaHolder::findItemTab( const std::shared_ptr<RibbonMenuItem>& item )

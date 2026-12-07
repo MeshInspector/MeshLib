@@ -26,6 +26,7 @@
 #include <tinyxml2.h>
 
 #include <bit>
+#include <cfloat>
 #include <charconv>
 #include <cstdint>
 #include <cstring>
@@ -490,6 +491,9 @@ struct Style
 Expected<void> applyProperty( Style& style, float& opacity, std::string_view name, std::string_view value )
 {
     value = trim( value );
+    // the style passed down from the parent keeps the inherited value; display of a drawn parent is not none, and opacity of the parent is unknown here
+    if ( value == "inherit" && name != "display" && name != "opacity" )
+        return {};
     const auto color = [value] ( std::optional<Color>& target, bool& current )
     {
         current = value == "currentColor";
@@ -534,32 +538,40 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
         }
         return {};
     }
-    if ( name == "fill-rule" )
+    if ( name == "fill-rule" && ( value == "nonzero" || value == "evenodd" ) )
         style.evenOdd = value == "evenodd";
-    else if ( name == "stroke-linecap" )
+    else if ( name == "stroke-linecap" && ( value == "butt" || value == "round" || value == "square" ) )
         style.lineCap = value == "round" ? FT_STROKER_LINECAP_ROUND : value == "square" ? FT_STROKER_LINECAP_SQUARE : FT_STROKER_LINECAP_BUTT;
-    else if ( name == "stroke-linejoin" )
+    else if ( name == "stroke-linejoin" && ( value == "miter" || value == "round" || value == "bevel" ) )
         style.lineJoin = value == "round" ? FT_STROKER_LINEJOIN_ROUND : value == "bevel" ? FT_STROKER_LINEJOIN_BEVEL : FT_STROKER_LINEJOIN_MITER_FIXED;
+    else if ( name == "fill-rule" || name == "stroke-linecap" || name == "stroke-linejoin" )
+        return unexpected( "Invalid " + std::string( name ) + " " + std::string( value ) );
+    // any other value of the many valid ones shows the element
     else if ( name == "display" )
         style.hidden = value == "none";
     return {};
 }
 
+// returns the first error unless the element is hidden, which is known only after all properties
 Expected<void> applyStyle( const tinyxml2::XMLElement* elem, Style& style, float& opacity )
 {
-    for ( auto* attr = elem->FirstAttribute(); attr; attr = attr->Next() )
-        if ( auto res = applyProperty( style, opacity, attr->Name(), attr->Value() ); !res )
-            return res;
-    // style declarations take precedence over presentation attributes
     Expected<void> res;
+    const auto apply = [&] ( std::string_view name, std::string_view value )
+    {
+        if ( auto r = applyProperty( style, opacity, name, value ); !r && res )
+            res = std::move( r );
+    };
+    for ( auto* attr = elem->FirstAttribute(); attr; attr = attr->Next() )
+        apply( attr->Name(), attr->Value() );
+    // style declarations take precedence over presentation attributes
     if ( const char* declarations = elem->Attribute( "style" ) )
         split( declarations, ";", [&] ( std::string_view decl )
         {
             if ( const auto colon = decl.find( ':' ); colon != decl.npos )
-                res = applyProperty( style, opacity, trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) );
-            return !res;
+                apply( trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) );
+            return false;
         } );
-    return res;
+    return style.hidden ? Expected<void>{} : res;
 }
 
 static_assert( std::endian::native == std::endian::little, "packed colors have alpha in the high byte" );
@@ -969,12 +981,12 @@ private:
             for ( const char* attr : { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2" } )
                 if ( const char* value = elem->Attribute( attr ) )
                 {
-                    const auto number = parser::parseNumber( value );
+                    auto number = parser::parseNumber( value );
                     if ( !number )
-                        return unexpected( "Failed to parse number " + std::string( value ) );
+                        return unexpected( std::move( number.error() ) );
                     // the sizes and radii are the only attributes here starting with w, h or r
                     if ( ( attr[0] == 'w' || attr[0] == 'h' || attr[0] == 'r' ) && *number < 0.f )
-                        return unexpected( "Negative SVG attribute " + std::string( attr ) );
+                        return unexpected( "Invalid " + std::string( attr ) + " " + value );
                 }
 
         // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke gets the same image faster by taking the opacity into its paint
@@ -1033,13 +1045,11 @@ private:
                 const auto n = xf.A.x.lengthSq() + xf.A.y.lengthSq();
                 if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
                     return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
-                // the inner side of the stroke turns inside out where half its width exceeds the radius of curvature, which leaves a hole in a circle
-                if ( name == "circle" || name == "ellipse" )
-                {
-                    const auto rx = elem->FloatAttribute( name == "circle" ? "r" : "rx" ), ry = elem->FloatAttribute( name == "circle" ? "r" : "ry" );
-                    if ( 2.f * sqr( std::min( rx, ry ) ) < style.strokeWidth * std::max( rx, ry ) )
-                        return unexpected( "Unsupported SVG stroke wider than twice the radius of curvature" );
-                }
+                // FreeType can leave holes in a stroke wider than the larger size of a circle, an ellipse or a rect, but not in narrower ones
+                const auto size = name == "rect" ? std::max( elem->FloatAttribute( "width" ), elem->FloatAttribute( "height" ) )
+                    : name == "ellipse" ? 2.f * std::max( elem->FloatAttribute( "rx" ), elem->FloatAttribute( "ry" ) ) : name == "circle" ? 2.f * elem->FloatAttribute( "r" ) : FLT_MAX;
+                if ( style.strokeWidth > size )
+                    return unexpected( "Unsupported SVG stroke wider than its shape" );
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
                 if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity, shapeOpacity ), target ); !res )
                     return res;

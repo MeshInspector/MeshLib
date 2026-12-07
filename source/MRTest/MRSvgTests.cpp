@@ -276,6 +276,37 @@ TEST( MRIOExtras, SvgRasterizeCircleSeam )
     EXPECT_EQ( ( *image )[Vector2i( 7, 31 )], Color::black() );
 }
 
+// FreeType can leave holes in a stroke wider than the larger size of a circle, an ellipse or a rect, which gives an error, but not in narrower ones
+TEST( MRIOExtras, SvgRasterizeWideStrokes )
+{
+    const auto draw = [] ( const std::string& shape )
+    {
+        return rasterize( R"(<svg viewBox="-12 -12 24 24" fill="none" stroke="#000"><)" + shape + "/></svg>", { 96, 96 } );
+    };
+    // strokes as wide as the larger size cover the center
+    for ( const std::string shape : { R"(circle r="1" stroke-width="2")", R"(ellipse rx="2" ry="1" stroke-width="4")", R"(rect x="-5" y="-2" width="10" height="4" rx="2" stroke-width="10")" } )
+    {
+        const auto image = draw( shape );
+        ASSERT_TRUE( image ) << shape << ": " << image.error();
+        EXPECT_EQ( ( *image )[Vector2i( 48, 48 )], Color::black() ) << shape;
+    }
+    // rects stroked up to their larger size, also wider than the smaller one, are covered whole, 16 pixels per unit of area
+    const std::pair<std::string, int> rects[] = { { R"(rect x="-1" y="-1" width="2" height="2" stroke-width="2")", 16 },
+        { R"(rect x="-5" y="-1" width="10" height="2" stroke-width="3")", 65 }, { R"(rect x="-5" y="-1" width="10" height="2" stroke-width="10")", 240 } };
+    for ( const auto& [shape, area] : rects )
+    {
+        const auto image = draw( shape );
+        ASSERT_TRUE( image ) << shape << ": " << image.error();
+        EXPECT_EQ( std::count( image->pixels.begin(), image->pixels.end(), Color::black() ), 16 * area ) << shape;
+        EXPECT_EQ( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 96 * 96 - 16 * area ) << shape;
+    }
+    // an ellipse stroked narrower than its smaller size is a ring
+    const auto ring = draw( R"(ellipse rx="2" ry="1" stroke-width="1.1")" );
+    ASSERT_TRUE( ring ) << ring.error();
+    EXPECT_EQ( ( *ring )[Vector2i( 48, 44 )], Color::black() );
+    EXPECT_EQ( ( *ring )[Vector2i( 48, 48 )], Color::transparent() );
+}
+
 // a circle of radius 1 pixel keeps its area with at least 16 segments, a polygon of area 3.06, while 4 segments would give 2
 TEST( MRIOExtras, SvgRasterizeSmallCircle )
 {
@@ -337,6 +368,18 @@ TEST( MRIOExtras, SvgRasterizeCurrentColor )
         EXPECT_EQ( ( *image )[Vector2i( x, 1 )], Color( 255, 0, 0 ) ) << x;
 }
 
+// inherit keeps the value of the parent: a red ring with a hole by evenodd, and a square dot
+TEST( MRIOExtras, SvgRasterizeInherit )
+{
+    const auto image = rasterize( R"(<svg viewBox="0 0 8 4"><g fill="#f00" fill-rule="evenodd" stroke-linecap="square">)"
+        R"(<path fill="inherit" style="fill-rule: inherit" display="inherit" d="M0 0H4V4H0Z M1 1H3V3H1Z"/>)"
+        R"(<path d="M6 2h0" stroke="#000" stroke-width="2" stroke-linecap="inherit"/></g></svg>)", { 8, 4 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 0, 0 ) );
+    EXPECT_EQ( ( *image )[Vector2i( 2, 2 )], Color::transparent() );
+    EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color::black() );
+}
+
 // elements and attributes that would be drawn wrong give errors
 TEST( MRIOExtras, SvgRasterizeUnsupported )
 {
@@ -389,18 +432,27 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<g stroke-dashoffset="inf"/>)", "Failed to parse number inf" },
         { R"(<g stroke-miterlimit="nan"/>)", "Failed to parse number nan" },
         { R"(<g stroke-dasharray="1 inf"/>)", "Invalid stroke-dasharray 1 inf" },
-        // invalid in SVG, where browsers ignore them
+        // invalid in SVG, where browsers ignore them; unknown keywords would draw the default instead of the inherited value
         { R"(<g stroke-width="-1"/>)", "Invalid stroke-width -1" },
         { R"(<g style="stroke-miterlimit: 0.5"/>)", "Invalid stroke-miterlimit 0.5" },
+        { R"(<g fill-rule="even-odd"/>)", "Invalid fill-rule even-odd" },
+        { R"(<g style="stroke-linecap: rounded"/>)", "Invalid stroke-linecap rounded" },
+        { R"(<g stroke-linejoin="miter-clip"/>)", "Invalid stroke-linejoin miter-clip" },
+        // opacity is not inherited, so inherit would need the opacity of the parent
+        { R"(<g opacity="inherit"/>)", "Failed to parse number inherit" },
         // negative sizes and radii are errors in SVG, while a rect would be mirrored or draw loops at its corners
-        { R"(<circle r="-2"/>)", "Negative SVG attribute r" },
-        { R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)", "Negative SVG attribute rx" },
-        { R"(<ellipse rx="1" ry="-1"/>)", "Negative SVG attribute ry" },
-        { R"(<rect x="1" width="-1" height="1"/>)", "Negative SVG attribute width" },
-        { R"(<rect width="1" height="-1"/>)", "Negative SVG attribute height" },
-        // the inner side of such strokes turns inside out, which leaves a hole in a circle, as in this dot
-        { R"(<circle r="0.5" fill="none" stroke="#000" stroke-width="2"/>)", "Unsupported SVG stroke wider than twice the radius of curvature" },
-        { R"(<ellipse rx="2" ry="1" stroke="#000" stroke-width="1.1"/>)", "Unsupported SVG stroke wider than twice the radius of curvature" },
+        { R"(<circle r="-2"/>)", "Invalid r -2" },
+        { R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)", "Invalid rx -1" },
+        { R"(<ellipse rx="1" ry="-1"/>)", "Invalid ry -1" },
+        { R"(<rect x="1" width="-1" height="1"/>)", "Invalid width -1" },
+        { R"(<rect width="1" height="-1"/>)", "Invalid height -1" },
+        // FreeType can leave holes in strokes wider than the larger size of a shape, as in the middle of these ones
+        { R"(<circle r="0.5" fill="none" stroke="#000" stroke-width="2"/>)", "Unsupported SVG stroke wider than its shape" },
+        { R"(<ellipse rx="2" ry="1" stroke="#000" stroke-width="4.1"/>)", "Unsupported SVG stroke wider than its shape" },
+        { R"(<rect width="2" height="2" stroke="#000" stroke-width="3"/>)", "Unsupported SVG stroke wider than its shape" },
+        { R"(<rect width="4" height="4" rx="2" stroke="#000" stroke-width="6"/>)", "Unsupported SVG stroke wider than its shape" },
+        // a style declaration shows an element hidden by its attribute
+        { R"svg(<rect width="1" height="1" display="none" style="display: inline; fill: url(#g)"/>)svg", "Unsupported paint url(#g)" },
     };
     for ( const auto& [shapes, error] : errors )
     {
@@ -412,11 +464,6 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     const auto unsupportedAspect = rasterize( R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)", { 2, 2 } );
     ASSERT_FALSE( unsupportedAspect );
     EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
-
-    // a circle stroked twice as wide as its radius is covered to the center
-    const auto disk = rasterize( R"(<svg viewBox="0 0 4 4"><circle cx="2" cy="2" r="1" fill="none" stroke="#000" stroke-width="2"/></svg>)", { 8, 8 } );
-    ASSERT_TRUE( disk ) << disk.error();
-    EXPECT_EQ( ( *disk )[Vector2i( 3, 3 )], Color::black() );
 
     // the size of the root is ignored when it has a view box, and px is the default unit of geometry
     const auto percentRoot = rasterize( R"(<svg width="100%" height="100%" viewBox="0 0 2 1"><rect width="1px" height="1"/></svg>)", { 2, 1 } );
@@ -449,11 +496,13 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     ASSERT_FALSE( tooMany );
     EXPECT_EQ( tooMany.error(), "SVG has too many elements to draw" );
 
-    // a is a group, currentColor is black, default values and px are supported, hidden elements are not drawn even if they are unsupported;
+    // a is a group, currentColor is black, default values and px are supported, hidden elements are not drawn even if they are unsupported or have invalid properties;
     // text without content and a symbol not drawn by use draw nothing; a fill is right under any transform
     const auto image = draw( R"svg(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="2" transform="scale(1 0.5)" fill="currentColor" stroke-width="1px")svg"
         R"( style="stroke-dasharray: none; mask: none; marker: none; vector-effect: none"/></a>)"
         R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text>a</text></g><use display="none"/>)"
+        R"svg(<rect x="1" width="1" height="1" display="none" fill="url(#g)"/><g display="none" stroke-width="-1"><rect x="1" width="1" height="1"/></g>)svg"
+        R"svg(<rect x="1" width="1" height="1" fill="url(#g)" style="display: none"/><rect x="1" width="1" height="1" style="fill: url(#g); display: none"/>)svg"
         R"(<text/><symbol id="s"><rect width="2" height="1"/></symbol>)" );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );

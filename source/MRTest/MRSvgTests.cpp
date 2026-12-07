@@ -11,10 +11,12 @@
 namespace MR
 {
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 static Expected<Image> rasterize( const std::string& svg, const Vector2i& res )
 {
     return ImageLoad::fromSvg( svg.data(), svg.size(), res );
 }
+#endif
 
 // a file with symbols outside of any single code page in its name must be opened on Windows as well
 TEST( MRIOExtras, SvgUnicodeFileName )
@@ -28,8 +30,10 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     const auto loaded = LinesLoad::fromSvg( path );
     ASSERT_TRUE( loaded ) << loaded.error();
     EXPECT_EQ( loaded->topology.numValidVerts(), 2 );
+#ifndef MRIOEXTRAS_NO_FREETYPE
     const auto image = ImageLoad::fromSvg( path, { 10, 5 } );
     EXPECT_TRUE( image ) << image.error();
+#endif
 
     const auto absent = LinesLoad::fromSvg( folder / "absent.svg" );
     ASSERT_FALSE( absent );
@@ -58,8 +62,10 @@ TEST( MRIOExtras, SvgArcs )
         EXPECT_EQ( loaded->topology.numValidVerts(), numVerts ) << d;
         for ( const auto& p : loaded->points )
             EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
+#ifndef MRIOEXTRAS_NO_FREETYPE
         const auto image = rasterize( svg, { 24, 24 } );
         EXPECT_TRUE( image ) << d << ": " << image.error();
+#endif
     }
 
     // a relative command continues from the exact end of the arc
@@ -113,6 +119,7 @@ TEST( MRIOExtras, SvgRectDirection )
         EXPECT_GT( loaded->points[1_v].x, startX ) << rx;
     }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
     const auto draw = [] ( const std::string& shape )
     {
         return rasterize( R"(<svg viewBox="0 0 12 8"><)" + shape + R"( fill="none" stroke="#000" stroke-width="2" stroke-dasharray="3 2"/></svg>)", { 24, 16 } );
@@ -124,6 +131,7 @@ TEST( MRIOExtras, SvgRectDirection )
     EXPECT_TRUE( rect->pixels == path->pixels );
     // a dash through the start of a closed path has a join there instead of two caps, so the outer corner is filled
     EXPECT_EQ( ( *path )[Vector2i( 0, 15 )], Color::black() );
+#endif
 }
 
 // shapes without their geometry attributes or with empty ones are empty
@@ -133,11 +141,14 @@ TEST( MRIOExtras, SvgMissingAttributes )
     const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
     ASSERT_TRUE( loaded ) << loaded.error();
     EXPECT_EQ( loaded->topology.numValidVerts(), 0 );
+#ifndef MRIOEXTRAS_NO_FREETYPE
     const auto image = rasterize( svg, { 1, 1 } );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::transparent() );
+#endif
 }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 TEST( MRIOExtras, SvgRasterize )
 {
     // red top-left quadrant, and blue horizontal line 1 wide at y = 3
@@ -337,11 +348,17 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     ASSERT_TRUE( percentRoot ) << percentRoot.error();
     EXPECT_EQ( ( *percentRoot )[Vector2i( 0, 0 )], Color::black() );
 
-    for ( const Vector2i& res : { Vector2i( 0, 1 ), Vector2i( -1, 10 ), Vector2i( 32768, 1 ) } )
+    const std::pair<Vector2i, std::string> resolutions[] = {
+        { { 0, 1 }, "Invalid image resolution" },
+        { { -1, 10 }, "Invalid image resolution" },
+        { { 32768, 1 }, "Image resolution above 32767" },
+        { { 1, 32768 }, "Image resolution above 32767" },
+    };
+    for ( const auto& [res, error] : resolutions )
     {
         const auto invalid = rasterize( R"(<svg viewBox="0 0 2 1"/>)", res );
         ASSERT_FALSE( invalid ) << res.x << " " << res.y;
-        EXPECT_EQ( invalid.error(), "Invalid image resolution" );
+        EXPECT_EQ( invalid.error(), error );
     }
 
     // use can multiply the drawn elements beyond any limit: here 10^6 empty groups
@@ -415,6 +432,8 @@ TEST( MRIOExtras, SvgRasterizeFigmaIcon )
     EXPECT_EQ( ( *image )[Vector2i( 12, 12 )], Color( 0x1C, 0x9C, 0x01 ) );
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::transparent() );
 }
+
+#endif
 
 } // namespace MR
 #endif

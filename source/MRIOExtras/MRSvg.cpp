@@ -16,10 +16,12 @@
 #include <boost/fusion/include/adapt_struct.hpp>
 #include <boost/spirit/home/x3.hpp>
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_STROKER_H
+#endif
 
 #include <tinyxml2.h>
 
@@ -316,6 +318,7 @@ Expected<AffineXf2f> parseTransform( std::string_view str )
     return result;
 }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 // parses a number with an optional px unit; other units would be ignored, which gives wrong values
 Expected<float> parseNumber( std::string_view str )
 {
@@ -343,6 +346,7 @@ Expected<std::vector<unsigned>> parseRgb( std::string_view str )
         return unexpected( "Failed to parse color " + std::string( str ) );
     return results;
 }
+#endif
 
 Expected<std::vector<Path::Command>> parsePath( std::string_view str )
 {
@@ -423,6 +427,7 @@ void close( Contour2f& contour )
         contour.emplace_back( contour.front() );
 }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 // returns nullopt for none
 Expected<std::optional<Color>> parseColor( std::string_view str )
 {
@@ -747,6 +752,7 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     FT_Stroker_Export( stroker, &outline );
     return render( library, outline, color, canvas );
 }
+#endif
 
 class SvgLoader
 {
@@ -776,11 +782,14 @@ public:
         }
     }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
     Expected<Image> rasterize( const Vector2i& resolution )
     {
-        // FT_Span.x is short in older FreeType versions
-        if ( !( resolution.x > 0 && resolution.y > 0 && resolution.x <= 32767 && resolution.y <= 32767 ) )
+        if ( !( resolution.x > 0 && resolution.y > 0 ) )
             return unexpected( "Invalid image resolution" );
+        // FT_Span.x is short in older FreeType versions
+        if ( resolution.x > 32767 || resolution.y > 32767 )
+            return unexpected( "Image resolution above 32767" );
         // collects the elements that use can draw; style sheets restyle the drawn elements, so ignoring them would give a wrong image
         bool styleSheet = false;
         const auto collect = [&] ( const auto& self, XMLElement* elem ) -> void
@@ -942,7 +951,9 @@ private:
             canvas.blend( *layer, opacity );
         return {};
     }
+#endif
 
+private:
     Expected<Contours2f> parseChildren_( XMLElement* group ) const
     {
         Contours2f results;
@@ -1253,11 +1264,14 @@ private:
 
 private:
     tinyxml2::XMLDocument doc_;
-    // the root element if it is svg, elements by their ids, the elements being drawn by use to detect cycles, and the number of drawn elements
+    // the root element if it is svg
     XMLElement* svg_ = nullptr;
+#ifndef MRIOEXTRAS_NO_FREETYPE
+    // elements by their ids, the elements being drawn by use to detect cycles, and the number of drawn elements
     HashMap<std::string, XMLElement*> ids_;
     std::vector<const XMLElement*> useTargets_;
     size_t numDrawn_ = 0;
+#endif
 };
 
 } // namespace
@@ -1296,6 +1310,7 @@ MR_ADD_LINES_LOADER(IOFilter( "SVG (.svg)", "*.svg" ), fromSvg)
 
 } // namespace MR::LinesLoad
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
 namespace MR::ImageLoad
 {
 
@@ -1320,4 +1335,5 @@ Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resoluti
 }
 
 } // namespace MR::ImageLoad
+#endif
 #endif

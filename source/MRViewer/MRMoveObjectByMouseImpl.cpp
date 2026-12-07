@@ -31,17 +31,17 @@ void MoveObjectByMouseImpl::onDrawDialog() const
 
         if ( objects_.empty() )
         {
+            const int imguiCtrl = UI::getImGuiModPrimaryCtrl();
+            const int glfwCtrl = getGlfwModPrimaryCtrl();
             int mods = 0;
-            if ( ImGui::GetIO().KeyMods & ImGuiMod_Ctrl )
-                mods |= GLFW_MOD_CONTROL;
+            if ( ImGui::GetIO().KeyMods & imguiCtrl )
+                mods |= glfwCtrl;
             if ( ImGui::GetIO().KeyMods & ImGuiMod_Shift )
                 mods |= GLFW_MOD_SHIFT;
             if ( ImGui::GetIO().KeyMods & ImGuiMod_Alt )
                 mods |= GLFW_MOD_ALT;
-            if ( ImGui::GetIO().KeyMods & ImGuiMod_Super )
-                mods |= GLFW_MOD_SUPER;
-            if ( ImGui::GetIO().ConfigMacOSXBehaviors && bool( mods & GLFW_MOD_CONTROL ) != bool( mods & GLFW_MOD_SUPER ) )
-                mods ^= GLFW_MOD_CONTROL | GLFW_MOD_SUPER; // ImGui reports Cmd as Ctrl with Mac behaviors
+            if ( ImGui::GetIO().KeyMods & ( ImGuiMod_Ctrl | ImGuiMod_Super ) & ~imguiCtrl ) // the other one of Ctrl and Cmd
+                mods |= ( GLFW_MOD_CONTROL | GLFW_MOD_SUPER ) & ~glfwCtrl;
             expectedMode = modeFromPickModifiers_( mods );
             if ( expectedMode == TransformMode::Rotation || expectedMode == TransformMode::UniformScale || expectedMode == TransformMode::NonUniformScale )
                 pickObjects_( tempObjects, mods );

@@ -594,9 +594,10 @@ void blendLayer( Image& image, const Image& layer, float opacity )
             image.pixels[i] = bit_cast<Color>( over( byteMul( s, o ), bit_cast<std::uint32_t>( image.pixels[i] ) ) );
 }
 
-std::uint32_t premultiplied( const Color& color, float opacity )
+// the color with its alpha multiplied by the opacity of the paint, clamped as in SVG, and by the opacity of a shape drawn without a layer
+std::uint32_t premultiplied( const Color& color, float opacity, float shapeOpacity )
 {
-    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) ) );
+    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) * shapeOpacity ) );
     return byteMul( bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
 }
 
@@ -976,8 +977,11 @@ private:
                         return unexpected( "Negative SVG attribute " + std::string( attr ) );
                 }
 
-        // an element with opacity is drawn in a separate layer
+        // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke gets the same image faster by taking the opacity into its paint
         opacity = std::clamp( opacity, 0.f, 1.f );
+        float shapeOpacity = 1.f;
+        if ( shape && !( ( style.currentFill || style.fill ) && ( style.currentStroke || style.stroke ) ) )
+            std::swap( opacity, shapeOpacity );
         std::optional<Image> layer;
         Image& target = opacity < 1.f ? layer.emplace( transparentImage( image.resolution ) ) : image;
         if ( use )
@@ -1017,7 +1021,7 @@ private:
                 }
             if ( const auto color = style.currentFill ? style.color : style.fill )
             {
-                if ( auto res = fill( *contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
+                if ( auto res = fill( *contours, style.evenOdd, premultiplied( *color, style.fillOpacity, shapeOpacity ), target ); !res )
                     return res;
             }
             if ( const auto color = style.currentStroke ? style.color : style.stroke )
@@ -1037,7 +1041,7 @@ private:
                         return unexpected( "Unsupported SVG stroke wider than twice the radius of curvature" );
                 }
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
-                if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
+                if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity, shapeOpacity ), target ); !res )
                     return res;
             }
         }

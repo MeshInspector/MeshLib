@@ -176,15 +176,16 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
     if ( r.y < 0.f )
         r.y *= -1.f;
     const auto lam = div( p0_, r ).lengthSq();
+    // not std::sqrt( lam ): lam overflows for tiny radii, e.g. 1e-20
     if ( lam > 1.f )
-        r = r * std::sqrt( lam );
+        r = r * std::hypot( p0_.x / r.x, p0_.y / r.y );
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };
-    // slightly negative from rounding errors if the radius is half of the chord
-    const auto k1Sq = std::max( 0.f, sqr( r.x * r.y ) / rp_.lengthSq() - 1 );
+    // slightly negative from rounding errors if the radius is half of the chord; NaN goes first, so std::max keeps it for the check below
+    const auto k1Sq = std::max( sqr( r.x * r.y ) / rp_.lengthSq() - 1, 0.f );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
-    // the endpoints are too close for float, e.g. 1e-20 apart
+    // the endpoints are too close for float, e.g. 1e-20 apart, or the radii are huge, e.g. 1e20 (inf / inf)
     if ( !std::isfinite( k1 ) )
         return { p2 };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };

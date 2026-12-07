@@ -28,8 +28,9 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     EXPECT_TRUE( absent.error().starts_with( "Cannot open file for reading" ) ) << absent.error();
 }
 
-// arcs with the radius almost exactly half of the chord, with identical endpoints, which are omitted, with a zero radius or endpoints too close for float,
-// which are straight lines, with flags without separators, and with large coordinates or radii, whose rounding errors grow with the magnitude
+// arcs with the radius almost exactly half of the chord, with identical endpoints, which are omitted, with a zero radius, huge radii or endpoints too close for float,
+// which are straight lines, with tiny radii, which are scaled up to half of the chord, with flags without separators, and with large coordinates or radii,
+// whose rounding errors grow with the magnitude
 TEST( MRIOExtras, SvgArcs )
 {
     const std::pair<std::string, int> paths[] = {
@@ -38,6 +39,9 @@ TEST( MRIOExtras, SvgArcs )
         { "M0 0 A0 1 0 0 1 2 0", 2 },
         { "M0 0 A1 1 0 0 1 1e-20 0", 2 },
         { "M0 0 A1 1 0 0 1 1e-40 0", 2 },
+        { "M0 0 A1e20 1e20 0 0 1 1 1", 2 },
+        { "M0 0 A1e30 1 0 0 1 1 1", 2 },
+        { "M0 0 A1e-20 1e-20 0 0 1 1 0", 33 },
         { "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z", 67 },
         { "M100000.3 100000.7 A5.3 4.1 20 0 1 100007.1 100006.2", 33 },
         { "M0 0 A100000 100000 0 0 1 1 0", 33 },

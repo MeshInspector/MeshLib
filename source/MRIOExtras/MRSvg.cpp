@@ -561,16 +561,21 @@ Expected<void> applyStyle( const tinyxml2::XMLElement* elem, Style& style, float
         if ( auto r = applyProperty( style, opacity, name, value ); !r && res )
             res = std::move( r );
     };
-    for ( auto* attr = elem->FirstAttribute(); attr; attr = attr->Next() )
-        apply( attr->Name(), attr->Value() );
-    // style declarations take precedence over presentation attributes
-    if ( const char* declarations = elem->Attribute( "style" ) )
-        split( declarations, ";", [&] ( std::string_view decl )
+    // passes the style declarations to f until it returns true
+    const char* declarations = elem->Attribute( "style" );
+    const auto forDeclarations = [declarations] ( const auto& f )
+    {
+        return declarations && split( declarations, ";", [&f] ( std::string_view decl )
         {
-            if ( const auto colon = decl.find( ':' ); colon != decl.npos )
-                apply( trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) );
-            return false;
+            const auto colon = decl.find( ':' );
+            return colon != decl.npos && f( trim( decl.substr( 0, colon ) ), decl.substr( colon + 1 ) );
         } );
+    };
+    // style declarations take precedence over presentation attributes, so the overridden attributes give no errors and no values that inherit would keep
+    for ( auto* attr = elem->FirstAttribute(); attr; attr = attr->Next() )
+        if ( !forDeclarations( [attr] ( std::string_view name, std::string_view ) { return name == attr->Name(); } ) )
+            apply( attr->Name(), attr->Value() );
+    forDeclarations( [&apply] ( std::string_view name, std::string_view value ) { apply( name, value ); return false; } );
     return style.hidden ? Expected<void>{} : res;
 }
 
@@ -920,7 +925,7 @@ public:
                 return unexpected( !w ? w.error() : h.error() );
             viewBox = { Vector2f{}, Vector2f{ *w, *h } };
         }
-        const auto size = viewBox.size();
+        const auto size = viewBox.valid() ? viewBox.size() : Vector2f{};
         if ( !( size.x > 0.f && size.y > 0.f ) )
             return unexpected( "Empty SVG view box" );
 
@@ -989,10 +994,10 @@ private:
                         return unexpected( "Invalid " + std::string( attr ) + " " + value );
                 }
 
-        // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke gets the same image faster by taking the opacity into its paint
+        // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke, as a line whose fill draws nothing, gets the same image faster by taking the opacity into its paint
         opacity = std::clamp( opacity, 0.f, 1.f );
         float shapeOpacity = 1.f;
-        if ( shape && !( ( style.currentFill || style.fill ) && ( style.currentStroke || style.stroke ) ) )
+        if ( shape && !( name != "line" && ( style.currentFill || style.fill ) && ( style.currentStroke || style.stroke ) ) )
             std::swap( opacity, shapeOpacity );
         std::optional<Image> layer;
         Image& target = opacity < 1.f ? layer.emplace( transparentImage( image.resolution ) ) : image;

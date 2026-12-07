@@ -206,6 +206,19 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     ASSERT_TRUE( colors ) << colors.error();
     EXPECT_EQ( ( *colors )[Vector2i( 0, 0 )], Color( 128, 0, 127, 255 ) );
     EXPECT_EQ( ( *colors )[Vector2i( 1, 0 )], Color( 170, 85, 0, 192 ) );
+
+    // a line draws no fill, so its opacity gives the same image as the opacity of its group
+    const auto line = [] ( const std::string& groupOpacity, const std::string& lineOpacity )
+    {
+        return rasterize( R"(<svg viewBox="0 0 8 8"><g opacity=")" + groupOpacity + R"("><line x1="0.3" y1="1.2" x2="7.4" y2="6.1" stroke="#000" stroke-width="2" opacity=")"
+            + lineOpacity + R"("/></g></svg>)", { 8, 8 } );
+    };
+    const auto own = line( "1", "0.5" );
+    ASSERT_TRUE( own ) << own.error();
+    const auto group = line( "0.5", "1" );
+    ASSERT_TRUE( group ) << group.error();
+    EXPECT_TRUE( own->pixels == group->pixels );
+    EXPECT_EQ( ( *own )[Vector2i( 4, 3 )], Color( 0, 0, 0, 128 ) );
 }
 
 TEST( MRIOExtras, SvgRasterizeUse )
@@ -378,6 +391,15 @@ TEST( MRIOExtras, SvgRasterizeInherit )
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color( 255, 0, 0 ) );
     EXPECT_EQ( ( *image )[Vector2i( 2, 2 )], Color::transparent() );
     EXPECT_EQ( ( *image )[Vector2i( 5, 1 )], Color::black() );
+
+    // a style declaration overrides the presentation attribute, also by inherit and without the attribute's error: a blue and a red square, and a stroke 1 wide at y = 2.5
+    const auto declared = rasterize( R"svg(<svg viewBox="0 0 2 4"><g fill="#00f"><rect width="1" height="1" fill="#f00" style="fill: inherit"/>)svg"
+        R"svg(<rect y="1" width="1" height="1" fill="url(#g)" style="fill: #f00"/><path d="M1 2.5h1" stroke="#000" stroke-width="4" style="stroke-width: inherit"/></g></svg>)svg", { 2, 4 } );
+    ASSERT_TRUE( declared ) << declared.error();
+    EXPECT_EQ( ( *declared )[Vector2i( 0, 3 )], Color( 0, 0, 255 ) );
+    EXPECT_EQ( ( *declared )[Vector2i( 0, 2 )], Color( 255, 0, 0 ) );
+    for ( int y = 0; y < 4; ++y )
+        EXPECT_EQ( ( *declared )[Vector2i( 1, y )], y == 1 ? Color::black() : Color::transparent() ) << y;
 }
 
 // elements and attributes that would be drawn wrong give errors
@@ -461,9 +483,18 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         EXPECT_EQ( image.error(), error );
     }
 
-    const auto unsupportedAspect = rasterize( R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)", { 2, 2 } );
-    ASSERT_FALSE( unsupportedAspect );
-    EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
+    const std::pair<std::string, std::string> roots[] = {
+        { R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)", "Unsupported SVG attribute preserveAspectRatio" },
+        // negative sizes give no view box
+        { R"(<svg viewBox="0 0 -2 1"/>)", "Empty SVG view box" },
+        { R"(<svg width="2" height="-1"/>)", "Empty SVG view box" },
+    };
+    for ( const auto& [root, error] : roots )
+    {
+        const auto invalid = rasterize( root, { 2, 2 } );
+        ASSERT_FALSE( invalid ) << root;
+        EXPECT_EQ( invalid.error(), error );
+    }
 
     // the size of the root is ignored when it has a view box, and px is the default unit of geometry
     const auto percentRoot = rasterize( R"(<svg width="100%" height="100%" viewBox="0 0 2 1"><rect width="1px" height="1"/></svg>)", { 2, 1 } );

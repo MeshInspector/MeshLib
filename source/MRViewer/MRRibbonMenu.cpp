@@ -149,6 +149,8 @@ void RibbonMenu::drawAdditionalWindows()
         drawActiveBlockingDialog_();
         drawActiveNonBlockingDialogs_();
     }
+    else if ( menuUIConfig_.alwaysDrawProgressBar )
+        ProgressBar::setup(); // the top panel sets it up otherwise
 
     if ( cShowTopPanel && menuUIConfig_.drawToolbar )
     {
@@ -167,6 +169,8 @@ void RibbonMenu::drawAdditionalWindows()
 
     if ( cShowAny )
         draw_helpers();
+    else if ( menuUIConfig_.alwaysDrawModalMessages )
+        drawModalMessage_(); // draw_helpers draws it otherwise
 
     if ( menuUIConfig_.drawNotifications )
         drawNotifications_();

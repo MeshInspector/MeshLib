@@ -85,11 +85,23 @@ TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
     EXPECT_EQ( cubeCut.count(), 0 );
 }
 
+// edge lengths with pseudo-random factors in [1,2), which make the minimal cut unique
+static EdgeMetric randomLengthMetric( const Mesh& mesh )
+{
+    return [&mesh] ( EdgeId e )
+    {
+        const auto ue = e.undirected();
+        return mesh.edgeLength( ue ) * ( 1 + ( ( unsigned( ue ) * 2654435761u ) >> 16 ) % 16 / 16.0f );
+    };
+}
+
+// the tests below have the seeds on the ends of a long tube, where augmenting paths are long and push-relabel takes over
+constexpr int cLongTubeSegments = 32;
+constexpr int cLongTubeRings = 301;
+
 TEST( MRMesh, SegmentByGraphCutLongPaths )
 {
-    // long tube with the seeds on its ends, where augmenting paths are long
-    constexpr int numSegments = 32;
-    const auto mesh = makeNeckTube( numSegments, false, 301 );
+    const auto mesh = makeNeckTube( cLongTubeSegments, false, cLongTubeRings );
     const auto& topology = mesh.topology;
     FaceBitSet lo( topology.faceSize() ), hi( topology.faceSize() );
     for ( auto f : topology.getValidFaces() )
@@ -98,12 +110,7 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
         lo.set( f, z < -0.98f );
         hi.set( f, z > 0.98f );
     }
-    // edge lengths with pseudo-random factors in [1,2)
-    const EdgeMetric metric = [&] ( EdgeId e )
-    {
-        const auto ue = e.undirected();
-        return mesh.edgeLength( ue ) * ( 1 + ( ( unsigned( ue ) * 2654435761u ) >> 16 ) % 16 / 16.0f );
-    };
+    const auto metric = randomLengthMetric( mesh );
     auto cutCost = [&] ( const FaceBitSet& fs )
     {
         double res = 0;
@@ -119,12 +126,10 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
     const auto fromLo = segmentByGraphCut( topology, lo, hi, metric );
     EXPECT_TRUE( lo.is_subset_of( fromLo ) );
     EXPECT_FALSE( hi.intersects( fromLo ) );
-    // minimal cut has the same cost in the opposite direction
+    // the same minimal cut is found in the opposite direction
     const auto fromHi = segmentByGraphCut( topology, hi, lo, metric );
-    EXPECT_TRUE( hi.is_subset_of( fromHi ) );
-    EXPECT_FALSE( lo.intersects( fromHi ) );
+    EXPECT_EQ( fromLo, topology.getValidFaces() - fromHi );
     const auto cost = cutCost( fromLo );
-    EXPECT_NEAR( cost, cutCost( fromHi ), 1e-4 * cost );
 
     // and not larger cost than of any cut along one ring
     double minRingCost = DBL_MAX;
@@ -137,6 +142,41 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
     }
     EXPECT_LE( cost, minRingCost * ( 1 + 1e-4 ) );
     EXPECT_GT( cost, 0.5 * minRingCost );
+}
+
+TEST( MRMesh, FillContourLeftByGraphCutLongPaths )
+{
+    const auto mesh = makeNeckTube( cLongTubeSegments, false, cLongTubeRings );
+    const auto& topology = mesh.topology;
+    // two rings near the ends of the tube, both with the upper faces on the left, so the flow goes between them along the tube
+    std::vector<EdgePath> contours;
+    FaceBitSet lefts( topology.faceSize() ), rights( topology.faceSize() );
+    UndirectedEdgeBitSet contourEdges( topology.undirectedEdgeSize() );
+    for ( int k : { 3, cLongTubeRings - 4 } )
+    {
+        auto& contour = contours.emplace_back();
+        for ( int j = 0; j < cLongTubeSegments; ++j )
+        {
+            const auto e = topology.findEdge( VertId( k * cLongTubeSegments + j ), VertId( k * cLongTubeSegments + ( j + 1 ) % cLongTubeSegments ) );
+            ASSERT_TRUE( e.valid() );
+            contour.push_back( e );
+            contourEdges.set( e.undirected() );
+            lefts.set( topology.left( e ) );
+            rights.set( topology.right( e ) );
+        }
+    }
+    const auto metric = randomLengthMetric( mesh );
+    const auto filled = fillContourLeftByGraphCut( topology, contours, metric );
+    EXPECT_TRUE( lefts.is_subset_of( filled ) );
+    EXPECT_FALSE( rights.intersects( filled ) );
+
+    // same as the cut between the faces on two sides of the contours, where no flow passes through the contours due to FLT_MAX metric
+    const auto segmented = segmentByGraphCut( topology, lefts, rights,
+        [&] ( EdgeId e ) { return contourEdges.test( e.undirected() ) ? FLT_MAX : metric( e ); } );
+    EXPECT_EQ( filled, segmented );
+    // the cut is between the rings
+    EXPECT_GT( filled.count(), lefts.count() );
+    EXPECT_LT( filled.count(), topology.numValidFaces() - rights.count() );
 }
 
 } //namespace MR

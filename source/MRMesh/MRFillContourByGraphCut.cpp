@@ -22,6 +22,7 @@ namespace MR
 static constexpr int Left = 0;
 static constexpr int Right = 1;
 
+// the capacity of contour edges before the search; the edges with this or larger metric value pass no flow
 static constexpr float ContourEdge = FLT_MAX;
 
 class SlotTag;
@@ -114,7 +115,9 @@ private:
     void adapt_( int side );
     // makes the neighbor in slot s the parent of f
     void setParent_( FaceId f, SlotId s, int side );
-    // converts f in orphan, writing cached capacity to its parent back into slots_
+    // writes cached capacity of the edge from f to its parent back into slots_
+    void uncache_( FaceId f, int side );
+    // converts f in orphan
     void addOrphan_( FaceId f, int side );
     // tests whether grand is a grandparent of child
     bool isGrandparent_( FaceId child, FaceId grand ) const;
@@ -126,7 +129,8 @@ private:
     void addActive_( FaceId f, int label );
     void addInactive_( FaceId f, int label );
     void removeInactive_( FaceId f, int label );
-    // pushes the excess of f to its neighbors with relabeling of f as necessary
+    // pushes the excess of f to its neighbors with relabeling of f as necessary;
+    // here and below not-a-number capacity, possible after an overflow of huge metric values, is not residual
     void discharge_( FaceId f );
     // layer g became empty, so all faces with larger labels cannot reach source faces
     void gap_( int g );
@@ -182,7 +186,10 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
             slot.back = bs;
             // both capacities of an edge are written by one thread
             if ( e.even() )
-                slot.cap = slots_[bs].cap = metric( e );
+            {
+                const auto m = metric( e );
+                slot.cap = slots_[bs].cap = m < ContourEdge ? m : 0;
+            }
         }
         assert( s == firstSlot_[f + 1] );
     } );
@@ -359,7 +366,7 @@ void GraphCut::setParent_( FaceId f, SlotId s, int side )
     cachePath_[f] = CachePath{ slots_[s].nei, treeCapacity_( s, side ) };
 }
 
-void GraphCut::addOrphan_( FaceId f, int side )
+inline void GraphCut::uncache_( FaceId f, int side )
 {
     const auto s = parentSlot_( f );
     assert( s );
@@ -370,6 +377,11 @@ void GraphCut::addOrphan_( FaceId f, int side )
     assert( cached >= 0 && treeCapacity >= cached );
     backCapacity += treeCapacity - cached;
     treeCapacity = cached;
+}
+
+void GraphCut::addOrphan_( FaceId f, int side )
+{
+    uncache_( f, side );
     state_[f] &= 3;
     cachePath_[f].parent = FaceId{};
 #ifndef NDEBUG
@@ -567,15 +579,9 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
     // return the capacities of tree edges in slots_ (each edge is written from its child face only), and leave only seed faces (tree roots) in state_
     ParallelFor( state_, [&]( FaceId f )
     {
-        if ( const auto s = parentSlot_( f ) )
+        if ( parentSlot_( f ) )
         {
-            const int side = isSide_( f, Left ) ? Left : Right;
-            const auto bs = slots_[s].back;
-            auto & treeCapacity = slots_[side == Left ? bs : s].cap;
-            auto & backCapacity = slots_[side == Left ? s : bs].cap;
-            const auto cached = cachePath_[f].capacityToParent;
-            backCapacity += treeCapacity - cached;
-            treeCapacity = cached;
+            uncache_( f, isSide_( f, Left ) ? Left : Right );
             state_[f] = 0;
         }
     } );
@@ -614,7 +620,7 @@ FaceBitSet GraphCut::pushRelabel_( const ProgressCallback& progress, size_t numC
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
             auto & slot = slots_[s];
-            if ( slot.cap <= 0 || state_[slot.nei] == Right + 1 )
+            if ( !( slot.cap > 0 ) || state_[slot.nei] == Right + 1 )
                 continue;
             if ( state_[slot.nei] == 0 )
                 sinkSlots_.push_back( s );
@@ -711,7 +717,7 @@ void GraphCut::discharge_( FaceId f )
         for ( ; s < s1; ++s )
         {
             auto & slot = slots_[s];
-            if ( slot.cap <= 0 )
+            if ( !( slot.cap > 0 ) )
                 continue;
             const auto r = slot.nei;
             auto & nr = nodes_[r];
@@ -747,7 +753,7 @@ void GraphCut::discharge_( FaceId f )
         for ( s = s0; s < s1; ++s )
         {
             const auto & slot = slots_[s];
-            if ( slot.cap <= 0 )
+            if ( !( slot.cap > 0 ) )
                 continue;
             const auto l = nodes_[slot.nei].label;
             if ( l < minLabel )
@@ -780,10 +786,10 @@ void GraphCut::release_( int parts )
     {
         auto & slot = slots_[s];
         auto & n = nodes_[slot.nei];
-        if ( n.label >= n_ || slot.cap <= 0 )
+        if ( n.label >= n_ || !( slot.cap > 0 ) )
             continue;
         const auto d = parts > 1 ? slot.cap / parts : slot.cap;
-        if ( d <= 0 )
+        if ( !( d > 0 ) )
             continue;
         if ( n.excess == 0 )
         {
@@ -833,7 +839,7 @@ void GraphCut::globalRelabel_()
             if ( !r )
                 continue;
             auto & nr = nodes_[r];
-            if ( nr.label != n_ || slots_[slot.back].cap <= 0 || state_[r] != 0 )
+            if ( nr.label != n_ || !( slots_[slot.back].cap > 0 ) || state_[r] != 0 )
                 continue;
             nr.label = label;
             queue_.push_back( r );

@@ -1118,7 +1118,8 @@ DecimateResult MeshDecimator::run()
             }
             if ( canCollapseRes.status != CollapseStatus::Ok )
             {
-                if ( topQE.x.edgeOp != EdgeOp::CollapseOtherEnd && geomFail_( canCollapseRes.status ) )
+                // a flip element that became a failed collapse is not retried: the retry can become the same flip again, endlessly
+                if ( ( topQE.x.edgeOp == EdgeOp::CollapseOptPos || topQE.x.edgeOp == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
                 {
                     // after the optimal position try the end with smaller error, then the other end
                     addInQueue_( ue, topQE.x.edgeOp == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );

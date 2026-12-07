@@ -394,4 +394,47 @@ TEST( MRMesh, InTreePathBuilder )
         }
 }
 
+TEST( MRMesh, FindShortestEquivalentLoopsInRegion )
+{
+    // torus stretched along x, so the loops around its tube are the shortest at x = 0
+    constexpr int primaryResolution = 16, secondaryResolution = 8;
+    auto torus = makeTorus( 1.0f, 0.3f, primaryResolution, secondaryResolution );
+    for ( auto & p : torus.points )
+        p.x *= 2;
+    const auto & topology = torus.topology;
+
+    // the loop around the tube at 45 degrees from x axis
+    EdgeLoop loop;
+    for ( int i = 0; i < secondaryResolution; ++i )
+    {
+        const int j = primaryResolution / 8;
+        loop.push_back( topology.findEdge( VertId( i * primaryResolution + j ), VertId( ( i + 1 ) % secondaryResolution * primaryResolution + j ) ) );
+    }
+    ASSERT_TRUE( isEdgeLoop( topology, loop ) );
+
+    // the half of the torus containing the loop and one of two shortest loops
+    FaceBitSet region( topology.faceSize() );
+    for ( auto f : topology.getValidFaces() )
+        region.set( f, torus.triCenter( f ).y > 0 );
+
+    auto check = [&]( const FaceBitSet * rgn )
+    {
+        const auto res = findShortestEquivalentLoops( { torus, rgn }, loop );
+        ASSERT_EQ( res.size(), 1 );
+        EXPECT_EQ( res[0].size(), secondaryResolution );
+        for ( auto e : res[0] )
+        {
+            // not on the boundary of the region
+            EXPECT_TRUE( topology.isInnerEdge( e, rgn ) );
+            EXPECT_NEAR( torus.orgPnt( e ).x, 0, 1e-6f );
+            if ( rgn )
+            {
+                EXPECT_GT( torus.orgPnt( e ).y, 0 );
+            }
+        }
+    };
+    check( nullptr );
+    check( &region );
+}
+
 } //namespace MR

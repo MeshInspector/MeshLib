@@ -23,6 +23,9 @@ static constexpr int Left = 0;
 static constexpr int Right = 1;
 
 static constexpr float ContourEdge = FLT_MAX;
+// larger metric values are reduced to it; the sum of two opposite capacities of an edge stays constant during the search,
+// and it must be below ContourEdge, so that after any flow no capacity overflows or is taken for a contour edge
+static constexpr float MaxCapacity = FLT_MAX * 0.499f;
 
 class SlotTag;
 /// id of a dual edge going out of a face; the dual edges of each face have consecutive ids
@@ -139,7 +142,7 @@ GraphCut::GraphCut( const MeshTopology & topology, const EdgeMetric & metric ) :
             slot.back = bs;
             // both capacities of an edge are written by one thread
             if ( e.even() )
-                slot.cap = slots_[bs].cap = metric( e );
+                slot.cap = slots_[bs].cap = std::min( metric( e ), MaxCapacity );
         }
         assert( s == firstSlot_[f + 1] );
     } );

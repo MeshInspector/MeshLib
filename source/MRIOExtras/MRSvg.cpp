@@ -589,7 +589,8 @@ void blendLayer( Image& image, const Image& layer, float opacity )
 
 std::uint32_t premultiplied( const Color& color, float opacity )
 {
-    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) ) );
+    // max with 0 first turns NaN into 0, while std::clamp would pass NaN to lround, whose result is unspecified then
+    const auto a = std::uint32_t( std::lround( color.a * std::min( std::max( 0.f, opacity ), 1.f ) ) );
     return byteMul( bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
 }
 
@@ -922,9 +923,10 @@ private:
         const bool shape = !group && !unsupported;
         const char* t = elem->Attribute( "transform" );
         const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
+        if ( elemXf )
+            xf = xf * *elemXf;
         // curves get fewer than 32 segments where that keeps them within 0.05 pixels, since the Frobenius norm bounds the scale from above
-        const auto a = ( elemXf ? xf * *elemXf : xf ).A;
-        auto contours = shape ? parseElement_( elem, 0.05f / a.norm() ) : Expected<Contours2f>{};
+        auto contours = shape ? parseElement_( elem, 0.05f / xf.A.norm() ) : Expected<Contours2f>{};
         if ( !contours )
             return unexpected( std::move( contours.error() ) );
         // omitting unknown elements and empty shapes
@@ -933,7 +935,6 @@ private:
 
         if ( !elemXf )
             return unexpected( std::move( elemXf.error() ) );
-        xf = xf * *elemXf;
         if ( use )
             xf = xf * AffineXf2f::translation( { elem->FloatAttribute( "x" ), elem->FloatAttribute( "y" ) } );
         float opacity = 1.f;
@@ -941,11 +942,18 @@ private:
             return res;
         if ( unsupported )
             return unexpected( "Unsupported SVG element " + std::string( name ) );
-        // the shared readers of geometry attributes ignore units, which would give a wrong size
+        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative radii, which are errors in SVG
         if ( shape || use )
             for ( const char* attr : { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2" } )
-                if ( const char* value = elem->Attribute( attr ); value && !parser::parseNumber( value ) )
-                    return unexpected( "Failed to parse number " + std::string( value ) );
+                if ( const char* value = elem->Attribute( attr ) )
+                {
+                    const auto number = parser::parseNumber( value );
+                    if ( !number )
+                        return unexpected( "Failed to parse number " + std::string( value ) );
+                    // the radii are the only attributes here starting with r
+                    if ( attr[0] == 'r' && *number < 0.f )
+                        return unexpected( "Negative SVG radius " + std::string( attr ) );
+                }
 
         // an element with opacity is drawn in a separate layer
         opacity = std::clamp( opacity, 0.f, 1.f );

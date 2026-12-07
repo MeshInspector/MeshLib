@@ -200,9 +200,11 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     ASSERT_TRUE( element ) << element.error();
     EXPECT_EQ( ( *element )[Vector2i( 2, 4 )], Color( 255, 255, 255, 128 ) );
 
-    // red of alpha 128, by fill-opacity and by opacity, over opaque blue leaves 127 blue, and over green of alpha 128 gives alpha 192 of 2/3 red and 1/3 green
+    // red of alpha 128, by fill-opacity and by opacity, over opaque blue leaves 127 blue, and over green of alpha 128 gives alpha 192 of 2/3 red and 1/3 green;
+    // NaN fill-opacity draws nothing
     const auto colors = rasterize( R"(<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="#00f"/><rect x="1" width="1" height="1" fill="#0f0" fill-opacity="0.5"/>)"
-        R"(<rect width="1" height="1" fill="#f00" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="#f00" opacity="0.5"/></svg>)", { 2, 1 } );
+        R"(<rect width="1" height="1" fill="#f00" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="#f00" opacity="0.5"/>)"
+        R"(<rect width="2" height="1" fill-opacity="nan"/></svg>)", { 2, 1 } );
     ASSERT_TRUE( colors ) << colors.error();
     EXPECT_EQ( ( *colors )[Vector2i( 0, 0 )], Color( 128, 0, 127, 255 ) );
     EXPECT_EQ( ( *colors )[Vector2i( 1, 0 )], Color( 170, 85, 0, 192 ) );
@@ -279,20 +281,29 @@ TEST( MRIOExtras, SvgRasterizeSmallCircle )
     EXPECT_NEAR( area, PI_F, 0.15f );
 }
 
-// curves with NaN numbers of segments for the tolerance get 32 segments: an arc too flat for float angles, and negative radii
+// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and is drawn
 TEST( MRIOExtras, SvgRasterizeDegenerateCurves )
 {
-    const std::string shapes[] = {
-        R"(<path d="M0 0 A1e8 1e8 0 0 1 1 0" fill="none" stroke="#000"/>)",
-        R"(<circle r="-2" fill="none" stroke="#000" stroke-linecap="round"/>)",
-        R"(<circle r="-2"/>)",
-        R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)",
-    };
-    for ( const auto& shape : shapes )
+    const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M0 0 A1e8 1e8 0 0 1 1 0" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
+    ASSERT_TRUE( image ) << image.error();
+    EXPECT_LT( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 64 );
+}
+
+// curves are flattened by their size in pixels, so a circle scaled by a group, use or its own transform gets the same segments as the circle drawn at that size
+TEST( MRIOExtras, SvgRasterizeScaledCurves )
+{
+    const auto draw = [] ( const std::string& shapes )
     {
-        const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8">)" + shape + "</svg>", { 8, 8 } );
-        ASSERT_TRUE( image ) << shape << ": " << image.error();
-        EXPECT_LT( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 64 ) << shape;
+        return rasterize( R"(<svg viewBox="-17 -17 34 34">)" + shapes + "</svg>", { 34, 34 } );
+    };
+    const auto direct = draw( R"(<circle r="16"/>)" );
+    ASSERT_TRUE( direct ) << direct.error();
+    for ( const std::string shapes : { R"svg(<g transform="scale(16)"><circle r="1"/></g>)svg", R"svg(<defs><circle id="c" r="1"/></defs><use href="#c" transform="scale(16)"/>)svg",
+        R"svg(<circle r="1" transform="scale(16)"/>)svg" } )
+    {
+        const auto scaled = draw( shapes );
+        ASSERT_TRUE( scaled ) << shapes << ": " << scaled.error();
+        EXPECT_TRUE( scaled->pixels == direct->pixels ) << shapes;
     }
 }
 
@@ -368,6 +379,10 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<circle r="2mm"/>)", "Failed to parse number 2mm" },
         { R"svg(<defs><rect id="a" width="1" height="1"/></defs><use href="#a" x="1em"/>)svg", "Failed to parse number 1em" },
         { R"(<g stroke-dasharray="1px 2em"/>)", "Invalid stroke-dasharray 1px 2em" },
+        // negative radii are errors in SVG, and a rect would draw loops at its corners
+        { R"(<circle r="-2"/>)", "Negative SVG radius r" },
+        { R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)", "Negative SVG radius rx" },
+        { R"(<ellipse rx="1" ry="-1"/>)", "Negative SVG radius ry" },
     };
     for ( const auto& [shapes, error] : errors )
     {

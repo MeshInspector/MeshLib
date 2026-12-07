@@ -40,6 +40,8 @@ void MoveObjectByMouseImpl::onDrawDialog() const
                 mods |= GLFW_MOD_ALT;
             if ( ImGui::GetIO().KeyMods & ImGuiMod_Super )
                 mods |= GLFW_MOD_SUPER;
+            if ( ImGui::GetIO().ConfigMacOSXBehaviors && bool( mods & GLFW_MOD_CONTROL ) != bool( mods & GLFW_MOD_SUPER ) )
+                mods ^= GLFW_MOD_CONTROL | GLFW_MOD_SUPER; // ImGui reports Cmd as Ctrl with Mac behaviors
             expectedMode = modeFromPickModifiers_( mods );
             if ( expectedMode == TransformMode::Rotation || expectedMode == TransformMode::UniformScale || expectedMode == TransformMode::NonUniformScale )
                 pickObjects_( tempObjects, mods );

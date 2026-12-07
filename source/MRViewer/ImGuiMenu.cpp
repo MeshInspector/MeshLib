@@ -259,6 +259,8 @@ static bool hasGlfwBackend()
 static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>& realKeyModifiers )
 {
     auto& io = ImGui::GetIO();
+    if ( io.ConfigMacOSXBehaviors && bool( mods & GLFW_MOD_CONTROL ) != bool( mods & GLFW_MOD_SUPER ) )
+        mods ^= GLFW_MOD_CONTROL | GLFW_MOD_SUPER; // as ImGui swaps Cmd and Ctrl of real key events with Mac behaviors
     auto force = [&] ( int glfwMod, ImGuiKey key, bool& ioKey )
     {
         if ( !( mods & glfwMod ) )

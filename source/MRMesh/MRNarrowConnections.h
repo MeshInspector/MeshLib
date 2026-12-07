@@ -23,6 +23,7 @@ struct NarrowConnectionsSettings
     /// the neighborhoods are checked only around the vertices uniformly sampled
     /// with the Euclidean distance of this factor multiplied by radius between them;
     /// 0 means no sampling: the neighborhoods of all vertices are checked (much slower)
+    /// with a factor larger than 1 the neighborhoods leave gaps, and a narrow part can be selected only in pieces
     float sampleDistanceFactor = 0.5f;
 };
 

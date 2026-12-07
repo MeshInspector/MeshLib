@@ -594,7 +594,7 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         R"svg(<rect x="1" width="1" height="1" display="none" fill="url(#g)"/><g display="none" stroke-width="-1"><rect x="1" width="1" height="1"/></g>)svg"
         R"svg(<rect x="1" width="1" height="1" fill="url(#g)" style="display: none"/><rect x="1" width="1" height="1" style="fill: url(#g); display: none"/>)svg"
         R"(<rect x="1" width="1" height="1" display="none" style="display: "/><circle cx="1.5" cy="0.5" style="r: 0.5px; display: none"/>)"
-        R"(<g display="none" style="transform: rotate(45deg); transform-origin: center"/><g style="x: 1px; width: 2px"/>)"
+        R"svg(<g display="none" style="transform: rotate(45deg); transform-origin: center"/><g display="none" transform="scale(2)" transform-origin="1 1"/><g style="x: 1px; width: 2px"/>)svg"
         R"svg(<text/><path d="" fill="url(#g)"/><symbol id="s" style="width: 1px"><rect width="2" height="1"/></symbol><clipPath style="transform: scale(2)"/>)svg" );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );

@@ -10,6 +10,7 @@
 #include "MRMesh/MRVisualObject.h"
 #include "MRMesh/MRObjectMesh.h"
 #include <MRMesh/MRSceneRoot.h>
+#include "MRClipboard.h"
 #include "MRColorTheme.h"
 #include "MRCommandLoop.h"
 #include "MRViewport.h"
@@ -219,6 +220,16 @@ void ImGuiMenu::initBackend()
     // may duplicate an existing resize callback (resizeEmsCanvas in MRViewer.cpp)
 #ifdef __EMSCRIPTEN__
     ImGui_ImplGlfw_InstallEmscriptenCallbacks( viewer->window, "#canvas" );
+
+    // GLFW has no clipboard in the browser
+    auto& platformIO = ImGui::GetPlatformIO();
+    platformIO.Platform_SetClipboardTextFn = [] ( ImGuiContext*, const char* text ) { ( void )SetClipboardText( text ); };
+    platformIO.Platform_GetClipboardTextFn = [] ( ImGuiContext* )
+    {
+        static std::string text;
+        text = *GetClipboardText();
+        return text.c_str();
+    };
 #endif
 }
 

@@ -2015,7 +2015,6 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
     ImGui::Text( "%s", _tr( "Transform Data" ) );
     semiBoldFont.popFont();
 
-#if !defined( __EMSCRIPTEN__ )
     if ( UI::button( _tr( "Copy" ), /*active=*/allSame, Vector2f( buttonSize, 0 ) ) )
     {
         Json::Value root;
@@ -2025,8 +2024,13 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
             spdlog::warn( res.error() );
         ImGui::CloseCurrentPopup();
     }
+#ifdef __EMSCRIPTEN__
+    // the browser gives its clipboard to the page only on Ctrl/Cmd+V, so that key pastes here
+    const bool pasteKey = ImGui::IsKeyChordPressed( UI::getImGuiModPrimaryCtrl() | ImGuiKey_V );
+#else
+    const bool pasteKey = false;
 #endif
-    if ( ImGui::IsWindowAppearing() )
+    if ( ImGui::IsWindowAppearing() || pasteKey )
     {
         if ( auto text = GetClipboardText() )
             transformClipboardText_ = *text;
@@ -2040,7 +2044,7 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
         {
             if ( auto tr = deserializeTransform( *root ) )
             {
-                if ( UI::button( _tr( "Paste" ), Vector2f( buttonSize, 0 ) ) )
+                if ( UI::button( _tr( "Paste" ), Vector2f( buttonSize, 0 ) ) || pasteKey )
                 {
                     applyXfToAll( tr->xf, _t( "Paste Transform" ) );
                     uniformScale_ = tr->uniformScale;

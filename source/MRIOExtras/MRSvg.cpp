@@ -176,8 +176,9 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
     if ( r.y < 0.f )
         r.y *= -1.f;
     const auto lam = div( p0_, r ).lengthSq();
+    // not std::sqrt( lam ): lam overflows for tiny radii, e.g. 1e-20
     if ( lam > 1.f )
-        r = r * std::sqrt( lam );
+        r = r * std::hypot( p0_.x / r.x, p0_.y / r.y );
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };

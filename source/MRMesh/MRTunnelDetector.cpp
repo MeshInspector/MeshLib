@@ -10,7 +10,6 @@
 #include "MRParallelFor.h"
 #include "MRFillContourByGraphCut.h"
 #include "MRMeshPatch.h"
-#include "MRBitSetParallelFor.h"
 #include "MRRingIterator.h"
 #include "MRPch/MRTBB.h"
 
@@ -595,92 +594,6 @@ Expected<void> eliminateTunnels( Mesh& mesh, const FillHoleNicelySettings& fillS
 Expected<void> eliminateTunnels( Mesh& mesh, const FaceBitSet* region, const DetectTunnelSettings& detectSettings )
 {
     return eliminateTunnels( mesh, {}, region, detectSettings );
-}
-
-Expected<VertBitSet> findMultiBoundaryNeighborhoodVerts( const Mesh& mesh, float radius, const ProgressCallback& cb )
-{
-    MR_TIMER;
-    const auto& topology = mesh.topology;
-    const auto metric = edgeLengthMetric( mesh );
-
-    struct ThreadData
-    {
-        EdgePathsBuilder builder;
-        VertBitSet reached;
-        std::vector<VertId> reachedList;
-        FaceBitSet region;
-        std::vector<FaceId> regionList;
-        EdgeLoop loop;
-    };
-    tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
-
-    VertBitSet res( topology.vertSize() );
-    if ( !BitSetParallelFor( topology.getValidVerts(), tls, [&]( VertId v, ThreadData& td )
-    {
-        if ( td.reached.size() != topology.vertSize() )
-            td.reached.resize( topology.vertSize() );
-        if ( td.region.size() != topology.faceSize() )
-            td.region.resize( topology.faceSize() );
-
-        td.builder.reset( metric );
-        td.builder.addStart( v, 0 );
-        while ( td.builder.doneDistance() <= radius )
-        {
-            const auto u = td.builder.growOneEdge().v;
-            td.reached.set( u );
-            td.reachedList.push_back( u );
-        }
-
-        // same as getInnerFaces( topology, td.reached ), but in time proportional to the region size and not to the mesh size
-        for ( auto u : td.reachedList )
-        {
-            for ( auto e : orgRing( topology, u ) )
-            {
-                const auto f = topology.left( e );
-                if ( !f || td.region.test( f ) )
-                    continue;
-                VertId a, b, c;
-                topology.getLeftTriVerts( e, a, b, c );
-                if ( td.reached.test( b ) && td.reached.test( c ) )
-                {
-                    td.region.set( f );
-                    td.regionList.push_back( f );
-                }
-            }
-        }
-
-        // every boundary edge belongs to exactly one boundary loop, so there are several loops iff the first one does not take all of them
-        EdgeId firstBd;
-        size_t numBd = 0;
-        for ( auto f : td.regionList )
-        {
-            for ( auto e : leftRing( topology, f ) )
-            {
-                const auto r = topology.right( e );
-                if ( r && td.region.test( r ) )
-                    continue;
-                if ( !firstBd )
-                    firstBd = e;
-                ++numBd;
-            }
-        }
-        if ( firstBd )
-        {
-            trackLeftBoundaryLoop( topology, firstBd, td.loop, &td.region );
-            if ( td.loop.size() < numBd )
-                res.set( v );
-        }
-
-        for ( auto u : td.reachedList )
-            td.reached.reset( u );
-        td.reachedList.clear();
-        for ( auto f : td.regionList )
-            td.region.reset( f );
-        td.regionList.clear();
-    }, cb ) )
-        return unexpectedOperationCanceled();
-
-    return res;
 }
 
 } //namespace MR

@@ -319,6 +319,7 @@
     <ClInclude Include="MRTriMeshPart.h" />
     <ClInclude Include="MRTripleFaceIntersections.h" />
     <ClInclude Include="MRTunnelDetector.h" />
+    <ClInclude Include="MRNarrowConnections.h" />
     <ClInclude Include="MRMeshDirMax.h" />
     <ClInclude Include="MRMeshIntersect.h" />
     <ClInclude Include="MRMeshToPointCloud.h" />
@@ -771,6 +772,7 @@
     <ClCompile Include="MRDelaunayTriangulationXY.cpp" />
     <ClCompile Include="MRCameraPointsTriangulation.cpp" />
     <ClCompile Include="MRTunnelDetector.cpp" />
+    <ClCompile Include="MRNarrowConnections.cpp" />
     <ClCompile Include="MRTwoLineSegmDist.cpp" />
     <ClCompile Include="MRUniformSampling.cpp" />
     <ClCompile Include="MRUniqueThreadSafeOwner.cpp" />

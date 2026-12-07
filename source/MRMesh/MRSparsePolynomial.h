@@ -17,9 +17,10 @@ template <typename T, typename D, D M>
 using SparsePolynomialProduct = SparsePolynomial<decltype( std::declval<T>() * std::declval<T>() ), D, M>;
 
 /// computes the product of two polynomials, converting every coefficient into type T before multiplication;
-/// e.g. T=Int128Mul256 multiplies FastInt128 coefficients without overflow into a polynomial with FastInt256 coefficients
-template <typename T, typename C, typename D, D M>
-SparsePolynomialProduct<T,D,M> mulAs( const SparsePolynomial<C,D,M>& a, const SparsePolynomial<C,D,M>& b );
+/// e.g. T=Int128Mul256 multiplies FastInt128 coefficients without overflow into a polynomial with FastInt256 coefficients;
+/// an integer maxDeg drops the terms of larger degrees too, while by default only M bounds the degrees, at compile time
+template <typename T, typename C, typename D, D M, typename MaxDeg = std::integral_constant<D, M>>
+SparsePolynomialProduct<T,D,M> mulAs( const SparsePolynomial<C,D,M>& a, const SparsePolynomial<C,D,M>& b, MaxDeg maxDeg = {} );
 
 /// computes the product of two polynomials with the coefficients of the same type
 template <typename C, typename D, D M>
@@ -113,8 +114,8 @@ public:
     SparsePolynomial& operator -=( const SparsePolynomial& b );
     [[nodiscard]] friend SparsePolynomial operator +( SparsePolynomial a, const SparsePolynomial& b ) { a += b; return a; }
     [[nodiscard]] friend SparsePolynomial operator -( SparsePolynomial a, const SparsePolynomial& b ) { a -= b; return a; }
-    template <typename T, typename C2, typename D2, D2 M2>
-    friend SparsePolynomialProduct<T,D2,M2> mulAs( const SparsePolynomial<C2,D2,M2>& a, const SparsePolynomial<C2,D2,M2>& b );
+    template <typename T, typename C2, typename D2, D2 M2, typename MaxDeg>
+    friend SparsePolynomialProduct<T,D2,M2> mulAs( const SparsePolynomial<C2,D2,M2>& a, const SparsePolynomial<C2,D2,M2>& b, MaxDeg maxDeg );
 
 private:
     /// merges the terms of a degree-sorted sequence, dropping the vanished ones
@@ -247,13 +248,17 @@ SparsePolynomial<C,D,M>& SparsePolynomial<C,D,M>::operator -=( const SparsePolyn
     return * this;
 }
 
-template <typename T, typename C, typename D, D M>
-[[nodiscard]] SparsePolynomialProduct<T,D,M> mulAs( const SparsePolynomial<C,D,M>& a, const SparsePolynomial<C,D,M>& b )
+template <typename T, typename C, typename D, D M, typename MaxDeg>
+[[nodiscard]] SparsePolynomialProduct<T,D,M> mulAs( const SparsePolynomial<C,D,M>& a, const SparsePolynomial<C,D,M>& b, MaxDeg maxDeg )
 {
     using Res = SparsePolynomialProduct<T,D,M>;
     using Term = typename Res::Term;
+    // a cap at run time may keep few of all the products, which are not reserved then
+    constexpr bool capped = std::is_integral_v<decltype( maxDeg )>;
+    static_assert( capped || std::is_same_v<MaxDeg, std::integral_constant<D, M>> ); // M is the only cap at compile time
     std::vector<Term> res;
-    res.reserve( a.terms_.size() * b.terms_.size() );
+    if constexpr ( !capped )
+        res.reserve( a.terms_.size() * b.terms_.size() );
     for ( const auto & [degA, cfA] : a.terms_ )
     {
         assert( cfA != 0 );
@@ -263,6 +268,11 @@ template <typename T, typename C, typename D, D M>
             const auto deg = degA + degB;
             if ( deg > M )
                 break;
+            if constexpr ( capped )
+            {
+                if ( deg > maxDeg )
+                    break;
+            }
             // no conversion (and no copy of a big integer) if the coefficients have type T already
             if constexpr ( std::is_same_v<T, C> )
                 res.emplace_back( deg, cfA * cfB );

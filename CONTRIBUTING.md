@@ -1,3 +1,23 @@
+## Contributor License Agreement
+
+MeshLib is owned by AMV Consulting, LLC and distributed under a [non-commercial license](./LICENSE) and under commercial licenses, so we can merge a pull request from outside the MeshInspector team only if everyone who wrote its commits has accepted our [Contributor License Agreement](./CLA.md). Material by third parties, submitted as described below, is reviewed under its own license instead.
+
+The author of a pull request accepts the agreement by adding this line to its description; a check in CI fails on a pull request from a fork while the line is missing:
+
+```
+I agree to the MeshLib Contributor License Agreement version 1.0
+```
+
+Other people who wrote some of the commits each post the same line as a comment in the pull request; we check this before merging. If you accept on behalf of a company, state its full legal name next to the line. Your acceptance covers all your present and future contributions to MeshLib and other AMV products.
+
+You may fork MeshLib and change it to prepare a contribution, even before you accept the agreement: AMV permits you to use, reproduce, modify, publicly display and distribute MeshLib solely as necessary to prepare, test and submit contributions, including through public forks and pull requests, and will not enforce the restrictions of the non-commercial license against these activities.
+
+## Before you start
+
+* For anything bigger than a small fix, open an issue first and wait until a maintainer agrees with the approach. We may implement a proposal ourselves, in a different way, or decline it.
+* Submit material that you did not write yourself separately, as section 7 of the agreement describes: mark it "Submitted on behalf of a third-party:" followed by the name of the third party, and give its source, its license and any restrictions you know of. We accept it only under a license that allows its use in closed-source commercial products, such as MIT, BSD, Boost, zlib or Apache-2.0, and we keep the notices that the license requires. We do not accept material under the GPL, LGPL, AGPL or a similar license; MPL-2.0 is accepted, as for Eigen.
+* If you used an AI tool for a substantial part of the change, say so in the pull request description. Review everything the tool generated: using a tool does not change what you confirm in the agreement.
+
 ## Code style
 
 * Indentation is 4 spaces. Braces on a separate line.

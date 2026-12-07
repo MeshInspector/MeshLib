@@ -10,6 +10,8 @@
 #include "MRMesh/MRVisualObject.h"
 #include "MRMesh/MRObjectMesh.h"
 #include <MRMesh/MRSceneRoot.h>
+#include "MRClipboard.h"
+#include "MRGladGlfw.h"
 #include "MRColorTheme.h"
 #include "MRCommandLoop.h"
 #include "MRViewport.h"
@@ -219,6 +221,19 @@ void ImGuiMenu::initBackend()
     // may duplicate an existing resize callback (resizeEmsCanvas in MRViewer.cpp)
 #ifdef __EMSCRIPTEN__
     ImGui_ImplGlfw_InstallEmscriptenCallbacks( viewer->window, "#canvas" );
+
+    // GLFW has no clipboard in the browser
+    auto& platformIO = ImGui::GetPlatformIO();
+    platformIO.Platform_SetClipboardTextFn = [] ( ImGuiContext*, const char* text ) { ( void )SetClipboardText( text ); };
+    platformIO.Platform_GetClipboardTextFn = [] ( ImGuiContext* )
+    {
+        static std::string text;
+        text = *GetClipboardText();
+        return text.c_str();
+    };
+
+    // ImGui enables Mac shortcuts (Cmd+C/V, Option+arrows) only for __APPLE__ builds
+    ImGui::GetIO().ConfigMacOSXBehaviors = bool( EM_ASM_INT( return is_mac() ) );
 #endif
 }
 
@@ -256,10 +271,12 @@ static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>&
         io.KeyMods |= key;
         ioKey = true;
     };
-    force( GLFW_MOD_CONTROL, ImGuiMod_Ctrl, io.KeyCtrl );
+    const auto primaryCtrl = UI::getImGuiModPrimaryCtrl();
+    const auto primarySuper = UI::getImGuiModPrimarySuper();
+    force( getGlfwModPrimaryCtrl(), primaryCtrl, primaryCtrl == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
     force( GLFW_MOD_SHIFT, ImGuiMod_Shift, io.KeyShift );
     force( GLFW_MOD_ALT, ImGuiMod_Alt, io.KeyAlt );
-    force( GLFW_MOD_SUPER, ImGuiMod_Super, io.KeySuper );
+    force( getGlfwModPrimarySuper(), primarySuper, primarySuper == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
 }
 
 // returns the keys forced by forceKeyModifiers() to their real state, which must be done before the next ImGui::NewFrame(),

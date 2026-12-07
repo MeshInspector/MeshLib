@@ -131,6 +131,9 @@ struct PlotAxis
 /// returns imgui modifier Id based on current environment
 MRVIEWER_API ImGuiKey getImGuiModPrimaryCtrl();
 
+/// returns the other one of ImGuiMod_Ctrl and ImGuiMod_Super than getImGuiModPrimaryCtrl()
+MRVIEWER_API ImGuiKey getImGuiModPrimarySuper();
+
 /// returns "Ctrl" by default or "Command" if ImGui has changed it internally for macos
 MRVIEWER_API const char* getImGuiPrimaryCtrlName();
 

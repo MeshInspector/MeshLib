@@ -11,7 +11,6 @@
 #include "MRMesh/MRphmap.h"
 #include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
-#include "MRMesh/MRVector4.h"
 
 #include <boost/fusion/include/adapt_struct.hpp>
 #include <boost/spirit/home/x3.hpp>
@@ -25,6 +24,7 @@
 
 #include <tinyxml2.h>
 
+#include <bit>
 #include <charconv>
 #include <cstdint>
 #include <cstring>
@@ -52,15 +52,26 @@ struct EllipseParams
     float ry = 1.f;
     float a0 = 0.f;
     float a1 = 2.f * PI_F;
-    int resolution = 32;
+    // the maximal distance from the ellipse to its segments; 0 gives 32 segments
+    float tolerance = 0.f;
 };
+
+// the number of segments of a curve: 32 without tolerance, otherwise n for the tolerance but at least minimum and at most 32
+int numSegments( float tolerance, float n, float minimum )
+{
+    return tolerance > 0.f ? int( std::clamp( std::ceil( std::max( n, minimum ) ), 1.f, 32.f ) ) : 32;
+}
 
 Contour2f getEllipsePoints( const EllipseParams& params = {} )
 {
     Contour2f results;
-    for ( auto i = 0; i <= params.resolution; ++i )
+    // the angle of a segment whose sagitta is the tolerance; at least 16 segments per turn keep the area of small ellipses
+    const auto sweep = std::abs( params.a1 - params.a0 );
+    const auto resolution = numSegments( params.tolerance,
+        sweep / ( 2.f * std::acos( std::max( -1.f, 1.f - params.tolerance / std::max( params.rx, params.ry ) ) ) ), 16.f * sweep / ( 2.f * PI_F ) );
+    for ( auto i = 0; i <= resolution; ++i )
     {
-        const auto a = params.a0 + ( params.a1 - params.a0 ) * (float)i / (float)params.resolution;
+        const auto a = params.a0 + ( params.a1 - params.a0 ) * (float)i / (float)resolution;
         const auto x = std::cos( a ), y = std::sin( a );
         results.push_back( {
             x * params.rx + params.cx,
@@ -105,7 +116,7 @@ struct CubicBezier
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const CubicBezier& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const CubicBezier& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -118,10 +129,12 @@ std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, c
     smoothControlPoint = curve.p[3] + ( curve.p[3] - curve.p[2] );
 
     std::vector<Vector2f> results;
-    constexpr auto cResolution = 32;
-    for ( auto i = 1; i <= cResolution; ++i )
+    // Wang's formula; at least 4 segments keep the area of small curves
+    const auto m = std::max( ( curve.p[0] - 2.f * curve.p[1] + curve.p[2] ).length(), ( curve.p[1] - 2.f * curve.p[2] + curve.p[3] ).length() );
+    const auto resolution = numSegments( tolerance, std::sqrt( 0.75f * m / tolerance ), 4.f );
+    for ( auto i = 1; i <= resolution; ++i )
     {
-        const auto t = (float)i / (float)cResolution;
+        const auto t = (float)i / (float)resolution;
         results.emplace_back( curve.getPoint( t ) );
     }
     return results;
@@ -135,7 +148,7 @@ struct QuadraticBezier
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const QuadraticBezier& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const QuadraticBezier& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -147,10 +160,10 @@ std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, c
     smoothControlPoint = p[2] + ( p[2] - p[1] );
 
     std::vector<Vector2f> results;
-    constexpr auto cResolution = 32;
-    for ( auto i = 1; i <= cResolution; ++i )
+    const auto resolution = numSegments( tolerance, std::sqrt( 0.25f * ( p[0] - 2.f * p[1] + p[2] ).length() / tolerance ), 4.f );
+    for ( auto i = 1; i <= resolution; ++i )
     {
-        const auto t = (float)i / (float)cResolution;
+        const auto t = (float)i / (float)resolution;
         const auto q0 = lerp( p[0], p[1], t );
         const auto q1 = lerp( p[1], p[2], t );
         const auto r = lerp( q0, q1, t );
@@ -169,7 +182,7 @@ struct EllipticalArc
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -221,6 +234,7 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         .ry = r.y,
         .a0 = th1,
         .a1 = th2,
+        .tolerance = tolerance,
     } );
     if ( phi != 0.f )
     {
@@ -540,40 +554,76 @@ Expected<void> applyStyle( const tinyxml2::XMLElement* elem, Style& style, float
     return res;
 }
 
-// premultiplied colors, rows go from bottom to top as in Image
-struct Canvas
+static_assert( std::endian::native == std::endian::little, "packed colors have alpha in the high byte" );
+
+// multiplies all four 8-bit channels of a packed color by a / 255 with rounding
+std::uint32_t byteMul( std::uint32_t x, std::uint32_t a )
 {
-    Vector2i resolution;
-    std::vector<Vector4f> pixels;
+    auto t = ( x & 0xff00ff ) * a;
+    t = ( ( t + ( ( t >> 8 ) & 0xff00ff ) + 0x800080 ) >> 8 ) & 0xff00ff;
+    x = ( ( x >> 8 ) & 0xff00ff ) * a;
+    x = ( x + ( ( x >> 8 ) & 0xff00ff ) + 0x800080 ) & 0xff00ff00;
+    return x | t;
+}
 
-    explicit Canvas( const Vector2i& res ) : resolution( res ), pixels( size_t( res.x ) * res.y ) {}
+// premultiplied color over premultiplied color, both packed with alpha in the high byte
+std::uint32_t over( std::uint32_t src, std::uint32_t dst )
+{
+    return src + byteMul( dst, 255 - ( src >> 24 ) );
+}
 
-    void blend( const Canvas& layer, float opacity )
+// a transparent image to draw premultiplied colors in, rows go from bottom to top
+Image transparentImage( const Vector2i& resolution )
+{
+    return { std::vector<Color>( size_t( resolution.x ) * resolution.y, Color::transparent() ), resolution };
+}
+
+void blendLayer( Image& image, const Image& layer, float opacity )
+{
+    const auto o = std::uint32_t( std::lround( opacity * 255.f ) );
+    for ( size_t i = 0; i < image.pixels.size(); ++i )
+        if ( const auto s = std::bit_cast<std::uint32_t>( layer.pixels[i] ) )
+            image.pixels[i] = std::bit_cast<Color>( over( byteMul( s, o ), std::bit_cast<std::uint32_t>( image.pixels[i] ) ) );
+}
+
+std::uint32_t premultiplied( const Color& color, float opacity )
+{
+    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) ) );
+    return byteMul( std::bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
+}
+
+// converts premultiplied colors to straight ones
+void unpremultiply( Image& image )
+{
+    for ( auto& p : image.pixels )
+        if ( p.a > 0 && p.a < 255 )
+            p = Color( ( p.r * 255 + p.a / 2 ) / p.a, ( p.g * 255 + p.a / 2 ) / p.a, ( p.b * 255 + p.a / 2 ) / p.a, int( p.a ) );
+}
+
+// FreeType library and stroker of the calling thread, made at its first rasterization
+struct FreeType
+{
+    FT_Library library = nullptr;
+    FT_Stroker stroker = nullptr;
+
+    FreeType()
     {
-        for ( size_t i = 0; i < pixels.size(); ++i )
-        {
-            const auto s = layer.pixels[i] * opacity;
-            pixels[i] = s + pixels[i] * ( 1.f - s.w );
-        }
+        if ( !FT_Init_FreeType( &library ) )
+            FT_Stroker_New( library, &stroker );
+    }
+    ~FreeType()
+    {
+        if ( stroker )
+            FT_Stroker_Done( stroker );
+        if ( library )
+            FT_Done_FreeType( library );
     }
 };
 
-Vector4f premultiplied( const Color& color, float opacity )
+const FreeType& freeType()
 {
-    const auto c = Vector4f( color );
-    const auto a = c.w * std::clamp( opacity, 0.f, 1.f );
-    return { c.x * a, c.y * a, c.z * a, a };
-}
-
-Image toImage( const Canvas& canvas )
-{
-    const auto byte = [] ( float v ) { return std::clamp( int( std::lround( v * 255.f ) ), 0, 255 ); };
-    Image image;
-    image.resolution = canvas.resolution;
-    image.pixels.reserve( canvas.pixels.size() );
-    for ( const auto& p : canvas.pixels )
-        image.pixels.push_back( p.w > 0.f ? Color( byte( p.x / p.w ), byte( p.y / p.w ), byte( p.z / p.w ), byte( p.w ) ) : Color::transparent() );
-    return image;
+    thread_local FreeType ft;
+    return ft;
 }
 
 // FreeType's limit of coordinates in pixels, 0x1000000 in 26.6 fixed-point format
@@ -592,39 +642,44 @@ bool same( const FT_Vector& a, const FT_Vector& b )
 
 struct SpanPaint
 {
-    Canvas& canvas;
-    Vector4f color;
+    Image& image;
+    // premultiplied
+    std::uint32_t color;
 };
 
 void blendSpans( int y, int count, const FT_Span* spans, void* user )
 {
     const auto& paint = *static_cast<const SpanPaint*>( user );
-    auto* row = paint.canvas.pixels.data() + size_t( y ) * paint.canvas.resolution.x;
+    auto* row = paint.image.pixels.data() + size_t( y ) * paint.image.resolution.x;
     for ( int i = 0; i < count; ++i )
     {
-        const auto s = paint.color * ( float( spans[i].coverage ) / 255.f );
-        for ( int x = spans[i].x; x < spans[i].x + spans[i].len; ++x )
-            row[x] = s + row[x] * ( 1.f - s.w );
+        const auto s = spans[i].coverage == 255 ? paint.color : byteMul( paint.color, spans[i].coverage );
+        if ( ( s >> 24 ) == 255 )
+            std::fill_n( row + spans[i].x, spans[i].len, std::bit_cast<Color>( s ) );
+        else
+            for ( int x = spans[i].x; x < spans[i].x + spans[i].len; ++x )
+                row[x] = std::bit_cast<Color>( over( s, std::bit_cast<std::uint32_t>( row[x] ) ) );
     }
 }
 
-Expected<void> render( FT_Library library, FT_Outline& outline, const Vector4f& color, Canvas& canvas )
+Expected<void> render( FT_Outline& outline, std::uint32_t color, Image& image )
 {
-    SpanPaint paint{ canvas, color };
+    SpanPaint paint{ image, color };
     FT_Raster_Params params{ .flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP, .gray_spans = blendSpans, .user = &paint,
-        .clip_box = { 0, 0, canvas.resolution.x, canvas.resolution.y } };
+        .clip_box = { 0, 0, image.resolution.x, image.resolution.y } };
     // FreeType's rasterizer overflows 32-bit long on an edge of 32768 pixels or longer and never ends
     FT_BBox box;
     FT_Outline_Get_CBox( &outline, &box );
     if ( std::max( std::int64_t( box.xMax ) - box.xMin, std::int64_t( box.yMax ) - box.yMin ) >= 32768 * 64 )
         return unexpected( "SVG coordinates out of range" );
-    if ( const auto error = FT_Outline_Render( library, &outline, &params ) )
+    if ( const auto error = FT_Outline_Render( freeType().library, &outline, &params ) )
         return unexpected( "FreeType rendering error " + std::to_string( error ) );
     return {};
 }
 
-Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOdd, const Vector4f& color, Canvas& canvas )
+Expected<void> fill( const Contours2f& contours, bool evenOdd, std::uint32_t color, Image& image )
 {
+    FT_Library library = freeType().library;
     const auto numPoints = std::accumulate( contours.begin(), contours.end(), size_t( 0 ), [] ( size_t s, const Contour2f& c ) { return s + c.size(); } );
     // FreeType checks the limits of point and contour counts, whose types differ between its versions
     FT_Outline outline;
@@ -641,7 +696,7 @@ Expected<void> fill( FT_Library library, const Contours2f& contours, bool evenOd
         outline.contours[i] = std::remove_pointer_t<decltype( outline.contours )>( n - 1 );
     }
     outline.flags |= evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
-    return render( library, outline, color, canvas );
+    return render( outline, color, image );
 }
 
 // splits the contours into dashes by the pattern of dash and gap lengths, multiplied by scale; each contour starts the pattern at the offset
@@ -695,8 +750,9 @@ Contours2f dash( const Contours2f& contours, const std::vector<float>& pattern, 
 }
 
 // scale converts the stroke width and dash lengths to pixels
-Expected<void> stroke( FT_Library library, const Contours2f& contours, const Style& style, float scale, const Vector4f& color, Canvas& canvas )
+Expected<void> stroke( const Contours2f& contours, const Style& style, float scale, std::uint32_t color, Image& image )
 {
+    FT_Library library = freeType().library;
     const auto width = style.strokeWidth * scale;
     if ( !( std::abs( width ) <= cMaxPixelCoord ) )
         return unexpected( "SVG coordinates out of range" );
@@ -707,10 +763,8 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
         if ( !( length / ( std::accumulate( style.dashes.begin(), style.dashes.end(), 0. ) * scale ) * double( style.dashes.size() / 2 * 4 ) <= 65535 ) )
             return unexpected( "Too many points or contours in SVG shape" );
     }
-    FT_Stroker stroker = nullptr;
-    if ( FT_Stroker_New( library, &stroker ) )
-        return unexpected( "Cannot create FreeType stroker" );
-    MR_FINALLY { FT_Stroker_Done( stroker ); };
+    // setting the stroker rewinds it
+    FT_Stroker stroker = freeType().stroker;
     // the radius is in 26.6 and the miter limit, which SVG requires to be at least 1, is in 16.16 fixed-point format of 32 bits
     FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( std::clamp( style.miterLimit, 1.f, 32767.f ) * 65536.f ) ) );
     std::vector<FT_Vector> points;
@@ -750,7 +804,7 @@ Expected<void> stroke( FT_Library library, const Contours2f& contours, const Sty
     outline.n_points = 0;
     outline.n_contours = 0;
     FT_Stroker_Export( stroker, &outline );
-    return render( library, outline, color, canvas );
+    return render( outline, color, image );
 }
 #endif
 
@@ -839,18 +893,19 @@ public:
         const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
             * AffineXf2f::translation( -viewBox.center() );
 
-        FT_Library library = nullptr;
-        if ( FT_Init_FreeType( &library ) )
+        if ( !freeType().stroker )
             return unexpected( "Cannot initialize FreeType" );
-        MR_FINALLY { FT_Done_FreeType( library ); };
 
-        Canvas canvas( resolution );
-        return render_( library, svg_, xf, {}, canvas, 0 ).transform( [&] { return toImage( canvas ); } );
+        auto image = transparentImage( resolution );
+        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
+            return unexpected( std::move( res.error() ) );
+        unpremultiply( image );
+        return image;
     }
 
 private:
-    // draws the element with its children over the canvas
-    Expected<void> render_( FT_Library library, XMLElement* elem, AffineXf2f xf, Style style, Canvas& canvas, int depth )
+    // draws the element with its children over the image of premultiplied colors
+    Expected<void> render_( XMLElement* elem, AffineXf2f xf, Style style, Image& image, int depth )
     {
         // use nests elements deeper than XML does, which would overflow the stack, and can multiply them without bound
         if ( depth >= 128 )
@@ -864,15 +919,17 @@ private:
         // drawing them is not supported, and omitting them would give a wrong image; text without content draws nothing
         const bool unsupported = !group && ( name == "image" || ( name == "text" && elem->FirstChild() ) || name == "svg" || name == "switch" || name == "foreignObject" );
         const bool shape = !group && !unsupported;
-        auto contours = shape ? parseElement_( elem ) : Expected<Contours2f>{};
+        const char* t = elem->Attribute( "transform" );
+        const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
+        // curves stay within 0.05 pixels of their segments, since the Frobenius norm bounds the scale from above
+        const auto a = ( elemXf ? xf * *elemXf : xf ).A;
+        auto contours = shape ? parseElement_( elem, 0.05f / std::sqrt( a.x.lengthSq() + a.y.lengthSq() ) ) : Expected<Contours2f>{};
         if ( !contours )
             return unexpected( std::move( contours.error() ) );
         // omitting unknown elements and empty shapes
         if ( shape && contours->empty() )
             return {};
 
-        const char* t = elem->Attribute( "transform" );
-        const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
         if ( !elemXf )
             return unexpected( std::move( elemXf.error() ) );
         xf = xf * *elemXf;
@@ -891,8 +948,8 @@ private:
 
         // an element with opacity is drawn in a separate layer
         opacity = std::clamp( opacity, 0.f, 1.f );
-        std::optional<Canvas> layer;
-        Canvas& target = opacity < 1.f ? layer.emplace( canvas.resolution ) : canvas;
+        std::optional<Image> layer;
+        Image& target = opacity < 1.f ? layer.emplace( transparentImage( image.resolution ) ) : image;
         if ( use )
         {
             const char* href = elem->Attribute( "href" ) ? elem->Attribute( "href" ) : elem->Attribute( "xlink:href" );
@@ -908,14 +965,14 @@ private:
                     return unexpected( "SVG use references form a cycle" );
                 useTargets_.push_back( it->second );
                 MR_FINALLY { useTargets_.pop_back(); };
-                if ( auto res = render_( library, it->second, xf, style, target, depth + 1 ); !res )
+                if ( auto res = render_( it->second, xf, style, target, depth + 1 ); !res )
                     return res;
             }
         }
         else if ( group )
         {
             for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
-                if ( auto res = render_( library, child, xf, style, target, depth + 1 ); !res )
+                if ( auto res = render_( child, xf, style, target, depth + 1 ); !res )
                     return res;
         }
         else
@@ -930,7 +987,7 @@ private:
                 }
             if ( const auto color = style.currentFill ? style.color : style.fill )
             {
-                if ( auto res = fill( library, *contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
+                if ( auto res = fill( *contours, style.evenOdd, premultiplied( *color, style.fillOpacity ), target ); !res )
                     return res;
             }
             if ( const auto color = style.currentStroke ? style.color : style.stroke )
@@ -943,12 +1000,12 @@ private:
                 if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
                     return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
-                if ( auto res = stroke( library, *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
+                if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;
             }
         }
         if ( layer )
-            canvas.blend( *layer, opacity );
+            blendLayer( image, *layer, opacity );
         return {};
     }
 #endif
@@ -959,7 +1016,7 @@ private:
         Contours2f results;
         for ( auto* child = group->FirstChildElement(); child != nullptr; child = child->NextSiblingElement() )
         {
-            auto contours = parseElement_( child );
+            auto contours = parseElement_( child, 0.f );
             if ( !contours )
                 return contours;
 
@@ -981,7 +1038,8 @@ private:
         return results;
     }
 
-    Expected<Contours2f> parseElement_( XMLElement* elem ) const
+    // tolerance is the maximal distance from curves to their segments, 0 gives 32 segments for each curve
+    Expected<Contours2f> parseElement_( XMLElement* elem, float tolerance ) const
     {
         const std::string_view name = elem->Name();
 
@@ -990,12 +1048,12 @@ private:
             return parseChildren_( elem );
         // path
         if ( name == "path" )
-            return parsePath_( elem );
+            return parsePath_( elem, tolerance );
         // basic shapes
         if ( name == "circle" )
-            return parseCircle_( elem );
+            return parseCircle_( elem, tolerance );
         if ( name == "ellipse" )
-            return parseEllipse_( elem );
+            return parseEllipse_( elem, tolerance );
         if ( name == "line" )
             return parseLine_( elem );
         if ( name == "polygon" )
@@ -1003,13 +1061,13 @@ private:
         if ( name == "polyline" )
             return parsePolyline_( elem );
         if ( name == "rect" )
-            return parseRect_( elem );
+            return parseRect_( elem, tolerance );
 
         // omitting unknown element
         return {};
     }
 
-    Expected<Contours2f> parsePath_( XMLElement* elem ) const
+    Expected<Contours2f> parsePath_( XMLElement* elem, float tolerance ) const
     {
         // an empty path is valid and draws nothing
         const char* d = elem->Attribute( "d" );
@@ -1081,7 +1139,7 @@ private:
                     if ( !nextCurveControlPoint || !cubicControlPoint )
                         nextCurveControlPoint = pos;
                     cubicControlPoint = true;
-                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
+                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -1094,7 +1152,7 @@ private:
                     if ( !nextCurveControlPoint || cubicControlPoint )
                         nextCurveControlPoint = pos;
                     cubicControlPoint = false;
-                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
+                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -1104,7 +1162,7 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    for ( auto p : Path::getPoints( pos, cmd ) )
+                    for ( auto p : Path::getPoints( pos, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -1120,7 +1178,7 @@ private:
         return results;
     }
 
-    Expected<Contours2f> parseCircle_( XMLElement* elem ) const
+    Expected<Contours2f> parseCircle_( XMLElement* elem, float tolerance ) const
     {
         const auto cx = elem->FloatAttribute( "cx", 0.f );
         const auto cy = elem->FloatAttribute( "cy", 0.f );
@@ -1132,11 +1190,12 @@ private:
             .cy = cy,
             .rx = r,
             .ry = r,
+            .tolerance = tolerance,
         } );
         return { { std::move( points ) } };
     }
 
-    Expected<Contours2f> parseEllipse_( XMLElement* elem ) const
+    Expected<Contours2f> parseEllipse_( XMLElement* elem, float tolerance ) const
     {
         const auto cx = elem->FloatAttribute( "cx", 0.f );
         const auto cy = elem->FloatAttribute( "cy", 0.f );
@@ -1149,6 +1208,7 @@ private:
             .cy = cy,
             .rx = rx,
             .ry = ry,
+            .tolerance = tolerance,
         } );
         return { { std::move( points ) } };
     }
@@ -1185,7 +1245,7 @@ private:
         return { { std::move( *points ) } };
     }
 
-    Expected<Contours2f> parseRect_( XMLElement* elem ) const
+    Expected<Contours2f> parseRect_( XMLElement* elem, float tolerance ) const
     {
         const auto x = elem->FloatAttribute( "x", 0.f );
         const auto y = elem->FloatAttribute( "y", 0.f );
@@ -1227,6 +1287,7 @@ private:
                 .ry = ry,
                 .a0 = -PI2_F,
                 .a1 = 0.f,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -1236,6 +1297,7 @@ private:
                 .ry = ry,
                 .a0 = 0.f,
                 .a1 = PI2_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -1245,6 +1307,7 @@ private:
                 .ry = ry,
                 .a0 = PI2_F,
                 .a1 = PI_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -1254,6 +1317,7 @@ private:
                 .ry = ry,
                 .a0 = -PI_F,
                 .a1 = -PI2_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             // the last arc ends at the start up to rounding errors
@@ -1268,7 +1332,7 @@ private:
     XMLElement* svg_ = nullptr;
 #ifndef MRIOEXTRAS_NO_FREETYPE
     // elements by their ids, the elements being drawn by use to detect cycles, and the number of drawn elements
-    HashMap<std::string, XMLElement*> ids_;
+    HashMap<std::string_view, XMLElement*> ids_;
     std::vector<const XMLElement*> useTargets_;
     size_t numDrawn_ = 0;
 #endif

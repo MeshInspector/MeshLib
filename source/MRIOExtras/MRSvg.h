@@ -26,7 +26,7 @@ namespace MR::ImageLoad
 
 /// \brief rasterizes .SVG file into an image of given resolution (from 1 to 32767 in each dimension), meant for small images like icons
 /// \details draws the shapes loaded by LinesLoad::fromSvg with solid fill and stroke, opacity and use of elements, fitting the view box in the center;
-/// curves are flattened into 32 segments each whatever the resolution; other features that would change the image give an error, except ignored clip-path and visibility
+/// curves are flattened within 0.05 pixels into at most 32 segments each; other features that would change the image give an error, except ignored clip-path and visibility
 MRIOEXTRAS_API Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& resolution );
 MRIOEXTRAS_API Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resolution );
 

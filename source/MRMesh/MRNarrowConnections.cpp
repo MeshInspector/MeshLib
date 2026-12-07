@@ -3,6 +3,8 @@
 #include "MREdgeMetric.h"
 #include "MREdgePaths.h"
 #include "MREdgePathsBuilder.h"
+#include "MRFillContourByGraphCut.h"
+#include "MRMeshComponents.h"
 #include "MRPointCloud.h"
 #include "MRUniformSampling.h"
 #include "MRRegionBoundary.h"
@@ -180,6 +182,25 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
     FaceBitSet res( topology.faceSize() );
     for ( const auto & td : tls )
         res |= td.found;
+    return res;
+}
+
+Expected<FaceBitSet> findNarrowConnectedArtifacts( const Mesh& mesh, const NarrowConnectionsSettings& settings, const ProgressCallback& cb )
+{
+    MR_TIMER;
+    auto narrow = findNarrowConnections( mesh, settings, subprogress( cb, 0.0f, 0.5f ) );
+    if ( !narrow )
+        return narrow;
+
+    const auto rest = mesh.topology.getValidFaces() - *narrow;
+    const auto sink = MeshComponents::getLargestComponent( { mesh, &rest } );
+    const auto source = rest - sink;
+    if ( source.none() )
+        return FaceBitSet{};
+
+    auto res = segmentByGraphCut( mesh.topology, source, sink, edgeLengthMetric( mesh ), subprogress( cb, 0.5f, 1.0f ) );
+    if ( !reportProgress( cb, 1.0f ) )
+        return unexpectedOperationCanceled();
     return res;
 }
 

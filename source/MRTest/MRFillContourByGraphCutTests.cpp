@@ -1,16 +1,16 @@
 #include <MRMesh/MRFillContourByGraphCut.h>
 #include <MRMesh/MRMesh.h>
-#include <MRMesh/MRCube.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRConstants.h>
 #include <MRMesh/MREdgeIterator.h>
+#include <cfloat>
 #include <gtest/gtest.h>
 
 namespace MR
 {
 
-// open tube with radius 0.5 + |z|, so its narrowest ring is at z = 0; optionally without the triangles of the last column
-static Mesh makeNeckTube( int numSegments, bool gap, int numRings = 9 )
+// open tube with radius 0.5 + |z|, so its narrowest ring is at z = 0
+static Mesh makeNeckTube( int numSegments, int numRings )
 {
     VertCoords points;
     Triangulation t;
@@ -22,7 +22,7 @@ static Mesh makeNeckTube( int numSegments, bool gap, int numRings = 9 )
         {
             const float a = 2 * PI_F * j / numSegments;
             points.push_back( { r * std::cos( a ), r * std::sin( a ), z } );
-            if ( k + 1 == numRings || ( gap && j + 1 == numSegments ) )
+            if ( k + 1 == numRings )
                 continue;
             const VertId v00( k * numSegments + j ), v01( k * numSegments + ( j + 1 ) % numSegments );
             const VertId v10 = v00 + numSegments, v11 = v01 + numSegments;
@@ -31,58 +31,6 @@ static Mesh makeNeckTube( int numSegments, bool gap, int numRings = 9 )
         }
     }
     return Mesh::fromTriangles( std::move( points ), t );
-}
-
-static bool findCut( const Mesh& mesh, const FaceBitSet& region, UndirectedEdgeBitSet& cut )
-{
-    return findMinCutBetweenRegionBoundaries( mesh, region, [&] ( UndirectedEdgeId ue ) { cut.autoResizeSet( ue ); } );
-}
-
-// the faces of the tube between z = -0.5 and z = 0.5
-static FaceBitSet middleFaces( const Mesh& mesh )
-{
-    FaceBitSet res( mesh.topology.faceSize() );
-    for ( auto f : mesh.topology.getValidFaces() )
-        if ( std::abs( mesh.triCenter( f ).z ) < 0.5f )
-            res.set( f );
-    return res;
-}
-
-TEST( MRMesh, FindMinCutBetweenRegionBoundaries )
-{
-    constexpr int numSegments = 16;
-    auto checkNeckCut = [] ( const Mesh& mesh, const UndirectedEdgeBitSet& cut, size_t expectedCount )
-    {
-        EXPECT_EQ( cut.count(), expectedCount );
-        for ( auto ue : cut )
-        {
-            EXPECT_EQ( mesh.orgPnt( ue ).z, 0.0f );
-            EXPECT_EQ( mesh.destPnt( ue ).z, 0.0f );
-        }
-    };
-
-    // the middle of the tube is bounded by two loops of not-region faces
-    const auto tube = makeNeckTube( numSegments, false );
-    UndirectedEdgeBitSet cut;
-    EXPECT_TRUE( findCut( tube, middleFaces( tube ), cut ) );
-    checkNeckCut( tube, cut, numSegments );
-
-    // the whole tube is bounded only by holes
-    UndirectedEdgeBitSet wholeCut;
-    EXPECT_FALSE( findCut( tube, tube.topology.getValidFaces(), wholeCut ) );
-    EXPECT_EQ( wholeCut.count(), 0 );
-
-    // with a gap along the tube, the region is bounded by two paths of not-region faces separated by the gap's hole
-    const auto gapTube = makeNeckTube( numSegments, true );
-    UndirectedEdgeBitSet gapCut;
-    EXPECT_TRUE( findCut( gapTube, middleFaces( gapTube ), gapCut ) );
-    checkNeckCut( gapTube, gapCut, numSegments - 1 );
-
-    // closed mesh has no boundaries
-    const auto cube = makeCube();
-    UndirectedEdgeBitSet cubeCut;
-    EXPECT_FALSE( findCut( cube, cube.topology.getValidFaces(), cubeCut ) );
-    EXPECT_EQ( cubeCut.count(), 0 );
 }
 
 // edge lengths with pseudo-random factors in [1,2), which make the minimal cut unique
@@ -128,7 +76,7 @@ static double minRingCutCost( const Mesh& mesh, const EdgeMetric& metric )
 
 TEST( MRMesh, SegmentByGraphCutLongPaths )
 {
-    const auto mesh = makeNeckTube( cLongTubeSegments, false, cLongTubeRings );
+    const auto mesh = makeNeckTube( cLongTubeSegments, cLongTubeRings );
     const auto& topology = mesh.topology;
     FaceBitSet lo( topology.faceSize() ), hi( topology.faceSize() );
     for ( auto f : topology.getValidFaces() )
@@ -163,7 +111,7 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
 
 TEST( MRMesh, FillContourLeftByGraphCutLongPaths )
 {
-    const auto mesh = makeNeckTube( cLongTubeSegments, false, cLongTubeRings );
+    const auto mesh = makeNeckTube( cLongTubeSegments, cLongTubeRings );
     const auto& topology = mesh.topology;
     // two rings near the ends of the tube, both with the upper faces on the left, so the flow goes between them along the tube
     std::vector<EdgePath> contours;

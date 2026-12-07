@@ -174,6 +174,7 @@ static nlohmann::json mcpToolsReset( const nlohmann::json& args )
         if ( auto res = RibbonSchemaHolder::resetItem( id ); !res )
             throw std::runtime_error( fmt::format( "tools_reset {}: {}", id, res.error() ) );
     } );
+    (void)waitFramesAfterInput();
     return nlohmann::json::object();
 }
 

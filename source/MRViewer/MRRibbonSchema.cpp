@@ -399,8 +399,19 @@ Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
     // keep the old instance alive till the end of this function
     const auto old = info->item;
     const auto oldPlugin = std::dynamic_pointer_cast<StateBasePlugin>( old );
-    if ( !oldPlugin || !info->factory || old->type() != RibbonItemType::Button )
+    if ( !oldPlugin || !info->factory )
         return unexpected( "only a tool with a dialog, registered by MR_REGISTER_RIBBON_ITEM, can be reset" );
+    MenuItemsList oldDropNames;
+    if ( old->type() == RibbonItemType::ButtonWithDrop )
+    {
+        for ( const auto& dropItem : old->dropItems() )
+        {
+            const auto* dropInfo = dropItem ? findItem( dropItem->name() ) : nullptr;
+            if ( !dropInfo || dropInfo->item != dropItem )
+                return unexpected( "the drop list of the tool cannot be restored" );
+            oldDropNames.push_back( dropItem->name() );
+        }
+    }
     if ( old->isActive() )
     {
         old->action();
@@ -416,6 +427,8 @@ Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
 
     info->item = info->factory();
     assert( info->item && info->item->name() == name );
+    if ( !oldDropNames.empty() )
+        info->item->setDropItemsFromItemList( oldDropNames );
     if ( auto plugin = std::dynamic_pointer_cast<StateBasePlugin>( info->item ) )
         plugin->setUIName( Locale::translate( info->getCaption().c_str(), info->localeDomainId ) );
     if ( auto loadListener = std::dynamic_pointer_cast<RibbonSchemaLoadListener>( info->item ) )

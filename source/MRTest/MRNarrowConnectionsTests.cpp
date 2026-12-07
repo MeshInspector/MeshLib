@@ -20,6 +20,10 @@ TEST( MRMesh, FindNarrowConnections )
     ASSERT_TRUE( all.has_value() );
     EXPECT_EQ( *all, torus.topology.getValidFaces() );
 
+    const auto allCenters = findNarrowConnections( torus, { .sampleDistanceFactor = 0 } );
+    ASSERT_TRUE( allCenters.has_value() );
+    EXPECT_EQ( *allCenters, torus.topology.getValidFaces() );
+
     const auto none = findNarrowConnections( torus, { .radius = 0.2f } );
     ASSERT_TRUE( none.has_value() );
     EXPECT_TRUE( none->none() );

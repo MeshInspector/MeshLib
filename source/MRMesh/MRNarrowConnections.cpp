@@ -41,14 +41,17 @@ Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnec
     tbb::enumerable_thread_specific<ThreadData> tls( [&] { return ThreadData{ .builder = EdgePathsBuilder( topology, metric ) }; } );
 
     // the neighborhoods of nearby vertices overlap a lot, so they are analyzed only around
-    // the vertices uniformly sampled with the distance of half radius between them
+    // the vertices uniformly sampled with the distance of sampleDistanceFactor * radius between them
     VertBitSet centers;
+    if ( settings.sampleDistanceFactor <= 0 )
+        centers = topology.getValidVerts();
+    else
     {
         PointCloud cloud;
         cloud.points = mesh.points;
         cloud.validPoints = topology.getValidVerts();
         auto maybeCenters = pointUniformSampling( cloud, {
-            .distance = settings.radius / 2,
+            .distance = settings.sampleDistanceFactor * settings.radius,
             .progress = subprogress( cb, 0.0f, 0.2f ) } );
         if ( !maybeCenters )
             return unexpectedOperationCanceled();

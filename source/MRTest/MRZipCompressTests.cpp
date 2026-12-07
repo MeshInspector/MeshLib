@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -350,6 +351,56 @@ TEST( MRMesh, DecompressZipToCallback )
     ASSERT_FALSE( res.has_value() );
     EXPECT_EQ( res.error(), "stop" );
     EXPECT_EQ( numCalls, 1 );
+}
+
+// entries with absolute paths or .. components must not be extracted outside of the target folder
+TEST( MRMesh, DecompressZipRejectsUnsafePaths )
+{
+    for ( const std::string unsafeName : { "../evil.txt", "sub/../../evil.txt", "/evil.txt" } )
+    {
+        UniqueTemporaryFolder srcFolder;
+        ASSERT_TRUE( bool( srcFolder ) );
+        // the file gets a placeholder name of the same length, which is then replaced in the archive bytes
+        const std::string placeholder( unsafeName.size(), 'z' );
+        std::ofstream( srcFolder / placeholder, std::ios::binary ) << "pwned";
+
+        UniqueTemporaryFolder dstFolder;
+        ASSERT_TRUE( bool( dstFolder ) );
+        const auto zipPath = dstFolder / "unsafe.zip";
+        const auto compressRes = compressZip( zipPath, srcFolder );
+        ASSERT_TRUE( compressRes.has_value() ) << compressRes.error();
+
+        std::string bytes;
+        {
+            std::ifstream in( zipPath, std::ios::binary );
+            bytes.assign( std::istreambuf_iterator<char>( in ), {} );
+        }
+        int numReplaced = 0;
+        for ( auto pos = bytes.find( placeholder ); pos != std::string::npos; pos = bytes.find( placeholder, pos ) )
+        {
+            bytes.replace( pos, placeholder.size(), unsafeName );
+            ++numReplaced;
+        }
+        EXPECT_EQ( numReplaced, 2 ); // local file header and central directory
+        std::ofstream( zipPath, std::ios::binary | std::ios::trunc ) << bytes;
+
+        std::error_code ec;
+        const auto outFolder = dstFolder / "a" / "b";
+        std::filesystem::create_directories( outFolder, ec );
+        const auto decompressRes = decompressZip( zipPath, outFolder );
+        EXPECT_FALSE( decompressRes.has_value() ) << unsafeName;
+        EXPECT_FALSE( std::filesystem::exists( dstFolder / "evil.txt", ec ) ) << unsafeName;
+        EXPECT_FALSE( std::filesystem::exists( dstFolder / "a" / "evil.txt", ec ) ) << unsafeName;
+
+        int numCalls = 0;
+        const auto callbackRes = decompressZip( zipPath, [&]( const std::string&, std::vector<char>&& ) -> Expected<void>
+        {
+            ++numCalls;
+            return {};
+        } );
+        EXPECT_FALSE( callbackRes.has_value() ) << unsafeName;
+        EXPECT_EQ( numCalls, 0 ) << unsafeName;
+    }
 }
 
 } // namespace MR

@@ -52,7 +52,7 @@
     <ClCompile Include="MRTunnelDetectorTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MRMultiBoundaryNeighborhoodsTests.cpp">
+    <ClCompile Include="MRNarrowConnectionsTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MRLocalConvexityTests.cpp">
@@ -241,6 +241,9 @@
     <ClCompile Include="MRGridSamplingTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRPointCloudTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRDicomTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -347,6 +350,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MRFillContourByGraphCutTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MRFillContourTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MRFillContours2DTests.cpp">

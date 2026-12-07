@@ -76,6 +76,7 @@
     <ClCompile Include="MRPdfTests.cpp" />
     <ClCompile Include="MRSvgTests.cpp" />
     <ClCompile Include="MRPointCloudRadiusTests.cpp" />
+    <ClCompile Include="MRPointCloudTests.cpp" />
     <ClCompile Include="MRPointCloudVariadicOffsetTests.cpp" />
     <ClCompile Include="MRPolyline2IntersectTests.cpp" />
     <ClCompile Include="MRLinesDxfTests.cpp" />
@@ -107,7 +108,7 @@
     <ClCompile Include="MRGridPlateTests.cpp" />
     <ClCompile Include="MRTriMathTests.cpp" />
     <ClCompile Include="MRTunnelDetectorTests.cpp" />
-    <ClCompile Include="MRMultiBoundaryNeighborhoodsTests.cpp" />
+    <ClCompile Include="MRNarrowConnectionsTests.cpp" />
     <ClCompile Include="MRVolumeToMeshByPartsTests.cpp" />
     <ClCompile Include="MRZipCompressTests.cpp" />
     <ClCompile Include="MRZlibTests.cpp" />
@@ -134,6 +135,7 @@
     <ClCompile Include="MRDistanceMapTests.cpp" />
     <ClCompile Include="MREdgePathsTests.cpp" />
     <ClCompile Include="MRFillContourByGraphCutTests.cpp" />
+    <ClCompile Include="MRFillContourTests.cpp" />
     <ClCompile Include="MRFillContours2DTests.cpp" />
     <ClCompile Include="MRFinallyTests.cpp" />
     <ClCompile Include="MRStacktraceTests.cpp" />

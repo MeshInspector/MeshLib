@@ -83,6 +83,8 @@ void flipVertically( Image& img )
 Expected<Image> renderControllerSideText( const Vector2i& resolution )
 {
     // TODO: disconnect from ImGui
+    if ( !ImGui::GetCurrentContext() )
+        return unexpected( "No ImGui context" ); // the viewer runs without a menu plugin
     // the font lives in the atlas only for this call: caching it is unsafe, since every
     // ImFontAtlas::Clear() (font reload, display rescale) deletes all ImFont objects
     auto* font = loadControllerCubeFont( cControllerCubeFontSize );

@@ -323,7 +323,7 @@ bool OpenFilesMenuItem::dragDrop_( const std::vector<std::filesystem::path>& pat
 
 void OpenFilesMenuItem::preDraw_()
 {
-    if ( !dragging_ )
+    if ( !dragging_ || !ImGui::GetCurrentContext() )
         return;
 
     if ( ProgressBar::isOrdered() )

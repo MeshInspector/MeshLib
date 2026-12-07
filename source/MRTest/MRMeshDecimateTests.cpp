@@ -11,6 +11,7 @@
 #include <MRMesh/MRObjectMeshData.h>
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRBox.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRQuadraticForm.h>
 #include <map>
@@ -426,6 +427,20 @@ TEST( MRMesh, MeshDecimateOtherEnd )
     EXPECT_EQ( res.vertsDeleted, 1 );
     EXPECT_FALSE( mesh.topology.hasVert( 2_v ) );
     EXPECT_EQ( mesh.points[3_v], points[3_v] );
+}
+
+TEST( MRMesh, MeshDecimateFlipRetry )
+{
+    // on this noisy torus a flip element becomes a collapse in the cheaper end, which fails,
+    // and the retry in the other end becomes the same flip again; decimation used to repeat it forever
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3 } );
+    EXPECT_GT( res.facesDeleted, 0 );
 }
 
 TEST( MRMesh, DecimateFixedBoundary )

@@ -11,6 +11,7 @@
 #include "MRMesh/MRObjectMesh.h"
 #include <MRMesh/MRSceneRoot.h>
 #include "MRClipboard.h"
+#include "MRGladGlfw.h"
 #include "MRColorTheme.h"
 #include "MRCommandLoop.h"
 #include "MRViewport.h"
@@ -259,8 +260,6 @@ static bool hasGlfwBackend()
 static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>& realKeyModifiers )
 {
     auto& io = ImGui::GetIO();
-    if ( io.ConfigMacOSXBehaviors && bool( mods & GLFW_MOD_CONTROL ) != bool( mods & GLFW_MOD_SUPER ) )
-        mods ^= GLFW_MOD_CONTROL | GLFW_MOD_SUPER; // as ImGui swaps Cmd and Ctrl of real key events with Mac behaviors
     auto force = [&] ( int glfwMod, ImGuiKey key, bool& ioKey )
     {
         if ( !( mods & glfwMod ) )
@@ -272,10 +271,12 @@ static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>&
         io.KeyMods |= key;
         ioKey = true;
     };
-    force( GLFW_MOD_CONTROL, ImGuiMod_Ctrl, io.KeyCtrl );
+    const auto primaryCtrl = UI::getImGuiModPrimaryCtrl();
+    const auto primarySuper = UI::getImGuiModPrimarySuper();
+    force( getGlfwModPrimaryCtrl(), primaryCtrl, primaryCtrl == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
     force( GLFW_MOD_SHIFT, ImGuiMod_Shift, io.KeyShift );
     force( GLFW_MOD_ALT, ImGuiMod_Alt, io.KeyAlt );
-    force( GLFW_MOD_SUPER, ImGuiMod_Super, io.KeySuper );
+    force( getGlfwModPrimarySuper(), primarySuper, primarySuper == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
 }
 
 // returns the keys forced by forceKeyModifiers() to their real state, which must be done before the next ImGui::NewFrame(),

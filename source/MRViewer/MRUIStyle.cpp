@@ -243,6 +243,11 @@ ImGuiKey getImGuiModPrimaryCtrl()
         return ImGuiMod_Super;
 }
 
+ImGuiKey getImGuiModPrimarySuper()
+{
+    return getImGuiModPrimaryCtrl() == ImGuiMod_Ctrl ? ImGuiMod_Super : ImGuiMod_Ctrl;
+}
+
 const char* getImGuiPrimaryCtrlName()
 {
     if ( ImGui::GetIO().ConfigMacOSXBehaviors )

@@ -324,20 +324,20 @@ zip_int64_t istreamZipSourceCallback( void *istream, void *data, zip_uint64_t le
     return -1;
 }
 
-/// returns false for an entry name that is absolute or has .. components, so it can point outside of the target folder
-bool isSafeZipEntryName( const std::string& name )
+/// fails for an entry name that is absolute or has .. components, so it can point outside of the target folder
+Expected<void> checkZipEntryName( const std::string& name )
 {
     const auto path = pathFromUtf8( name );
     if ( path.has_root_name() || path.has_root_directory() )
-        return false;
+        return unexpected( "Absolute path in zip archive: " + name );
     for ( const auto& part : path )
         if ( part == ".." )
-            return false;
-    return true;
+            return unexpected( "Path with .. in zip archive: " + name );
+    return {};
 }
 
 /// calls onFolder for each folder entry and onFile for each file entry of the archive, skipping macOS metadata;
-/// fails on any entry with unsafe name
+/// fails on any entry with absolute path or .. components
 Expected<void> forEachZipEntry_( zip_t * zip, const char * password,
     const std::function<Expected<void>( const std::string& )>& onFolder, const ZipFileCallback& onFile )
 {
@@ -359,8 +359,8 @@ Expected<void> forEachZipEntry_( zip_t * zip, const char * password,
         // macOS Finder adds AppleDouble metadata (resource forks, extended attributes) of each file there
         if ( nameFixed.starts_with( "__MACOSX/" ) )
             continue;
-        if ( !isSafeZipEntryName( nameFixed ) )
-            return unexpected( "Unsafe path in zip archive: " + nameFixed );
+        if ( auto res = checkZipEntryName( nameFixed ); !res )
+            return res;
         if ( !nameFixed.empty() && nameFixed.back() == '/' )
         {
             if ( onFolder )

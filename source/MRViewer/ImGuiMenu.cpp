@@ -230,6 +230,9 @@ void ImGuiMenu::initBackend()
         text = *GetClipboardText();
         return text.c_str();
     };
+
+    // ImGui enables Mac shortcuts (Cmd+C/V, Option+arrows) only for __APPLE__ builds
+    ImGui::GetIO().ConfigMacOSXBehaviors = bool( EM_ASM_INT( return is_mac() ) );
 #endif
 }
 

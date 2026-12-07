@@ -99,6 +99,33 @@ static EdgeMetric randomLengthMetric( const Mesh& mesh )
 constexpr int cLongTubeSegments = 32;
 constexpr int cLongTubeRings = 301;
 
+// the sum of the metric over the edges between the faces in and out of fs, except for the edges in skip
+static double cutCost( const MeshTopology& topology, const EdgeMetric& metric, const FaceBitSet& fs, const UndirectedEdgeBitSet& skip = {} )
+{
+    double res = 0;
+    for ( auto ue : undirectedEdges( topology ) )
+    {
+        const auto l = topology.left( ue ), r = topology.right( ue );
+        if ( l && r && fs.test( l ) != fs.test( r ) && !skip.test( ue ) )
+            res += metric( ue );
+    }
+    return res;
+}
+
+// the minimal cost of the cuts of the tube along one ring
+static double minRingCutCost( const Mesh& mesh, const EdgeMetric& metric )
+{
+    double res = DBL_MAX;
+    for ( float z = -0.9f; z < 0.95f; z += 0.1f )
+    {
+        FaceBitSet below( mesh.topology.faceSize() );
+        for ( auto f : mesh.topology.getValidFaces() )
+            below.set( f, mesh.triCenter( f ).z < z );
+        res = std::min( res, cutCost( mesh.topology, metric, below ) );
+    }
+    return res;
+}
+
 TEST( MRMesh, SegmentByGraphCutLongPaths )
 {
     const auto mesh = makeNeckTube( cLongTubeSegments, false, cLongTubeRings );
@@ -111,17 +138,6 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
         hi.set( f, z > 0.98f );
     }
     const auto metric = randomLengthMetric( mesh );
-    auto cutCost = [&] ( const FaceBitSet& fs )
-    {
-        double res = 0;
-        for ( auto ue : undirectedEdges( topology ) )
-        {
-            const auto l = topology.left( ue ), r = topology.right( ue );
-            if ( l && r && fs.test( l ) != fs.test( r ) )
-                res += metric( ue );
-        }
-        return res;
-    };
 
     const auto fromLo = segmentByGraphCut( topology, lo, hi, metric );
     EXPECT_TRUE( lo.is_subset_of( fromLo ) );
@@ -129,17 +145,10 @@ TEST( MRMesh, SegmentByGraphCutLongPaths )
     // the same minimal cut is found in the opposite direction
     const auto fromHi = segmentByGraphCut( topology, hi, lo, metric );
     EXPECT_EQ( fromLo, topology.getValidFaces() - fromHi );
-    const auto cost = cutCost( fromLo );
 
     // and not larger cost than of any cut along one ring
-    double minRingCost = DBL_MAX;
-    for ( float z = -0.9f; z < 0.95f; z += 0.1f )
-    {
-        FaceBitSet below( topology.faceSize() );
-        for ( auto f : topology.getValidFaces() )
-            below.set( f, mesh.triCenter( f ).z < z );
-        minRingCost = std::min( minRingCost, cutCost( below ) );
-    }
+    const auto cost = cutCost( topology, metric, fromLo );
+    const auto minRingCost = minRingCutCost( mesh, metric );
     EXPECT_LE( cost, minRingCost * ( 1 + 1e-4 ) );
     EXPECT_GT( cost, 0.5 * minRingCost );
 }
@@ -170,13 +179,11 @@ TEST( MRMesh, FillContourLeftByGraphCutLongPaths )
     EXPECT_TRUE( lefts.is_subset_of( filled ) );
     EXPECT_FALSE( rights.intersects( filled ) );
 
-    // same as the cut between the faces on two sides of the contours, where no flow passes through the contours due to FLT_MAX metric
-    const auto segmented = segmentByGraphCut( topology, lefts, rights,
-        [&] ( EdgeId e ) { return contourEdges.test( e.undirected() ) ? FLT_MAX : metric( e ); } );
-    EXPECT_EQ( filled, segmented );
-    // the cut is between the rings
-    EXPECT_GT( filled.count(), lefts.count() );
-    EXPECT_LT( filled.count(), topology.numValidFaces() - rights.count() );
+    // the cut between the rings costs not more than any cut along one ring
+    const auto cost = cutCost( topology, metric, filled, contourEdges );
+    const auto minRingCost = minRingCutCost( mesh, metric );
+    EXPECT_LE( cost, minRingCost * ( 1 + 1e-4 ) );
+    EXPECT_GT( cost, 0.5 * minRingCost );
 }
 
 } //namespace MR

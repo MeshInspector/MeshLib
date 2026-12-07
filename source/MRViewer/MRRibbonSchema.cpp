@@ -405,12 +405,8 @@ Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
     if ( old->type() == RibbonItemType::ButtonWithDrop )
     {
         for ( const auto& dropItem : old->dropItems() )
-        {
-            const auto* dropInfo = dropItem ? findItem( dropItem->name() ) : nullptr;
-            if ( !dropInfo || dropInfo->item != dropItem )
-                return unexpected( "the drop list of the tool cannot be restored" );
-            oldDropNames.push_back( dropItem->name() );
-        }
+            if ( dropItem )
+                oldDropNames.push_back( dropItem->name() );
     }
     if ( old->isActive() )
     {
@@ -419,6 +415,7 @@ Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
             return unexpected( "the tool refused to close" );
     }
 
+    // ImGui keeps a closed window with the open states of its collapsing headers
     if ( auto* ctx = ImGui::GetCurrentContext() )
         if ( const auto* window = ImGui::FindWindowByName( oldPlugin->uiName().c_str() ) )
             for ( auto* w : ctx->Windows )
@@ -429,8 +426,6 @@ Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
     assert( info->item && info->item->name() == name );
     if ( !oldDropNames.empty() )
         info->item->setDropItemsFromItemList( oldDropNames );
-    if ( auto plugin = std::dynamic_pointer_cast<StateBasePlugin>( info->item ) )
-        plugin->setUIName( Locale::translate( info->getCaption().c_str(), info->localeDomainId ) );
     if ( auto loadListener = std::dynamic_pointer_cast<RibbonSchemaLoadListener>( info->item ) )
         loadListener->onRibbonSchemaLoad_();
 

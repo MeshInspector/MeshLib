@@ -13,14 +13,20 @@ namespace MR
 MRMESH_API FaceBitSet fillContourLeft( const MeshTopology & topology, const EdgePath & contour );
 MRMESH_API FaceBitSet fillContourLeft( const MeshTopology & topology, const std::vector<EdgePath> & contours );
 
-/// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea;
-/// \param region receives the filled faces: all faces to the left from the contour(s) if the returned area is not larger than \p maxArea,
-///               otherwise a part of them (possibly all); its previous content is discarded, but its memory is reused
-/// \param ignoredFaces are never filled, and the filling does not pass through them
-/// \return the total area of the faces in \p region
-[[nodiscard]] MRMESH_API double fillContourLeftUpToArea( const Mesh & mesh, const EdgePath & contour, double maxArea,
-    FaceBitSet & region, const FaceBitSet * ignoredFaces = nullptr );
-[[nodiscard]] MRMESH_API double fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea,
-    FaceBitSet & region, const FaceBitSet * ignoredFaces = nullptr );
+/// the faces to the left from contour(s), filled until their area exceeded the limit
+struct ContourLeftFill
+{
+    /// all faces to the left from the contour(s) if !exceeded, otherwise a part of them (possibly all)
+    FaceBitSet region;
+
+    /// total area of the faces in region
+    double area = 0;
+
+    /// the filling was stopped because the area of filled faces became larger than the limit
+    bool exceeded = false;
+};
+
+/// same as \ref fillContourLeft, but stops filling as soon as the area of filled faces exceeds \p maxArea
+[[nodiscard]] MRMESH_API ContourLeftFill fillContourLeftUpToArea( const Mesh & mesh, const std::vector<EdgePath> & contours, double maxArea );
 
 } //namespace MR

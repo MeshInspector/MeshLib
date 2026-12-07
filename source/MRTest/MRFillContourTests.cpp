@@ -35,47 +35,28 @@ TEST( MRMesh, FillContourLeft )
         EXPECT_EQ( filled, region );
 
         const double area = mesh.area( region );
-        FaceBitSet fill;
-        const auto allArea = fillContourLeftUpToArea( mesh, bds, area * 1.01, fill );
-        EXPECT_NEAR( allArea, area, area * 1e-6 );
-        fill.resize( region.size() );
-        EXPECT_EQ( fill, region );
+        auto all = fillContourLeftUpToArea( mesh, bds, area * 1.01 );
+        EXPECT_FALSE( all.exceeded );
+        EXPECT_NEAR( all.area, area, area * 1e-6 );
+        all.region.resize( region.size() );
+        EXPECT_EQ( all.region, region );
 
-        // the same bit set is reused: the faces filled before are discarded
-        const auto partArea = fillContourLeftUpToArea( mesh, bds, area * 0.5, fill );
-        EXPECT_GT( partArea, area * 0.5 );
-        EXPECT_NEAR( partArea, mesh.area( fill ), area * 1e-6 );
-        EXPECT_LT( fill.count(), region.count() );
-        fill.resize( region.size() );
-        EXPECT_TRUE( fill.is_subset_of( region ) );
+        auto part = fillContourLeftUpToArea( mesh, bds, area * 0.5 );
+        EXPECT_TRUE( part.exceeded );
+        EXPECT_GT( part.area, area * 0.5 );
+        EXPECT_NEAR( part.area, mesh.area( part.region ), area * 1e-6 );
+        EXPECT_LT( part.region.count(), region.count() );
+        part.region.resize( region.size() );
+        EXPECT_TRUE( part.region.is_subset_of( region ) );
 
-        const auto oneArea = fillContourLeftUpToArea( mesh, bds, 0, fill );
-        EXPECT_GT( oneArea, 0 );
-        EXPECT_EQ( fill.count(), size_t( 1 ) );
-        EXPECT_NEAR( oneArea, mesh.area( fill ), area * 1e-6 );
+        const auto one = fillContourLeftUpToArea( mesh, bds, 0 );
+        EXPECT_TRUE( one.exceeded );
+        EXPECT_EQ( one.region.count(), size_t( 1 ) );
+        EXPECT_NEAR( one.area, mesh.area( one.region ), area * 1e-6 );
     }
 
     const auto cut = findLeftBoundary( mesh.topology, cap );
     EXPECT_EQ( fillContourLeft( mesh.topology, cut[0] ).count(), cap.count() );
-    FaceBitSet capFill;
-    const auto capFillArea = fillContourLeftUpToArea( mesh, cut[0], mesh.area( cap ) * 0.5, capFill );
-    EXPECT_GT( capFillArea, mesh.area( cap ) * 0.5 );
-    EXPECT_NEAR( capFillArea, mesh.area( capFill ), 1e-6 );
-
-    // the filling does not enter the ignored faces and does not pass through them
-    FaceBitSet ignored( mesh.topology.faceSize() ), belowIgnored( mesh.topology.faceSize() );
-    for ( auto f : cap )
-    {
-        const auto z = mesh.triCenter( f ).z;
-        if ( z > 0.7f && z < 0.8f )
-            ignored.set( f );
-        if ( z < 0.7f )
-            belowIgnored.set( f );
-    }
-    FaceBitSet ignoringFill;
-    EXPECT_LE( fillContourLeftUpToArea( mesh, cut[0], mesh.area( cap ), ignoringFill, &ignored ), mesh.area( cap ) );
-    ignoringFill.resize( belowIgnored.size() );
-    EXPECT_EQ( ignoringFill, belowIgnored );
 
     // a path followed by the same path in the opposite direction encloses nothing
     EdgePath backAndForth( cut[0].begin(), cut[0].begin() + 5 );

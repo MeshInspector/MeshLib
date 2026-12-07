@@ -334,12 +334,12 @@ Expected<AffineXf2f> parseTransform( std::string_view str )
 }
 
 #ifndef MRIOEXTRAS_NO_FREETYPE
-// parses a number with an optional px unit; other units would be ignored, which gives wrong values
+// parses a finite number with an optional px unit; other units would be ignored, which gives wrong values, and float_ also reads nan and inf
 Expected<float> parseNumber( std::string_view str )
 {
     float result = 0.f;
     auto it = str.begin();
-    if ( !phrase_parse( it, str.end(), float_ >> -lit( "px" ), space, result ) || it != str.end() )
+    if ( !phrase_parse( it, str.end(), float_ >> -lit( "px" ), space, result ) || it != str.end() || !std::isfinite( result ) )
         return unexpected( "Failed to parse number " + std::string( str ) );
     return result;
 }
@@ -348,7 +348,8 @@ Expected<std::vector<float>> parseNumbers( std::string_view str )
 {
     std::vector<float> results;
     auto it = str.begin();
-    if ( !phrase_parse( it, str.end(), ( float_ >> -lit( "px" ) ) % -lit( ',' ), space, results ) || it != str.end() )
+    if ( !phrase_parse( it, str.end(), ( float_ >> -lit( "px" ) ) % -lit( ',' ), space, results ) || it != str.end()
+        || !std::all_of( results.begin(), results.end(), [] ( float v ) { return std::isfinite( v ); } ) )
         return unexpected( "Failed to parse numbers " + std::string( str ) );
     return results;
 }
@@ -509,7 +510,13 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
         { "stroke-width", &style.strokeWidth }, { "stroke-miterlimit", &style.miterLimit }, { "stroke-dashoffset", &style.dashOffset } };
     for ( const auto& number : numbers )
         if ( name == number.first )
-            return parser::parseNumber( value ).transform( [target = number.second] ( float v ) { *target = v; } );
+        {
+            const auto v = parser::parseNumber( value );
+            // they are invalid in SVG, and browsers ignore them
+            if ( v && ( ( name == "stroke-width" && *v < 0.f ) || ( name == "stroke-miterlimit" && *v < 1.f ) ) )
+                return unexpected( "Invalid " + std::string( name ) + " " + std::string( value ) );
+            return v.transform( [target = number.second] ( float x ) { *target = x; } );
+        }
     if ( name == "stroke-dasharray" )
     {
         style.dashes.clear();
@@ -589,8 +596,7 @@ void blendLayer( Image& image, const Image& layer, float opacity )
 
 std::uint32_t premultiplied( const Color& color, float opacity )
 {
-    // max with 0 first turns NaN into 0, while std::clamp would pass NaN to lround, whose result is unspecified then
-    const auto a = std::uint32_t( std::lround( color.a * std::min( std::max( 0.f, opacity ), 1.f ) ) );
+    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) ) );
     return byteMul( bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
 }
 
@@ -598,7 +604,7 @@ std::uint32_t premultiplied( const Color& color, float opacity )
 void unpremultiply( Image& image )
 {
     for ( auto& p : image.pixels )
-        if ( p.a > 0 && p.a < 255 )
+        if ( p.isTranslucent() )
             p = Color( ( p.r * 255 + p.a / 2 ) / p.a, ( p.g * 255 + p.a / 2 ) / p.a, ( p.b * 255 + p.a / 2 ) / p.a, int( p.a ) );
 }
 
@@ -620,9 +626,16 @@ struct FreeType
         if ( library )
             FT_Done_FreeType( library );
     }
+    // frees the arrays that the stroker keeps at their peak size; the stroker stays null if a new one cannot be made
+    void resetStroker()
+    {
+        FT_Stroker_Done( stroker );
+        stroker = nullptr;
+        FT_Stroker_New( library, &stroker );
+    }
 };
 
-const FreeType& freeType()
+FreeType& freeType()
 {
     thread_local FreeType ft;
     return ft;
@@ -767,12 +780,18 @@ Expected<void> stroke( const Contours2f& contours, const Style& style, float sca
     }
     // setting the stroker rewinds it
     FT_Stroker stroker = freeType().stroker;
-    // the radius is in 26.6 and the miter limit, which SVG requires to be at least 1, is in 16.16 fixed-point format of 32 bits
-    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( std::clamp( style.miterLimit, 1.f, 32767.f ) * 65536.f ) ) );
+    // the radius is in 26.6 and the miter limit is in 16.16 fixed-point format of 32 bits
+    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( std::min( style.miterLimit, 32767.f ) * 65536.f ) ) );
+    // a failed stroke would leave the stroker's arrays at their peak size until the thread exits
+    bool stroked = false;
+    MR_FINALLY { if ( !stroked ) freeType().resetStroker(); };
     std::vector<FT_Vector> points;
     const auto dashed = style.dashes.empty() ? Contours2f{} : dash( contours, style.dashes, style.dashOffset, scale );
     for ( const auto& contour : style.dashes.empty() ? contours : dashed )
     {
+        // a single point, as in a polyline or polygon of one point, draws nothing like a lone moveto in a path
+        if ( contour.size() < 2 )
+            continue;
         // FreeType stroker crashes on a subpath without a segment of nonzero length
         points.clear();
         for ( const auto& p : contour )
@@ -806,7 +825,9 @@ Expected<void> stroke( const Contours2f& contours, const Style& style, float sca
     outline.n_points = 0;
     outline.n_contours = 0;
     FT_Stroker_Export( stroker, &outline );
-    return render( outline, color, image );
+    auto res = render( outline, color, image );
+    stroked = res.has_value();
+    return res;
 }
 #endif
 
@@ -942,7 +963,7 @@ private:
             return res;
         if ( unsupported )
             return unexpected( "Unsupported SVG element " + std::string( name ) );
-        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative radii, which are errors in SVG
+        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative sizes and radii, which are errors in SVG
         if ( shape || use )
             for ( const char* attr : { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2" } )
                 if ( const char* value = elem->Attribute( attr ) )
@@ -950,9 +971,9 @@ private:
                     const auto number = parser::parseNumber( value );
                     if ( !number )
                         return unexpected( "Failed to parse number " + std::string( value ) );
-                    // the radii are the only attributes here starting with r
-                    if ( attr[0] == 'r' && *number < 0.f )
-                        return unexpected( "Negative SVG radius " + std::string( attr ) );
+                    // the sizes and radii are the only attributes here starting with w, h or r
+                    if ( ( attr[0] == 'w' || attr[0] == 'h' || attr[0] == 'r' ) && *number < 0.f )
+                        return unexpected( "Negative SVG attribute " + std::string( attr ) );
                 }
 
         // an element with opacity is drawn in a separate layer
@@ -1008,6 +1029,13 @@ private:
                 const auto n = xf.A.x.lengthSq() + xf.A.y.lengthSq();
                 if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
                     return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
+                // the inner side of the stroke turns inside out where half its width exceeds the radius of curvature, which leaves a hole in a circle
+                if ( name == "circle" || name == "ellipse" )
+                {
+                    const auto rx = elem->FloatAttribute( name == "circle" ? "r" : "rx" ), ry = elem->FloatAttribute( name == "circle" ? "r" : "ry" );
+                    if ( 2.f * sqr( std::min( rx, ry ) ) < style.strokeWidth * std::max( rx, ry ) )
+                        return unexpected( "Unsupported SVG stroke wider than twice the radius of curvature" );
+                }
                 const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
                 if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity ), target ); !res )
                     return res;

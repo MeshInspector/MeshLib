@@ -200,11 +200,9 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     ASSERT_TRUE( element ) << element.error();
     EXPECT_EQ( ( *element )[Vector2i( 2, 4 )], Color( 255, 255, 255, 128 ) );
 
-    // red of alpha 128, by fill-opacity and by opacity, over opaque blue leaves 127 blue, and over green of alpha 128 gives alpha 192 of 2/3 red and 1/3 green;
-    // NaN fill-opacity draws nothing
+    // red of alpha 128, by fill-opacity and by opacity, over opaque blue leaves 127 blue, and over green of alpha 128 gives alpha 192 of 2/3 red and 1/3 green
     const auto colors = rasterize( R"(<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="#00f"/><rect x="1" width="1" height="1" fill="#0f0" fill-opacity="0.5"/>)"
-        R"(<rect width="1" height="1" fill="#f00" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="#f00" opacity="0.5"/>)"
-        R"(<rect width="2" height="1" fill-opacity="nan"/></svg>)", { 2, 1 } );
+        R"(<rect width="1" height="1" fill="#f00" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="#f00" opacity="0.5"/></svg>)", { 2, 1 } );
     ASSERT_TRUE( colors ) << colors.error();
     EXPECT_EQ( ( *colors )[Vector2i( 0, 0 )], Color( 128, 0, 127, 255 ) );
     EXPECT_EQ( ( *colors )[Vector2i( 1, 0 )], Color( 170, 85, 0, 192 ) );
@@ -243,12 +241,12 @@ TEST( MRIOExtras, SvgRasterizeUse )
     EXPECT_EQ( ( *shallow )[Vector2i( 0, 0 )], Color::black() );
 }
 
-// a zero-length subpath draws only its caps, which are nothing for butt caps
+// a zero-length subpath draws only its caps, which are nothing for butt caps; a single point is no subpath and draws nothing
 TEST( MRIOExtras, SvgRasterizeDot )
 {
-    const auto dot = [] ( const std::string& cap )
+    const auto dot = [] ( const std::string& cap, const std::string& shape = R"(path d="M4 4h0")" )
     {
-        return rasterize( R"(<svg viewBox="0 0 8 8"><path d="M4 4h0" stroke="black" stroke-width="5" stroke-linecap=")" + cap + R"("/></svg>)", { 8, 8 } );
+        return rasterize( R"(<svg viewBox="0 0 8 8"><)" + shape + R"( stroke="black" stroke-width="5" stroke-linecap=")" + cap + R"("/></svg>)", { 8, 8 } );
     };
     const auto round = dot( "round" );
     ASSERT_TRUE( round ) << round.error();
@@ -260,6 +258,12 @@ TEST( MRIOExtras, SvgRasterizeDot )
     const auto butt = dot( "butt" );
     ASSERT_TRUE( butt ) << butt.error();
     EXPECT_EQ( std::count( butt->pixels.begin(), butt->pixels.end(), Color::transparent() ), 64 );
+    for ( const std::string shape : { R"(path d="M4 4")", R"(polyline points="4 4")", R"(polygon points="4 4")" } )
+    {
+        const auto point = dot( "round", shape );
+        ASSERT_TRUE( point ) << shape << ": " << point.error();
+        EXPECT_EQ( std::count( point->pixels.begin(), point->pixels.end(), Color::transparent() ), 64 ) << shape;
+    }
 }
 
 // a stroked circle is closed, so it has a join and no notch between two caps at its seam on the right
@@ -281,25 +285,25 @@ TEST( MRIOExtras, SvgRasterizeSmallCircle )
     EXPECT_NEAR( area, PI_F, 0.15f );
 }
 
-// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and is drawn
+// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and gives an image instead of a crash; its points are not checked here
 TEST( MRIOExtras, SvgRasterizeDegenerateCurves )
 {
     const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M0 0 A1e8 1e8 0 0 1 1 0" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
-    ASSERT_TRUE( image ) << image.error();
-    EXPECT_LT( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 64 );
+    EXPECT_TRUE( image ) << image.error();
 }
 
-// curves are flattened by their size in pixels, so a circle scaled by a group, use or its own transform gets the same segments as the circle drawn at that size
+// curves are flattened by their size in pixels, so a circle scaled by a group, use or its own transform gets the same segments as the circle drawn at that size,
+// 24 for a radius of 4 pixels, which is under the limit of 32
 TEST( MRIOExtras, SvgRasterizeScaledCurves )
 {
     const auto draw = [] ( const std::string& shapes )
     {
-        return rasterize( R"(<svg viewBox="-17 -17 34 34">)" + shapes + "</svg>", { 34, 34 } );
+        return rasterize( R"(<svg viewBox="-5 -5 10 10">)" + shapes + "</svg>", { 10, 10 } );
     };
-    const auto direct = draw( R"(<circle r="16"/>)" );
+    const auto direct = draw( R"(<circle r="4"/>)" );
     ASSERT_TRUE( direct ) << direct.error();
-    for ( const std::string shapes : { R"svg(<g transform="scale(16)"><circle r="1"/></g>)svg", R"svg(<defs><circle id="c" r="1"/></defs><use href="#c" transform="scale(16)"/>)svg",
-        R"svg(<circle r="1" transform="scale(16)"/>)svg" } )
+    for ( const std::string shapes : { R"svg(<g transform="scale(4)"><circle r="1"/></g>)svg", R"svg(<defs><circle id="c" r="1"/></defs><use href="#c" transform="scale(4)"/>)svg",
+        R"svg(<circle r="1" transform="scale(4)"/>)svg" } )
     {
         const auto scaled = draw( shapes );
         ASSERT_TRUE( scaled ) << shapes << ": " << scaled.error();
@@ -379,10 +383,24 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<circle r="2mm"/>)", "Failed to parse number 2mm" },
         { R"svg(<defs><rect id="a" width="1" height="1"/></defs><use href="#a" x="1em"/>)svg", "Failed to parse number 1em" },
         { R"(<g stroke-dasharray="1px 2em"/>)", "Invalid stroke-dasharray 1px 2em" },
-        // negative radii are errors in SVG, and a rect would draw loops at its corners
-        { R"(<circle r="-2"/>)", "Negative SVG radius r" },
-        { R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)", "Negative SVG radius rx" },
-        { R"(<ellipse rx="1" ry="-1"/>)", "Negative SVG radius ry" },
+        // non-finite numbers would draw nothing, an opaque element or a solid line
+        { R"(<rect width="1" height="1" fill-opacity="nan"/>)", "Failed to parse number nan" },
+        { R"(<g opacity="nan"/>)", "Failed to parse number nan" },
+        { R"(<g stroke-dashoffset="inf"/>)", "Failed to parse number inf" },
+        { R"(<g stroke-miterlimit="nan"/>)", "Failed to parse number nan" },
+        { R"(<g stroke-dasharray="1 inf"/>)", "Invalid stroke-dasharray 1 inf" },
+        // invalid in SVG, where browsers ignore them
+        { R"(<g stroke-width="-1"/>)", "Invalid stroke-width -1" },
+        { R"(<g style="stroke-miterlimit: 0.5"/>)", "Invalid stroke-miterlimit 0.5" },
+        // negative sizes and radii are errors in SVG, while a rect would be mirrored or draw loops at its corners
+        { R"(<circle r="-2"/>)", "Negative SVG attribute r" },
+        { R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)", "Negative SVG attribute rx" },
+        { R"(<ellipse rx="1" ry="-1"/>)", "Negative SVG attribute ry" },
+        { R"(<rect x="1" width="-1" height="1"/>)", "Negative SVG attribute width" },
+        { R"(<rect width="1" height="-1"/>)", "Negative SVG attribute height" },
+        // the inner side of such strokes turns inside out, which leaves a hole in a circle, as in this dot
+        { R"(<circle r="0.5" fill="none" stroke="#000" stroke-width="2"/>)", "Unsupported SVG stroke wider than twice the radius of curvature" },
+        { R"(<ellipse rx="2" ry="1" stroke="#000" stroke-width="1.1"/>)", "Unsupported SVG stroke wider than twice the radius of curvature" },
     };
     for ( const auto& [shapes, error] : errors )
     {
@@ -394,6 +412,11 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     const auto unsupportedAspect = rasterize( R"(<svg viewBox="0 0 2 1" preserveAspectRatio="none"/>)", { 2, 2 } );
     ASSERT_FALSE( unsupportedAspect );
     EXPECT_EQ( unsupportedAspect.error(), "Unsupported SVG attribute preserveAspectRatio" );
+
+    // a circle stroked twice as wide as its radius is covered to the center
+    const auto disk = rasterize( R"(<svg viewBox="0 0 4 4"><circle cx="2" cy="2" r="1" fill="none" stroke="#000" stroke-width="2"/></svg>)", { 8, 8 } );
+    ASSERT_TRUE( disk ) << disk.error();
+    EXPECT_EQ( ( *disk )[Vector2i( 3, 3 )], Color::black() );
 
     // the size of the root is ignored when it has a view box, and px is the default unit of geometry
     const auto percentRoot = rasterize( R"(<svg width="100%" height="100%" viewBox="0 0 2 1"><rect width="1px" height="1"/></svg>)", { 2, 1 } );

@@ -1,5 +1,6 @@
 #include <MRIOExtras/MRSvg.h>
 #ifndef MRIOEXTRAS_NO_XML
+#include <MRMesh/MRConstants.h>
 #include <MRMesh/MRPolyline.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <gtest/gtest.h>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <numeric>
 
 namespace MR
 {
@@ -197,6 +199,13 @@ TEST( MRIOExtras, SvgRasterizeFillRuleOpacity )
     const auto element = rasterize( R"(<svg viewBox="0 0 8 8"><rect x="2" y="2" width="4" height="4" fill="white" stroke="white" stroke-width="3" opacity="0.5"/></svg>)", { 8, 8 } );
     ASSERT_TRUE( element ) << element.error();
     EXPECT_EQ( ( *element )[Vector2i( 2, 4 )], Color( 255, 255, 255, 128 ) );
+
+    // red of alpha 128, by fill-opacity and by opacity, over opaque blue leaves 127 blue, and over green of alpha 128 gives alpha 192 of 2/3 red and 1/3 green
+    const auto colors = rasterize( R"(<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="#00f"/><rect x="1" width="1" height="1" fill="#0f0" fill-opacity="0.5"/>)"
+        R"(<rect width="1" height="1" fill="#f00" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="#f00" opacity="0.5"/></svg>)", { 2, 1 } );
+    ASSERT_TRUE( colors ) << colors.error();
+    EXPECT_EQ( ( *colors )[Vector2i( 0, 0 )], Color( 128, 0, 127, 255 ) );
+    EXPECT_EQ( ( *colors )[Vector2i( 1, 0 )], Color( 170, 85, 0, 192 ) );
 }
 
 TEST( MRIOExtras, SvgRasterizeUse )
@@ -261,6 +270,32 @@ TEST( MRIOExtras, SvgRasterizeCircleSeam )
     EXPECT_EQ( ( *image )[Vector2i( 7, 31 )], Color::black() );
 }
 
+// a circle of radius 1 pixel keeps its area with at least 16 segments, a polygon of area 3.06, while 4 segments would give 2
+TEST( MRIOExtras, SvgRasterizeSmallCircle )
+{
+    const auto image = rasterize( R"(<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="1"/></svg>)", { 16, 16 } );
+    ASSERT_TRUE( image ) << image.error();
+    const auto area = std::accumulate( image->pixels.begin(), image->pixels.end(), 0, [] ( int s, const Color& c ) { return s + c.a; } ) / 255.f;
+    EXPECT_NEAR( area, PI_F, 0.15f );
+}
+
+// curves with NaN numbers of segments for the tolerance get 32 segments: an arc too flat for float angles, and negative radii
+TEST( MRIOExtras, SvgRasterizeDegenerateCurves )
+{
+    const std::string shapes[] = {
+        R"(<path d="M0 0 A1e8 1e8 0 0 1 1 0" fill="none" stroke="#000"/>)",
+        R"(<circle r="-2" fill="none" stroke="#000" stroke-linecap="round"/>)",
+        R"(<circle r="-2"/>)",
+        R"(<rect x="-2" y="-2" width="4" height="4" rx="-1"/>)",
+    };
+    for ( const auto& shape : shapes )
+    {
+        const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8">)" + shape + "</svg>", { 8, 8 } );
+        ASSERT_TRUE( image ) << shape << ": " << image.error();
+        EXPECT_LT( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 64 ) << shape;
+    }
+}
+
 // the view box is fitted uniformly in the center of a non-square image
 TEST( MRIOExtras, SvgRasterizeAspectRatio )
 {
@@ -320,6 +355,8 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<path d="M0 0L3e7 0" stroke="#000"/>)", "SVG coordinates out of range" },
         { R"(<path d="M0 0L1 0" stroke="#000" stroke-width="1e9"/>)", "SVG coordinates out of range" },
         { R"(<path d="M0 0Lnan 0" stroke="#000"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0 A nan 1 0 0 1 1 0"/>)", "SVG coordinates out of range" },
+        { R"(<path d="M0 0 C nan 0 1 1 2 0"/>)", "SVG coordinates out of range" },
         // FreeType's rasterizer never ends on an edge of 32768 pixels or longer, as in this fill or the caps of this stroke
         { R"(<path d="M0 10 L32800 11 L0 12 Z"/>)", "SVG coordinates out of range" },
         { R"(<path d="M30 30 L34 33" stroke="#000" stroke-width="60000"/>)", "SVG coordinates out of range" },

@@ -2,6 +2,7 @@
 #ifndef MRIOEXTRAS_NO_XML
 
 #include "MRMesh/MRBezier.h"
+#include "MRMesh/MRBitCast.h"
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRContour.h"
 #include "MRMesh/MRFinally.h"
@@ -56,10 +57,10 @@ struct EllipseParams
     float tolerance = 0.f;
 };
 
-// the number of segments of a curve: 32 without tolerance, otherwise n for the tolerance but at least minimum and at most 32
+// the number of segments of a curve: n for the tolerance but at least minimum, which is below 32; 32 without tolerance or for n of 32 or more or NaN
 int numSegments( float tolerance, float n, float minimum )
 {
-    return tolerance > 0.f ? int( std::clamp( std::ceil( std::max( n, minimum ) ), 1.f, 32.f ) ) : 32;
+    return tolerance > 0.f && n < 32.f ? std::max( 1, int( std::ceil( std::max( n, minimum ) ) ) ) : 32;
 }
 
 Contour2f getEllipsePoints( const EllipseParams& params = {} )
@@ -242,9 +243,9 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float
         for ( auto& p : results )
             p = ellXfInv( p );
     }
-    // rounding errors grow with the magnitude of the center and the radii
-    assert( ( p1 - results.front() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
-    assert( ( p2 - results.back() ).lengthSq() < 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) );
+    // rounding errors grow with the magnitude of the center and the radii; NaN input gives NaN points, which the rasterizer rejects
+    assert( !( ( p1 - results.front() ).lengthSq() >= 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) ) );
+    assert( !( ( p2 - results.back() ).lengthSq() >= 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) ) );
     // the following commands start from the exact end
     results.back() = p2;
     results.erase( results.begin() );
@@ -556,13 +557,13 @@ Expected<void> applyStyle( const tinyxml2::XMLElement* elem, Style& style, float
 
 static_assert( std::endian::native == std::endian::little, "packed colors have alpha in the high byte" );
 
-// multiplies all four 8-bit channels of a packed color by a / 255 with rounding
+// multiplies all four 8-bit channels of a packed color by a / 255, rounded to nearest
 std::uint32_t byteMul( std::uint32_t x, std::uint32_t a )
 {
-    auto t = ( x & 0xff00ff ) * a;
-    t = ( ( t + ( ( t >> 8 ) & 0xff00ff ) + 0x800080 ) >> 8 ) & 0xff00ff;
-    x = ( ( x >> 8 ) & 0xff00ff ) * a;
-    x = ( x + ( ( x >> 8 ) & 0xff00ff ) + 0x800080 ) & 0xff00ff00;
+    auto t = ( x & 0xff00ff ) * a + 0x800080;
+    t = ( ( t + ( ( t >> 8 ) & 0xff00ff ) ) >> 8 ) & 0xff00ff;
+    x = ( ( x >> 8 ) & 0xff00ff ) * a + 0x800080;
+    x = ( x + ( ( x >> 8 ) & 0xff00ff ) ) & 0xff00ff00;
     return x | t;
 }
 
@@ -582,14 +583,14 @@ void blendLayer( Image& image, const Image& layer, float opacity )
 {
     const auto o = std::uint32_t( std::lround( opacity * 255.f ) );
     for ( size_t i = 0; i < image.pixels.size(); ++i )
-        if ( const auto s = std::bit_cast<std::uint32_t>( layer.pixels[i] ) )
-            image.pixels[i] = std::bit_cast<Color>( over( byteMul( s, o ), std::bit_cast<std::uint32_t>( image.pixels[i] ) ) );
+        if ( const auto s = bit_cast<std::uint32_t>( layer.pixels[i] ) )
+            image.pixels[i] = bit_cast<Color>( over( byteMul( s, o ), bit_cast<std::uint32_t>( image.pixels[i] ) ) );
 }
 
 std::uint32_t premultiplied( const Color& color, float opacity )
 {
     const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) ) );
-    return byteMul( std::bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
+    return byteMul( bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
 }
 
 // converts premultiplied colors to straight ones
@@ -655,10 +656,10 @@ void blendSpans( int y, int count, const FT_Span* spans, void* user )
     {
         const auto s = spans[i].coverage == 255 ? paint.color : byteMul( paint.color, spans[i].coverage );
         if ( ( s >> 24 ) == 255 )
-            std::fill_n( row + spans[i].x, spans[i].len, std::bit_cast<Color>( s ) );
+            std::fill_n( row + spans[i].x, spans[i].len, bit_cast<Color>( s ) );
         else
             for ( int x = spans[i].x; x < spans[i].x + spans[i].len; ++x )
-                row[x] = std::bit_cast<Color>( over( s, std::bit_cast<std::uint32_t>( row[x] ) ) );
+                row[x] = bit_cast<Color>( over( s, bit_cast<std::uint32_t>( row[x] ) ) );
     }
 }
 
@@ -921,9 +922,9 @@ private:
         const bool shape = !group && !unsupported;
         const char* t = elem->Attribute( "transform" );
         const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
-        // curves stay within 0.05 pixels of their segments, since the Frobenius norm bounds the scale from above
+        // curves get fewer than 32 segments where that keeps them within 0.05 pixels, since the Frobenius norm bounds the scale from above
         const auto a = ( elemXf ? xf * *elemXf : xf ).A;
-        auto contours = shape ? parseElement_( elem, 0.05f / std::sqrt( a.x.lengthSq() + a.y.lengthSq() ) ) : Expected<Contours2f>{};
+        auto contours = shape ? parseElement_( elem, 0.05f / a.norm() ) : Expected<Contours2f>{};
         if ( !contours )
             return unexpected( std::move( contours.error() ) );
         // omitting unknown elements and empty shapes

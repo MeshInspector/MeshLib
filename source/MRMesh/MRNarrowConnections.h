@@ -34,4 +34,11 @@ struct NarrowConnectionsSettings
 /// and a narrow part may be missed if it lies within d from another part of the mesh (e.g. touching or not welded components)
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> findNarrowConnections( const Mesh& mesh, const NarrowConnectionsSettings& settings = {}, const ProgressCallback& cb = {} );
 
+/// returns the triangles of the mesh parts connected to the largest part only by narrow connections (e.g. a blob on a thin handle),
+/// together with the part of those connections cut along with them:
+/// the narrow connections are found by \ref findNarrowConnections, the largest by area connected component of the other triangles
+/// is the sink, all the other triangles not in the narrow connections are the source, and the result is \ref segmentByGraphCut between them
+/// with \ref edgeLengthMetric, so the cut goes along the shortest boundary inside the narrow connections
+[[nodiscard]] MRMESH_API Expected<FaceBitSet> findNarrowConnectedArtifacts( const Mesh& mesh, const NarrowConnectionsSettings& settings = {}, const ProgressCallback& cb = {} );
+
 } // namespace MR

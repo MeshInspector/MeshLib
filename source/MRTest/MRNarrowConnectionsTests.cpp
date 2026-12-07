@@ -144,4 +144,37 @@ TEST( MRMesh, FindNarrowConnections )
     }
 }
 
+TEST( MRMesh, FindNarrowConnectedArtifacts )
+{
+    const auto sphere = makeUVSphere( 1.0f, 32, 32 );
+    const auto sphereRes = findNarrowConnectedArtifacts( sphere );
+    ASSERT_TRUE( sphereRes.has_value() );
+    EXPECT_TRUE( sphereRes->none() );
+
+    // the upper cap of a sphere connected to the larger lower part only by a bridge between the ends of one hole
+    auto bridged = makeUVSphere( 1.0f, 32, 32 );
+    FaceBitSet band( bridged.topology.faceSize() );
+    for ( auto f : bridged.topology.getValidFaces() )
+    {
+        const auto c = bridged.triCenter( f );
+        if ( c.z > 0.3f && c.z < 0.7f && !( c.y > 0 && std::abs( c.x ) < 0.25f ) )
+            band.set( f );
+    }
+    bridged.topology.deleteFaces( band );
+    const auto res = findNarrowConnectedArtifacts( bridged );
+    ASSERT_TRUE( res.has_value() );
+    for ( auto f : bridged.topology.getValidFaces() )
+    {
+        const auto z = bridged.triCenter( f ).z;
+        if ( z > 0.75f )
+        {
+            EXPECT_TRUE( res->test( f ) );
+        }
+        if ( z < 0.25f )
+        {
+            EXPECT_FALSE( res->test( f ) );
+        }
+    }
+}
+
 } //namespace MR

@@ -450,7 +450,8 @@ double scoreUndercuts( const Mesh& mesh, const Vector3f& upDirection, const Vect
     return meshProjArea - sumPixelsArea;
 }
 
-Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirectionParameters& params, const UndercutMetric* metric )
+Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirectionParameters& params, const UndercutMetric* metric,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
     Vector3f dir = params.hintDirection.normalized();
@@ -496,7 +497,7 @@ Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirecti
         auto& newDir = dirs[myPartId];
         newDir = dir * std::cos( angle ) + ( std::sin( polar ) * perp1 + std::cos( polar ) * perp2 ) * std::sin( angle );
         metrics[myPartId] = metricFinder( newDir, &undercutsi );
-    }, params.cb, 1 ) )
+    }, cb, 1 ) )
         return dir;
 
     auto minElemIt = std::min_element( metrics.cbegin(), metrics.cend() );
@@ -508,16 +509,18 @@ Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirecti
     return dir;
 }
 
-Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric )
+Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
-    return improveDirectionInternal( mesh, {params}, &metric );
+    return improveDirectionInternal( mesh, {params}, &metric, cb );
 }
 
-Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params )
+Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
-    return improveDirectionInternal( mesh, params, nullptr );
+    return improveDirectionInternal( mesh, params, nullptr, cb );
 }
 
 } // namespace FixUndercuts

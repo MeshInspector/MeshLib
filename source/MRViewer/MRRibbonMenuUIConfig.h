@@ -23,7 +23,7 @@ struct RibbonMenuUIConfig
     bool drawSearchBar{ true }; ///< if false - hides search bar at the header panel of ribbon
     std::string helpLink = "https://meshinspector.com/inapphelp/"; ///< help btn leads to this page, if empty - no help btn is drawn
     bool alwaysDrawModalMessages{ false }; ///< if true - error, warning and info messages are drawn even if both the top panel and the scene panel are hidden
-    bool alwaysDrawProgressBar{ false }; ///< if true - progress bar is drawn even if the top panel is hidden; otherwise operations with progress bar finish only after the top panel is shown
+    bool alwaysDrawProgressBar{ true }; ///< if false - progress bar is drawn only with the top panel, and operations with progress bar finish only after the top panel is shown
 
     bool operator==( const RibbonMenuUIConfig& ) const = default;
 };

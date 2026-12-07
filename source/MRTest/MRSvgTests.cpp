@@ -289,7 +289,7 @@ TEST( MRIOExtras, SvgRasterizeCircleSeam )
     EXPECT_EQ( ( *image )[Vector2i( 7, 31 )], Color::black() );
 }
 
-// FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size and within half a pixel of the larger one,
+// FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size and within 2% of the larger one,
 // which give errors, but not in narrower ones
 TEST( MRIOExtras, SvgRasterizeWideStrokes )
 {
@@ -297,8 +297,8 @@ TEST( MRIOExtras, SvgRasterizeWideStrokes )
     {
         return rasterize( R"(<svg viewBox="-12 -12 24 24" fill="none" stroke="#000"><)" + shape + "/></svg>", { 96, 96 } );
     };
-    // strokes as wide as the smaller size of a circle or an ellipse, or half a pixel narrower than the larger size of a rect, cover the center
-    for ( const std::string shape : { R"(circle r="1" stroke-width="2")", R"(ellipse rx="2" ry="1" stroke-width="2")", R"(rect x="-5" y="-2" width="10" height="4" rx="2" stroke-width="9.875")" } )
+    // strokes as wide as the smaller size of a circle or an ellipse, or 2% narrower than the larger size of a rect, cover the center
+    for ( const std::string shape : { R"(circle r="1" stroke-width="2")", R"(ellipse rx="2" ry="1" stroke-width="2")", R"(rect x="-5" y="-2" width="10" height="4" rx="2" stroke-width="9.8")" } )
     {
         const auto image = draw( shape );
         ASSERT_TRUE( image ) << shape << ": " << image.error();
@@ -313,6 +313,21 @@ TEST( MRIOExtras, SvgRasterizeWideStrokes )
         ASSERT_TRUE( image ) << shape << ": " << image.error();
         EXPECT_EQ( std::count( image->pixels.begin(), image->pixels.end(), Color::black() ), 16 * area ) << shape;
         EXPECT_EQ( std::count( image->pixels.begin(), image->pixels.end(), Color::transparent() ), 96 * 96 - 16 * area ) << shape;
+    }
+    // the limit of a rect does not depend on the resolution
+    for ( const int res : { 20, 200 } )
+    {
+        const auto rect = [res] ( const std::string& strokeWidth )
+        {
+            return rasterize( R"(<svg viewBox="-50 -50 100 100"><rect x="-25" y="-5" width="50" height="10" fill="none" stroke="#000" stroke-width=")" + strokeWidth + R"("/></svg>)",
+                { res, res } );
+        };
+        const auto image = rect( "49" );
+        ASSERT_TRUE( image ) << res << ": " << image.error();
+        EXPECT_EQ( ( *image )[Vector2i( res / 2, res / 2 )], Color::black() ) << res;
+        const auto wider = rect( "49.5" );
+        ASSERT_FALSE( wider ) << res;
+        EXPECT_EQ( wider.error(), "Unsupported SVG stroke wider than its shape" ) << res;
     }
     // an ellipse stroked narrower than its smaller size is a ring
     const auto ring = draw( R"(ellipse rx="2" ry="1" stroke-width="1.1")" );
@@ -406,6 +421,27 @@ TEST( MRIOExtras, SvgRasterizeInherit )
         EXPECT_EQ( ( *declared )[Vector2i( 1, y )], y == 1 ? Color::black() : Color::transparent() ) << y;
 }
 
+// geometry that an element does not read in its attributes or style, transform none and transform-origin of zeros or without a transform change nothing,
+// transform none in style replaces the transform attribute, and empty shapes whose style gives them no size draw nothing
+TEST( MRIOExtras, SvgRasterizeIgnoredGeometry )
+{
+    const auto draw = [] ( const std::string& shapes )
+    {
+        return rasterize( R"svg(<svg viewBox="0 0 8 2"><defs><rect id="r" width="2" height="2"/></defs>)svg" + shapes + "</svg>", { 32, 8 } );
+    };
+    const auto plain = draw( R"svg(<circle cx="1" cy="1" r="1"/><line x1="2" y1="1" x2="4" y2="1" stroke="#000"/><rect x="4" width="2" height="2" transform="rotate(5)"/>)svg"
+        R"svg(<use href="#r" x="6"/>)svg" );
+    ASSERT_TRUE( plain ) << plain.error();
+    EXPECT_EQ( ( *plain )[Vector2i( 28, 4 )], Color::black() );
+    const auto styled = draw( R"svg(<circle cx="1" cy="1" r="1" width="50%" style="width: 10px; transform: none" transform-origin="1 1"/>)svg"
+        R"svg(<g transform="scale(1)" style="transform-origin: 0px 0px"><line x1="2" y1="1" x2="4" y2="1" stroke="#000" style="x: 1px; x1: 3px"/></g>)svg"
+        R"svg(<rect x="4" width="2" height="2" transform="rotate(5)" transform-origin="0 0" style="r: 2px"/>)svg"
+        R"svg(<use href="#r" x="6" width="100%" transform="translate(9)" style="width: 100%; transform: none"/>)svg"
+        R"svg(<rect style="transform: scale(2)"/><path d="" style="transform: scale(2)"/><circle style="cx: 5px"/><g style="transform-origin: center"/>)svg" );
+    ASSERT_TRUE( styled ) << styled.error();
+    EXPECT_TRUE( styled->pixels == plain->pixels );
+}
+
 // elements and attributes that would be drawn wrong give errors
 TEST( MRIOExtras, SvgRasterizeUnsupported )
 {
@@ -474,23 +510,29 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"(<ellipse rx="1" ry="-1"/>)", "Invalid ry -1" },
         { R"(<rect x="1" width="-1" height="1"/>)", "Invalid width -1" },
         { R"(<rect width="1" height="-1"/>)", "Invalid height -1" },
-        // FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size and within half a pixel of the larger one
+        // FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size and within 2% of the larger one
         { R"(<circle r="0.5" fill="none" stroke="#000" stroke-width="2"/>)", "Unsupported SVG stroke wider than its shape" },
         { R"(<ellipse rx="7" ry="5" fill="none" stroke="#000" stroke-width="14"/>)", "Unsupported SVG stroke wider than its shape" },
         { R"(<ellipse rx="1.4" ry="1" fill="none" stroke="#000" stroke-width="2.79"/>)", "Unsupported SVG stroke wider than its shape" },
         { R"(<rect width="2" height="2" stroke="#000" stroke-width="3"/>)", "Unsupported SVG stroke wider than its shape" },
         { R"(<rect width="4" height="4" rx="2" stroke="#000" stroke-width="6"/>)", "Unsupported SVG stroke wider than its shape" },
-        { R"(<rect width="4" height="2" stroke="#000" stroke-width="3.6"/>)", "Unsupported SVG stroke wider than its shape" },
+        { R"(<rect width="4" height="2" stroke="#000" stroke-width="3.95"/>)", "Unsupported SVG stroke wider than its shape" },
         // a style declaration shows an element hidden by its attribute
         { R"svg(<rect width="1" height="1" display="none" style="display: inline; fill: url(#g)"/>)svg", "Unsupported paint url(#g)" },
-        // SVG 2 geometry properties and transform in style would replace the attributes, also of an empty shape, and transform-origin would move the element
+        // SVG 2 geometry properties of the element and transform other than none in style would replace the attributes, also of an empty shape given a size,
+        // and transform-origin other than zeros would move a transformed element, where a single value is followed by center and inherit takes the unknown origin of the parent
         { R"(<circle cx="1" cy="1" style="r: 1px"/>)", "Unsupported SVG style property r" },
+        { R"(<ellipse rx="1" style="ry: 1px"/>)", "Unsupported SVG style property ry" },
         { R"(<rect width="1" height="1" style="width: 2px"/>)", "Unsupported SVG style property width" },
+        { R"(<rect width="1" height="1" style="rx: 1px"/>)", "Unsupported SVG style property rx" },
         { R"svg(<path style="d: path('M0 0H1V1Z')"/>)svg", "Unsupported SVG style property d" },
         { R"svg(<defs><rect id="a" width="1" height="1"/></defs><use href="#a" style="x: 1px"/>)svg", "Unsupported SVG style property x" },
         { R"svg(<g style="transform: rotate(45deg)"/>)svg", "Unsupported SVG style property transform" },
+        { R"svg(<rect width="1" height="1" style="transform: none; transform: scale(2)"/>)svg", "Unsupported SVG style property transform" },
         { R"svg(<rect width="1" height="1" transform="rotate(45)" transform-origin="0.5 0.5"/>)svg", "Unsupported SVG attribute transform-origin" },
-        { R"(<g style="transform-origin: center"/>)", "Unsupported SVG attribute transform-origin" },
+        { R"svg(<g transform="scale(2)" style="transform-origin: center"/>)svg", "Unsupported SVG attribute transform-origin" },
+        { R"svg(<rect width="1" height="1" transform="scale(2)" transform-origin="0"/>)svg", "Unsupported SVG attribute transform-origin" },
+        { R"svg(<rect width="1" height="1" transform="scale(2)" style="transform-origin: inherit"/>)svg", "Unsupported SVG attribute transform-origin" },
     };
     for ( const auto& [shapes, error] : errors )
     {

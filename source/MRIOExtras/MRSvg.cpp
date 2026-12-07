@@ -32,6 +32,7 @@
 #include <cstring>
 #include <fstream>
 #include <numeric>
+#include <span>
 
 #include <variant>
 
@@ -487,12 +488,12 @@ struct Style
     bool hidden = false;
 };
 
-// applies a presentation attribute or a style declaration; opacity is not inherited so it is returned separately
-Expected<void> applyProperty( Style& style, float& opacity, std::string_view name, std::string_view value )
+// applies a presentation attribute or a style declaration of an element with or without a transform; opacity is not inherited so it is returned separately
+Expected<void> applyProperty( Style& style, float& opacity, bool transformed, std::string_view name, std::string_view value )
 {
     value = trim( value );
-    // the style passed down from the parent keeps the inherited value; display of a drawn parent is not none, and opacity of the parent is unknown here
-    if ( value == "inherit" && name != "display" && name != "opacity" )
+    // the style passed down from the parent keeps the inherited value; display of a drawn parent is not none, and opacity and transform-origin of the parent are unknown here
+    if ( value == "inherit" && name != "display" && name != "opacity" && name != "transform-origin" )
         return {};
     // an empty value leaves no trailing space
     const auto invalid = [name, value] { return unexpected( "Invalid " + std::string( name ) + ( value.empty() ? "" : " " ) + std::string( value ) ); };
@@ -503,8 +504,12 @@ Expected<void> applyProperty( Style& style, float& opacity, std::string_view nam
     };
     // ignoring them would give a wrong image
     if ( ( ( name == "mask" || name == "filter" || name == "marker" || name.starts_with( "marker-" ) || name == "vector-effect" ) && value != "none" )
-        || ( name == "mix-blend-mode" && value != "normal" ) || ( name == "paint-order" && value != "normal" && !value.starts_with( "fill" ) ) || name == "transform-origin" )
+        || ( name == "mix-blend-mode" && value != "normal" ) || ( name == "paint-order" && value != "normal" && !value.starts_with( "fill" ) ) )
         return unexpected( "Unsupported SVG attribute " + std::string( name ) );
+    // only an origin of zeros keeps the transform, and a single value is followed by center
+    if ( name == "transform-origin" && transformed )
+        if ( const auto origin = parser::parseNumbers( value ); !origin || origin->size() < 2 || std::any_of( origin->begin(), origin->end(), [] ( float v ) { return v != 0.f; } ) )
+            return unexpected( "Unsupported SVG attribute transform-origin" );
     if ( value.empty() && ( name == "fill" || name == "stroke" || name == "color" ) )
         return invalid();
     if ( name == "fill" )
@@ -573,13 +578,26 @@ Declarations styleDeclarations( const tinyxml2::XMLElement* elem )
     return res;
 }
 
+// the geometry attributes that an element reads, of which the first numSizes can give an empty shape a size; all but those of line are SVG 2 geometry properties,
+// and use reads only x and y, as its width and height apply only to symbol and svg
+struct Geometry
+{
+    std::string_view element;
+    std::span<const std::string_view> attributes;
+    size_t numSizes;
+};
+constexpr std::string_view cRectGeometry[] = { "width", "height", "x", "y", "rx", "ry" }, cEllipseGeometry[] = { "rx", "ry", "cx", "cy" }, cCircleGeometry[] = { "r", "cx", "cy" },
+    cLineGeometry[] = { "x1", "y1", "x2", "y2" }, cPathGeometry[] = { "d" };
+constexpr Geometry cGeometry[] = { { "rect", cRectGeometry, 2 }, { "use", { cRectGeometry + 2, 2 }, 0 }, { "ellipse", cEllipseGeometry, 2 },
+    { "circle", cCircleGeometry, 1 }, { "path", cPathGeometry, 1 }, { "line", cLineGeometry, 0 } };
+
 // returns the first error unless the element is hidden, which is known only after all properties
-Expected<void> applyStyle( const tinyxml2::XMLElement* elem, const Declarations& declarations, Style& style, float& opacity )
+Expected<void> applyStyle( const tinyxml2::XMLElement* elem, const Declarations& declarations, bool transformed, Style& style, float& opacity )
 {
     Expected<void> res;
     const auto apply = [&] ( std::string_view name, std::string_view value )
     {
-        if ( auto r = applyProperty( style, opacity, name, value ); !r && res )
+        if ( auto r = applyProperty( style, opacity, transformed, name, value ); !r && res )
             res = std::move( r );
     };
     // style declarations take precedence over presentation attributes, so the overridden attributes give no errors and no values that inherit would keep;
@@ -976,7 +994,9 @@ private:
         // drawing them is not supported, and omitting them would give a wrong image; text without content draws nothing
         const bool unsupported = !group && ( name == "image" || ( name == "text" && elem->FirstChild() ) || name == "svg" || name == "switch" || name == "foreignObject" );
         const bool shape = !group && !unsupported;
-        const char* t = elem->Attribute( "transform" );
+        // a transform in style replaces the attribute
+        const auto declarations = styleDeclarations( elem );
+        const char* t = std::none_of( declarations.begin(), declarations.end(), [] ( const auto& d ) { return d.first == "transform"; } ) ? elem->Attribute( "transform" ) : nullptr;
         const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
         if ( elemXf )
             xf = xf * *elemXf;
@@ -984,15 +1004,11 @@ private:
         auto contours = shape ? parseElement_( elem, 0.05f / xf.A.norm() ) : Expected<Contours2f>{};
         if ( !contours )
             return unexpected( std::move( contours.error() ) );
-        // SVG 2 geometry properties of shapes and use, and transform, in style would replace the attributes, which are read instead
-        const auto declarations = styleDeclarations( elem );
-        const auto styleGeometry = std::find_if( declarations.begin(), declarations.end(), [shape, use] ( const auto& d )
-        {
-            constexpr std::string_view geometry[] = { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "d" };
-            return d.first == "transform" || ( ( shape || use ) && std::find( std::begin( geometry ), std::end( geometry ), d.first ) != std::end( geometry ) );
-        } );
-        // omitting unknown elements and empty shapes, unless style can give a shape geometry
-        if ( shape && contours->empty() && !( styleGeometry != declarations.end() && ( name == "circle" || name == "ellipse" || name == "rect" || name == "path" ) ) )
+        const auto geometryIt = std::find_if( std::begin( cGeometry ), std::end( cGeometry ), [name] ( const Geometry& g ) { return g.element == name; } );
+        const auto geometry = geometryIt != std::end( cGeometry ) ? *geometryIt : Geometry{};
+        // omitting unknown elements and empty shapes, unless style can give them a size
+        const auto sizes = geometry.attributes.first( geometry.numSizes );
+        if ( shape && contours->empty() && std::none_of( declarations.begin(), declarations.end(), [sizes] ( const auto& d ) { return std::find( sizes.begin(), sizes.end(), d.first ) != sizes.end(); } ) )
             return {};
 
         if ( !elemXf )
@@ -1000,16 +1016,22 @@ private:
         if ( use )
             xf = xf * AffineXf2f::translation( { elem->FloatAttribute( "x" ), elem->FloatAttribute( "y" ) } );
         float opacity = 1.f;
-        if ( auto res = applyStyle( elem, declarations, style, opacity ); !res || style.hidden )
+        if ( auto res = applyStyle( elem, declarations, t != nullptr, style, opacity ); !res || style.hidden )
             return res;
         if ( unsupported )
             return unexpected( "Unsupported SVG element " + std::string( name ) );
+        // SVG 2 geometry properties, which line has none of, and transform other than none in style would replace the attributes, which are read instead
+        const auto styleGeometry = std::find_if( declarations.begin(), declarations.end(), [&] ( const auto& d )
+        {
+            return d.first == "transform" ? d.second != "none"
+                : name != "line" && std::find( geometry.attributes.begin(), geometry.attributes.end(), d.first ) != geometry.attributes.end();
+        } );
         if ( styleGeometry != declarations.end() )
             return unexpected( "Unsupported SVG style property " + std::string( styleGeometry->first ) );
-        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative sizes and radii, which are errors in SVG
-        if ( shape || use )
-            for ( const char* attr : { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2" } )
-                if ( const char* value = elem->Attribute( attr ) )
+        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative sizes and radii, which are errors in SVG; path data has its own parser
+        if ( name != "path" )
+            for ( auto attr : geometry.attributes )
+                if ( const char* value = elem->Attribute( attr.data() ) )
                 {
                     auto number = parser::parseNumber( value );
                     if ( !number )
@@ -1075,13 +1097,13 @@ private:
                 const auto n = xf.A.x.lengthSq() + xf.A.y.lengthSq();
                 if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
                     return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
-                const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
-                // FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size and within half a pixel of the larger one
+                // FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size within about 0.1 pixels of the larger one, which 2% covers for rects of at least 5 pixels
                 const auto width = elem->FloatAttribute( "width" ), height = elem->FloatAttribute( "height" );
-                const auto size = name == "rect" ? std::max( std::min( width, height ), std::max( width, height ) - 0.5f / pixelScale )
+                const auto size = name == "rect" ? std::max( std::min( width, height ), 0.98f * std::max( width, height ) )
                     : name == "ellipse" ? 2.f * std::min( elem->FloatAttribute( "rx" ), elem->FloatAttribute( "ry" ) ) : name == "circle" ? 2.f * elem->FloatAttribute( "r" ) : FLT_MAX;
                 if ( style.strokeWidth > size )
                     return unexpected( "Unsupported SVG stroke wider than its shape" );
+                const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
                 if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity, shapeOpacity ), target ); !res )
                     return res;
             }

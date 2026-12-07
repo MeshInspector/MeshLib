@@ -991,8 +991,8 @@ private:
             constexpr std::string_view geometry[] = { "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "d" };
             return d.first == "transform" || ( ( shape || use ) && std::find( std::begin( geometry ), std::end( geometry ), d.first ) != std::end( geometry ) );
         } );
-        // omitting unknown elements and empty shapes unless style gives them geometry
-        if ( shape && contours->empty() && styleGeometry == declarations.end() )
+        // omitting unknown elements and empty shapes, unless style can give a shape geometry
+        if ( shape && contours->empty() && !( styleGeometry != declarations.end() && ( name == "circle" || name == "ellipse" || name == "rect" || name == "path" ) ) )
             return {};
 
         if ( !elemXf )

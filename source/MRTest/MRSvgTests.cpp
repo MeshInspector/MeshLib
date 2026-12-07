@@ -544,8 +544,8 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
     EXPECT_EQ( tooMany.error(), "SVG has too many elements to draw" );
 
     // a is a group, currentColor is black, default values and px are supported, hidden elements are not drawn even if they are unsupported or have invalid properties,
-    // and an empty declaration does not show them; text without content, an empty path, a symbol not drawn by use and geometry in the style of a group draw nothing;
-    // a fill is right under any transform
+    // and an empty declaration does not show them; text without content, an empty path, a symbol not drawn by use and geometry in the style of a group
+    // or of an element that is not drawn draw nothing; a fill is right under any transform
     const auto image = draw( R"svg(<a paint-order="fill stroke" mix-blend-mode="normal"><rect width="1" height="2" transform="scale(1 0.5)" fill="currentColor" stroke-width="1px")svg"
         R"( style="stroke-dasharray: none; mask: none; marker: none; vector-effect: none"/></a>)"
         R"(<rect x="1" width="1" height="1" display="none"/><g style="display: none"><text>a</text></g><use display="none"/>)"
@@ -553,7 +553,7 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         R"svg(<rect x="1" width="1" height="1" fill="url(#g)" style="display: none"/><rect x="1" width="1" height="1" style="fill: url(#g); display: none"/>)svg"
         R"(<rect x="1" width="1" height="1" display="none" style="display: "/><circle cx="1.5" cy="0.5" style="r: 0.5px; display: none"/>)"
         R"(<g display="none" style="transform: rotate(45deg); transform-origin: center"/><g style="x: 1px; width: 2px"/>)"
-        R"svg(<text/><path d="" fill="url(#g)"/><symbol id="s"><rect width="2" height="1"/></symbol>)svg" );
+        R"svg(<text/><path d="" fill="url(#g)"/><symbol id="s" style="width: 1px"><rect width="2" height="1"/></symbol><clipPath style="transform: scale(2)"/>)svg" );
     ASSERT_TRUE( image ) << image.error();
     EXPECT_EQ( ( *image )[Vector2i( 0, 0 )], Color::black() );
     EXPECT_EQ( ( *image )[Vector2i( 1, 0 )], Color::transparent() );

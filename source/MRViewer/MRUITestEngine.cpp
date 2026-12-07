@@ -145,6 +145,7 @@ std::optional<T> detail::createValueLow( std::string_view name, std::optional<Bo
         entry = &iter->second.value.emplace<ValueEntry>();
 
     entry->disabledReason = effectiveDisabledReason( attrs );
+    entry->label = attrs.label;
 
     std::optional<T> ret;
 
@@ -220,6 +221,7 @@ bool createButton( std::string_view name, const EntryAttributes& attrs )
         button = &iter->second.value.emplace<ButtonEntry>();
 
     button->disabledReason = effectiveDisabledReason( attrs );
+    button->label = attrs.label;
 
     iter->second.visitedOnThisFrame = true;
 
@@ -240,6 +242,31 @@ bool createButton( std::string_view name, const EntryAttributes& attrs )
 std::optional<std::string> createValue( std::string_view name, std::string value, bool consumeValueOverride, std::optional<std::vector<std::string>> allowedValues, const EntryAttributes& attrs )
 {
     return detail::createValueLow<std::string>( name, detail::BoundedValue<std::string>{ .value = std::move( value ), .allowedValues = std::move( allowedValues ) }, consumeValueOverride, attrs );
+}
+
+bool takeFocusRequest( std::string_view name )
+{
+    #if MR_ENABLE_UI_TEST_ENGINE
+    checkForNewFrame();
+
+    // the entry appears with the first `createValue()`, which follows this call
+    auto& map = state.stack.back()->elems;
+    auto iter = map.find( name );
+    if ( iter == map.end() )
+        return false;
+    ValueEntry* entry = std::get_if<ValueEntry>( &iter->second.value );
+    if ( !entry )
+        return false;
+
+    entry->focusable = true;
+    const bool requested = std::exchange( entry->simulateFocus, false );
+    if ( requested )
+        state.frameTriggered = true;
+    return requested;
+    #else
+    (void)name;
+    return false;
+    #endif
 }
 
 void pushTree( std::string_view name )

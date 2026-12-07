@@ -33,6 +33,18 @@ static const char* mcpTypeStr( UI::TestEngine::Control::EntryType type )
     return "invalid";
 }
 
+static nlohmann::json entryToJson( const UI::TestEngine::Control::TypedEntry& entry )
+{
+    auto ret = nlohmann::json::object( {
+        { "name", entry.name },
+        { "type", mcpTypeStr( entry.type ) },
+        { "status", entry.status },
+    } );
+    if ( !entry.label.empty() )
+        ret["label"] = entry.label;
+    return ret;
+}
+
 static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
 {
     std::vector<UI::TestEngine::Control::TypedEntry> list;
@@ -46,13 +58,7 @@ static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
 
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& elem : list )
-    {
-        ret.push_back( nlohmann::json::object( {
-            { "name", elem.name },
-            { "type", mcpTypeStr( elem.type ) },
-            { "status", elem.status },
-        } ) );
-    }
+        ret.push_back( entryToJson( elem ) );
 
     return nlohmann::json::object( { { "result", ret } } );
 }
@@ -72,14 +78,12 @@ static nlohmann::json mcpToolListAllUiEntries( const nlohmann::json& args )
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& pe : list )
     {
-        if ( !filter.empty() && toLower( pe.second.name ).find( filter ) == std::string::npos )
+        if ( !filter.empty() && toLower( pe.second.name ).find( filter ) == std::string::npos
+            && toLower( pe.second.label ).find( filter ) == std::string::npos )
             continue;
-        ret.push_back( nlohmann::json::object( {
-            { "path", pe.first },
-            { "name", pe.second.name },
-            { "type", mcpTypeStr( pe.second.type ) },
-            { "status", pe.second.status },
-        } ) );
+        auto entry = entryToJson( pe.second );
+        entry["path"] = pe.first;
+        ret.push_back( std::move( entry ) );
     }
 
     return nlohmann::json::object( { { "result", ret } } );
@@ -110,6 +114,20 @@ static nlohmann::json mcpToolPressButton( const nlohmann::json& args )
         // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
         if ( !ex->empty() )
             throw std::runtime_error( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
+    } );
+    return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
+}
+
+static nlohmann::json mcpToolFocusEntry( const nlohmann::json& args )
+{
+    const auto path = args.at( "path" ).get<std::vector<std::string>>();
+    runOnMainThread( [&]
+    {
+        auto ex = UI::TestEngine::Control::focusEntry( path );
+        if ( !ex )
+            throw std::runtime_error( ex.error() );
+        if ( !ex->empty() )
+            throw std::runtime_error( fmt::format( "focusEntry {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
     } );
     return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
 }
@@ -179,7 +197,9 @@ static constexpr std::string_view kPathSemantics =
     "as returned by `ui_listEntries` / `ui_listAllEntries`, do not strip `##<suffix>`.\n"
     "`type`: `button` | `group` | `int` | `uint` | `float` | `string`.\n"
     "`status`: `\"available\"` | `\"disabled: <reason>\"` (widget greyed out) | "
-    "`\"disabled: blocked by modal '<name>'\"` (dismiss the modal first; a group says so when nothing in it accepts input).\n\n";
+    "`\"disabled: blocked by modal '<name>'\"` (dismiss the modal first; a group says so when nothing in it accepts input).\n"
+    "`label`: the caption of the widget in the UI language, given only if it differs from `name`, e.g. for ribbon tools and tabs, "
+    "whose `name` is the same in all languages.\n\n";
 
 // Appended to the descriptions of the tools that send an input.
 static constexpr std::string_view kBusySemantics =
@@ -276,6 +296,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
+                .addMemberOpt( "label", Schema::String{} )
         ),
         /*func*/mcpToolListUiEntries,
         /*readOnly*/true
@@ -285,7 +306,7 @@ MR_ON_INIT{
         /*id*/"ui_listAllEntries",
         /*name*/"List UI entries (full subtree)",
         /*desc*/withPreamble( "Flat depth-first dump of every entry in the subtree at `path` (omit or empty = whole tree). Each row carries its own `path`, so tree structure is recoverable. Prefer this for first-contact exploration; use `ui_listEntries` for a single level after a state change. "
-            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name contains it, ignoring case." ),
+            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name or label contains it, ignoring case." ),
         /*input_schema*/Schema::Object{}
             .addMemberOpt( "path", Schema::Array( Schema::String{} ) )
             .addMemberOpt( "filter", Schema::String{} ),
@@ -295,6 +316,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
+                .addMemberOpt( "label", Schema::String{} )
         ),
         /*func*/mcpToolListAllUiEntries,
         /*readOnly*/true
@@ -307,6 +329,17 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{}.addMember( "path", Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
         /*func*/mcpToolPressButton
+    );
+
+    server.addTool(
+        /*id*/"ui_focusEntry",
+        /*name*/"Focus UI text input",
+        /*desc*/withPreamble( "Give the keyboard focus to the text input at `path` (a `type == \"string\"` entry), as a click into it does: "
+            "e.g. the popup with the results of the ribbon search opens only while its `##SearchLine` has the focus. "
+            "Fails for an entry that is not a text input, or if `status` starts with `\"disabled\"`." ) + std::string( kBusySemantics ),
+        /*input_schema*/Schema::Object{}.addMember( "path", Schema::Array( Schema::String{} ) ),
+        /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
+        /*func*/mcpToolFocusEntry
     );
 
     server.addTool(

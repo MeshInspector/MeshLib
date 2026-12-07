@@ -1855,6 +1855,9 @@ static bool basicTextInput( const char* label, std::string& str, ImGuiInputTextF
     if ( isItemActive( label ) && TestEngine::createValueTentative<std::string>( label, false ) )
         ImGui::ClearActiveID();
 
+    if ( shouldExposeTextInputToTestEngine( flags ) && TestEngine::takeFocusRequest( label ) )
+        ImGui::SetKeyboardFocusHere();
+
     bool ret = func();
 
     if ( shouldExposeTextInputToTestEngine( flags ) )
@@ -1884,6 +1887,8 @@ static bool basicTextInputIntoArray( const char* label, char* array, std::size_t
             std::memcpy( array, valueOverride->c_str(), n );
             array[n] = '\0';
         }
+        if ( TestEngine::takeFocusRequest( label ) )
+            ImGui::SetKeyboardFocusHere();
     }
 
     bool ret = func();

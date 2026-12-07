@@ -52,6 +52,9 @@ struct TypedEntry
     // see that function for the set of values. Agents can branch on `status == "available"` or
     // match `status.starts_with("disabled")`.
     std::string status;
+
+    // The text that the widget shows, in the UI language, if it differs from `name`; otherwise empty.
+    std::string label;
 };
 
 // Returns the elements of `path` combined into a single string.
@@ -73,6 +76,11 @@ using PathedEntry = std::pair<std::vector<std::string>, TypedEntry>;
 // no-op and the return is a non-empty status (`"disabled"` / `"disabled: <reason>"`) matching `composeStatus()`.
 // `unexpected` is returned only for hard errors (path not found, entry is not a button).
 MRVIEWER_API Expected<std::string> pressButton( const std::vector<std::string>& path );
+
+// Gives the keyboard focus to the text input at this path, as a click into it does.
+// Returns empty string on success. If the widget was drawn disabled, nothing happens and the return is a non-empty status,
+// same as in `pressButton()`. `unexpected` is returned only for hard errors (path not found, entry does not accept the focus).
+MRVIEWER_API Expected<std::string> focusEntry( const std::vector<std::string>& path );
 
 // Read/write values: (drags, sliders, etc)
 

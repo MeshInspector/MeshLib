@@ -27,6 +27,9 @@ struct EntryAttributes
 
     // If true, the entry stays enabled while a modal popup is open, e.g. for a value registered outside of any window
     bool ignoreBlockingModal = false;
+
+    // The text that the widget shows, if it differs from the entry name, e.g. a translated caption. Only read during the call.
+    std::string_view label;
 };
 
 namespace detail
@@ -115,6 +118,11 @@ MRVIEWER_API void popTree();
 
 // RAII wrapper for `pushTree()`/`popTree()`: pushes a named group on construction and pops it on scope exit
 // (including early returns and exceptions). Prefer this over a manual `pushTree()` + `MR_FINALLY{ popTree(); }`.
+// Call this before drawing a text input registered with `createValue( name, ... )`, in the same group.
+// It marks the entry as accepting the keyboard focus, and returns true if the focus was requested for it:
+// then give the focus to the widget, e.g. with `ImGui::SetKeyboardFocusHere()`.
+[[nodiscard]] MRVIEWER_API bool takeFocusRequest( std::string_view name );
+
 class TreeGuard
 {
 public:
@@ -134,6 +142,9 @@ struct ButtonEntry
     // Non-empty if the button was drawn disabled (greyed out / not accepting input) on the last frame,
     // with a human-readable reason. Empty means the button accepts input.
     std::string disabledReason;
+
+    // The text shown on the button on the last frame, if it differs from the entry name.
+    std::string label;
 
     static constexpr std::string_view kindName = "button";
 };
@@ -175,6 +186,15 @@ struct ValueEntry
     // Non-empty if the widget was drawn disabled (greyed out / read-only) on the last frame,
     // with a human-readable reason. Empty means the widget accepts input.
     std::string disabledReason;
+
+    // The text shown by the widget on the last frame, if it differs from the entry name.
+    std::string label;
+
+    // True if the widget accepts the keyboard focus, see `takeFocusRequest()`.
+    bool focusable = false;
+
+    // Set this to true to give the keyboard focus to the widget.
+    mutable bool simulateFocus = false;
 
     static constexpr std::string_view kindName = "value";
 };

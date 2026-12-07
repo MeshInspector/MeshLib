@@ -135,9 +135,13 @@ struct DistMapImproveDirectionParameters : ImproveDirectionParameters
 ///                    \  \_/\_/  /                                        | / _/
 ///                     \__/__\__/                                         |/_/
 /// This picture shows polarAngle = 60 deg
-[[nodiscard]] MRVOXELS_API Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric );
+/// \param cb reports progress and cancels the search; a canceled search returns normalized hintDirection
+[[nodiscard]] MRVOXELS_API Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric,
+    const ProgressCallback& cb = {} );
 /// Score candidates with distance maps, lower resolution -> faster score
 /// \note does not support wallAngle yet
-[[nodiscard]] MRVOXELS_API Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params );
+/// \param cb reports progress and cancels the search; a canceled search returns normalized hintDirection
+[[nodiscard]] MRVOXELS_API Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params,
+    const ProgressCallback& cb = {} );
 }
 }

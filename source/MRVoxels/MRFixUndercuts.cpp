@@ -450,7 +450,8 @@ double scoreUndercuts( const Mesh& mesh, const Vector3f& upDirection, const Vect
     return meshProjArea - sumPixelsArea;
 }
 
-Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirectionParameters& params, const UndercutMetric* metric )
+Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirectionParameters& params, const UndercutMetric* metric,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
     Vector3f dir = params.hintDirection.normalized();
@@ -484,24 +485,20 @@ Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirecti
 
     std::vector<double> metrics( size_t( baseAngNum ) * polarAngNum );
     std::vector<Vector3f> dirs( size_t( baseAngNum ) * polarAngNum );
-    tbb::parallel_for( tbb::blocked_range<size_t>( 0, metrics.size() ), [&]( const tbb::blocked_range<size_t>& range )
+    tbb::enumerable_thread_specific<FaceBitSet> undercutsPerThread;
+    if ( !ParallelFor( size_t( 0 ), metrics.size(), undercutsPerThread, [&]( size_t myPartId, FaceBitSet& undercutsi )
     {
-        FaceBitSet undercutsi;
-        float angle, polar;
-        int polari, basei;
-        for ( size_t myPartId = range.begin(); myPartId < range.end(); ++myPartId )
-        {
-            polari = (int) ( myPartId / baseAngNum );
-            basei = (int) ( myPartId % baseAngNum );
+        const int polari = (int) ( myPartId / baseAngNum );
+        const int basei = (int) ( myPartId % baseAngNum );
 
-            angle = ( basei + 1 ) * params.baseAngleStep;
-            polar = polari * params.polarAngleStep;
+        const float angle = ( basei + 1 ) * params.baseAngleStep;
+        const float polar = polari * params.polarAngleStep;
 
-            auto& newDir = dirs[myPartId];
-            newDir = dir * std::cos( angle ) + ( std::sin( polar ) * perp1 + std::cos( polar ) * perp2 ) * std::sin( angle );
-            metrics[myPartId] = metricFinder( newDir, &undercutsi );
-        }
-    } );
+        auto& newDir = dirs[myPartId];
+        newDir = dir * std::cos( angle ) + ( std::sin( polar ) * perp1 + std::cos( polar ) * perp2 ) * std::sin( angle );
+        metrics[myPartId] = metricFinder( newDir, &undercutsi );
+    }, cb, 1 ) )
+        return dir;
 
     auto minElemIt = std::min_element( metrics.cbegin(), metrics.cend() );
     if ( *minElemIt < minMetric )
@@ -512,16 +509,18 @@ Vector3f improveDirectionInternal( const Mesh& mesh, const DistMapImproveDirecti
     return dir;
 }
 
-Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric )
+Vector3f improveDirection( const Mesh& mesh, const ImproveDirectionParameters& params, const UndercutMetric& metric,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
-    return improveDirectionInternal( mesh, {params}, &metric );
+    return improveDirectionInternal( mesh, {params}, &metric, cb );
 }
 
-Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params )
+Vector3f distMapImproveDirection( const Mesh& mesh, const DistMapImproveDirectionParameters& params,
+    const ProgressCallback& cb )
 {
     MR_TIMER;
-    return improveDirectionInternal( mesh, params, nullptr );
+    return improveDirectionInternal( mesh, params, nullptr, cb );
 }
 
 } // namespace FixUndercuts

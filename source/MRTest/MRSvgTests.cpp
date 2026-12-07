@@ -56,6 +56,16 @@ TEST( MRIOExtras, SvgArcs )
             EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
     }
 
+    // a very flat arc stays near its chord instead of becoming a full circle of the huge radius
+    for ( const std::string d : { "M0 0 A1e8 1e8 0 0 1 1 0", "M0 0 A1e8 1e8 0 0 0 1 0" } )
+    {
+        const auto svg = R"(<svg viewBox="0 0 24 24"><path d=")" + d + R"("/></svg>)";
+        const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
+        ASSERT_TRUE( loaded ) << loaded.error();
+        for ( const auto& p : loaded->points )
+            EXPECT_LT( p.length(), 100.f ) << d;
+    }
+
     // a relative command continues from the exact end of the arc
     const std::string svg = R"(<svg viewBox="0 0 24 24"><path d="M0 0 A100000 100000 0 0 1 1 0 h1"/></svg>)";
     const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );

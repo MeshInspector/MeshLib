@@ -30,6 +30,17 @@ MRVIEWER_API  void order(const char * name, const std::function<void()>& task, i
 /// please call setup() first, otherwise this function just execute task directly
 MRVIEWER_API  void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount = 1 );
 
+/// starts the task in the progress thread and waits for it up to maxWaitSec in the calling (main) thread, showing nothing on screen.
+/// If the task finishes in time, returns true: its post-processing is called in the next frame from setup(), as after any operation,
+/// but the progress dialog does not open, so a fast operation neither flickers it nor takes the focus from the item the user works with.
+/// Otherwise the progress dialog opens in the next frame, and false is returned.
+/// Does not wait and returns false, after ordering the task as orderWithMainThreadPostProcessing does:
+/// if another operation is ordered, and in the multi-threaded Emscripten build, where a new thread cannot start while the main thread waits.
+/// In the single-threaded Emscripten build runs the task in place and returns true.
+/// The task must not wait for the main thread (e.g. CommandLoop::runCommandFromGUIThread): it would stall until maxWaitSec passes.
+/// \param maxWaitSec not positive - no waiting, 1e6 or more - no limit
+MRVIEWER_API  bool tryRunBeforeOrder( const char* name, TaskWithMainThreadPostProcessing task, float maxWaitSec, int taskCount = 1 );
+
 /// the task is spawned by the progress bar but the `finish` method is called from a callback
 /// if another operation is ordered, starts after its post-processing, also if that one is canceled; waiting operations start in the order of calls
 /// please call setup() first, otherwise this function just execute task directly

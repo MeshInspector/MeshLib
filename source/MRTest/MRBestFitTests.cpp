@@ -658,10 +658,11 @@ TEST( MRMesh, RefineCone )
 TEST( MRMesh, RefineConeOnCylinder )
 {
     std::mt19937 gen( 0 );
-    std::uniform_real_distribution<double> coord( -1, 1 );
+    // in [-1, 1] straight from mt19937, the same on all platforms, unlike std::uniform_real_distribution
+    auto coord = [&] { return double( gen() ) / std::mt19937::max() * 2 - 1; };
     for ( int k = 0; k < 10; ++k )
     {
-        const Vector3d a = Vector3d( coord( gen ), coord( gen ), coord( gen ) ).normalized(), c( 5 * coord( gen ), 5 * coord( gen ), 5 * coord( gen ) );
+        const Vector3d a = Vector3d( coord(), coord(), coord() ).normalized(), c( 5 * coord(), 5 * coord(), 5 * coord() );
         const auto [u, v] = a.perpendicular();
         Vector<Vector3d> pts;
         for ( int i = 0; i < 20; ++i )

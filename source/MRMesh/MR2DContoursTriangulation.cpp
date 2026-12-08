@@ -40,8 +40,10 @@ struct SweepLinePredicates
 {
     // strict order of vertices along the sweep direction (sweep advances toward the greater vertex)
     std::function<bool( VertId l, VertId r )> less;
-    // whether two vertices share exactly the same position
-    std::function<bool( VertId l, VertId r )> samePos;
+    // whether two vertices have the same coordinate along the sweep direction
+    std::function<bool( VertId l, VertId r )> sameX;
+    // whether the coordinate of l across the sweep direction is smaller than that of r; vertices of one x and y share a position
+    std::function<bool( VertId l, VertId r )> lessY;
     // orientation predicate, equivalent to MR::ccw( { a, b, c } )
     std::function<bool( VertId a, VertId b, VertId c )> ccw;
     // orientation of b around pivot relative to the direction the sweep arrives from
@@ -99,9 +101,13 @@ static void setPts2Predicates( SweepLinePredicates& p, SweepPoints* pts2 )
             return false;
         return smallerX( pts2->sweepPoint( l ), pts2->sweepPoint( r ) );
     };
-    p.samePos = [pts2] ( VertId l, VertId r )
+    p.sameX = [pts2] ( VertId l, VertId r )
     {
-        return pts2->pts[l] == pts2->pts[r];
+        return pts2->pts[l].x == pts2->pts[r].x;
+    };
+    p.lessY = [pts2] ( VertId l, VertId r )
+    {
+        return pts2->pts[l].y < pts2->pts[r].y;
     };
     p.ccw = [pts2] ( VertId a, VertId b, VertId c )
     {
@@ -421,6 +427,9 @@ private:
     // merge same points on base mesh
     void mergeSamePoints_();
     void mergeSinglePare_( VertId unique, VertId same );
+    // during the merge: the traversals of the contours along the even half-edge of ue, folded into its winding modifier (unset: one)
+    int mergedTraversals_( UndirectedEdgeId ue ) const
+        { return ue < windingInfo_.size() && windingInfo_[ue].windingModifier != INT_MAX ? windingInfo_[ue].windingModifier : 1; }
 
     // merging same vertices can make multiple edges, so clear it and update winding modifiers for merged edges
     void removeMultipleAfterMerge_();
@@ -547,6 +556,7 @@ public:
         Vector<EdgeId> startVertLowestRight;
         // sorted vertices
         Vector<VertId> sortedVerts;
+        Vector<VertId> sameXRun; // scratch of mergeSamePoints_(): the vertices of one x
         // edges that are intersected by sweep line ordered by position
         Vector<SweepEdgeInfo> activeSweepEdges;
         // ordered events after intersection stage
@@ -576,6 +586,7 @@ private:
     Vector<VertId>& startVerts_ = cache_.startVerts;
     Vector<EdgeId>& startVertLowestRight_ = cache_.startVertLowestRight;
     Vector<VertId>& sortedVerts_ = cache_.sortedVerts;
+    Vector<VertId>& sameXRun_ = cache_.sameXRun;
     Vector<SweepEdgeInfo>& activeSweepEdges_ = cache_.activeSweepEdges;
     Vector<Event>& events_ = cache_.events;
     Vector<SweepEdgeInfo>& rightGoingCache_ = cache_.rightGoingCache;
@@ -1493,20 +1504,42 @@ void SweepLineQueue::mergeSamePoints_()
         return;
     }
 
-    int prevUnique = 0;
-    for ( int i = 1; i < sortedVerts_.size(); ++i )
+    // equal points have one x, but other points of that x can lie between them in the sweep order (x, then id):
+    // order every run of one x by y, then by the sweep order, and merge each group of equal points into its first vertex
+    for ( int begin = 0; begin < sortedVerts_.size(); )
     {
-        bool sameIntCoord = predicates_.samePos( sortedVerts_[i], sortedVerts_[prevUnique] );
-        if ( !sameIntCoord )
+        int end = begin + 1;
+        while ( end < sortedVerts_.size() && predicates_.sameX( sortedVerts_[begin], sortedVerts_[end] ) )
+            ++end;
+        if ( end - begin > 1 )
         {
-            prevUnique = i;
-            continue;
+            sameXRun_.assign( sortedVerts_.begin() + begin, sortedVerts_.begin() + end );
+            std::sort( sameXRun_.begin(), sameXRun_.end(), [&] ( VertId l, VertId r )
+            {
+                return predicates_.lessY( l, r ) || ( !predicates_.lessY( r, l ) && predicates_.less( l, r ) );
+            } );
+            for ( int unique = 0, i = 1; i < sameXRun_.size(); ++i )
+            {
+                if ( predicates_.lessY( sameXRun_[unique], sameXRun_[i] ) )
+                    unique = i;
+                else
+                    mergeSinglePare_( sameXRun_[unique], sameXRun_[i] );
+            }
         }
-        mergeSinglePare_( sortedVerts_[prevUnique], sortedVerts_[i] );
+        begin = end;
     }
 
     windingInfo_.resize( tp_.undirectedEdgeSize() );
     removeMultipleAfterMerge_();
+
+    // the merges counted the traversals of folded edges along their even half-edges; the sweep adds the winding of an edge
+    // by its direction in the sweep order, where ties of x are decided by ids, final only now
+    for ( UndirectedEdgeId ue( 0 ); ue < windingInfo_.size(); ++ue )
+    {
+        auto& m = windingInfo_[ue].windingModifier;
+        if ( m != INT_MAX && !tp_.isLoneEdge( ue ) && !predicates_.less( tp_.org( ue ), tp_.dest( ue ) ) )
+            m = -m;
+    }
 }
 
 void SweepLineQueue::mergeSinglePare_( VertId unique, VertId same )
@@ -1560,25 +1593,9 @@ void SweepLineQueue::mergeSinglePare_( VertId unique, VertId same )
         auto uDest = tp_.dest( minEUnique );
         if ( uDest == tp_.dest( eSame ) )
         {
-            auto meuUndir = minEUnique.undirected();
-            auto esUndir = eSame.undirected();
-            auto& uWM = windingInfo_.autoResizeAt( meuUndir ).windingModifier;
-            int8_t lessFactor = 0;
-            if ( uWM == INT_MAX )
-            {
-                lessFactor = predicates_.less( unique, uDest ) ? 1 : -1;
-                uWM = minEUnique.even() ? lessFactor : -lessFactor;
-            }
-            int evenAddition = INT_MAX;
-            if ( esUndir < windingInfo_.size() )
-                evenAddition = windingInfo_[esUndir].windingModifier;
-            if ( evenAddition == INT_MAX )
-            {
-                if ( lessFactor == 0 )
-                    lessFactor = predicates_.less( same, uDest ) ? 1 : -1;
-                evenAddition = eSame.even() ? lessFactor : -lessFactor;
-            }
-            uWM += evenAddition;
+            const int sameTraversals = mergedTraversals_( eSame.undirected() );
+            auto& uWM = windingInfo_.autoResizeAt( minEUnique.undirected() ).windingModifier;
+            uWM = mergedTraversals_( minEUnique.undirected() ) + ( minEUnique.even() == eSame.even() ? sameTraversals : -sameTraversals );
             tp_.splice( tp_.prev( eSame ), eSame );
             tp_.splice( tp_.prev( eSame.sym() ), eSame.sym() );
             if ( tp_.next( minEUnique ) == minEUnique && eSame == sameEdges.back() ) // nothing left to splice
@@ -1622,14 +1639,14 @@ void SweepLineQueue::removeMultipleAfterMerge_()
         }
         assert( multiplesFromThis.size() > 1 );
 
-        auto& edgeInfo = windingInfo_[multiplesFromThis.front().undirected()];
-        edgeInfo.windingModifier = 1;
+        auto& traversals = windingInfo_[multiplesFromThis.front().undirected()].windingModifier;
+        traversals = mergedTraversals_( multiplesFromThis.front().undirected() );
         bool uniqueIsOdd = int( multiplesFromThis.front() ) & 1;
         for ( int i = 1; i < multiplesFromThis.size(); ++i )
         {
             auto e = multiplesFromThis[i];
             bool isMEOdd = int( e ) & 1;
-            edgeInfo.windingModifier += ( ( uniqueIsOdd == isMEOdd ) ? 1 : -1 );
+            traversals += ( uniqueIsOdd == isMEOdd ) ? mergedTraversals_( e.undirected() ) : -mergedTraversals_( e.undirected() );
             tp_.splice( tp_.prev( e ), e );
             tp_.splice( tp_.prev( e.sym() ), e.sym() );
             assert( tp_.isLoneEdge( e ) );
@@ -1999,7 +2016,7 @@ struct LoopPoints
 };
 
 // sets the points of all vertices of the loops, and the sweep predicates on them in p; false if the predicates fail on the points;
-// samePos and point stay empty: the sweep on loops merges no points and triangulates nothing here, so it never calls them
+// sameX, lessY and point stay empty: the sweep on loops merges no points and triangulates nothing here, so it never calls them
 static bool setLoopPredicates( SweepLinePredicates& p, LoopPoints& lp, const Mesh& mesh, const EdgeLoops& loops,
     const std::array<PreciseVertCoords, 3>& tri, const std::function<PreciseCutPoint( VertId )>& pointOf )
 {

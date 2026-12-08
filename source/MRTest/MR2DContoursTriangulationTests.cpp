@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cmath>
 #include <limits>
+#include <set>
 
 namespace MR
 {
@@ -358,6 +359,69 @@ TEST( MRMesh, PlanarTriangulationChainedActiveEdges3 )
     cont.push_back( cont.front() );
     Mesh mesh = PlanarTriangulation::triangulateContours( { cont } );
     EXPECT_GE( mesh.topology.numValidFaces(), 0 ); // completing without the assert is the test
+}
+
+TEST( MRMesh, PlanarTriangulationMergeSameSeparateSquares )
+{
+    // rectangles drawn one by one share corners and sides, but points of other rectangles at the same x
+    // lie between the equal points in the sweep order (x, then id), and every group must still merge
+    auto rect = [] ( Contours2f& conts, int x0, int y0, int x1, int y1 )
+    {
+        const float fx0 = float( x0 ), fy0 = float( y0 ), fx1 = float( x1 ), fy1 = float( y1 );
+        conts.push_back( { { fx0, fy0 }, { fx1, fy0 }, { fx1, fy1 }, { fx0, fy1 }, { fx0, fy0 } } );
+    };
+    // checks the area and that the input points merged into one vertex per position; returns the number of crossings found
+    auto check = [] ( const Contours2f& conts, double area )
+    {
+        PlanarTriangulation::IntersectionsMap interMap;
+        const Mesh mesh = PlanarTriangulation::triangulateContours( conts, { .outInterMap = &interMap } );
+        EXPECT_NEAR( mesh.area(), area, 1e-4 );
+        std::set<std::pair<float, float>> pos;
+        size_t numInputVerts = 0;
+        for ( auto v : mesh.topology.getValidVerts() )
+        {
+            if ( v >= VertId( interMap.shift ) )
+                continue; // a crossing
+            pos.insert( { mesh.points[v].x, mesh.points[v].y } );
+            ++numInputVerts;
+        }
+        EXPECT_EQ( pos.size(), numInputVerts );
+        return interMap.map.size();
+    };
+
+    // checkerboard, drawn column by column: squares touch at corners
+    Contours2f board;
+    for ( int x = 0; x < 5; ++x )
+        for ( int y = x % 2; y < 5; y += 2 )
+            rect( board, x, y, x + 1, y + 1 );
+    EXPECT_EQ( check( board, 13 ), size_t( 0 ) );
+
+    // QR-like modules: squares share sides and corners
+    const char* rows[] = { "##.#.", "###..", ".#.##", "##.#.", "#.###" };
+    Contours2f modules;
+    for ( int y = 0; y < 5; ++y )
+        for ( int x = 0; x < 5; ++x )
+            if ( rows[y][x] == '#' )
+                rect( modules, x, y, x + 1, y + 1 );
+    EXPECT_EQ( check( modules, double( modules.size() ) ), size_t( 0 ) );
+
+    // brick wall: neighbor bricks of one row share sides; rows are shifted by half a brick, so the corners of a row lie
+    // in the middle of the sides of the next one, and the sweep may find crossings there
+    Contours2f wall;
+    for ( int y = 0; y < 4; ++y )
+        for ( int x = y % 2; x + 2 <= 8; x += 2 )
+            rect( wall, x, y, x + 2, y + 1 );
+    check( wall, 28 );
+}
+
+TEST( MRMesh, PlanarTriangulationMergeSameVerticalFolds )
+{
+    // triangle ( 2, 1 ), ( 0, 0 ), ( 2, 2 ) with its vertical side and another side traversed three times: the merges fold the
+    // traversals while ids still change, and ids decide which way the vertical side goes in the sweep order
+    Contour2f cont = { { 2, 1 }, { 0, 0 }, { 2, 2 }, { 2, 1 }, { 2, 2 }, { 0, 0 }, { 2, 2 } };
+    cont.push_back( cont.front() );
+    Mesh mesh = PlanarTriangulation::triangulateContours( { cont } );
+    EXPECT_NEAR( mesh.area(), 1, 1e-4 );
 }
 
 TEST( MRMesh, PlanarTriangulationMonotonePlan )

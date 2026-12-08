@@ -28,8 +28,7 @@ MRVIEWER_API  void order(const char * name, const std::function<void()>& task, i
 /// in this version the task returns a function to be executed in main thread
 /// if another operation is ordered, starts after its post-processing, also if that one is canceled; waiting operations start in the order of calls
 /// please call setup() first, otherwise this function just execute task directly
-/// \param showDelaySec the progress dialog opens only if the operation is not finished after this time. Until then nothing blocks the user interface,
-///   so the task must work on its own copy of the data, and the post-processing must check that its result is still wanted.
+/// \param showDelaySec the progress dialog opens only if the operation is not finished after this time, see isDialogDelayed().
 ///   Ignored where the task runs in the main thread (single-threaded Emscripten build)
 MRVIEWER_API  void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount = 1, float showDelaySec = 0 );
 
@@ -63,6 +62,12 @@ MRVIEWER_API  void finish();
 
 /// returns true if progress bar was ordered and not finished
 MRVIEWER_API  bool isOrdered();
+
+/// returns true while an operation ordered with showDelaySec runs and its dialog is not open yet.
+/// The viewer then keeps the input of the user (mouse, keyboard, touch, file drop) in its event queue,
+/// and processes it after the operation or in the opened dialog, so the user cannot change anything in the meantime
+/// and the item being edited keeps the focus
+MRVIEWER_API  bool isDialogDelayed();
 
 /// sets new progress value (ignoring tasks) in [0,1], which must be not smaller than the previous value;
 /// returns false if the user has pressed Cancel button;

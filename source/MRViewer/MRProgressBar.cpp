@@ -522,6 +522,12 @@ bool isOrdered()
     return ProgressBarImpl::instance().isOrdered_;
 }
 
+bool isDialogDelayed()
+{
+    const auto& instance = ProgressBarImpl::instance();
+    return instance.isOrdered_ && !instance.shown_ && instance.showDelaySec_ > 0;
+}
+
 void nextTask()
 {
     auto& instance = ProgressBarImpl::instance();

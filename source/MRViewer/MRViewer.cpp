@@ -347,6 +347,13 @@ struct Viewer::Connections
     std::vector<boost::signals2::scoped_connection> uiUpdateConnections;
 };
 
+// the events wait in the queue while the dialog of a running operation is delayed
+static void executeEvents( ViewerEventQueue* queue )
+{
+    if ( queue && !ProgressBar::isDialogDelayed() )
+        queue->execute();
+}
+
 void Viewer::emplaceEvent( std::string name, ViewerEventCallback cb, bool skipable )
 {
     if ( eventQueue_ )
@@ -641,8 +648,7 @@ void Viewer::emsMainInfiniteLoop()
     // draw before executing the events as the Asyncify loop does: ImGui reads the cursor position only in a new frame,
     // and a click can come without any mouse move before it
     while ( !viewer.draw_( true ) );
-    if ( viewer.eventQueue_ )
-        viewer.eventQueue_->execute();
+    executeEvents( viewer.eventQueue_.get() );
     CommandLoop::processCommands();
     keepDrawing = viewer.forceRedrawFrames_ > 0 || viewer.needRedraw_();
     sLastEmsTickMs = emscripten_get_now(); // a tick longer than 100 ms must not make the interval run another one right away
@@ -672,8 +678,7 @@ void Viewer::mainLoopFunc_()
         do
         {
             draw( true );
-            if ( eventQueue_ )
-                eventQueue_->execute();
+            executeEvents( eventQueue_.get() );
             CommandLoop::processCommands();
         } while ( forceRedrawFrames_ > 0 || needRedraw_() );
     }
@@ -1097,9 +1102,8 @@ void Viewer::runEventLoopIteration( double maxWaitSec )
     {
         draw( true );
         glfwPollEvents();
-        if ( eventQueue_ )
-            eventQueue_->execute();
-        if ( spaceMouseHandler_ )
+        executeEvents( eventQueue_.get() );
+        if ( spaceMouseHandler_ && !ProgressBar::isDialogDelayed() )
             spaceMouseHandler_->handle();
         CommandLoop::processCommands();
     } while ( ( !( window && glfwWindowShouldClose( window ) ) && !stopEventLoopRequest_ ) && ( forceRedrawFrames_ > 0 || needRedraw_() ) );
@@ -1117,9 +1121,8 @@ void Viewer::runEventLoopIteration( double maxWaitSec )
         glfwWaitEvents();
     else
         glfwWaitEventsTimeout( maxWaitSec );
-    if ( eventQueue_ )
-        eventQueue_->execute();
-    if ( spaceMouseHandler_ )
+    executeEvents( eventQueue_.get() );
+    if ( spaceMouseHandler_ && !ProgressBar::isDialogDelayed() )
         spaceMouseHandler_->handle();
 }
 

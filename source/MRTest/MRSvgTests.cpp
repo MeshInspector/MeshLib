@@ -70,8 +70,10 @@ TEST( MRIOExtras, SvgArcs )
         for ( const auto& p : loaded->points )
             EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
 #ifndef MRIOEXTRAS_NO_FREETYPE
+        // the arc of the ellipse 2e8 units tall leaves its chord by 1.3e7 units, out of the range of the rasterizer
         const auto image = rasterize( svg, { 24, 24 } );
-        EXPECT_TRUE( image ) << d << ": " << image.error();
+        const std::string error = image ? "" : image.error();
+        EXPECT_EQ( error, d == "M0 0 A1 1e8 0 0 1 1 0" ? "SVG coordinates out of range" : "" ) << d;
 #endif
     }
 
@@ -362,11 +364,11 @@ TEST( MRIOExtras, SvgRasterizeSmallCircle )
     EXPECT_NEAR( area, PI_F, 0.15f );
 }
 
-// an arc too flat for float angles, whose number of segments for the tolerance is NaN, gets 32 segments and gives an image instead of a crash; its points are not checked here;
-// its diagonal chord gives both ends the same atan2 arguments, while a horizontal one gives a full circle with atan2f of glibc 2.39
+// an arc of a radius too large for the angle of the tolerance in float, whose number of segments for the tolerance is infinite, gets 32 segments
+// and gives an image instead of a crash; it bulges 1 pixel from its chord, so it is not a straight segment; its points are not checked here
 TEST( MRIOExtras, SvgRasterizeDegenerateCurves )
 {
-    const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M0 0 A1e8 1e8 0 0 1 1 1" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
+    const auto image = rasterize( R"(<svg viewBox="-4 -4 8 8"><path d="M-2000 0 A2e6 2e6 0 0 1 2000 0" fill="none" stroke="#000"/></svg>)", { 8, 8 } );
     EXPECT_TRUE( image ) << image.error();
 }
 

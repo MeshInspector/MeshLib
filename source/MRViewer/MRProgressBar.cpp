@@ -67,7 +67,7 @@ public:
     void initialize_( std::string title, int taskCount, std::function<void()> postInit);
 
     // stores and logs the time of the finished operation, and returns its post-processing
-    std::function<void()> takeFinished_( bool notify );
+    std::function<void()> takeFinished_();
 
     // cover task execution with try catch block (in release only)
     // if catches exception shows error in main thread overriding user defined main thread post-processing
@@ -94,6 +94,8 @@ public:
     std::atomic<bool> finished_;
     // notified on finished_, guarded by mutex_
     std::condition_variable finishedCV_;
+    // the ordered operation is finished, and it must be completed without opening the dialog
+    bool skipDialog_{ false };
     ImGuiID setupId_ = ImGuiID( -1 );
 
     bool isOrdered_{ false };
@@ -140,6 +142,7 @@ void ProgressBarImpl::initialize_( std::string title, int taskCount, std::functi
         currentTask_ = 1;
 
     closeDialogNextFrame_ = false;
+    skipDialog_ = false;
     canceled_ = false;
     finished_ = false;
 
@@ -154,18 +157,19 @@ void ProgressBarImpl::initialize_( std::string title, int taskCount, std::functi
         postInit();
 }
 
-std::function<void()> ProgressBarImpl::takeFinished_( bool notify )
+std::function<void()> ProgressBarImpl::takeFinished_()
 {
     if ( isOrdered_ )
     {
         const float time = float( ( std::chrono::duration_cast< std::chrono::milliseconds >( std::chrono::system_clock::now() - operationStartTime_ ) ).count() ) * 1e-3f;
         lastOperationTimeSec_ = time;
         spdlog::info( "Operation \"{}\" time  - {} sec", title_, lastOperationTimeSec_ );
-        if ( notify )
+        if ( !skipDialog_ )
             pushNotification( { .header = fmt::format( "{:.2f} sec", time < 5.e-3f ? 0.f : time ),
                                 .text = title_, .type = NotificationType::Time,.tags = NotificationTags::Report } );
     }
     isOrdered_ = false;
+    skipDialog_ = false;
     return std::exchange( onFinish_, {} );
 }
 
@@ -192,7 +196,7 @@ void setup()
 
     // while an operation is ordered, open over any other modal to block the UI until its post-processing;
     // every frame, since a popup opened with ImGui::OpenPopup can close it
-    if ( instance.isOrdered_ && instance.setupId_ != ImGuiID( -1 ) )
+    if ( instance.isOrdered_ && !instance.skipDialog_ && instance.setupId_ != ImGuiID( -1 ) )
         ImGui::OpenTopPriorityPopup( instance.setupId_ );
 
     instance.setupId_ = ImGui::GetID( "###GlobalProgressBarPopup" );
@@ -267,10 +271,15 @@ void setup()
         if ( instance.finished_ )
         {
             instance.closeDialogNextFrame_ = true;
-            onFinish = instance.takeFinished_( true );
+            onFinish = instance.takeFinished_();
             getViewerInstance().incrementForceRedrawFrames();
         }
         ImGui::EndPopup();
+    }
+    else if ( instance.isOrdered_ && instance.skipDialog_ )
+    {
+        onFinish = instance.takeFinished_();
+        getViewerInstance().incrementForceRedrawFrames();
     }
     // important to be after `isOrdered_=false` and `closeDialogNextFrame_=true` to handle progress bar ordered in `onFinish`,
     // and out of the popup, so that popups enqueued in `onFinish` open after the progress bar instead of nested in it
@@ -293,7 +302,7 @@ void onFrameEnd()
     // (for example on finish editing some InputFloat, clicking on window makes ImGui think this window is moving
     //  and close progress bar modal before it starts, task of progress bar is going but post-processing is not)
     auto& inst = ProgressBarImpl::instance();
-    if ( !inst.isOrdered_ )
+    if ( !inst.isOrdered_ || inst.skipDialog_ )
         return;
     auto ctx = ImGui::GetCurrentContext();
     if ( !ctx )
@@ -374,27 +383,41 @@ void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPost
 
 bool tryRunBeforeOrder( const char* name, TaskWithMainThreadPostProcessing task, float maxWaitSec, int taskCount )
 {
-#if defined( __EMSCRIPTEN__ ) && !defined( __EMSCRIPTEN_PTHREADS__ )
-    (void)name; (void)maxWaitSec; (void)taskCount;
-    if ( auto onFinish = task() )
-        onFinish();
-    return true;
-#else
     auto& instance = ProgressBarImpl::instance();
-    const bool wait = !instance.isOrdered_; // an ordered operation needs frames to finish
-    orderWithMainThreadPostProcessing( name, std::move( task ), taskCount );
-    if ( !wait )
-        return false;
+    // an ordered operation needs frames to finish
+    if ( instance.isOrdered_ )
     {
-        std::unique_lock lock( instance.mutex_ );
-        if ( !instance.finishedCV_.wait_for( lock, std::chrono::duration<float>( maxWaitSec ), [&instance] { return instance.finished_.load(); } ) )
-            return false; // `setup` opens the dialog in the next frame
+        orderWithMainThreadPostProcessing( name, std::move( task ), taskCount );
+        return false;
     }
-    // before `setup` could open the dialog
-    if ( auto onFinish = instance.takeFinished_( false ) )
-        onFinish();
-    return true;
+#if defined( __EMSCRIPTEN__ ) && !defined( __EMSCRIPTEN_PTHREADS__ )
+    (void)maxWaitSec;
+    instance.isOrdered_ = true;
+    instance.initialize_( name, taskCount, {} );
+    instance.tryRun_( [&instance, &task]
+    {
+        instance.onFinish_ = task();
+    } );
+    finish();
+    getViewerInstance().incrementForceRedrawFrames( 2 );
+#else
+    orderWithMainThreadPostProcessing( name, std::move( task ), taskCount );
+#ifdef __EMSCRIPTEN__
+    // with all threads of the pool taken, a new thread starts only after the main thread returns to the browser
+    (void)maxWaitSec;
+    return false;
+#else
+    const auto finished = [&instance] { return instance.finished_.load(); };
+    std::unique_lock lock( instance.mutex_ );
+    if ( maxWaitSec >= 1e6f )
+        instance.finishedCV_.wait( lock, finished );
+    else if ( !instance.finishedCV_.wait_for( lock, std::chrono::duration<float>( maxWaitSec > 0 ? maxWaitSec : 0 ), finished ) )
+        return false; // `setup` opens the dialog in the next frame
 #endif
+#endif
+    // `setup` calls the post-processing in the next frame out of any window, as always
+    instance.skipDialog_ = true;
+    return true;
 }
 
 void orderWithManualFinish( const char* name, std::function<void ()> task, int taskCount )

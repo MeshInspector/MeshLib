@@ -22,6 +22,7 @@
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRWasm.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <thread>
@@ -62,7 +63,13 @@ public:
     ProgressBarImpl();
     ~ProgressBarImpl();
 
-    void initialize_( std::string title, int taskCount, std::function<void()> postInit);
+    void initialize_( std::string title, int taskCount, std::function<void()> postInit, float showDelaySec = 0 );
+
+    // time passed since the start of the operation
+    float operationTimeSec_() const;
+
+    // logs and notifies about the time of the finished operation, and returns its post-processing
+    std::function<void()> takeFinished_();
 
     // cover task execution with try catch block (in release only)
     // if catches exception shows error in main thread overriding user defined main thread post-processing
@@ -77,6 +84,13 @@ public:
     bool overrideTaskName_{ false };
 
     FrameRedrawRequest frameRequest_;
+
+    // the dialog opens only if the operation is not finished after this time
+    float showDelaySec_{ 0 };
+    // false while the dialog of the ordered operation waits for showDelaySec_
+    bool shown_{ false };
+    // wakes up the main loop when the dialog must open
+    FrameRedrawRequest showRequest_;
 
     // parameter is needed for logging progress
     std::atomic<int> percents_;
@@ -120,7 +134,7 @@ ProgressBarImpl::~ProgressBarImpl()
         thread_.join();
 }
 
-void ProgressBarImpl::initialize_( std::string title, int taskCount, std::function<void()> postInit)
+void ProgressBarImpl::initialize_( std::string title, int taskCount, std::function<void()> postInit, float showDelaySec )
 {
     if ( finished_ && thread_.joinable() )
         thread_.join();
@@ -142,9 +156,36 @@ void ProgressBarImpl::initialize_( std::string title, int taskCount, std::functi
     }
 
     frameRequest_.reset();
+    showRequest_.reset();
+#if defined( __EMSCRIPTEN__ ) && !defined( __EMSCRIPTEN_PTHREADS__ )
+    showDelaySec = 0; // the task blocks the main thread
+#endif
+    showDelaySec_ = std::max( showDelaySec, 0.0f );
+    shown_ = false;
     operationStartTime_ = std::chrono::system_clock::now();
     if ( postInit )
         postInit();
+}
+
+float ProgressBarImpl::operationTimeSec_() const
+{
+    return float( ( std::chrono::duration_cast< std::chrono::milliseconds >( std::chrono::system_clock::now() - operationStartTime_ ) ).count() ) * 1e-3f;
+}
+
+std::function<void()> ProgressBarImpl::takeFinished_()
+{
+    if ( isOrdered_ )
+    {
+        const float time = operationTimeSec_();
+        lastOperationTimeSec_ = time;
+        spdlog::info( "Operation \"{}\" time  - {} sec", title_, lastOperationTimeSec_ );
+        pushNotification( { .header = fmt::format( "{:.2f} sec", time < 5.e-3f ? 0.f : time ),
+                            .text = title_, .type = NotificationType::Time,.tags = NotificationTags::Report } );
+    }
+    isOrdered_ = false;
+    shown_ = false;
+    getViewerInstance().incrementForceRedrawFrames();
+    return std::exchange( onFinish_, {} );
 }
 
 void ProgressBarImpl::tryRun_( const std::function<void ()>& task )
@@ -170,7 +211,19 @@ void setup()
 
     // while an operation is ordered, open over any other modal to block the UI until its post-processing;
     // every frame, since a popup opened with ImGui::OpenPopup can close it
-    if ( instance.isOrdered_ && instance.setupId_ != ImGuiID( -1 ) )
+    if ( instance.isOrdered_ && !instance.shown_ )
+    {
+        const float leftSec = instance.showDelaySec_ - instance.operationTimeSec_();
+        if ( leftSec <= 0 )
+            instance.shown_ = !instance.finished_; // an operation finished in time never opens the dialog
+        else
+        {
+            instance.frameRequest_.reset();
+            instance.showRequest_.reset();
+            instance.showRequest_.requestFrame( size_t( leftSec * 1000 ) + 1 );
+        }
+    }
+    if ( instance.isOrdered_ && instance.shown_ && instance.setupId_ != ImGuiID( -1 ) )
         ImGui::OpenTopPriorityPopup( instance.setupId_ );
 
     instance.setupId_ = ImGui::GetID( "###GlobalProgressBarPopup" );
@@ -244,21 +297,13 @@ void setup()
         }
         if ( instance.finished_ )
         {
-            if ( instance.isOrdered_ )
-            {
-                const float time = float( ( std::chrono::duration_cast< std::chrono::milliseconds >( std::chrono::system_clock::now() - instance.operationStartTime_ ) ).count() ) * 1e-3f;
-                instance.lastOperationTimeSec_ = time;
-                spdlog::info( "Operation \"{}\" time  - {} sec", instance.title_, instance.lastOperationTimeSec_ );
-                pushNotification( { .header = fmt::format( "{:.2f} sec", time < 5.e-3f ? 0.f : time ),
-                                    .text = instance.title_, .type = NotificationType::Time,.tags = NotificationTags::Report } );
-            }
-            instance.isOrdered_ = false;
             instance.closeDialogNextFrame_ = true;
-            onFinish = std::exchange( instance.onFinish_, {} );
-            getViewerInstance().incrementForceRedrawFrames();
+            onFinish = instance.takeFinished_();
         }
         ImGui::EndPopup();
     }
+    else if ( instance.isOrdered_ && !instance.shown_ && instance.finished_ )
+        onFinish = instance.takeFinished_(); // finished before its dialog had to open
     // important to be after `isOrdered_=false` and `closeDialogNextFrame_=true` to handle progress bar ordered in `onFinish`,
     // and out of the popup, so that popups enqueued in `onFinish` open after the progress bar instead of nested in it
     if ( onFinish )
@@ -280,7 +325,7 @@ void onFrameEnd()
     // (for example on finish editing some InputFloat, clicking on window makes ImGui think this window is moving
     //  and close progress bar modal before it starts, task of progress bar is going but post-processing is not)
     auto& inst = ProgressBarImpl::instance();
-    if ( !inst.isOrdered_ )
+    if ( !inst.isOrdered_ || !inst.shown_ )
         return;
     auto ctx = ImGui::GetCurrentContext();
     if ( !ctx )
@@ -304,16 +349,16 @@ void order( const char* name, const std::function<void()>& task, int taskCount )
         taskCount );
 }
 
-void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount )
+void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount, float showDelaySec )
 {
     auto& instance = ProgressBarImpl::instance();
 
     // another operation is ordered: `setup` starts this one after its post-processing
     if ( instance.isOrdered_ )
     {
-        instance.pendingOrders_.push_back( [name = std::string( name ), task = std::move( task ), taskCount]
+        instance.pendingOrders_.push_back( [name = std::string( name ), task = std::move( task ), taskCount, showDelaySec]
         {
-            orderWithMainThreadPostProcessing( name.c_str(), task, taskCount );
+            orderWithMainThreadPostProcessing( name.c_str(), task, taskCount, showDelaySec );
         } );
         return;
     }
@@ -352,7 +397,7 @@ void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPost
 #endif
     };
 
-    instance.initialize_( name, taskCount, postInit );
+    instance.initialize_( name, taskCount, postInit, showDelaySec );
 
     // 2 here to make sure that it will request frame even if triggered within a bad timing inside current frame
     // for example: drop callback in WASM (which is called from "async" js loop)

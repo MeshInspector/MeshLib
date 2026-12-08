@@ -28,7 +28,10 @@ MRVIEWER_API  void order(const char * name, const std::function<void()>& task, i
 /// in this version the task returns a function to be executed in main thread
 /// if another operation is ordered, starts after its post-processing, also if that one is canceled; waiting operations start in the order of calls
 /// please call setup() first, otherwise this function just execute task directly
-MRVIEWER_API  void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount = 1 );
+/// \param showDelaySec the progress dialog opens only if the operation is not finished after this time. Until then nothing blocks the user interface,
+///   so the task must work on its own copy of the data, and the post-processing must check that its result is still wanted.
+///   Ignored where the task runs in the main thread (single-threaded Emscripten build)
+MRVIEWER_API  void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPostProcessing task, int taskCount = 1, float showDelaySec = 0 );
 
 /// the task is spawned by the progress bar but the `finish` method is called from a callback
 /// if another operation is ordered, starts after its post-processing, also if that one is canceled; waiting operations start in the order of calls

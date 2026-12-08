@@ -28,8 +28,8 @@ TEST( MRIOExtras, SvgUnicodeFileName )
     EXPECT_TRUE( absent.error().starts_with( "Cannot open file for reading" ) ) << absent.error();
 }
 
-// arcs with the radius almost exactly half of the chord, with identical endpoints, which are omitted, with a zero radius, huge radii or endpoints too close for float,
-// which are straight lines, with tiny radii, which are scaled up to half of the chord, with flags without separators, and with large coordinates or radii,
+// arcs with the radius almost exactly half of the chord, with identical endpoints, which are omitted, with a zero radius, huge radii, endpoints too close for float
+// or a small arc flatter than float rounding, which are straight lines, with tiny radii, which are scaled up to half of the chord, with flags without separators, and with large coordinates or radii,
 // whose rounding errors grow with the magnitude
 TEST( MRIOExtras, SvgArcs )
 {
@@ -44,7 +44,8 @@ TEST( MRIOExtras, SvgArcs )
         { "M0 0 A1e-20 1e-20 0 0 1 1 0", 33 },
         { "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z", 67 },
         { "M100000.3 100000.7 A5.3 4.1 20 0 1 100007.1 100006.2", 33 },
-        { "M0 0 A100000 100000 0 0 1 1 0", 33 },
+        { "M0 0 A100000 100000 0 0 1 1 0", 2 },
+        { "M0 0 A1 1e8 0 0 1 1 0", 33 },
     };
     for ( const auto& [d, numVerts] : paths )
     {
@@ -56,21 +57,23 @@ TEST( MRIOExtras, SvgArcs )
             EXPECT_TRUE( std::isfinite( p.x ) && std::isfinite( p.y ) ) << d;
     }
 
-    // a very flat arc stays near its chord instead of becoming a full circle of the huge radius
-    for ( const std::string d : { "M0 0 A1e8 1e8 0 0 1 1 0", "M0 0 A1e8 1e8 0 0 0 1 0" } )
+    // a large arc over a tiny chord is nearly a full circle of the huge radius
+    for ( const std::string d : { "M0 0 A1e8 1e8 0 1 1 1 0", "M0 0 A1e8 1e8 0 1 0 1 0" } )
     {
         const auto svg = R"(<svg viewBox="0 0 24 24"><path d=")" + d + R"("/></svg>)";
         const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
         ASSERT_TRUE( loaded ) << loaded.error();
+        float maxDist = 0.f;
         for ( const auto& p : loaded->points )
-            EXPECT_LT( p.length(), 100.f ) << d;
+            maxDist = std::max( maxDist, p.length() );
+        EXPECT_GT( maxDist, 1e8f ) << d;
     }
 
     // a relative command continues from the exact end of the arc
-    const std::string svg = R"(<svg viewBox="0 0 24 24"><path d="M0 0 A100000 100000 0 0 1 1 0 h1"/></svg>)";
+    const std::string svg = R"(<svg viewBox="0 0 24 24"><path d="M100000 100000 A5 4 20 0 1 100007 100006 h1"/></svg>)";
     const auto loaded = LinesLoad::fromSvg( svg.data(), svg.size() );
     ASSERT_TRUE( loaded ) << loaded.error();
-    EXPECT_EQ( loaded->points.back(), Vector3f( 2.f, 0.f, 0.f ) );
+    EXPECT_EQ( loaded->points.back(), Vector3f( 100008.f, -100006.f, 0.f ) );
 }
 
 // a smooth curve reflects the control point of the previous curve only if it is of the same kind, otherwise its control point is the current point;

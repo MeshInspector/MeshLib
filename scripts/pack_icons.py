@@ -23,7 +23,8 @@ def main():
             for folder in ICON_FOLDERS:
                 for file in sorted((resource_dir / folder).rglob('*')):
                     suffix = file.suffix.lower()
-                    if file.is_file() and suffix in ('.png', '.svg'):
+                    # MR::RibbonIcons reads SVG drawings only of ribbon item icons
+                    if file.is_file() and (suffix == '.png' or suffix == '.svg' and folder == 'icons'):
                         z.write(file, file.relative_to(resource_dir).as_posix(),
                                 zipfile.ZIP_DEFLATED if suffix == '.svg' else None)
                         count += 1

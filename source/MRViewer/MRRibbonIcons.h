@@ -29,7 +29,7 @@ public:
     // this should be called once on start of program (called in RibbonMenu::init);
     // if resource/icons*.zip exist (one archive per library, made by the build, entries like "icons/X1/name.png"), loads all icons from them,
     // otherwise loads all icon types from `resource/<type>` folders except Logos, which are loaded on first findByName request;
-    // an icon is a .png image or an .svg drawing made for the size of its folder: X0_5 - 16 pixels, X0_75 - 24, X1 - 32, X3 - 96
+    // an icon is a .png image; a ribbon item icon may also be an .svg drawing made for the size of its folder: X0_5 - 16 pixels, X0_75 - 24, X1 - 32, X3 - 96
     MRVIEWER_API static void load();
     // this should be called once before program stops (called in RibbonMenu::shutdown)
     MRVIEWER_API static void free();
@@ -61,7 +61,8 @@ private:
 
     using SizedIcons = std::array<Icons, size_t( Sizes::Count )>;
 
-    // PNG images and SVG drawings of one icon by the size they are made for, and the rasters of the drawings by width in pixels
+    // PNG images and SVG drawings of one icon by the size they are made for, and the rasters of the drawings by width in pixels,
+    // which are kept until free(), so each new UI scale adds a few
     struct IconSet
     {
         SizedIcons png;
@@ -73,7 +74,7 @@ private:
 
     const ImGuiImage* findRequiredSize_( const SizedIcons& icons, float width, ColorType colorType, IconType iconType ) const;
     // rasterizes the SVG drawing of the icon fitting the width on first request; returns nullptr if the icon has no drawings or it failed
-    const ImGuiImage* findSvg_( IconSet& icons, const std::string& name, float width, ColorType colorType, IconType iconType );
+    const ImGuiImage* findSvg_( IconSet& icons, const std::string& name, int px, ColorType colorType, IconType iconType );
 
     void load_( IconType type );
     // loads all icon types from resource/icons*.zip (one archive per library, made by the build); returns false if there are no such files

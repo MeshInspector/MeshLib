@@ -86,10 +86,11 @@ const ImGuiImage* RibbonIcons::findByName( const std::string& name, float width,
         return nullptr;
     const auto* png = instance.findRequiredSize_( iconsIt->second.png, width, colorType, iconType );
 #ifdef MR_SVG_ICONS
-    // an SVG drawing is preferred over upscaling a PNG
-    if ( png && float( png->getImageWidth() ) >= width && float( png->getImageWidth() ) <= 1.05f * width )
+    // an SVG drawing rasterized at the rounded width is preferred over upscaling a PNG
+    const int px = int( std::lround( width ) );
+    if ( png && png->getImageWidth() >= px && png->getImageWidth() <= 1.05f * px )
         return png;
-    if ( const auto* svg = instance.findSvg_( iconsIt->second, name, width, colorType, iconType ) )
+    if ( const auto* svg = instance.findSvg_( iconsIt->second, name, px, colorType, iconType ) )
         return svg;
 #endif
     return png;
@@ -165,11 +166,11 @@ const ImGuiImage* RibbonIcons::findRequiredSize_( const SizedIcons& icons, float
 }
 
 #ifdef MR_SVG_ICONS
-const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name, float width, ColorType colorType, IconType iconType )
+const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name, int px, ColorType colorType, IconType iconType )
 {
-    // the drawing with the largest design size not bigger than the width, else the smallest one
+    // the drawing with the largest design size not bigger than the width, else the smallest one;
+    // only ribbon item icons have drawings, other types have different pixel sizes of the size folders
     constexpr std::array<int, size_t( Sizes::Count )> designSizes = { 16, 24, 32, 96 };
-    const int px = int( std::lround( width ) );
     int sz = -1;
     for ( int i = 0; i < int( Sizes::Count ); ++i )
         if ( !icons.svg[i].empty() && ( sz < 0 || designSizes[i] <= px ) )
@@ -182,7 +183,12 @@ const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name
     {
         const auto& svg = icons.svg[sz];
         if ( auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { px, px } ) )
-            it->second = makeIcons_( makeTextures_( data_[size_t( iconType )], sz, std::move( *image ) ) );
+        {
+            auto textures = makeTextures_( data_[size_t( iconType )], sz, std::move( *image ) );
+            // rasters are drawn at fractional widths too
+            textures.colored.filter = textures.white.filter = FilterType::Linear;
+            it->second = makeIcons_( std::move( textures ) );
+        }
         else
             spdlog::warn( "Cannot rasterize icon {} at {} pixels: {}", name, px, image.error() );
     }
@@ -275,7 +281,7 @@ bool RibbonIcons::loadZips_()
                     auto name = utf8string( std::filesystem::path( parts[2] ).stem() );
                     if ( ext == ".png" )
                         icons.push_back( { &data, sz, std::move( name ), std::move( content ) } );
-                    else
+                    else if ( &data == &data_[size_t( IconType::RibbonItemIcon )] )
                     {
                         // rasterized on first request of each width
                         data.map[name].svg[sz] = std::move( content );
@@ -354,7 +360,7 @@ void RibbonIcons::load_( IconType type )
                 continue;
             const auto ext = iconExtension( entry.path() );
             const auto name = utf8string( entry.path().stem() );
-            if ( ext == ".svg" )
+            if ( ext == ".svg" && type == IconType::RibbonItemIcon )
             {
                 std::ifstream in( entry.path(), std::ifstream::binary );
                 currentData.map[name].svg[sz].assign( std::istreambuf_iterator<char>( in ), {} );

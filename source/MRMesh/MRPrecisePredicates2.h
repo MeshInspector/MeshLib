@@ -89,16 +89,25 @@ struct CoordinateConverters2
 /// segments sa and sb can have at most one shared point, all other points must be unique
 [[nodiscard]] MRMESH_API bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs );
 
-/// given two different points l and r, each either the vertex in its element 0 if its element 1 has invalid id,
-/// or the crossing of the segments 01 and 23 found by doSegmentSegmentIntersect, returns whether l has smaller x than r
-/// after the perturbation of simulation-of-simplicity that ccw uses, which orders two vertices the same as smaller
-[[nodiscard]] MRMESH_API bool smallerX( const std::array<PreciseVertCoords2, 4> & l, const std::array<PreciseVertCoords2, 4> & r );
+/// a point of a planar sweep: an input vertex, or the crossing of two input segments
+struct PreciseSweepPoint2
+{
+    /// the vertex vs[0] if vs[1].id is invalid, otherwise the crossing of the segments vs[0]vs[1] and vs[2]vs[3] found by doSegmentSegmentIntersect;
+    /// the ids of a crossing are distinct, and all coordinates are within +-0.99*2^30, as getToIntConverter makes them, which the widths
+    /// of the exact integers in smallerX and ccwWithCrossings rely on
+    std::array<PreciseVertCoords2, 4> vs;
 
-/// given three different points a, b, c, each a vertex or a crossing as in smallerX, returns whether triangle abc is counterclockwise
+    [[nodiscard]] bool isCrossing() const { return vs[1].id.valid(); }
+};
+
+/// given two different points l and r, returns whether l has smaller x than r
+/// after the perturbation of simulation-of-simplicity that ccw uses, which orders two vertices the same as smaller
+[[nodiscard]] MRMESH_API bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r );
+
+/// given three different points a, b, c, returns whether triangle abc is counterclockwise
 /// after the perturbation of ccw; three points of one segment stay on one line after it, and they are taken as bulging a little
 /// to the left of the segment in the order of smallerX along it
-[[nodiscard]] MRMESH_API bool ccwWithCrossings( const std::array<PreciseVertCoords2, 4> & a, const std::array<PreciseVertCoords2, 4> & b,
-    const std::array<PreciseVertCoords2, 4> & c );
+[[nodiscard]] MRMESH_API bool ccwWithCrossings( const PreciseSweepPoint2 & a, const PreciseSweepPoint2 & b, const PreciseSweepPoint2 & c );
 
 /// finds intersection precise, using high precision int inside
 /// this function input should have intersection

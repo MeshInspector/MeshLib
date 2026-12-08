@@ -209,16 +209,20 @@ TEST( MRMesh, smallerX )
     // segments between points of a 4x4 grid, so that many points coincide, lie on one line or at a crossing
     std::mt19937 rng( 1 );
     std::uniform_int_distribution<int> coord( 0, 3 ), pick( 0, 7 );
-    using Point = std::array<PreciseVertCoords2, 4>; // a vertex or a crossing, as smallerX takes them
-    auto xOf = [] ( const Point& p )
+    auto xOf = [] ( const PreciseSweepPoint2& p )
     {
-        if ( !p[1].id )
-            return double( p[0].pt.x );
+        if ( !p.isCrossing() )
+            return double( p.vs[0].pt.x );
         const auto area = [] ( const Vector2i& a, const Vector2i& b, const Vector2i& c ) { return double( cross( Vector2i64( a - c ), Vector2i64( b - c ) ) ); };
-        const double abc = area( p[0].pt, p[1].pt, p[2].pt ), abd = area( p[0].pt, p[1].pt, p[3].pt );
-        return ( abd * p[2].pt.x - abc * p[3].pt.x ) / ( abd - abc );
+        const double abc = area( p.vs[0].pt, p.vs[1].pt, p.vs[2].pt ), abd = area( p.vs[0].pt, p.vs[1].pt, p.vs[3].pt );
+        return ( abd * p.vs[2].pt.x - abc * p.vs[3].pt.x ) / ( abd - abc );
     };
-    int numCollinear = 0; // crossings of two segments on one line
+    auto collinear = [] ( const PreciseSweepPoint2& p ) // a crossing of two segments on one line
+    {
+        const Vector2i64 a( p.vs[0].pt ), b( p.vs[1].pt ), c( p.vs[2].pt ), d( p.vs[3].pt );
+        return cross( b - a, c - a ) == 0 && cross( b - a, d - a ) == 0;
+    };
+    int numCollinear = 0, numCollinearApart = 0; // collinear crossings, and those with a crossing 2 or more columns apart
     for ( int n = 0; n < 500; ++n )
     {
         std::array<PreciseVertCoords2, 8> vs;
@@ -232,16 +236,16 @@ TEST( MRMesh, smallerX )
             if ( a != b && std::find( segs.begin(), segs.end(), s ) == segs.end() )
                 segs.push_back( s );
         }
-        Vector<Point> points;
+        Vector<PreciseSweepPoint2> points;
         for ( const auto& v : vs )
             points.push_back( { v } );
         Vector<std::pair<int, int>> crossingSegs; // the segments of points[8 + i]
         for ( int i = 0; i < int( segs.size() ); ++i )
             for ( int j = i + 1; j < int( segs.size() ); ++j )
             {
-                const Point p{ vs[segs[i].first], vs[segs[i].second], vs[segs[j].first], vs[segs[j].second] };
+                const PreciseSweepPoint2 p{ { vs[segs[i].first], vs[segs[i].second], vs[segs[j].first], vs[segs[j].second] } };
                 if ( segs[i].first != segs[j].first && segs[i].first != segs[j].second && segs[i].second != segs[j].first && segs[i].second != segs[j].second
-                    && doSegmentSegmentIntersect( p ) )
+                    && doSegmentSegmentIntersect( p.vs ) )
                 {
                     points.push_back( p );
                     crossingSegs.emplace_back( i, j );
@@ -282,14 +286,23 @@ TEST( MRMesh, smallerX )
         {
             // the crossing rounded to the grid, even of four points on one line (where it is an end of a segment), orders it with every vertex of other x
             const auto& p = points[8 + c];
-            const int rx = findSegmentSegmentIntersectionPrecise( p ).x;
-            numCollinear += cross( Vector2i64( p[1].pt - p[0].pt ), Vector2i64( p[2].pt - p[0].pt ) ) == 0
-                && cross( Vector2i64( p[1].pt - p[0].pt ), Vector2i64( p[3].pt - p[0].pt ) ) == 0;
+            const int rx = findSegmentSegmentIntersectionPrecise( p.vs ).x;
+            numCollinear += collinear( p );
             for ( int v = 0; v < 8; ++v )
             {
                 if ( vs[v].pt.x != rx )
                 {
                     EXPECT_EQ( bool( less[v * num + 8 + c] ), vs[v].pt.x < rx );
+                }
+            }
+            // and with every crossing whose rounded x differs by 2 or more
+            for ( size_t d = 0; d < crossingSegs.size(); ++d )
+            {
+                const auto& q = points[8 + d];
+                if ( rx + 1 < findSegmentSegmentIntersectionPrecise( q.vs ).x )
+                {
+                    numCollinearApart += collinear( p ) || collinear( q );
+                    EXPECT_TRUE( less[( 8 + c ) * num + 8 + d] );
                 }
             }
 
@@ -317,6 +330,7 @@ TEST( MRMesh, smallerX )
         }
     }
     EXPECT_GT( numCollinear, 0 );
+    EXPECT_GT( numCollinearApart, 0 );
 }
 
 TEST( MRMesh, smallerXLargeCoordinates )
@@ -330,18 +344,18 @@ TEST( MRMesh, smallerXLargeCoordinates )
     {
         for ( ;; )
         {
-            std::array<PreciseVertCoords2, 4> p;
+            PreciseSweepPoint2 p;
             for ( int i = 0; i < 4; ++i )
-                p[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
-            if ( doSegmentSegmentIntersect( p ) )
+                p.vs[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
+            if ( doSegmentSegmentIntersect( p.vs ) )
                 return p;
         }
     };
     for ( int n = 0; n < 1000; ++n )
     {
         const auto p = randomCrossing( 0 ), q = randomCrossing( 4 );
-        const auto px = findSegmentSegmentIntersectionPrecise( p ).x, qx = findSegmentSegmentIntersectionPrecise( q ).x;
-        const std::array<PreciseVertCoords2, 4> before{ PreciseVertCoords2{ 8_v, { px - 1, 0 } } }, after{ PreciseVertCoords2{ 9_v, { px + 1, 0 } } };
+        const auto px = findSegmentSegmentIntersectionPrecise( p.vs ).x, qx = findSegmentSegmentIntersectionPrecise( q.vs ).x;
+        const PreciseSweepPoint2 before{ { PreciseVertCoords2{ 8_v, { px - 1, 0 } } } }, after{ { PreciseVertCoords2{ 9_v, { px + 1, 0 } } } };
         EXPECT_TRUE( smallerX( before, p ) );
         EXPECT_FALSE( smallerX( p, before ) );
         EXPECT_TRUE( smallerX( p, after ) );
@@ -357,32 +371,34 @@ TEST( MRMesh, smallerXLargeCoordinates )
 namespace
 {
 
-using SweepPoint = std::array<PreciseVertCoords2, 4>; // a vertex or a crossing, as smallerX and ccwWithCrossings take them
-
 // the crossings of every two given segments with no common end that cross
-void addCrossings( Vector<SweepPoint>& points, const Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>>& segs )
+void addCrossings( Vector<PreciseSweepPoint2>& points, const Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>>& segs )
 {
     for ( size_t i = 0; i < segs.size(); ++i )
         for ( size_t j = i + 1; j < segs.size(); ++j )
         {
-            const SweepPoint p{ segs[i].first, segs[i].second, segs[j].first, segs[j].second };
-            if ( p[0].id != p[2].id && p[0].id != p[3].id && p[1].id != p[2].id && p[1].id != p[3].id && doSegmentSegmentIntersect( p ) )
+            const PreciseSweepPoint2 p{ { segs[i].first, segs[i].second, segs[j].first, segs[j].second } };
+            if ( p.vs[0].id != p.vs[2].id && p.vs[0].id != p.vs[3].id && p.vs[1].id != p.vs[2].id && p.vs[1].id != p.vs[3].id && doSegmentSegmentIntersect( p.vs ) )
                 points.push_back( p );
         }
 }
 
 // the orientations of all the points must be those of one configuration (Knuth's axioms of counterclockwise systems),
-// and agree with ccw on vertices and with the exact orientation where it is not zero
-void checkCcwWithCrossings( const Vector<SweepPoint>& points )
+// and agree with ccw on vertices, with the exact orientation where it is not zero, and with the rounded points beyond their error;
+// returns the number of triangles with a crossing of two segments on one line that the rounded points decide
+int checkCcwWithCrossings( const Vector<PreciseSweepPoint2>& points )
 {
-    auto homogeneous = [] ( const SweepPoint& p )
+    auto homogeneous = [] ( const PreciseSweepPoint2& p )
     {
-        if ( !p[1].id )
-            return Vector3d( p[0].pt.x, p[0].pt.y, 1 );
+        if ( !p.isCrossing() )
+            return Vector3d( p.vs[0].pt.x, p.vs[0].pt.y, 1 );
         const auto area = [] ( const Vector2i& a, const Vector2i& b, const Vector2i& c ) { return double( cross( Vector2i64( a - c ), Vector2i64( b - c ) ) ); };
-        const double abc = area( p[0].pt, p[1].pt, p[2].pt ), abd = area( p[0].pt, p[1].pt, p[3].pt );
-        return Vector3d( abd * p[2].pt.x - abc * p[3].pt.x, abd * p[2].pt.y - abc * p[3].pt.y, abd - abc );
+        const double abc = area( p.vs[0].pt, p.vs[1].pt, p.vs[2].pt ), abd = area( p.vs[0].pt, p.vs[1].pt, p.vs[3].pt );
+        return Vector3d( abd * p.vs[2].pt.x - abc * p.vs[3].pt.x, abd * p.vs[2].pt.y - abc * p.vs[3].pt.y, abd - abc );
     };
+    auto rounded = [] ( const PreciseSweepPoint2& p ) { return Vector2i64( p.isCrossing() ? findSegmentSegmentIntersectionPrecise( p.vs ) : p.vs[0].pt ); };
+    auto collinear = [&] ( size_t i ) { return points[i].isCrossing() && homogeneous( points[i] ).z == 0; };
+    int numCollinearDecided = 0;
     const auto num = points.size();
     Vector<char> ccwTable( num * num * num );
     auto at = [&] ( size_t i, size_t j, size_t k ) { return ccwTable[( i * num + j ) * num + k] != 0; };
@@ -399,14 +415,21 @@ void checkCcwWithCrossings( const Vector<SweepPoint>& points )
                     continue;
                 EXPECT_EQ( at( i, j, k ), at( j, k, i ) );
                 EXPECT_NE( at( i, j, k ), at( j, i, k ) );
-                if ( !points[i][1].id && !points[j][1].id && !points[k][1].id )
+                if ( !points[i].isCrossing() && !points[j].isCrossing() && !points[k].isCrossing() )
                 {
-                    EXPECT_EQ( at( i, j, k ), ccw( { points[i][0], points[j][0], points[k][0] } ) );
+                    EXPECT_EQ( at( i, j, k ), ccw( { points[i].vs[0], points[j].vs[0], points[k].vs[0] } ) );
                 }
                 const auto hi = homogeneous( points[i] ), hj = homogeneous( points[j] ), hk = homogeneous( points[k] );
                 if ( const double det = dot( hi, cross( hj, hk ) ) * hi.z * hj.z * hk.z; std::abs( det ) > 1e-6 )
                 {
                     EXPECT_EQ( at( i, j, k ), det > 0 );
+                }
+                // the area filter of the sweep: rounding moves a crossing by at most 1/2 along each axis
+                const auto u = rounded( points[j] ) - rounded( points[i] ), v = rounded( points[k] ) - rounded( points[i] );
+                if ( const auto ar = cross( u, v ); std::abs( ar ) > std::abs( u.x ) + std::abs( u.y ) + std::abs( v.x ) + std::abs( v.y ) + 2 )
+                {
+                    numCollinearDecided += collinear( i ) || collinear( j ) || collinear( k );
+                    EXPECT_EQ( at( i, j, k ), ar > 0 );
                 }
             }
     // interiority: t inside pqr; transitivity: p, q, r on one side of ts in the order around t
@@ -435,6 +458,7 @@ void checkCcwWithCrossings( const Vector<SweepPoint>& points )
                     }
                 }
             }
+    return numCollinearDecided;
 }
 
 } // anonymous namespace
@@ -446,15 +470,15 @@ TEST( MRMesh, ccwWithCrossings )
     std::uniform_int_distribution<int> coord( 0, 3 ), pick( 0, 5 );
     for ( int n = 0; n < 100; ++n )
     {
-        Vector<SweepPoint> points;
+        Vector<PreciseSweepPoint2> points;
         for ( int i = 0; i < 6; ++i )
-            points.push_back( { PreciseVertCoords2{ VertId( i ), { coord( rng ), coord( rng ) } } } );
+            points.push_back( { { PreciseVertCoords2{ VertId( i ), { coord( rng ), coord( rng ) } } } } );
         Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>> segs;
         while ( segs.size() < 4 )
         {
             const int a = pick( rng ), b = pick( rng );
             if ( a != b && std::none_of( segs.begin(), segs.end(), [&] ( const auto& s ) { return s.first.id == std::min( a, b ) && s.second.id == std::max( a, b ); } ) )
-                segs.emplace_back( points[std::min( a, b )][0], points[std::max( a, b )][0] );
+                segs.emplace_back( points[std::min( a, b )].vs[0], points[std::max( a, b )].vs[0] );
         }
         addCrossings( points, segs );
         checkCcwWithCrossings( points );
@@ -465,7 +489,7 @@ TEST( MRMesh, ccwWithCrossingsDegenerate )
 {
     // three crossings on the line y = 1 of segments with no common point, a vertex at each of them, and a segment along the line through them;
     // the perturbation decides the triangles of the crossings and the vertices, the bulge those of the points of the last segment
-    Vector<SweepPoint> points;
+    Vector<PreciseSweepPoint2> points;
     Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>> segs;
     int id = 0;
     auto vert = [&] ( int x, int y ) { return PreciseVertCoords2{ VertId( id++ ), { x, y } }; };
@@ -473,7 +497,7 @@ TEST( MRMesh, ccwWithCrossingsDegenerate )
     {
         segs.emplace_back( vert( x - 1, 0 ), vert( x + 1, 2 ) );
         segs.emplace_back( vert( x - 1, 2 ), vert( x + 1, 0 ) );
-        points.push_back( { vert( x, 1 ) } );
+        points.push_back( { { vert( x, 1 ) } } );
     }
     segs.emplace_back( vert( 0, 1 ), vert( 10, 1 ) );
     addCrossings( points, segs );
@@ -486,9 +510,9 @@ TEST( MRMesh, ccwWithCrossingsDegenerate )
         points.clear();
         segs.clear();
         id = pFirst ? 1 : 0;
-        auto pointVert = [&] ( int x, int y ) { points.push_back( { vert( x, y ) } ); return points.back()[0]; };
+        auto pointVert = [&] ( int x, int y ) { points.push_back( { { vert( x, y ) } } ); return points.back().vs[0]; };
         const auto p = PreciseVertCoords2{ VertId( pFirst ? 0 : 11 ), { 0, 0 } };
-        points.push_back( { p } );
+        points.push_back( { { p } } );
         for ( int x : { -8, 0, 8 } )
             segs.emplace_back( p, pointVert( x, 8 ) );
         segs.emplace_back( pointVert( -4, 3 ), pointVert( -4, 5 ) );
@@ -500,6 +524,19 @@ TEST( MRMesh, ccwWithCrossingsDegenerate )
         ASSERT_EQ( points.size(), size_t( 12 + 3 ) );
         checkCcwWithCrossings( points );
     }
+
+    // two overlapping segments on one line, which cross at an end of one of them after the perturbation, and points off the line
+    points.clear();
+    segs.clear();
+    id = 0;
+    const auto a0 = vert( 0, 0 ), b0 = vert( 2, 0 ), b1 = vert( 6, 0 ), a1 = vert( 4, 0 );
+    for ( const auto& v : { a0, b0, b1, a1, vert( 0, 5 ), vert( 6, 5 ), vert( 3, -5 ) } )
+        points.push_back( { { v } } );
+    segs.emplace_back( a0, a1 );
+    segs.emplace_back( b0, b1 );
+    addCrossings( points, segs );
+    ASSERT_EQ( points.size(), size_t( 7 + 1 ) );
+    EXPECT_GT( checkCcwWithCrossings( points ), 0 );
 }
 
 TEST( MRMesh, ccwWithCrossingsLargeCoordinates )
@@ -513,14 +550,14 @@ TEST( MRMesh, ccwWithCrossingsLargeCoordinates )
     {
         for ( ;; )
         {
-            std::array<PreciseVertCoords2, 4> p;
+            PreciseSweepPoint2 p;
             for ( int i = 0; i < ( crossing ? 4 : 1 ); ++i )
-                p[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
-            if ( !crossing || doSegmentSegmentIntersect( p ) )
+                p.vs[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
+            if ( !crossing || doSegmentSegmentIntersect( p.vs ) )
                 return p;
         }
     };
-    auto rounded = [] ( const std::array<PreciseVertCoords2, 4>& p ) { return Vector2i64( p[1].id ? findSegmentSegmentIntersectionPrecise( p ) : p[0].pt ); };
+    auto rounded = [] ( const PreciseSweepPoint2& p ) { return Vector2i64( p.isCrossing() ? findSegmentSegmentIntersectionPrecise( p.vs ) : p.vs[0].pt ); };
     int numDecided = 0;
     for ( int n = 0; n < 1000; ++n )
     {

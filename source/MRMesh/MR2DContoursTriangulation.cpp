@@ -69,12 +69,12 @@ struct SweepPoints
     bool isCrossing( VertId v ) const { return v < crossings.size() && crossings[v][0]; }
     PreciseVertCoords2 coords( VertId v ) const { return { v, pts[v] }; }
     // the argument of smallerX
-    std::array<PreciseVertCoords2, 4> sweepPoint( VertId v ) const
+    PreciseSweepPoint2 sweepPoint( VertId v ) const
     {
         if ( !isCrossing( v ) )
-            return { coords( v ) };
+            return { { coords( v ) } };
         const auto& [a, b, c, d] = crossings[v];
-        return { coords( a ), coords( b ), coords( c ), coords( d ) };
+        return { { coords( a ), coords( b ), coords( c ), coords( d ) } };
     }
 };
 

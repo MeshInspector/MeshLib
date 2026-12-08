@@ -50,7 +50,7 @@ TEST( MRViewer, RibbonIconsFromZip )
 }
 
 #if !defined( MRIOEXTRAS_NO_XML ) && !defined( MRIOEXTRAS_NO_FREETYPE )
-// an SVG drawing is rasterized at the requested width, unless a PNG is within 5% of it
+// an SVG drawing is rasterized at the requested width, unless a PNG is up to 5% bigger
 TEST( MRViewer, RibbonIconsSvg )
 {
     UniqueTemporaryFolder tmp;
@@ -87,7 +87,8 @@ TEST( MRViewer, RibbonIconsSvg )
         return std::pair( icon->getImageWidth(), tex.pixels[tex.resolution.x * ( tex.resolution.y / 2 ) + tex.resolution.x / 2] );
     };
     EXPECT_EQ( find( "Tool", 32 ), std::pair( 32, Color::green() ) ); // the PNG of the exact size
-    EXPECT_EQ( find( "Tool", 31 ), std::pair( 32, Color::green() ) ); // a PNG within 5%
+    EXPECT_EQ( find( "Tool", 31 ), std::pair( 32, Color::green() ) ); // a PNG up to 5% bigger
+    EXPECT_EQ( find( "Tool", 33 ), std::pair( 33, Color::blue() ) ); // the drawing instead of upscaling the PNG
     EXPECT_EQ( find( "Tool", 40 ), std::pair( 40, Color::blue() ) ); // the 32-pixel drawing
     EXPECT_EQ( find( "Tool", 20 ), std::pair( 20, Color::red() ) ); // the 16-pixel drawing
     EXPECT_EQ( find( "Tool", 12 ), std::pair( 12, Color::red() ) ); // the smallest drawing

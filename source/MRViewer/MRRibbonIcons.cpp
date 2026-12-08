@@ -86,7 +86,8 @@ const ImGuiImage* RibbonIcons::findByName( const std::string& name, float width,
         return nullptr;
     const auto* png = instance.findRequiredSize_( iconsIt->second.png, width, colorType, iconType );
 #ifdef MR_SVG_ICONS
-    if ( png && std::abs( float( png->getImageWidth() ) / width - 1 ) <= 0.05f )
+    // an SVG drawing is preferred over upscaling a PNG
+    if ( png && float( png->getImageWidth() ) >= width && float( png->getImageWidth() ) <= 1.05f * width )
         return png;
     if ( const auto* svg = instance.findSvg_( iconsIt->second, name, width, colorType, iconType ) )
         return svg;

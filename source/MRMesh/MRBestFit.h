@@ -163,11 +163,13 @@ private:
 /// the distances are measured to the lines of the cone surface passing via the apex, so the points are expected at the side of the apex
 /// where the cone is, not behind it; the result is not worse than given cone, up to the placement of a far apex below;
 /// the direction of the result is unit, its angle is in [0, pi/2], and its height spans the points;
-/// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away,
-/// at most maxApexRatio times the size of the points: their largest distance to the axis point at their mean position along the axis,
-/// and at zero angle exactly that far, so the cone differs from the cylinder by about the size divided by maxApexRatio;
-/// a smaller ratio suits a caller rounding the result to float, whose rounding of a far apex moves the cone near the points),
+/// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away),
 /// and about pi/2 if they are nearly on a plane;
+/// the apex is at most maxApexRatio (positive) times the size away, the larger of the radius at the axis point and the largest distance
+/// from the points to it, where the axis point is the refined one from the mean position of the points along the given axis;
+/// a farther apex is moved there with the same radius at the axis point, so the angle grows, also of a real slim cone; at zero angle
+/// (the points of a cylinder) the cone then differs from the cylinder by about the size divided by maxApexRatio;
+/// a smaller ratio suits a caller rounding the result to float, whose rounding of a far apex moves the cone near the points;
 /// given cone is returned as is (e.g. with not-unit direction or the angle outside [0, pi/2]) for fewer than 7 points,
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)

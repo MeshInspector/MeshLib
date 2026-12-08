@@ -8,7 +8,6 @@
 #include <Eigen/SVD>
 
 #include <algorithm>
-#include <type_traits>
 
 // The initial cone is found as in https://www.geometrictools.com/Documentation/LeastSquaresFitting.pdf pages 45-51,
 // and then it is refined by refineCone, which minimizes the distances from the points to the cone.
@@ -25,8 +24,9 @@ void refine( const Vector<Vector3d>& points, Cone3<T>& cone, size_t maxPoints )
 {
     // with float, the rounding of a far apex and of the direction moves the cone near the points by about the apex distance times
     // the float epsilon, while a nearer apex of a cone on cylinder points moves it by about the size of the points divided by the ratio
-    // (see refineCone): this ratio balances both, about 3e-4 of the size each
-    constexpr double maxApexRatio = std::is_same_v<T, float> ? 3e3 : 1e6;
+    // (see refineCone): this ratio balances both, about 3e-4 of the size each for proportions like the radius about the length
+    // (only Cone3Approximation<float> is instantiated)
+    constexpr double maxApexRatio = 3e3;
     const auto res = refineCone( points, Cone3d( Line3d( Vector3d( cone.apex() ), Vector3d( cone.direction() ) ), cone.angle, cone.height ),
         maxPoints, maxApexRatio );
     cone.apex() = Vector3<T>( res.apex() );

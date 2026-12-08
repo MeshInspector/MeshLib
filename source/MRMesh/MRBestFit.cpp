@@ -647,6 +647,7 @@ Cylinder3d refineCylinder( const Vector<Vector3d>& points, const Cylinder3d& cyl
 
 Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints, double maxApexRatio )
 {
+    assert( maxApexRatio > 0 );
     if ( points.size() < 7 )
         return cone;
     // the axis point at the mean position of the points along the axis, which moves in the plane orthogonal to the given axis
@@ -662,7 +663,9 @@ Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t ma
     Eigen::VectorXd x( 7 );
     x << 0, 0, a0.x, a0.y, a0.z, meanH * std::tan( cone.angle ), cone.angle;
     minimizeByPoints<ConeDistances>( points, x, maxPoints, c0, u, v );
-    const Vector3d c = c0 + x[0] * u + x[1] * v;
+    if ( !x.allFinite() )
+        return cone;
+    const Vector3d c = ConeDistances{ points, c0, u, v }.axisPoint( x );
     Vector3d a = Vector3d( x[2], x[3], x[4] ).normalized();
     // the same cone with the angle in [0, pi/2]: the distances only change the sign if pi is added to the angle,
     // and keep their values if both the angle and the axis change the sign
@@ -673,7 +676,8 @@ Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t ma
         a = -a;
     }
     // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed
-    // maxApexRatio times the size of the points away, where the cone differs from the cylinder little near the points
+    // maxApexRatio times the size of the points away, where the cone differs from the cylinder little near the points;
+    // so is a farther apex of a slim cone, whose angle then grows
     double apexDist = x[5] / std::tan( angle );
     double extent = 0;
     for ( const auto& p : points )

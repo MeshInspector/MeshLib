@@ -4,6 +4,8 @@ MeshLib has a separate binary distribution for Wasm. The MeshLib NuGet package d
 
 Instead we provide a separate archive named `meshlib_vA.B.C.D_dotnet-wasm.zip`. Get it from the [Releases page](https://github.com/MeshInspector/MeshLib/releases).
 
+The same files are also there as a NuGet package `MeshLib.Wasm_vA.B.C.D.nupkg` (package id `MeshLib.Wasm`), see [below](#the-nuget-package).
+
 ## Instructions for Unity
 
 ### Disable the regular version of MeshLib in Wasm
@@ -47,3 +49,15 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
        Similarly, delete or disable all other `emsdk-X.Y.Z` versions, other than the one you're using.
 
      * To disable them (as an alternative to deleting the files), open the respective directory, select all files there (`.a` files), uncheck `Any Platform` and uncheck all platforms.
+
+## The NuGet package
+
+`MeshLib.Wasm_vA.B.C.D.nupkg` contains `lib/netstandard2.0/MRDotNet2Static.dll` and the same `native/emsdk-X.Y.Z/...` directories as the archive. It is not published on nuget.org, install it from a local package source:
+
+  1. Rename the downloaded file to `MeshLib.Wasm.A.B.C.D.nupkg` and put it into the directory of a local package source of Nuget-for-Unity (`NuGet.config`).
+
+  2. Install `MeshLib.Wasm` in Nuget-for-Unity. It appears in `Assets/Packages/MeshLib.Wasm.A.B.C.D/`.
+
+  3. Follow the instructions above from step 2 of "Add the Wasm version": Nuget-for-Unity does not select the platform of the files of this package, so `MRDotNet2Static.dll` and one directory of `.a` files must be enabled for `WebGL` only, and the other `.a` files disabled.
+
+The package is for Unity only. A .NET project targeting `browser-wasm` (e.g. Blazor) can't link these libraries: they are built with the JavaScript-based `setjmp`/`longjmp`, and the .NET `wasm-tools` toolchain uses the WebAssembly-based one.

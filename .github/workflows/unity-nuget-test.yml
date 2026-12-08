@@ -47,20 +47,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{ inputs.release_tag }} --pattern "*.nupkg" --repo ${{ github.repository }} --clobber
+          gh release download ${{ inputs.release_tag }} --pattern "MeshLib_*.nupkg" --repo ${{ github.repository }} --clobber
 
       - name: Put package into local NuGet feed
         shell: pwsh
         run: |
-          $pkg = Get-ChildItem -Filter "MeshLib*.nupkg" | Select-Object -First 1
+          $pkg = Get-ChildItem -Filter "MeshLib_*.nupkg" | Select-Object -First 1
           if (!$pkg) {
-            Write-Error "No MeshLib*.nupkg file found"
+            Write-Error "No MeshLib_*.nupkg file found"
             exit 1
           }
           $matches = $null
           $foundVersion = $pkg.Name -match '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
           if (!$foundVersion) {
-            Write-Error "Cannot extract version from MeshLib*.nupkg"
+            Write-Error "Cannot extract version from MeshLib_*.nupkg"
             exit 1
           }
           $pkgVersion = $matches[0]

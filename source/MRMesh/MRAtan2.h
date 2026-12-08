@@ -120,9 +120,9 @@ template <typename T>
 
 /// the angle of the point (x, y) in [-pi, pi], as std::atan2 including signed zeros;
 /// for two float or two double arguments it has no branches, so clang and GCC vectorize it in loops,
-/// with max error 0.51 ulp for float and below 0.7 ulp for double results above 2^-1020 (up to 2 ulp below it);
+/// with max error 0.51 ulp for float and below 0.7 ulp for double results above 2^-1018 (up to 2.1 ulp below it);
 /// these two paths support infinities only for float and NaNs not at all: a NaN in either argument can give a finite result,
-/// e.g. float angle() of vectors with dot product inf - inf is pi;
+/// e.g. float angle() of vectors with dot product inf - inf is pi on x86 (negative NaN);
 /// other argument types and MSVC arm64 builds call std::atan2
 template <typename Y, typename X>
 [[nodiscard]] inline auto atan2( Y y, X x )

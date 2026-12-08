@@ -102,7 +102,7 @@ TEST( MRMesh, Atan2DoubleHardCases )
         EXPECT_LE( std::abs( ( v - c.hi ) - c.lo ) / ulp, 0.7 ) << std::hexfloat << c.y << ' ' << c.x;
     }
 
-    // results below 2^-1020: the correction of the ratio underflows, up to 2 ulp without FMA
+    // results below 2^-1018: the correction of the ratio underflows, up to 2.1 ulp without FMA
     EXPECT_LE( std::abs( MR::atan2( 0x1.771e59f77e69p-110, 0x1.03e1b4484279ep+912 ) - 0x1.718404a84d39ep-1022 ), 0x1p-1074 );
     EXPECT_LE( std::abs( MR::atan2( 0x1.016cc78c823f2p-843, 0x1.4b0f566e14c1p+181 ) - 0x0.31c3d6b54174p-1022 ), 0x1p-1073 );
 }

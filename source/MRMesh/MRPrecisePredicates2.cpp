@@ -581,20 +581,80 @@ public:
         std::sort( ids_.begin(), ids_.end() );
     }
 
-    Homogeneous<PerturbedPoly> operator()( const PreciseSweepPoint2 & p ) const
+    /// y is left zero unless withY, since smallerX does not need it
+    Homogeneous<PerturbedPoly> operator()( const PreciseSweepPoint2 & p, bool withY = true ) const
     {
-        auto c = [&] ( int i, int axis )
+        std::array<Vector2i64, 4> deg; // the degrees of the perturbation of the points along x and y
+        for ( int i = 0; i < ( p.isCrossing() ? 4 : 1 ); ++i )
         {
-            std::int64_t deg = axis == 0 ? 4 : 1;
+            deg[i] = { 4, 1 };
             for ( int k = 0; ids_[k] != p.vs[i].id; ++k )
-                deg *= 16;
-            return PerturbedPoly( p.vs[i].pt[axis], deg, 1 );
-        };
+                deg[i] *= std::int64_t( 16 );
+        }
         if ( !p.isCrossing() )
-            return { c( 0, 0 ), c( 0, 1 ), PerturbedPoly( std::vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
-        auto area = [&] ( int q ) { return ( c( 0, 0 ) - c( q, 0 ) ) * ( c( 1, 1 ) - c( q, 1 ) ) - ( c( 0, 1 ) - c( q, 1 ) ) * ( c( 1, 0 ) - c( q, 0 ) ); };
+            return { PerturbedPoly( p.vs[0].pt.x, deg[0].x, 1 ), PerturbedPoly( p.vs[0].pt.y, deg[0].y, 1 ),
+                PerturbedPoly( std::vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
+
+        // the terms of area( a, b, q ) as all three points move by e: the exact area, the derivatives cross( e, next - prev ) in the cyclic order a, b, q,
+        // and cross( e_m, e_n ) for every two points m, n in that order; built directly, since generic products of polynomials take most of the time
+        constexpr int numAreaTerms = 13;
+        auto area = [&] ( int q )
+        {
+            const int is[3] = { 0, 1, q };
+            const Vector2i64 a( p.vs[0].pt ), b( p.vs[1].pt ), c( p.vs[q].pt );
+            const Vector2i64 d[3] = { b - c, c - a, a - b };
+            std::array<std::pair<std::int64_t, std::int64_t>, numAreaTerms> res;
+            res[0] = { 0, cross( a - c, b - c ) };
+            for ( int k = 0; k < 3; ++k )
+            {
+                const auto & m = deg[is[k]], & n = deg[is[( k + 1 ) % 3]];
+                res[1 + 4 * k] = { m.x, d[k].y };
+                res[2 + 4 * k] = { m.y, -d[k].x };
+                res[3 + 4 * k] = { m.x + n.y, 1 };
+                res[4 + 4 * k] = { m.y + n.x, -1 };
+            }
+            return res;
+        };
         const auto abc = area( 2 ), abd = area( 3 );
-        return { abd * c( 2, 0 ) - abc * c( 3, 0 ), abd * c( 2, 1 ) - abc * c( 3, 1 ), abd - abc };
+
+        // the polynomial of the given terms, sorted and merged in fixed-width integers before they become big ones
+        using RawTerm = std::pair<std::int64_t, FastInt128>;
+        auto poly = [] ( RawTerm * begin, RawTerm * end )
+        {
+            std::sort( begin, end, [] ( const RawTerm & x, const RawTerm & y ) { return x.first < y.first; } );
+            std::vector<PerturbedPoly::Term> terms;
+            terms.reserve( end - begin );
+            for ( auto it = begin; it != end; )
+            {
+                const auto d = it->first;
+                auto v = it->second;
+                while ( ++it != end && it->first == d )
+                    v += it->second;
+                if ( v != 0 )
+                    terms.emplace_back( d, VarBigInt( v ) );
+            }
+            return PerturbedPoly( std::move( terms ) );
+        };
+        // abd * ( c + e_c ) - abc * ( d + e_d ) along the axis
+        auto coord = [&] ( int axis )
+        {
+            std::array<RawTerm, 4 * numAreaTerms> terms;
+            int n = 0;
+            for ( const auto & [s, i] : { std::pair{ 1, 2 }, std::pair{ -1, 3 } } )
+                for ( const auto & [dg, v] : s > 0 ? abd : abc )
+                {
+                    terms[n++] = { dg, Int64Mul128( s * v ) * Int64Mul128( p.vs[i].pt[axis] ) };
+                    terms[n++] = { dg + deg[i][axis], FastInt128( s * v ) };
+                }
+            return poly( terms.data(), terms.data() + n );
+        };
+        std::array<RawTerm, 2 * numAreaTerms> w;
+        for ( int k = 0; k < numAreaTerms; ++k )
+        {
+            w[2 * k] = { abd[k].first, FastInt128( abd[k].second ) };
+            w[2 * k + 1] = { abc[k].first, FastInt128( -abc[k].second ) };
+        }
+        return { coord( 0 ), withY ? coord( 1 ) : PerturbedPoly(), poly( w.data(), w.data() + w.size() ) };
     }
 
 private:
@@ -653,7 +713,7 @@ bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
     }
 
     const PerturbedCoords perturbed{ &l, &r };
-    const auto pl = perturbed( l ), pr = perturbed( r );
+    const auto pl = perturbed( l, false ), pr = perturbed( r, false );
     return ( perturbedSign( { { &pl.x, &pr.w, false }, { &pr.x, &pl.w, true } } ) < 0 ) == ( pl.w.isPositive() == pr.w.isPositive() );
 }
 

@@ -683,7 +683,7 @@ void RibbonMenu::drawHeaderPannel_()
         ImGui::ItemAdd( tabRect, tabId );
         bool hovered, held;
         bool pressed = ImGui::ButtonBehavior( tabRect, tabId, &hovered, &held );
-        pressed = UI::TestEngine::createButton( tabStr ) || pressed; // Must not short-circuit.
+        pressed = UI::TestEngine::createButton( tabStr, { .label = translatedTabStr == tabStr ? std::string_view{} : translatedTabStr } ) || pressed; // Must not short-circuit.
         if ( pressed )
             changeTab_( i );
 

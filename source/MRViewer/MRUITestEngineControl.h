@@ -52,6 +52,9 @@ struct TypedEntry
     // see that function for the set of values. Agents can branch on `status == "available"` or
     // match `status.starts_with("disabled")`.
     std::string status;
+
+    // The text that the widget shows, in the UI language, if it differs from `name`; otherwise empty.
+    std::string label;
 };
 
 // Returns the elements of `path` combined into a single string.

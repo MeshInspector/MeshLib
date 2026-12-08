@@ -1,0 +1,76 @@
+#include <MRMesh/MRAtan2.h>
+#include <MRMesh/MRConstants.h>
+#include <MRMesh/MRVector2.h>
+#include <MRMesh/MRVector3.h>
+#include <gtest/gtest.h>
+#include <cmath>
+#include <limits>
+#include <random>
+
+namespace MR
+{
+
+namespace
+{
+
+/// |v - ref| in units of the last place of ref in type T
+template <typename T>
+double ulpError( T v, double ref )
+{
+    const T r = T( ref );
+    const double ulp = double( std::nextafter( std::abs( r ), std::numeric_limits<T>::infinity() ) - std::abs( r ) );
+    return std::abs( double( v ) - ref ) / ulp;
+}
+
+template <typename T>
+void checkAtan2( double maxUlp )
+{
+    std::mt19937 rng( 7 );
+    std::uniform_real_distribution<double> ang( -PI, PI ), lg( -20, 20 );
+    double worst = 0;
+    for ( int i = 0; i < 200000; ++i )
+    {
+        const double a = ang( rng ), m = std::pow( 10.0, lg( rng ) );
+        const T y = T( m * std::sin( a ) ), x = T( m * std::cos( a ) );
+        worst = std::max( worst, ulpError( MR::atan2( y, x ), std::atan2( double( y ), double( x ) ) ) );
+    }
+    EXPECT_LE( worst, maxUlp );
+}
+
+} // anonymous namespace
+
+TEST( MRMesh, Atan2Float )
+{
+    // the reference is double std::atan2, far more precise than float
+    checkAtan2<float>( 0.6 );
+}
+
+TEST( MRMesh, Atan2Double )
+{
+    // the reference is std::atan2 itself, with its own error of up to about 1 ulp
+    checkAtan2<double>( 4 );
+}
+
+TEST( MRMesh, Atan2Special )
+{
+    EXPECT_EQ( MR::atan2( 0.0, 1.0 ), 0.0 );
+    EXPECT_TRUE( std::signbit( MR::atan2( -0.0, 1.0 ) ) );
+    EXPECT_EQ( MR::atan2( 0.0, 0.0 ), 0.0 );
+    EXPECT_EQ( MR::atan2( 0.0, -0.0 ), PI );
+    EXPECT_EQ( MR::atan2( -0.0, -0.0 ), -PI );
+    EXPECT_EQ( MR::atan2( 0.0, -1.0 ), PI );
+    EXPECT_EQ( MR::atan2( -0.0, -1.0 ), -PI );
+    EXPECT_EQ( MR::atan2( 1.0, 0.0 ), PI2 );
+    EXPECT_EQ( MR::atan2( -1.0, 0.0 ), -PI2 );
+    EXPECT_EQ( MR::atan2( 1.0f, 0.0f ), PI2_F );
+    EXPECT_EQ( MR::atan2( 0.0f, -1.0f ), PI_F );
+}
+
+TEST( MRMesh, AngleUsesAtan2 )
+{
+    EXPECT_NEAR( angle( Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) ), PI2_F, 1e-7f );
+    EXPECT_NEAR( angle( Vector3d( 1, 0, 0 ), Vector3d( -1, 1e-9, 0 ) ), PI - 1e-9, 1e-15 );
+    EXPECT_NEAR( angle( Vector2d( 1, 0 ), Vector2d( 0, -1 ) ), PI2, 1e-15 );
+}
+
+} // namespace MR

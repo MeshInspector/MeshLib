@@ -6,6 +6,8 @@
 #include <MRMesh/MRCone3.h>
 #include <MRMesh/MRConstants.h>
 #include <gtest/gtest.h>
+#include <cfloat>
+#include <random>
 
 namespace MR
 {
@@ -121,6 +123,49 @@ TEST( MRMesh, ConeApproximation )
     EXPECT_EQ( otherCone.direction(), noicedCone.direction() );
     EXPECT_EQ( otherCone.angle, noicedCone.angle );
     EXPECT_EQ( otherCone.height, noicedCone.height );
+}
+
+// the points of cylinders with axes in various directions and of various proportions: the fitted cone in float stays near them,
+// since its apex is not placed so far that the rounding of the apex and of the direction moves it away, nor so near that the cone
+// deviates from the cylinder more, both about sqrt( halfLength * radius * FLT_EPSILON ) (see refineCone)
+TEST( MRMesh, ConeApproximationOnCylinder )
+{
+    std::mt19937 gen( 0 );
+    // in [-1, 1] straight from mt19937, the same on all platforms, unlike std::uniform_real_distribution;
+    // the braces call it in the order of the coordinates
+    auto coord = [&] { return double( gen() ) / std::mt19937::max() * 2 - 1; };
+    struct Shape
+    {
+        double radius, length;
+    };
+    // as long as wide, a short band of a wide cylinder, a long thin cylinder
+    for ( const Shape& shape : { Shape{ 1, 1.8 }, Shape{ 100, 2 }, Shape{ 1, 100 } } )
+    {
+        const double tol = 5 * std::sqrt( shape.length / 2 * shape.radius * FLT_EPSILON );
+        for ( int k = 0; k < 3; ++k )
+        {
+            const Vector3d a = Vector3d{ coord(), coord(), coord() }.normalized();
+            const Vector3d c{ 5 * coord(), 5 * coord(), 5 * coord() };
+            const auto [u, v] = a.perpendicular();
+            std::vector<Vector3f> pts;
+            for ( int i = 0; i < 20; ++i )
+                for ( int j = 0; j < 10; ++j )
+                    pts.emplace_back( c + shape.radius * ( std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v ) + ( j / 9.0 - 0.5 ) * shape.length * a );
+            Cone3f cone;
+            Cone3Approximation<float>().solve( pts, cone, { .coneFitterType = ConeFitterType::HemisphereSearchFit } );
+            const Vector3d apex( cone.apex() ), dir = Vector3d( cone.direction() ).normalized();
+            double maxDist = 0;
+            for ( const auto& p : pts )
+            {
+                const Vector3d d = Vector3d( p ) - apex;
+                const double h = dot( d, dir );
+                maxDist = std::max( maxDist, std::abs( ( d - h * dir ).length() * std::cos( double( cone.angle ) ) - h * std::sin( double( cone.angle ) ) ) );
+            }
+            EXPECT_LT( maxDist, tol ) << "radius " << shape.radius << " length " << shape.length;
+            // refineCone got FLT_EPSILON: the apex is about at its limit (1.2 of it on the wide band) from the center of the points
+            EXPECT_LT( ( apex - c ).length(), 1.5 * std::sqrt( shape.length / 2 * shape.radius / FLT_EPSILON ) ) << "radius " << shape.radius << " length " << shape.length;
+        }
+    }
 }
 
 } //namespace MR

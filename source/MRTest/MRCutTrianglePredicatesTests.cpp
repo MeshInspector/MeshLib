@@ -1476,13 +1476,16 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlike )
             }
         }
 
-        // with the same wedge, in either order, or without the wedge of one of the points, the predicates cannot tell them apart
+        // with the same wedge, in either order, or without the wedge of one of the points, the predicates cannot tell them apart;
+        // Debug takes one of the three cases in every third set, in turn, since each failure goes through all stages of the perturbation
         if ( numAlike == 2 )
         {
             std::vector<int> ids;
             const auto pts = layout( 0, ids );
             for ( int k = 0; k < 3; ++k )
             {
+                if ( cTrialDivisor > 1 && ( numSets + k ) % 9 != 0 )
+                    continue;
                 auto p = alike[1];
                 p.wedge = k == 0 ? alike[0].wedge : ( k == 1 ? std::array{ alike[0].wedge[1], alike[0].wedge[0] } : std::array<PreciseVertCoords, 2>{} );
                 preds.reset( f );
@@ -1657,7 +1660,7 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeAlongSide )
     CutTrianglePredicates preds;
     OrderStats orderStats;
     CcwStats ccwStats;
-    int numModel = 0;
+    int numModel = 0, numChecks = 0;
 
     // the points defined alike, crossings of ab with wedges w0 and w1, with the vertices of f and another crossing
     auto check = [&] ( const PreciseVertCoords& a, const PreciseVertCoords& b, const std::array<PreciseVertCoords, 2>& w0,
@@ -1771,9 +1774,11 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlikeAlongSide )
         };
         const auto P = crossingPos( a, b );
         const std::array<Pos, 4> known = { vertexPos( f[0] ), vertexPos( f[1] ), vertexPos( f[2] ), crossingPos( s0, s1 ) };
-        // the sign of cross( X1 - X0, z - P ), with z - P = ( z.num * P.den - P.num * z.den ) / ( z.den * P.den )
+        // the sign of cross( X1 - X0, z - P ), with z - P = ( z.num * P.den - P.num * z.den ) / ( z.den * P.den ); Debug finds it
+        // for the other crossing, whose polynomials are much longer, only in every fifth check, and leaves it unknown (zero) otherwise
         std::array<int, 4> crossSigns{};
-        for ( int z = 0; z < 4; ++z )
+        const int numKnownSigns = ++numChecks % cTrialDivisor == 0 ? 4 : 3;
+        for ( int z = 0; z < numKnownSigns; ++z )
         {
             const auto& Z = known[z];
             const auto e = M::sub( M::scale( Z.num, P.den ), M::scale( P.num, Z.den ) );

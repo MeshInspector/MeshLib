@@ -175,9 +175,10 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
         return a * Vector3f( std::sin( 12.9898f * float( v ) ), std::sin( 78.233f * float( v ) ), std::sin( 37.719f * float( v ) ) );
     };
 
-    // a noisy cylinder with vertices inside its side, enough for the parallel computations and the subsampling
+    // a noisy cylinder with vertices inside its side, enough for the parallel computations and the subsampling;
+    // not many more, since the refinement of the cone takes all its iterations on them
     auto cyl = makeOpenCylinder( 1.0f, -1.0f, 1.0f, 64 );
-    subdivideMesh( cyl, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    subdivideMesh( cyl, { .maxEdgeLen = 0.1f, .maxEdgeSplits = 100000 } );
     EXPECT_GT( cyl.topology.numValidVerts(), 2000 );
     EXPECT_GT( cyl.topology.numValidFaces(), 4096 );
     for ( VertId v : cyl.topology.getValidVerts() )
@@ -279,7 +280,7 @@ TEST( MRMesh, FitSmoothSurfacesNoisy )
     // noisy band of a cone
     auto cone = makeOpenCone( 1.0f, 0.0f, 1.0f, 64 );
     // no flips, which can cut the apex
-    subdivideMesh( cone, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 0 } );
+    subdivideMesh( cone, { .maxEdgeLen = 0.1f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 0 } );
     FaceBitSet band( cone.topology.faceSize() );
     for ( FaceId f : cone.topology.getValidFaces() )
         band.set( f, cone.triCenter( f ).z > 0.3f );

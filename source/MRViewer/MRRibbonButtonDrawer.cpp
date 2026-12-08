@@ -282,9 +282,10 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
         pushRibbonButtonColors( requirements.empty(), item.item->isActive(), params.forceHovered, params.rootType );
     ImGui::SetNextItemAllowOverlap();
     bool pressed = ImGui::ButtonEx( ( "##wholeChildBtn" + item.item->name() ).c_str(), itemSize, ImGuiButtonFlags_AllowOverlap );
+    const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
     pressed = UI::TestEngine::createButton(
         item.item->name(),
-        { .disabledReason = requirements } ) || pressed; // Must not short-circuit.
+        { .disabledReason = requirements, .caption = caption == item.item->name() ? std::string_view{} : caption } ) || pressed; // Must not short-circuit.
     pressed = pressed || params.forcePressed;
 
     float fontScale = 1.f;
@@ -360,7 +361,6 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
         else
             ImGui::SetCursorPosY( ImGui::GetCursorPosY() + ( availableHeight - textHeight ) * 0.5f - ImGui::GetStyle().WindowPadding.y + 3 * UI::scale() );
 
-        const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
         size_t pos = 0;
         for ( const auto& i : item.captionSize.splitInfo )
         {
@@ -373,7 +373,6 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
     {
         ImGui::SameLine();
         ImGui::SetCursorPosY( ( params.itemSize.y - ImGui::GetTextLineHeight() ) * 0.5f );
-        const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
         ImGui::Text( "%s", caption.c_str() );
     }
 

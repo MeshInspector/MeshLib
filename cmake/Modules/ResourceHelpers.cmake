@@ -16,6 +16,7 @@ function(mr_add_resources TARGET_NAME)
     "${SRC_DIR}/object_icons/*.png"
     "${SRC_DIR}/independent_icons/*.png"
     "${SRC_DIR}/logos/*.png"
+    "${SRC_DIR}/icons/*.svg"
   )
   if(NOT ICON_FILES)
     return()

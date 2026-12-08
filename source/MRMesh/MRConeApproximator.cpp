@@ -1,4 +1,5 @@
 #include "MRConeApproximator.h"
+#include "MRAtan2.h"
 #include "MRBestFit.h"
 #include "MRConstants.h"
 #include "MRParallelFor.h"
@@ -258,7 +259,7 @@ Cone3<T> Cone3Approximation<T>::computeInitialCone_( const std::vector<MR::Vecto
 
     // Using trigonometry and right triangles, compute the tangent function of the cone angle.
     T tanAngle = rRange / hRange;
-    coneAngle = std::atan2( rRange, hRange );
+    coneAngle = MR::atan2( rRange, hRange );
 
     // Compute the cone vertex.
     T offset = rMax / tanAngle - hMax;

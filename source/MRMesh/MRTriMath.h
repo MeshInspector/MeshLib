@@ -1,6 +1,7 @@
 #pragma once
 // triangle-related mathematical functions are here
 
+#include "MRAtan2.h"
 #include "MRVector2.h"
 #include "MRVector3.h"
 #include "MRPch/MRBindingMacros.h"
@@ -437,7 +438,7 @@ template <typename T>
 {
     auto sin = dihedralAngleSin( leftNorm, rightNorm, edgeVec );
     auto cos = dihedralAngleCos( leftNorm, rightNorm );
-    return std::atan2( sin, cos );
+    return MR::atan2( sin, cos );
 }
 
 MR_BIND_TEMPLATE(  float dihedralAngle( const Vector3f&, const Vector3f&, const Vector3f& ) );

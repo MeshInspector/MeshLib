@@ -1,6 +1,7 @@
 #include "MRSvg.h"
 #ifndef MRIOEXTRAS_NO_XML
 
+#include "MRMesh/MRAtan2.h"
 #include "MRMesh/MRBezier.h"
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
@@ -197,7 +198,7 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     const auto u = div( +p0_ - c_, r );
     const auto v = div( -p0_ - c_, r );
-    const auto th1 = std::atan2( u.y, u.x );
+    const auto th1 = MR::atan2( u.y, u.x );
     // the flags that chose the center give the size and direction of the arc, so only the unsigned angle is computed:
     // two atan2 calls, or the sign of a tiny cross product, may make a very flat arc a full circle
     auto dth = angle( u, v );

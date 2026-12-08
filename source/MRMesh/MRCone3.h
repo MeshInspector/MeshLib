@@ -1,4 +1,5 @@
 #pragma once
+#include "MRAtan2.h"
 #include "MRLine3.h"
 
 namespace MR
@@ -66,7 +67,7 @@ public:
         auto X = point - center;
 
         // Calculate the angle between vectors n (cone main axis)  and X (center normalyzed source point)
-        T angleX = std::atan2( cross( n, X ).length(), dot( n, X ) );
+        T angleX = MR::atan2( cross( n, X ).length(), dot( n, X ) );
 
         // This means the projection will fall on the apex of the cone.
         if ( coneAngle + PI_F / 2.0 < angleX )

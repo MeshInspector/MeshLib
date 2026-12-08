@@ -448,6 +448,9 @@
     <ClCompile Include="MRVolumeIndexerTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRAtan2Tests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRVectorTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -176,6 +176,7 @@
     <ClCompile Include="MRViewportIdTests.cpp" />
     <ClCompile Include="MRViewportTests.cpp" />
     <ClCompile Include="MRVolumeIndexerTests.cpp" />
+    <ClCompile Include="MRAtan2Tests.cpp" />
     <ClCompile Include="MRVectorTests.cpp" />
     <ClCompile Include="MRVoxelsLoadTests.cpp" />
     <ClCompile Include="MRMimallocRedirectTests.cpp" />

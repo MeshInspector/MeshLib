@@ -1,4 +1,5 @@
 #include "MREmbedTerrainStructure.h"
+#include "MRAtan2.h"
 #include "MRTimer.h"
 #include "MRBox.h"
 #include "MR2to3.h"
@@ -545,7 +546,7 @@ TerrainEmbedder::OffsetBlock TerrainEmbedder::offsetContour_( const MarkedContou
         if ( crossRes == 0.0f )
             ang = dotRes >= 0.0f ? 0.0f : PI_F;
         else
-            ang = std::atan2( crossRes, dotRes );
+            ang = MR::atan2( crossRes, dotRes );
 
         sameAsPrev = std::abs( ang ) < PI_F / 360.0f;
         if ( !sameAsPrev )

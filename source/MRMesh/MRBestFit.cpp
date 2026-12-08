@@ -1,4 +1,5 @@
 #include "MRBestFit.h"
+#include "MRAtan2.h"
 #include "MRPlane3.h"
 #include "MRLine3.h"
 #include "MRAffineXf3.h"
@@ -530,8 +531,9 @@ std::optional<Cone3d> findBestConeWithAxis( const Vector<Vector3d>& points, cons
         return {};
     const auto l = acc.getBestLine();
     // a constant distance (a cylinder) or a constant position (a plane) gives no cone; so do coincident points: then the line goes along z
-    const double angle = std::atan2( std::abs( l.d.y ), std::abs( l.d.x ) );
-    if ( !( angle > 1e-6 && angle < PI / 2 - 1e-6 ) )
+    const double angle = MR::atan2( std::abs( l.d.y ), std::abs( l.d.x ) );
+    // MR::atan2 can give a finite angle for a NaN argument, e.g. pi/4 for a NaN l.d.y and a finite l.d.x
+    if ( std::isnan( l.d.x + l.d.y ) || !( angle > 1e-6 && angle < PI / 2 - 1e-6 ) )
         return {};
     return coneSpanning( points, Line3d( axis.p + a * ( l.p.x - l.p.y * l.d.x / l.d.y ), l.d.x * l.d.y > 0 ? a : -a ), angle );
 }

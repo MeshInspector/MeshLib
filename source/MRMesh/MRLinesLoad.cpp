@@ -1,4 +1,5 @@
 #include "MRLinesLoad.h"
+#include "MRAtan2.h"
 #include "MRIOFormatsRegistry.h"
 #include "MRIOParsing.h"
 #include "MRPolyline.h"
@@ -202,7 +203,7 @@ void appendDxfBulge( Contour3f& c, const Vector3f& p0, const Vector3f& p1, float
         const float angle = 4 * std::atan( bulge );
         // the center is to the left of the chord for a counter-clockwise arc
         const auto center = 0.5f * ( a + b ) + Vector2f( -d.y, d.x ) * ( 0.5f / std::tan( angle / 2 ) );
-        appendDxfArc( c, Vector3f( center.x, center.y, p0.z ), ( a - center ).length(), std::atan2( a.y - center.y, a.x - center.x ), angle );
+        appendDxfArc( c, Vector3f( center.x, center.y, p0.z ), ( a - center ).length(), MR::atan2( a.y - center.y, a.x - center.x ), angle );
         c.back() = p1;
     }
     else

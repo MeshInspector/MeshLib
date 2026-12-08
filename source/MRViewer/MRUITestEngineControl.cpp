@@ -69,16 +69,6 @@ static std::string_view entryDisabledReason( const TestEngine::Entry& entry )
     }, entry.value );
 }
 
-// The text shown by the widget of an internal entry, if it differs from the entry name.
-static std::string_view entryLabel( const TestEngine::Entry& entry )
-{
-    return std::visit( MR::overloaded{
-        []( const TestEngine::ButtonEntry& e ) -> std::string_view { return e.label; },
-        []( const TestEngine::ValueEntry& e )  -> std::string_view { return e.label; },
-        []( const TestEngine::GroupEntry& )    -> std::string_view { return {}; },
-    }, entry.value );
-}
-
 // Whether an entry in `group` or in its subgroups accepts input; if none does, `modalReason` gets the first reason of one blocked by a modal
 static bool acceptsInput( const TestEngine::GroupEntry& group, std::string_view& modalReason )
 {
@@ -151,7 +141,6 @@ Expected<std::vector<TypedEntry>> listEntries( const std::vector<std::string>& p
             .name = elem.first,
             .type = typeOf( elem.second ),
             .status = composeStatus( entryDisabledReason( elem.second ) ),
-            .label = std::string( entryLabel( elem.second ) ),
         } );
     }
     return ret;
@@ -165,7 +154,6 @@ static void walkAll( std::vector<std::string>& pathStack,
         .name   = pathStack.back(),
         .type   = typeOf( entry ),
         .status = composeStatus( entryDisabledReason( entry ) ),
-        .label  = std::string( entryLabel( entry ) ),
     };
     out.emplace_back( pathStack, std::move( te ) );
 

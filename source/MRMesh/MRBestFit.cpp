@@ -645,11 +645,12 @@ Cylinder3d refineCylinder( const Vector<Vector3d>& points, const Cylinder3d& cyl
     return cylinderSpanning( points, Line3d( c, a ), radius );
 }
 
-Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints )
+Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints, double maxApexRatio )
 {
     if ( points.size() < 7 )
         return cone;
     // the axis point at the mean position of the points along the axis, which moves in the plane orthogonal to the given axis
+    // (so an axis turned by 90 degrees from the given one cannot be reached, which a refinement hardly needs)
     const Vector3d a0 = cone.direction().normalized();
     double meanH = 0;
     for ( const auto& p : points )
@@ -671,13 +672,13 @@ Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t ma
         angle = -angle;
         a = -a;
     }
-    // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed far enough
-    // for the cone to differ from the cylinder negligibly near the points
+    // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed
+    // maxApexRatio times the size of the points away, where the cone differs from the cylinder little near the points
     double apexDist = x[5] / std::tan( angle );
     double extent = 0;
     for ( const auto& p : points )
         extent = std::max( extent, ( p - c ).length() );
-    const double maxApexDist = 1e6 * std::max( extent, std::abs( x[5] ) );
+    const double maxApexDist = maxApexRatio * std::max( extent, std::abs( x[5] ) );
     if ( !( std::abs( apexDist ) <= maxApexDist ) )
     {
         apexDist = maxApexDist;

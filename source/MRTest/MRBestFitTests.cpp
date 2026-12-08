@@ -653,24 +653,39 @@ TEST( MRMesh, RefineCone )
         }
 }
 
-// on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle
+// on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle,
+// with the apex at most maxApexRatio times the size of the points away; with axes in various directions
 TEST( MRMesh, RefineConeOnCylinder )
 {
-    Vector<Vector3d> pts;
-    for ( int i = 0; i < 20; ++i )
-        for ( int j = 0; j < 10; ++j )
-            pts.emplace_back( std::cos( 0.3 * i ), std::sin( 0.3 * i ), 0.2 * j );
-    const auto res = refineCone( pts, Cone3d( Line3d( Vector3d( 0.1, -0.2, -3 ), Vector3d( 0.05, 0, 1 ) ), 0.3, 1 ) );
-    EXPECT_LT( res.angle, 1e-3 );
-    EXPECT_NEAR( std::abs( res.direction().normalized().z ), 1, 1e-6 );
-    double maxDist = 0;
-    for ( const auto& p : pts )
+    std::mt19937 gen( 0 );
+    std::uniform_real_distribution<double> coord( -1, 1 );
+    for ( int k = 0; k < 10; ++k )
     {
-        const Vector3d d = p - res.apex(), a = res.direction().normalized();
-        const double h = dot( d, a );
-        maxDist = std::max( maxDist, std::abs( ( d - h * a ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
+        const Vector3d a = Vector3d( coord( gen ), coord( gen ), coord( gen ) ).normalized(), c( 5 * coord( gen ), 5 * coord( gen ), 5 * coord( gen ) );
+        const auto [u, v] = a.perpendicular();
+        Vector<Vector3d> pts;
+        for ( int i = 0; i < 20; ++i )
+            for ( int j = 0; j < 10; ++j )
+                pts.push_back( c + std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v + 0.2 * j * a );
+        const Vector3d tilted = ( a + 0.05 * u ).normalized();
+        const Cone3d start( Line3d( c - 3 * tilted, tilted ), 0.3, 1 );
+        for ( double ratio : { 1e6, 1e3 } )
+        {
+            const auto res = refineCone( pts, start, 10000, ratio );
+            EXPECT_LT( res.angle, 1e-3 );
+            EXPECT_NEAR( std::abs( dot( res.direction(), a ) ), 1, 1e-6 );
+            EXPECT_LE( ( res.apex() - c ).length(), 2 * ratio );
+            double maxDist = 0;
+            for ( const auto& p : pts )
+            {
+                const Vector3d d = p - res.apex();
+                const double h = dot( d, res.direction() );
+                maxDist = std::max( maxDist, std::abs( ( d - h * res.direction() ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
+            }
+            // the cone differs from the cylinder by about the size of the points divided by the ratio
+            EXPECT_LT( maxDist, 3 / ratio );
+        }
     }
-    EXPECT_LT( maxDist, 1e-4 );
 }
 
 } // namespace MR

@@ -6,6 +6,7 @@
 #include <MRMesh/MRCone3.h>
 #include <MRMesh/MRConstants.h>
 #include <gtest/gtest.h>
+#include <random>
 
 namespace MR
 {
@@ -121,6 +122,34 @@ TEST( MRMesh, ConeApproximation )
     EXPECT_EQ( otherCone.direction(), noicedCone.direction() );
     EXPECT_EQ( otherCone.angle, noicedCone.angle );
     EXPECT_EQ( otherCone.height, noicedCone.height );
+}
+
+// the points of cylinders with axes in various directions: the fitted cone in float stays near them,
+// since its apex is not placed so far that the rounding of the apex and of the direction moves it away
+TEST( MRMesh, ConeApproximationOnCylinder )
+{
+    std::mt19937 gen( 0 );
+    std::uniform_real_distribution<double> coord( -1, 1 );
+    for ( int k = 0; k < 10; ++k )
+    {
+        const Vector3d a = Vector3d( coord( gen ), coord( gen ), coord( gen ) ).normalized(), c( 5 * coord( gen ), 5 * coord( gen ), 5 * coord( gen ) );
+        const auto [u, v] = a.perpendicular();
+        std::vector<Vector3f> pts;
+        for ( int i = 0; i < 20; ++i )
+            for ( int j = 0; j < 10; ++j )
+                pts.emplace_back( c + std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v + 0.2 * j * a );
+        Cone3f cone;
+        Cone3Approximation<float>().solve( pts, cone, { .coneFitterType = ConeFitterType::HemisphereSearchFit } );
+        const Vector3d apex( cone.apex() ), dir = Vector3d( cone.direction() ).normalized();
+        double maxDist = 0;
+        for ( const auto& p : pts )
+        {
+            const Vector3d d = Vector3d( p ) - apex;
+            const double h = dot( d, dir );
+            maxDist = std::max( maxDist, std::abs( ( d - h * dir ).length() * std::cos( double( cone.angle ) ) - h * std::sin( double( cone.angle ) ) ) );
+        }
+        EXPECT_LT( maxDist, 2e-3 );
+    }
 }
 
 } //namespace MR

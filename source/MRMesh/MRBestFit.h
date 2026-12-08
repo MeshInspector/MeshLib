@@ -161,15 +161,17 @@ private:
 
 /// minimizes the sum of squared distances from the points to the cone by Levenberg-Marquardt method starting from given cone;
 /// the distances are measured to the lines of the cone surface passing via the apex, so the points are expected at the side of the apex
-/// where the cone is, not behind it; the result is never worse than given cone;
+/// where the cone is, not behind it; the result is not worse than given cone, up to the placement of a far apex below;
 /// the direction of the result is unit, its angle is in [0, pi/2], and its height spans the points;
 /// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away,
-/// a million times the size of the points at most),
+/// at most maxApexRatio times the size of the points: their largest distance to the axis point at their mean position along the axis,
+/// and at zero angle exactly that far, so the cone differs from the cylinder by about the size divided by maxApexRatio;
+/// a smaller ratio suits a caller rounding the result to float, whose rounding of a far apex moves the cone near the points),
 /// and about pi/2 if they are nearly on a plane;
 /// given cone is returned as is (e.g. with not-unit direction or the angle outside [0, pi/2]) for fewer than 7 points,
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)
-[[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000 );
+[[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000, double maxApexRatio = 1e6 );
 
 /// calls f( i ) for one index i from each of maxNum equal ranges of [0, size) if size > maxNum, otherwise for every index;
 /// the index in a range is pseudo-random, because indices with a constant step can take one row of a regular grid; the generator is the same on all platforms

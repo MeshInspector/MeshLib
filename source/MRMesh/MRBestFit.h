@@ -171,7 +171,8 @@ private:
 /// and halfLength is the largest distance from it to the points along the axis; a farther apex is moved there with the same radius
 /// at the axis point, so the angle grows, also of a real slim cone; this balances the deviation of the cone from the cylinder of the points
 /// of a cylinder, about halfLength * radius / distance, with what rounding the apex and the direction with relative error roundingEps
-/// (positive) moves the cone near the points, about distance * roundingEps: pass FLT_EPSILON for a result kept in float;
+/// (positive) moves the cone near the points, about distance * roundingEps (or more for points farther from the origin than that distance,
+/// whose own position rounds the apex then): pass FLT_EPSILON for a result kept in float;
 /// given cone is returned as is (e.g. with not-unit direction or the angle outside [0, pi/2]) for fewer than 7 points,
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)

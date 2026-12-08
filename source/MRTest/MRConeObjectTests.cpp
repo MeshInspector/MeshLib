@@ -141,7 +141,7 @@ TEST( MRMesh, ConeApproximationOnCylinder )
     // as long as wide, a short band of a wide cylinder, a long thin cylinder
     for ( const Shape& shape : { Shape{ 1, 1.8 }, Shape{ 100, 2 }, Shape{ 1, 100 } } )
     {
-        const double tol = 3 * std::sqrt( shape.length / 2 * shape.radius * FLT_EPSILON );
+        const double tol = 5 * std::sqrt( shape.length / 2 * shape.radius * FLT_EPSILON );
         for ( int k = 0; k < 10; ++k )
         {
             const Vector3d a = Vector3d{ coord(), coord(), coord() }.normalized();

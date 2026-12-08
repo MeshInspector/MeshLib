@@ -687,8 +687,9 @@ TEST( MRMesh, RefineConeOnCylinder )
                 const double h = dot( d, res.direction() );
                 maxDist = std::max( maxDist, std::abs( ( d - h * res.direction() ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
             }
-            // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps )
-            EXPECT_LT( maxDist, 3 * std::sqrt( 0.9 * eps ) );
+            // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps ),
+            // and the rounding of this check adds about as much
+            EXPECT_LT( maxDist, 5 * std::sqrt( 0.9 * eps ) );
         }
     }
 }

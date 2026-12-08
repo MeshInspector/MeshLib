@@ -127,7 +127,7 @@ template <typename Y, typename X>
 {
 #if defined( _MSC_VER ) && !defined( __clang__ ) && defined( _M_ARM64 )
     // MSVC does not vectorize the branchless code (it rejects std::copysign, std::min/max and bool->double);
-    // on x64 its scalar build still beats the UCRT atan2 (1.2-1.8x), on arm64 it is slower (0.75-0.94x)
+    // on x64 its scalar build beats the UCRT atan2 on Intel (1.2-1.8x) and is about even on AMD (0.83-1.16x), on arm64 it is slower
     constexpr bool ownFloat = false, ownDouble = false;
 #else
     constexpr bool ownFloat = std::is_same_v<Y, float> && std::is_same_v<X, float>;

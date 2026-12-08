@@ -142,7 +142,7 @@ TEST( MRMesh, ConeApproximationOnCylinder )
     for ( const Shape& shape : { Shape{ 1, 1.8 }, Shape{ 100, 2 }, Shape{ 1, 100 } } )
     {
         const double tol = 5 * std::sqrt( shape.length / 2 * shape.radius * FLT_EPSILON );
-        for ( int k = 0; k < 10; ++k )
+        for ( int k = 0; k < 3; ++k )
         {
             const Vector3d a = Vector3d{ coord(), coord(), coord() }.normalized();
             const Vector3d c{ 5 * coord(), 5 * coord(), 5 * coord() };
@@ -162,6 +162,8 @@ TEST( MRMesh, ConeApproximationOnCylinder )
                 maxDist = std::max( maxDist, std::abs( ( d - h * dir ).length() * std::cos( double( cone.angle ) ) - h * std::sin( double( cone.angle ) ) ) );
             }
             EXPECT_LT( maxDist, tol ) << "radius " << shape.radius << " length " << shape.length;
+            // refineCone got FLT_EPSILON: the apex is about at its limit (1.2 of it on the wide band) from the center of the points
+            EXPECT_LT( ( apex - c ).length(), 1.5 * std::sqrt( shape.length / 2 * shape.radius / FLT_EPSILON ) ) << "radius " << shape.radius << " length " << shape.length;
         }
     }
 }

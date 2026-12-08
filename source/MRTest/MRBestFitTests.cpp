@@ -21,6 +21,14 @@ double noise( std::mt19937& gen, double amp )
     return amp * ( double( gen() ) / 2147483648.0 - 1 );
 }
 
+/// signed distance from the point to the cone surface, measured to the line of the surface passing via the apex
+double coneDistance( const Cone3d& x, const Vector3d& p )
+{
+    const Vector3d d = p - x.apex();
+    const double h = dot( d, x.direction() );
+    return ( d - h * x.direction() ).length() * std::cos( x.angle ) - h * std::sin( x.angle );
+}
+
 } // anonymous namespace
 
 TEST( MRMesh, FindBestLineSimple )
@@ -563,17 +571,11 @@ TEST( MRMesh, RefineCone )
                     pts.push_back( apex + h * ( a + std::tan( angle ) * er ) );
                     normals.push_back( std::cos( angle ) * er - std::sin( angle ) * a );
                 }
-            const auto distance = [&]( const Cone3d& x, const Vector3d& p )
-            {
-                const Vector3d d = p - x.apex();
-                const double h = dot( d, x.direction() );
-                return ( d - h * x.direction() ).length() * std::cos( x.angle ) - h * std::sin( x.angle );
-            };
             const auto cost = [&]( const Cone3d& x, const Vector<Vector3d>& ps )
             {
                 double sum = 0;
                 for ( const auto& p : ps )
-                    sum += sqr( distance( x, p ) );
+                    sum += sqr( coneDistance( x, p ) );
                 return sum;
             };
 
@@ -655,41 +657,47 @@ TEST( MRMesh, RefineCone )
 }
 
 // on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle,
-// with the apex at most sqrt( halfLength * radius / roundingEps ) away; with axes in various directions
+// with the apex sqrt( halfLength * radius / roundingEps ) away; with axes in various directions and cylinders of various proportions
 TEST( MRMesh, RefineConeOnCylinder )
 {
     std::mt19937 gen( 0 );
-    // in [-1, 1] straight from mt19937, the same on all platforms, unlike std::uniform_real_distribution;
-    // the braces call it in the order of the coordinates
-    auto coord = [&] { return double( gen() ) / std::mt19937::max() * 2 - 1; };
-    for ( int k = 0; k < 10; ++k )
+    struct Shape
     {
-        const Vector3d a = Vector3d{ coord(), coord(), coord() }.normalized();
-        const Vector3d c{ 5 * coord(), 5 * coord(), 5 * coord() };
-        const auto [u, v] = a.perpendicular();
-        Vector<Vector3d> pts;
-        for ( int i = 0; i < 20; ++i )
-            for ( int j = 0; j < 10; ++j )
-                pts.push_back( c + std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v + 0.2 * j * a );
-        const Vector3d tilted = ( a + 0.05 * u ).normalized();
-        const Cone3d start( Line3d( c - 3 * tilted, tilted ), 0.3, 1 );
-        for ( double eps : { DBL_EPSILON, double( FLT_EPSILON ) } )
+        double radius, length;
+    };
+    // as long as wide, a short band of a wide cylinder, a long thin cylinder
+    for ( const Shape& shape : { Shape{ 1, 1.8 }, Shape{ 100, 2 }, Shape{ 1, 100 } } )
+    {
+        const double halfLength = shape.length / 2;
+        for ( int k = 0; k < 10; ++k )
         {
-            const auto res = refineCone( pts, start, 10000, eps );
-            EXPECT_LT( res.angle, 1e-3 );
-            EXPECT_NEAR( std::abs( dot( res.direction(), a ) ), 1, 1e-6 );
-            // the radius is 1, and the axis point is about in the middle of the points, 0.9 from both ends
-            EXPECT_LE( ( res.apex() - c ).length(), 1.1 * std::sqrt( 0.9 / eps ) + 2 );
-            double maxDist = 0;
-            for ( const auto& p : pts )
+            // the braces call noise in the order of the coordinates
+            const Vector3d a = Vector3d{ noise( gen, 1 ), noise( gen, 1 ), noise( gen, 1 ) }.normalized();
+            const Vector3d c{ noise( gen, 5 ), noise( gen, 5 ), noise( gen, 5 ) };
+            const auto [u, v] = a.perpendicular();
+            Vector<Vector3d> pts;
+            for ( int i = 0; i < 20; ++i )
+                for ( int j = 0; j < 10; ++j )
+                    pts.push_back( c + shape.radius * ( std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v ) + ( j / 9.0 - 0.5 ) * shape.length * a );
+            const Vector3d tilted = ( a + 0.05 * u ).normalized();
+            const Cone3d start( Line3d( c - ( halfLength + 3 * shape.radius ) * tilted, tilted ), 0.3, 1 );
+            for ( double eps : { DBL_EPSILON, double( FLT_EPSILON ) } )
             {
-                const Vector3d d = p - res.apex();
-                const double h = dot( d, res.direction() );
-                maxDist = std::max( maxDist, std::abs( ( d - h * res.direction() ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
+                const auto res = refineCone( pts, start, 10000, eps );
+                EXPECT_NEAR( std::abs( dot( res.direction(), a ) ), 1, 1e-6 );
+                // the axis point is about c, so the apex is at the limit from it (1.1 of it on the wide band),
+                // and the angle is about radius / limit
+                const double apexDist = ( res.apex() - c ).length(), limit = std::sqrt( halfLength * shape.radius / eps );
+                EXPECT_GT( apexDist, 0.9 * limit ) << "radius " << shape.radius << " length " << shape.length;
+                EXPECT_LT( apexDist, 1.25 * limit ) << "radius " << shape.radius << " length " << shape.length;
+                EXPECT_LT( res.angle, 1.2 * shape.radius / limit ) << "radius " << shape.radius << " length " << shape.length;
+                double maxDist = 0;
+                for ( const auto& p : pts )
+                    maxDist = std::max( maxDist, std::abs( coneDistance( res, p ) ) );
+                // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps ),
+                // and the rounding of this check adds about as much
+                EXPECT_LT( maxDist, 5 * std::sqrt( halfLength * shape.radius * eps ) ) << "radius " << shape.radius << " length " << shape.length;
             }
-            // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps ),
-            // and the rounding of this check adds about as much
-            EXPECT_LT( maxDist, 5 * std::sqrt( 0.9 * eps ) );
         }
     }
 }

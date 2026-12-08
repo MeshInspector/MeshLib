@@ -494,13 +494,14 @@ std::array<LeadTerm, 3> sosLeadTerms( const SosStages & ps, int mask, const F & 
     } ).value_or( std::array<LeadTerm, 3>{} );
 }
 
-/// the vertices of the definitions of the points of a predicate that keep all of them on one plane Pi while they stay on Pi (see planeGuards)
-struct PlaneGuards
+/// the vertices of the definitions of the points of a predicate whose polynomial is zero while they stay unperturbed: those that keep
+/// all the points on one plane Pi while they stay on Pi (see planeGuards), or those that keep them in place (see moverGuards)
+struct SosGuards
 {
-    std::array<VertId, 9> ids;
+    std::array<VertId, 10> ids;
     int num = 0;
     /// the weight (see PointDegree) of the lowest coordinate in which the normal of Pi is not zero: 1 for z, 3 for y, 9 for x;
-    /// a guard moving in the other coordinates stays on Pi
+    /// a guard moving in the other coordinates stays on Pi; 1 for the guards that keep the points in place
     int weight = 1;
 };
 
@@ -511,11 +512,11 @@ struct PlaneGuards
 /// of the leading term that its value comes from, so that a stage takes the value found with its vertex perturbed alone if that degree
 /// is the place of the stage (see Stage), where every point keeps the sign of its denominator, which its constant term gives then;
 /// the expansion starts at the first stage that perturbs a vertex of guards, as after a zero stage, if the caller proved the polynomial
-/// of f zero at the stages before it (see planeGuards), and that stage takes the value found with its vertex alone if that degree is
-/// the place of the stage times the weight of guards, the lowest one that a term can have there (see below)
+/// of f zero at the stages before it (see planeGuards and moverGuards), and that stage takes the value found with its vertex alone
+/// if that degree is the place of the stage times the weight of guards, the lowest one that a term can have there (see below)
 template <int N, typename F>
 auto sosFirstStage( const std::array<const PreciseCutPoint *, N> & pts, const std::array<PreciseVertCoords, 3> & tri, int kx, int ky, const F & f,
-    const PlaneGuards & guards = {} )
+    const SosGuards & guards = {} )
 {
     std::array<std::optional<SosFraction>, N> x;
     std::int64_t deg = 0;
@@ -547,7 +548,8 @@ auto sosFirstStage( const std::array<const PreciseCutPoint *, N> & pts, const st
         {
             // the vertex g of this stage alone gives the leading term if its degree is the lowest one that a term with g can have (see Stage):
             // place( s ), or at the first stage of guards, w * place( s ) for w = guards.weight, which fits in int64, as place( s ) times
-            // the radix of g, above 9 (see SosVerts::add), does (see getPointDegrees); there f is the determinant of sosOrient, and only
+            // the radix of g, above 9 (see SosVerts::add), does (see getPointDegrees); for the guards of moverGuards, w is 1, the lowest degree
+            // after any zero stage; for those of planeGuards, f is the determinant of sosOrient, and only
             // the coordinates of g in which the normal of Pi is not zero move the points off Pi, so for Pi in x = const, the term of degree
             // place( s ), of the coordinate z, is zero: take the determinant as a polynomial in the perturbations of the coordinates
             // of the vertices of the stages up to s as independent variables; with those of g in which the normal of Pi is not zero
@@ -608,7 +610,8 @@ bool sweepForward( const Vector2i & dir )
 
 /// the signs of the projected coordinates of perturbed q - p, as the sweep along kx + eta * ky with eps << eta sees them
 /// (see sweepSigns); nullopt if the points coincide after the perturbation too
-std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri, int kx, int ky )
+std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri, int kx, int ky,
+    const SosGuards & guards = {} )
 {
     // the products of a numerator below 2^224 and a denominator below 2^192 fit in 512 bits, also for the crossings of two cuts;
     // two points take at most 3 + 2 * 6 = 15 distinct vertices, whose degrees fit (see cMaxSosVerts)
@@ -624,7 +627,41 @@ std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCu
         // a difference that is still zero has a leading term of a later stage, so of a larger degree, and the smaller degree decides
         deg = dy.second == 0 || ( dx.second != 0 && dx.first < dy.first ) ? dx.first : dy.first;
         return sweepSigns( dx, dy );
-    } );
+    }, guards );
+}
+
+/// the guards of points p and q that coincide before the perturbation: the vertices that may move one of them, while the others keep both
+/// in place however they move together (see sosFirstStage): a vertex point moves with its vertex, and the crossing X of segment ab with
+/// the plane of triangle t stays at a if a is on the plane, as the line of ab turns around a, and stays on the plane if X is on the line
+/// of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; none for a crossing of two cuts,
+/// or a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal)
+SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q )
+{
+    SosGuards res;
+    for ( const auto * x : { &p, &q } )
+    {
+        if ( x->isCrossing() )
+            return {};
+        const auto & [a, b] = x->seg;
+        if ( x->isVertex() )
+        {
+            res.ids[res.num++] = a.id;
+            continue;
+        }
+        const auto & t = x->tri;
+        const auto oa = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, a.pt );
+        const auto ob = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, b.pt );
+        if ( oa == ob )
+            return {};
+        if ( ob != 0 )
+            res.ids[res.num++] = a.id;
+        if ( oa != 0 )
+            res.ids[res.num++] = b.id;
+        for ( int i = 0; i < 3; ++i )
+            if ( orient3dVolume( t[( i + 1 ) % 3].pt, t[( i + 2 ) % 3].pt, a.pt, b.pt ) != 0 )
+                res.ids[res.num++] = t[i].id;
+    }
+    return res;
 }
 
 /// the guards of three points of the cut triangle t with a crossing of two cuts among them, if all of them are on one plane Pi by their definitions
@@ -643,10 +680,10 @@ std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCu
 /// without that, the triangles of three crossings on such a line with the vertices of t and of the other cuts of smaller ids
 /// (a face of mesh A of a boolean cut by mesh B with a flat face split into triangles) expanded all the stages of the former in full
 /// only to find zero, which took 80 seconds for one triangle (see CutTrianglePredicatesFlatFaceCrossings); and since the guards keep the points
-/// on Pi also while they move along Pi, the vertex of that stage moves them off Pi first by its coordinate of the weight in PlaneGuards,
+/// on Pi also while they move along Pi, the vertex of that stage moves them off Pi first by its coordinate of the weight in SosGuards,
 /// whose term found with that vertex alone decides if it is not zero (see sosFirstStage), also for Pi in x = const, where the term
 /// of the place of that stage, of the coordinate z, is zero, and that stage was expanded with all the vertices before it, for seconds
-PlaneGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
+SosGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
 {
     // the vertices of a triangle or a segment of the definition of a point that keep it on their plane, or of the vertex point itself
     struct Carrier
@@ -679,7 +716,7 @@ PlaneGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
                         return false;
                 return k.num > 0;
             };
-            PlaneGuards res;
+            SosGuards res;
             res.weight = n.z != 0 ? 1 : ( n.y != 0 ? 3 : 9 );
             bool all = true;
             for ( int i = 0; i < 3 && all; ++i )
@@ -1790,7 +1827,12 @@ std::optional<Vector2i> CutTrianglePredicates::perturbedDirection_( VertId p, Ve
             if ( !res )
                 res = swapped ? directionAlongCut_( q, p ) : directionAlongCut_( p, q );
             if ( !res )
-                res = swapped ? directionByPerturbation( q, p ) : directionByPerturbation( p, q );
+            {
+                // the points coincide before the perturbation, so the stages before the first one that can move them are zero
+                const auto & from = impl_->points[swapped ? q : p].def;
+                const auto & to = impl_->points[swapped ? p : q].def;
+                res = sosDirection( from, to, tri_, kx_, ky_, moverGuards( from, to ) );
+            }
         }
         dir = res.value_or( Vector2i() );
         impl_->dirs.emplace( key, dir );

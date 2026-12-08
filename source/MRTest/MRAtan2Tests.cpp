@@ -76,7 +76,8 @@ TEST( MRMesh, Atan2FloatInfinity )
     for ( float y : { inf, -inf, 1.0f, -1.0f, 0.0f } )
         for ( float x : { inf, -inf, 1.0f, -1.0f, 0.0f } )
         {
-            EXPECT_EQ( MR::atan2( y, x ), std::atan2( y, x ) ) << y << ' ' << x;
+            // the reference is double: float atan2 in Apple libm and musl rounds pi/2 and pi toward zero
+            EXPECT_EQ( MR::atan2( y, x ), float( std::atan2( double( y ), double( x ) ) ) ) << y << ' ' << x;
         }
     // the cross product overflows to infinity in float
     EXPECT_EQ( angle( Vector3f( 1e20f, 0, 0 ), Vector3f( 0, 1e20f, 0 ) ), PI2_F );

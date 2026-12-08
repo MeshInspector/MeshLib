@@ -74,25 +74,25 @@ const ImGuiImage* RibbonIcons::findByName( const std::string& name, float width,
 RibbonIcons::RibbonIcons()
 {
     data_[size_t( IconType::RibbonItemIcon )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "icons",
+        "icons",
         std::make_pair( Sizes::X0_5, Sizes::X3 ),
         IconTypeData::AvailableColor::White | IconTypeData::AvailableColor::Colored,
     };
 
     data_[size_t( IconType::ObjectTypeIcon )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "object_icons",
+        "object_icons",
         std::make_pair( Sizes::X1, Sizes::X3 ),
         IconTypeData::AvailableColor::White,
     };
 
     data_[size_t( IconType::IndependentIcons )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "independent_icons",
+        "independent_icons",
         std::make_pair( Sizes::X1, Sizes::X3 ),
         IconTypeData::AvailableColor::White,
     };
 
     data_[size_t( IconType::Logos )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "logos",
+        "logos",
         std::make_pair( Sizes::X1, Sizes::X3 ),
         IconTypeData::AvailableColor::Colored,
     };
@@ -212,7 +212,7 @@ bool RibbonIcons::loadZips_()
                 return {};
             for ( auto& data : data_ )
             {
-                if ( utf8string( data.pathDirectory.filename() ) != parts[0] )
+                if ( parts[0] != data.folder )
                     continue;
                 for ( int sz = int( data.minMaxSizes.first ); sz <= int( data.minMaxSizes.second ); ++sz )
                     if ( parts[1] == sizeSubFolder_( Sizes( sz ) ) )
@@ -262,7 +262,7 @@ void RibbonIcons::load_( IconType type )
     }
     currentData.loaded = true;
 
-    std::filesystem::path path = currentData.pathDirectory;
+    std::filesystem::path path = SystemPath::getResourcesDirectory() / "resource" / currentData.folder;
     int minSize = static_cast< int >( currentData.minMaxSizes.first );
     int maxSize = static_cast< int >( currentData.minMaxSizes.second );
 

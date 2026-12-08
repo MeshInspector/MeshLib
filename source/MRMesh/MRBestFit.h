@@ -163,7 +163,8 @@ private:
 /// the distances are measured to the lines of the cone surface passing via the apex, so the points are expected at the side of the apex
 /// where the cone is, not behind it; the result is never worse than given cone;
 /// the direction of the result is unit, its angle is in [0, pi/2], and its height spans the points;
-/// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away),
+/// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away,
+/// a million times the size of the points at most),
 /// and about pi/2 if they are nearly on a plane;
 /// given cone is returned as is (e.g. with not-unit direction or the angle outside [0, pi/2]) for fewer than 7 points,
 /// or if the minimization gives not finite values or zero axis;

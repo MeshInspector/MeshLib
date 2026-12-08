@@ -653,4 +653,24 @@ TEST( MRMesh, RefineCone )
         }
 }
 
+// on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle
+TEST( MRMesh, RefineConeOnCylinder )
+{
+    Vector<Vector3d> pts;
+    for ( int i = 0; i < 20; ++i )
+        for ( int j = 0; j < 10; ++j )
+            pts.emplace_back( std::cos( 0.3 * i ), std::sin( 0.3 * i ), 0.2 * j );
+    const auto res = refineCone( pts, Cone3d( Line3d( Vector3d( 0.1, -0.2, -3 ), Vector3d( 0.05, 0, 1 ) ), 0.3, 1 ) );
+    EXPECT_LT( res.angle, 1e-3 );
+    EXPECT_NEAR( std::abs( res.direction().normalized().z ), 1, 1e-6 );
+    double maxDist = 0;
+    for ( const auto& p : pts )
+    {
+        const Vector3d d = p - res.apex(), a = res.direction().normalized();
+        const double h = dot( d, a );
+        maxDist = std::max( maxDist, std::abs( ( d - h * a ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
+    }
+    EXPECT_LT( maxDist, 1e-4 );
+}
+
 } // namespace MR

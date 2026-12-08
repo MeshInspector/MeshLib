@@ -345,33 +345,36 @@ struct CylinderDistances
     }
 };
 
-/// the distances from the points to the lines of the cone surface with the parameters: the shift of the apex from c0, not-unit axis, angle;
-/// a distance is rho * cos( angle ) - h * sin( angle ), where h is the position of the point along the axis and rho is its distance to the axis;
-/// the functor for Eigen::LevenbergMarquardt
+/// the distances from the points to the lines of the cone surface with the parameters: the shift of an axis point from c0 along u and v,
+/// not-unit axis, the radius at the axis point, angle; a distance is ( rho - r ) * cos( angle ) - h * sin( angle ), where h is the position
+/// of the point along the axis from the axis point and rho is its distance to the axis; unlike the apex, these parameters stay finite
+/// as the cone tends to a cylinder, so the minimization converges there too; the functor for Eigen::LevenbergMarquardt
 struct ConeDistances
 {
     const Vector<Vector3d>& points;
-    Vector3d c0;
+    Vector3d c0, u, v;
 
+    Vector3d axisPoint( const Eigen::VectorXd& x ) const { return c0 + x[0] * u + x[1] * v; }
     int values() const { return int( points.size() ); }
     int operator()( const Eigen::VectorXd& x, Eigen::VectorXd& f ) const
     {
-        const Vector3d c = c0 + Vector3d( x[0], x[1], x[2] ), a = Vector3d( x[3], x[4], x[5] ).normalized();
+        const Vector3d c = axisPoint( x ), a = Vector3d( x[2], x[3], x[4] ).normalized();
         const double cs = std::cos( x[6] ), sn = std::sin( x[6] );
         for ( int i = 0; i < values(); ++i )
         {
             const Vector3d d = points[i] - c;
             const double h = dot( d, a );
-            f[i] = ( d - h * a ).length() * cs - h * sn;
+            f[i] = ( ( d - h * a ).length() - x[5] ) * cs - h * sn;
         }
         return 0;
     }
-    /// the derivatives of a distance by the apex: -n, by the not-unit axis: -( h * cos + rho * sin ) * e / |axis|, by the angle: -( h * cos + rho * sin ),
-    /// where e is the unit direction from the axis to the point, and n = e * cos - axis * sin is the normal of the cone
+    /// the derivatives of a distance by the axis point: -n, by the not-unit axis: -( h * cos + rho * sin ) * e / |axis|, by the radius: -cos,
+    /// by the angle: -( h * cos + ( rho - r ) * sin ), where e is the unit direction from the axis to the point, and n = e * cos - axis * sin
+    /// is the normal of the cone
     int df( const Eigen::VectorXd& x, Eigen::MatrixXd& jac ) const
     {
-        const Vector3d c = c0 + Vector3d( x[0], x[1], x[2] ), a = Vector3d( x[3], x[4], x[5] ).normalized();
-        const double rLen = 1 / Vector3d( x[3], x[4], x[5] ).length();
+        const Vector3d c = axisPoint( x ), a = Vector3d( x[2], x[3], x[4] ).normalized();
+        const double rLen = 1 / Vector3d( x[2], x[3], x[4] ).length();
         const double cs = std::cos( x[6] ), sn = std::sin( x[6] );
         for ( int i = 0; i < values(); ++i )
         {
@@ -380,24 +383,23 @@ struct ConeDistances
             const Vector3d r = d - h * a;
             const double rho = r.length();
             const Vector3d e = r.normalized(), n = cs * e - sn * a;
-            const double along = h * cs + rho * sn; // the position of the point along the line of the cone surface
-            const Vector3d da = -along * rLen * e;
-            jac.row( i ) << -n.x, -n.y, -n.z, da.x, da.y, da.z, -along;
+            const Vector3d da = -( h * cs + rho * sn ) * rLen * e;
+            jac.row( i ) << -dot( n, u ), -dot( n, v ), da.x, da.y, da.z, -cs, -( h * cs + ( rho - x[5] ) * sn );
         }
         return 0;
     }
 };
 
-/// minimizes the sum of squared values of the functor F{ points, c0 } by Levenberg-Marquardt method starting from x;
+/// minimizes the sum of squared values of the functor F{ points, args... } by Levenberg-Marquardt method starting from x;
 /// if there are more than maxPoints points, then the minimization uses only that many of them (one from each of equal ranges), which bounds its time
 /// (but not fewer than the number of parameters), and x is changed only if the sum over all the points does not grow
-template <typename F>
-void minimizeByPoints( const Vector<Vector3d>& points, const Vector3d& c0, Eigen::VectorXd& x, size_t maxPoints )
+template <typename F, typename... Args>
+void minimizeByPoints( const Vector<Vector3d>& points, Eigen::VectorXd& x, size_t maxPoints, const Args&... args )
 {
     maxPoints = std::max( maxPoints, size_t( x.size() ) );
     if ( points.size() <= maxPoints )
     {
-        F f{ points, c0 };
+        F f{ points, args... };
         Eigen::LevenbergMarquardt<F> lm( f );
         lm.minimize( x );
         return;
@@ -407,11 +409,11 @@ void minimizeByPoints( const Vector<Vector3d>& points, const Vector3d& c0, Eigen
     forEachSubsampledIndex( points.size(), maxPoints, [&]( size_t i ) { sample.push_back( points[i] ); } );
     Eigen::VectorXd res = x;
     {
-        F f{ sample, c0 };
+        F f{ sample, args... };
         Eigen::LevenbergMarquardt<F> lm( f );
         lm.minimize( res );
     }
-    const F all{ points, c0 };
+    const F all{ points, args... };
     Eigen::VectorXd dists( all.values() );
     all( x, dists );
     const double given = dists.squaredNorm();
@@ -611,7 +613,7 @@ Sphere3d refineSphere( const Vector<Vector3d>& points, const Sphere3d& sphere, s
     // see the comments in refineTorus
     Eigen::VectorXd x( 4 );
     x << 0, 0, 0, sphere.radius;
-    minimizeByPoints<SphereDistances>( points, sphere.center, x, maxPoints );
+    minimizeByPoints<SphereDistances>( points, x, maxPoints, sphere.center );
     const Sphere3d res( sphere.center + Vector3d( x[0], x[1], x[2] ), std::abs( x[3] ) );
     return std::isfinite( res.center.x + res.center.y + res.center.z + res.radius ) ? res : sphere;
 }
@@ -622,7 +624,7 @@ Torus3d refineTorus( const Vector<Vector3d>& points, const Torus3d& torus, size_
     // the minimization accepts only the steps decreasing the sum of squared distances
     Eigen::VectorXd x( 8 );
     x << 0, 0, 0, torus.axis.x, torus.axis.y, torus.axis.z, torus.majorRadius, torus.minorRadius;
-    minimizeByPoints<TorusDistances>( points, torus.center, x, maxPoints );
+    minimizeByPoints<TorusDistances>( points, x, maxPoints, torus.center );
     const auto res = TorusDistances{ points, torus.center }.torus( x );
     return std::isfinite( res.center.x + res.center.y + res.center.z + res.axis.x + res.axis.y + res.axis.z + res.majorRadius + res.minorRadius ) ? res : torus;
 }
@@ -635,7 +637,7 @@ Cylinder3d refineCylinder( const Vector<Vector3d>& points, const Cylinder3d& cyl
     // see the comments in refineTorus
     Eigen::VectorXd x( 7 );
     x << 0, 0, 0, cylinder.direction().x, cylinder.direction().y, cylinder.direction().z, cylinder.radius;
-    minimizeByPoints<CylinderDistances>( points, cylinder.center(), x, maxPoints );
+    minimizeByPoints<CylinderDistances>( points, x, maxPoints, cylinder.center() );
     const Vector3d c = cylinder.center() + Vector3d( x[0], x[1], x[2] ), a = Vector3d( x[3], x[4], x[5] ).normalized();
     const double radius = std::abs( x[6] );
     if ( !std::isfinite( c.x + c.y + c.z + a.x + a.y + a.z + radius ) || a == Vector3d() )
@@ -647,28 +649,44 @@ Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t ma
 {
     if ( points.size() < 7 )
         return cone;
+    // the axis point at the mean position of the points along the axis, which moves in the plane orthogonal to the given axis
+    const Vector3d a0 = cone.direction().normalized();
+    double meanH = 0;
+    for ( const auto& p : points )
+        meanH += dot( p - cone.apex(), a0 );
+    meanH /= double( points.size() );
+    const Vector3d c0 = cone.apex() + meanH * a0;
+    const auto [u, v] = a0.perpendicular();
     // see the comments in refineTorus
     Eigen::VectorXd x( 7 );
-    x << 0, 0, 0, cone.direction().x, cone.direction().y, cone.direction().z, cone.angle;
-    minimizeByPoints<ConeDistances>( points, cone.apex(), x, maxPoints );
-    const Vector3d c = cone.apex() + Vector3d( x[0], x[1], x[2] );
-    Vector3d a = Vector3d( x[3], x[4], x[5] ).normalized();
-    // the same cone with the angle in [0, pi/2]: the distances keep their values if both the angle and the axis change the sign,
-    // and only change the sign if the angle is replaced with pi - angle and the axis is reversed
-    double angle = std::remainder( x[6], 2 * PI );
+    x << 0, 0, a0.x, a0.y, a0.z, meanH * std::tan( cone.angle ), cone.angle;
+    minimizeByPoints<ConeDistances>( points, x, maxPoints, c0, u, v );
+    const Vector3d c = c0 + x[0] * u + x[1] * v;
+    Vector3d a = Vector3d( x[2], x[3], x[4] ).normalized();
+    // the same cone with the angle in [0, pi/2]: the distances only change the sign if pi is added to the angle,
+    // and keep their values if both the angle and the axis change the sign
+    double angle = std::remainder( x[6], PI );
     if ( angle < 0 )
     {
         angle = -angle;
         a = -a;
     }
-    if ( angle > PI2 )
+    // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed far enough
+    // for the cone to differ from the cylinder negligibly near the points
+    double apexDist = x[5] / std::tan( angle );
+    double extent = 0;
+    for ( const auto& p : points )
+        extent = std::max( extent, ( p - c ).length() );
+    const double maxApexDist = 1e6 * std::max( extent, std::abs( x[5] ) );
+    if ( !( std::abs( apexDist ) <= maxApexDist ) )
     {
-        angle = PI - angle;
-        a = -a;
+        apexDist = maxApexDist;
+        angle = std::atan( std::abs( x[5] ) / maxApexDist );
     }
-    if ( !std::isfinite( c.x + c.y + c.z + a.x + a.y + a.z + angle ) || a == Vector3d() )
+    const Vector3d apex = c - apexDist * a;
+    if ( !std::isfinite( apex.x + apex.y + apex.z + a.x + a.y + a.z + angle ) || a == Vector3d() )
         return cone;
-    return coneSpanning( points, Line3d( c, a ), angle );
+    return coneSpanning( points, Line3d( apex, a ), angle );
 }
 
 } //namespace MR

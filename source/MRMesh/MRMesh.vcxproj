@@ -333,6 +333,7 @@
     <ClInclude Include="MRClosestPointInTriangle.h" />
     <ClInclude Include="MRArrow.h" />
     <ClInclude Include="MRColor.h" />
+    <ClInclude Include="MRAtan2.h" />
     <ClInclude Include="MRConstants.h" />
     <ClInclude Include="MREdgeIterator.h" />
     <ClInclude Include="MRAffineXf3.h" />

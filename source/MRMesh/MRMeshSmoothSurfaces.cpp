@@ -1,4 +1,5 @@
 #include "MRMeshSmoothSurfaces.h"
+#include "MRAtan2.h"
 #include "MRBestFit.h"
 #include "MRBitSet.h"
 #include "MRBox.h"
@@ -316,7 +317,7 @@ bool boundedOnRevolution( const Data& d, const Region& reg, const Fit& fit )
     auto angle = [&]( VertId v )
     {
         const Vector3d q = d.pt( v ) - axis->p;
-        return std::atan2( dot( q, y ), dot( q, x ) );
+        return MR::atan2( dot( q, y ), dot( q, x ) );
     };
     // 2 pi times the number of the boundary loops around the axis counted with their directions: zero for a band between two loops,
     // as for a region without loops around the axis

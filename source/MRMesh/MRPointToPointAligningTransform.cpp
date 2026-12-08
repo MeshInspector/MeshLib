@@ -1,4 +1,5 @@
 #include "MRPointToPointAligningTransform.h"
+#include "MRAtan2.h"
 #include "MRVector3.h"
 #include "MRSymMatrix3.h"
 #include "MRSymMatrix4.h"
@@ -117,7 +118,7 @@ AffineXf3d PointToPointAligningTransform::findBestRigidXfFixedRotationAxis( cons
         k.y * ( s.z.x - s.x.z ) +
         k.z * ( s.x.y - s.y.x );
 
-    const auto phi = atan2( b, -a );
+    const auto phi = MR::atan2( b, -a );
 
     const auto r = Matrix3d::rotation( k, phi );
     const auto shift = centroid2 - r * centroid1;

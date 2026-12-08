@@ -1,10 +1,14 @@
 #include <MRViewer/MRRibbonIcons.h>
+#include <MRViewer/MRImGuiImage.h>
 #include <MRIOExtras/MRPng.h>
+#include <MRIOExtras/MRSvg.h>
 #include <MRMesh/MRImage.h>
 #include <MRMesh/MRSystemPath.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <MRMesh/MRZip.h>
 #include <gtest/gtest.h>
+
+#include <fstream>
 
 namespace MR
 {
@@ -44,5 +48,57 @@ TEST( MRViewer, RibbonIconsFromZip )
     RibbonIcons::free();
     SystemPath::overrideDirectory( SystemPath::Directory::Resources, oldResourcesDir );
 }
+
+#if !defined( MRIOEXTRAS_NO_XML ) && !defined( MRIOEXTRAS_NO_FREETYPE )
+// an SVG drawing is rasterized at the requested width, unless a PNG is within 5% of it
+TEST( MRViewer, RibbonIconsSvg )
+{
+    UniqueTemporaryFolder tmp;
+    ASSERT_TRUE( bool( tmp ) );
+    const auto iconsDir = tmp / "src";
+    std::error_code ec;
+    std::filesystem::create_directories( iconsDir / "icons" / "X0_5", ec );
+    std::filesystem::create_directories( iconsDir / "icons" / "X1", ec );
+    // a drawing filled with the color; its folder gives the size it is made for
+    const auto writeSvg = [&] ( const char* file, const char* color )
+    {
+        std::ofstream( iconsDir / file, std::ofstream::binary )
+            << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill=")" << color << R"("/></svg>)";
+    };
+    writeSvg( "icons/X0_5/Tool.svg", "#ff0000" );
+    writeSvg( "icons/X1/Tool.svg", "#0000ff" );
+    writeSvg( "icons/X1/Only.svg", "#0000ff" );
+    const Image png{ .pixels = std::vector<Color>( 32 * 32, Color::green() ), .resolution = { 32, 32 } };
+    ASSERT_TRUE( ImageSave::toPng( png, iconsDir / "icons/X1/Tool.png" ).has_value() );
+    const auto resourcesDir = tmp / "resources";
+    std::filesystem::create_directories( resourcesDir / "resource", ec );
+    ASSERT_TRUE( compressZip( resourcesDir / "resource" / "icons.zip", iconsDir ).has_value() );
+
+    const auto oldResourcesDir = SystemPath::getResourcesDirectory();
+    SystemPath::overrideDirectory( SystemPath::Directory::Resources, resourcesDir );
+    RibbonIcons::free();
+    // the width of the found icon and the color in its center
+    const auto find = [] ( const char* name, float width, RibbonIcons::ColorType colorType = RibbonIcons::ColorType::Colored )
+    {
+        const auto* icon = RibbonIcons::findByName( name, width, colorType, RibbonIcons::IconType::RibbonItemIcon );
+        if ( !icon )
+            return std::pair( 0, Color() );
+        const auto& tex = icon->getMeshTexture();
+        return std::pair( icon->getImageWidth(), tex.pixels[tex.resolution.x * ( tex.resolution.y / 2 ) + tex.resolution.x / 2] );
+    };
+    EXPECT_EQ( find( "Tool", 32 ), std::pair( 32, Color::green() ) ); // the PNG of the exact size
+    EXPECT_EQ( find( "Tool", 31 ), std::pair( 32, Color::green() ) ); // a PNG within 5%
+    EXPECT_EQ( find( "Tool", 40 ), std::pair( 40, Color::blue() ) ); // the 32-pixel drawing
+    EXPECT_EQ( find( "Tool", 20 ), std::pair( 20, Color::red() ) ); // the 16-pixel drawing
+    EXPECT_EQ( find( "Tool", 12 ), std::pair( 12, Color::red() ) ); // the smallest drawing
+    EXPECT_EQ( find( "Only", 24 ), std::pair( 24, Color::blue() ) );
+    EXPECT_EQ( find( "Only", 24, RibbonIcons::ColorType::White ), std::pair( 24, Color::white() ) );
+    // rasterized once per width
+    EXPECT_EQ( RibbonIcons::findByName( "Tool", 40, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon ),
+               RibbonIcons::findByName( "Tool", 40.2f, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon ) );
+    RibbonIcons::free();
+    SystemPath::overrideDirectory( SystemPath::Directory::Resources, oldResourcesDir );
+}
+#endif
 
 } //namespace MR

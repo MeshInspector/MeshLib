@@ -28,11 +28,13 @@ public:
     };
     // this should be called once on start of program (called in RibbonMenu::init);
     // if resource/icons*.zip exist (one archive per library, made by the build, entries like "icons/X1/name.png"), loads all icons from them,
-    // otherwise loads all icon types from `resource/<type>` folders except Logos, which are loaded on first findByName request
+    // otherwise loads all icon types from `resource/<type>` folders except Logos, which are loaded on first findByName request;
+    // an icon is a .png image or an .svg drawing made for the size of its folder: X0_5 - 16 pixels, X0_75 - 24, X1 - 32, X3 - 96
     MRVIEWER_API static void load();
     // this should be called once before program stops (called in RibbonMenu::shutdown)
     MRVIEWER_API static void free();
-    // finds icon with best fitting size, if there is no returns nullptr
+    // finds icon with best fitting size, if there is no returns nullptr:
+    // a PNG within 5% of the width, else the SVG drawing rasterized at the width on first request, else the nearest bigger PNG or the biggest one
     MRVIEWER_API static const ImGuiImage* findByName( const std::string& name, float width, 
                                                       ColorType colorType, IconType iconType );
 private:
@@ -58,9 +60,19 @@ private:
 
     using SizedIcons = std::array<Icons, size_t( Sizes::Count )>;
 
+    // PNG images and SVG drawings of one icon by the size they are made for, and the rasters of the drawings by width in pixels
+    struct IconSet
+    {
+        SizedIcons png;
+        std::array<std::vector<char>, size_t( Sizes::Count )> svg;
+        HashMap<int, Icons> svgRasters;
+    };
+
     static const char* sizeSubFolder_( Sizes sz );
 
     const ImGuiImage* findRequiredSize_( const SizedIcons& icons, float width, ColorType colorType, IconType iconType ) const;
+    // rasterizes the SVG drawing of the icon fitting the width on first request; returns nullptr if the icon has no drawings or it failed
+    const ImGuiImage* findSvg_( IconSet& icons, const std::string& name, float width, ColorType colorType, IconType iconType );
 
     void load_( IconType type );
     // loads all icon types from resource/icons*.zip (one archive per library, made by the build); returns false if there are no such files
@@ -73,7 +85,7 @@ private:
         MeshTexture colored, white;
     };
     static Textures makeTextures_( const IconTypeData& data, int sz, Image&& image );
-    static void addIcon_( IconTypeData& data, int sz, const std::string& name, Textures&& textures );
+    static Icons makeIcons_( Textures&& textures );
 
     struct IconTypeData
     {
@@ -88,7 +100,7 @@ private:
         // first - min size, second - max size
         std::pair<Sizes, Sizes> minMaxSizes;
         AvailableColor availableColor = AvailableColor::White;
-        HashMap<std::string, SizedIcons> map;
+        HashMap<std::string, IconSet> map;
         bool loaded = false;
     };
 

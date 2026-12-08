@@ -121,13 +121,13 @@ template <typename T>
 /// for two float or two double arguments it has no branches and vectorizes, so in loops it is faster than std::atan2,
 /// with max error 0.51 ulp for float and below 0.7 ulp for double (up to 1.8 ulp for subnormal results);
 /// these two paths support infinities only for float and NaNs not at all (a NaN y can give a finite result);
-/// other argument types and MSVC builds call std::atan2
+/// other argument types and MSVC arm64 builds call std::atan2
 template <typename Y, typename X>
 [[nodiscard]] inline auto atan2( Y y, X x )
 {
-#if defined( _MSC_VER ) && !defined( __clang__ )
-    // MSVC does not vectorize the branchless code (it rejects std::copysign, std::min/max and bool->double),
-    // and its scalar SSE2 build is up to 1.6x slower than the UCRT atan2, which has a runtime-dispatched FMA path
+#if defined( _MSC_VER ) && !defined( __clang__ ) && defined( _M_ARM64 )
+    // MSVC does not vectorize the branchless code (it rejects std::copysign, std::min/max and bool->double);
+    // on x64 its scalar build still beats the UCRT atan2 (1.2-1.8x), on arm64 it is slower (0.75-0.94x)
     constexpr bool ownFloat = false, ownDouble = false;
 #else
     constexpr bool ownFloat = std::is_same_v<Y, float> && std::is_same_v<X, float>;

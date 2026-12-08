@@ -21,8 +21,9 @@ namespace detail
 template <typename T>
 [[nodiscard]] inline T atan2Float( T yT, T xT )
 {
-    const double y = std::abs( double( yT ) ), x = xT;
-    const double ax = std::abs( x );
+    // infinities become a finite value far above FLT_MAX, which gives the std::atan2 results for them (pi/2, pi/4, pi)
+    const double y = std::min( std::abs( double( yT ) ), 1e300 ), x = xT;
+    const double ax = std::min( std::abs( x ), 1e300 );
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
     const double big = 0.5 - std::copysign( 0.5, 0.41421356237309503 * mx - mn ); // atan(t) = pi/4 + atan((t-1)/(t+1)); 0 if x == y == 0
     const double num = mn - big * mx;
@@ -111,9 +112,10 @@ template <typename T>
 
 } // namespace detail
 
-/// the angle of the point (x, y) in [-pi, pi], as std::atan2 for finite arguments including signed zeros;
+/// the angle of the point (x, y) in [-pi, pi], as std::atan2 including signed zeros;
 /// for two float or two double arguments it has no branches and vectorizes, so in loops it is faster than std::atan2,
-/// with max error 0.51 ulp for float and 0.62 ulp for double, but no support of infinities and NaNs;
+/// with max error 0.51 ulp for float and below 0.7 ulp for double (up to 1.8 ulp for subnormal results);
+/// these two paths support infinities only for float and NaNs not at all (a NaN y can give a finite result);
 /// other argument types, MSVC builds and double in GCC x86-64 builds without FMA call std::atan2
 template <typename Y, typename X>
 [[nodiscard]] inline auto atan2( Y y, X x )

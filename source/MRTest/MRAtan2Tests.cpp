@@ -70,6 +70,18 @@ TEST( MRMesh, Atan2Special )
     EXPECT_EQ( MR::atan2( 0.0f, -1.0f ), PI_F );
 }
 
+TEST( MRMesh, Atan2FloatInfinity )
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    for ( float y : { inf, -inf, 1.0f, -1.0f, 0.0f } )
+        for ( float x : { inf, -inf, 1.0f, -1.0f, 0.0f } )
+        {
+            EXPECT_EQ( MR::atan2( y, x ), std::atan2( y, x ) ) << y << ' ' << x;
+        }
+    // the cross product overflows to infinity in float
+    EXPECT_EQ( angle( Vector3f( 1e20f, 0, 0 ), Vector3f( 0, 1e20f, 0 ) ), PI2_F );
+}
+
 TEST( MRMesh, Atan2Forwarding )
 {
     // argument types other than two floats or two doubles go to std::atan2, keeping its result type

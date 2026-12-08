@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MRBitCast.h"
+#include "MRMacros.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,7 @@ namespace detail
 
 /// float atan2 computed in double: nearly correct rounding at no extra cost in scalar code
 template <typename T>
-[[nodiscard]] inline T atan2Float( T yT, T xT )
+[[nodiscard]] MR_FORCE_INLINE T atan2Float( T yT, T xT )
 {
     // infinities become FLT_MAX * 1e260, which gives the std::atan2 results for them (0, pi/2, pi/4, pi...);
     // all in int32 bit patterns: GCC turns std::min with a constant and bool->double into branches, which stop vectorizing
@@ -49,7 +50,7 @@ template <typename T>
 
 /// a * b = p + e exactly
 template <typename T>
-inline void twoProd( T a, T b, T& p, T& e )
+MR_FORCE_INLINE void twoProd( T a, T b, T& p, T& e )
 {
     p = a * b;
 #if defined( __FMA__ ) || defined( __aarch64__ ) || defined( _M_ARM64 )
@@ -65,15 +66,16 @@ inline void twoProd( T a, T b, T& p, T& e )
 
 /// a + b = s + e exactly if |a| >= |b| or a == 0
 template <typename T>
-inline void fastTwoSum( T a, T b, T& s, T& e )
+MR_FORCE_INLINE void fastTwoSum( T a, T b, T& s, T& e )
 {
     s = a + b;
     e = b - ( s - a );
 }
 
-/// double atan2 below 1 ulp: the ratio and the final pi/4 multiple are carried as double-double
+/// double atan2 below 1 ulp: the ratio and the final pi/4 multiple are carried as double-double;
+/// force-inlined because MSVC does not inline it into loops otherwise, which costs 10% there
 template <typename T>
-[[nodiscard]] inline T atan2Double( T yIn, T x )
+[[nodiscard]] MR_FORCE_INLINE T atan2Double( T yIn, T x )
 {
     const double y = std::abs( yIn ), ax = std::abs( x );
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
@@ -125,11 +127,11 @@ template <typename T>
 /// e.g. float angle() of vectors with dot product inf - inf is pi on x86 (negative NaN);
 /// other argument types and MSVC arm64 builds call std::atan2
 template <typename Y, typename X>
-[[nodiscard]] inline auto atan2( Y y, X x )
+[[nodiscard]] MR_FORCE_INLINE auto atan2( Y y, X x )
 {
 #if defined( _MSC_VER ) && !defined( __clang__ ) && defined( _M_ARM64 )
     // MSVC does not vectorize the branchless code (it rejects std::copysign, std::min/max and bool->double);
-    // on x64 its scalar build is usually still faster than the UCRT atan2 for float and about even for double, depending on the CPU model;
+    // on x64 its scalar build is usually still faster than the UCRT atan2, though for double that depends on the CPU model;
     // on arm64 it is slower
     constexpr bool ownFloat = false, ownDouble = false;
 #else

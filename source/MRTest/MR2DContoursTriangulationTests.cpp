@@ -12,6 +12,8 @@
 #include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MRMeshFillHole.h>
 #include <MRMesh/MR2to3.h>
+#include <MRMesh/MRPrecisePredicates2.h>
+#include <MRMesh/MRPrecisePredicates3.h>
 #include <MRSymbolMesh/MRSymbolMesh.h>
 #include <gtest/gtest.h>
 #include <chrono>
@@ -622,6 +624,194 @@ TEST( MRMesh, PlanarTriangulationFindCrossings )
     EXPECT_TRUE( preds.less( defs.endId(), defs.endId() + 1 ) );
     EXPECT_TRUE( preds.less( defs.endId() + 1, defs.endId() + 2 ) );
     EXPECT_FALSE( preds.failed() );
+}
+
+namespace
+{
+
+// the winding number of closed contours around p, which must be off them
+int windingNumber( const Contours2d& conts, const Vector2d& p )
+{
+    int w = 0;
+    for ( const auto& cont : conts )
+        for ( size_t i = 0; i + 1 < cont.size(); ++i )
+        {
+            const auto& a = cont[i];
+            const auto& b = cont[i + 1];
+            if ( a.y <= p.y && b.y > p.y && cross( b - a, p - a ) > 0 )
+                ++w;
+            else if ( b.y <= p.y && a.y > p.y && cross( b - a, p - a ) < 0 )
+                --w;
+        }
+    return w;
+}
+
+// the number of points of a grid over box, at least margin away from the contours, that the faces of their triangulation
+// do not cover once with the winding number of the contours there, or cover where it is zero
+int countWrongSamples( const Contours2f& contsf, const Mesh& mesh, const Vector<int, FaceId>& faceWinding, const Box2d& box, double margin )
+{
+    const auto conts = convertContours<Contours2d>( contsf );
+    auto farFromContours = [&] ( const Vector2d& p )
+    {
+        for ( const auto& cont : conts )
+            for ( size_t i = 0; i + 1 < cont.size(); ++i )
+            {
+                const auto a = cont[i], ab = cont[i + 1] - a;
+                if ( ( a + std::clamp( dot( p - a, ab ) / ab.lengthSq(), 0.0, 1.0 ) * ab - p ).length() < margin )
+                    return false;
+            }
+        return true;
+    };
+    constexpr int n = 200;
+    int wrong = 0;
+    for ( int i = 0; i < n; ++i )
+        for ( int j = 0; j < n; ++j )
+        {
+            const Vector2d p( box.min.x + ( i + 0.4321 ) * box.size().x / n, box.min.y + ( j + 0.5678 ) * box.size().y / n );
+            if ( !farFromContours( p ) )
+                continue;
+            const int w = windingNumber( conts, p );
+            int cover = 0, coverWinding = 0;
+            for ( auto f : mesh.topology.getValidFaces() )
+            {
+                const auto t = mesh.getTriPoints( f );
+                const Vector2d a( to2dim( t[0] ) ), b( to2dim( t[1] ) ), c( to2dim( t[2] ) );
+                const double o0 = cross( b - a, p - a ), o1 = cross( c - b, p - b ), o2 = cross( a - c, p - c );
+                if ( ( o0 > 0 && o1 > 0 && o2 > 0 ) || ( o0 < 0 && o1 < 0 && o2 < 0 ) )
+                {
+                    ++cover;
+                    coverWinding = faceWinding[f];
+                }
+            }
+            if ( cover != ( w != 0 ? 1 : 0 ) || ( w != 0 && coverWinding != w ) )
+                ++wrong;
+        }
+    return wrong;
+}
+
+// triangulates the polygons scaled to points of the grid of the converter of the box of two small triangles far away, where floats
+// near its centre take exact grid points; checks that the edges cross as often as after the perturbation of the points, and the coverage
+void checkPolygonsOnGrid( const Vector<Vector<Vector2i>>& polys, int scale, size_t expectedCrossings, const Box2i& sampleBox )
+{
+    Contours2f conts = {
+        { { -1000, -1000 }, { -999, -1000 }, { -1000, -999 }, { -1000, -1000 } },
+        { { 1000, 1000 }, { 1001, 1000 }, { 1000, 1001 }, { 1000, 1000 } } };
+    Box3d box;
+    for ( const auto& cont : conts )
+        for ( const auto& p : cont )
+            box.include( Vector3d( to3dim( p ) ) );
+    const auto toInt = getToIntConverter( box );
+    const auto toFlt = getToFloatConverter( box );
+    Vector<PreciseVertCoords2> vs; // the points with the ids that the triangulation gives them
+    Vector<std::pair<int, int>> segs;
+    Contours2f polyConts;
+    for ( const auto& poly : polys )
+    {
+        polyConts.emplace_back();
+        const int first = int( vs.size() );
+        for ( int i = 0; i < int( poly.size() ); ++i )
+        {
+            const Vector2i q = scale * poly[i];
+            polyConts.back().push_back( to2dim( toFlt( to3dim( q ) ) ) );
+            ASSERT_EQ( to2dim( toInt( to3dim( polyConts.back().back() ) ) ), q );
+            segs.emplace_back( first + i, first + ( i + 1 ) % int( poly.size() ) );
+            vs.push_back( { VertId( vs.size() ), q } );
+        }
+        polyConts.back().push_back( polyConts.back().front() );
+    }
+    conts.insert( conts.begin(), polyConts.begin(), polyConts.end() );
+    size_t numCrossings = 0;
+    for ( size_t i = 0; i < segs.size(); ++i )
+        for ( size_t j = i + 1; j < segs.size(); ++j )
+        {
+            const auto [a, b] = segs[i];
+            const auto [c, d] = segs[j];
+            if ( a != c && a != d && b != c && b != d && doSegmentSegmentIntersect( { vs[a], vs[b], vs[c], vs[d] } ) )
+                ++numCrossings;
+        }
+    EXPECT_EQ( numCrossings, expectedCrossings );
+
+    PlanarTriangulation::IntersectionsMap interMap;
+    Vector<int, FaceId> faceWinding;
+    const Mesh mesh = PlanarTriangulation::triangulateContours( conts, { .outFaceWinding = &faceWinding, .outInterMap = &interMap } );
+    EXPECT_EQ( interMap.map.size(), numCrossings );
+    EXPECT_EQ( size_t( mesh.topology.numValidVerts() ), interMap.shift + numCrossings );
+    const Box2d box2( Vector2d( to2dim( toFlt( to3dim( scale * sampleBox.min ) ) ) ), Vector2d( to2dim( toFlt( to3dim( scale * sampleBox.max ) ) ) ) );
+    EXPECT_EQ( countWrongSamples( conts, mesh, faceWinding, box2, 2 * toFlt.range ), 0 );
+}
+
+} // anonymous namespace
+
+TEST( MRMesh, PlanarTriangulationCrossingNearVertex )
+{
+    // a bowtie whose long edges cross less than half a grid unit after the start vertex of a triangle (on the grid of the converter
+    // of their bounding box): the sweep must meet the vertex first, although the crossing rounded to the grid is in the column of the vertex;
+    // the crossing moves with c by a fraction of a grid unit, and only some c put it close enough to the vertex
+    int numTested = 0;
+    for ( float c : { 40.f, 40.0003f, 40.0007f, 40.001f, 40.002f, 40.003f, 40.005f, 40.008f } )
+    {
+        const Contour2f bow = { { -10, -1000 - c }, { 400, 40000 - c }, { 400, -40000 + c }, { -10, 1000 + c }, { -10, -1000 - c } };
+        Box3d box;
+        for ( const auto& p : bow )
+            box.include( Vector3d( to3dim( p ) ) );
+        const auto toInt = getToIntConverter( box );
+        const auto toFlt = getToFloatConverter( box );
+        auto gridOf = [&] ( const Vector2f& p ) { return to2dim( toInt( to3dim( p ) ) ); };
+        auto floatOf = [&] ( const Vector2i& q ) { return to2dim( toFlt( to3dim( q ) ) ); };
+
+        // the crossing of the edges in grid units, and the start vertex in the middle of the wedge between them, at the column before the crossing
+        const Vector2d x0( gridOf( bow[0] ) ), x1( gridOf( bow[1] ) ), y0( gridOf( bow[3] ) ), y1( gridOf( bow[2] ) );
+        const double a0 = cross( x1 - x0, y0 - x0 ), a1 = cross( x1 - x0, y1 - x0 );
+        const double crossingX = y0.x + ( y1.x - y0.x ) * a0 / ( a0 - a1 );
+        const int vx = int( std::floor( crossingX ) );
+        if ( crossingX - vx >= 0.5 )
+            continue;
+        ++numTested;
+        auto yAt = [vx] ( const Vector2d& a, const Vector2d& b ) { return a.y + ( b.y - a.y ) * ( vx - a.x ) / ( b.x - a.x ); };
+        const Vector2i v( vx, int( std::lround( ( yAt( x0, x1 ) + yAt( y0, y1 ) ) / 2 ) ) );
+        Contour2f tri;
+        for ( const auto& q : { v, v + Vector2i( 300, -100 ), v + Vector2i( 300, 100 ), v } )
+        {
+            tri.push_back( floatOf( q ) );
+            ASSERT_EQ( gridOf( tri.back() ), q );
+        }
+
+        const Contours2f conts = { bow, tri };
+        Vector<int, FaceId> faceWinding;
+        const Mesh mesh = PlanarTriangulation::triangulateContours( conts, { .outFaceWinding = &faceWinding } );
+        const Box2d sampleBox( Vector2d( floatOf( v + Vector2i( 0, -120 ) ) ), Vector2d( floatOf( v + Vector2i( 310, 120 ) ) ) );
+        EXPECT_EQ( countWrongSamples( conts, mesh, faceWinding, sampleBox, 2 * toFlt.range ), 0 );
+    }
+    EXPECT_GE( numTested, 3 );
+}
+
+TEST( MRMesh, PlanarTriangulationCrossingsOnVerticalLine )
+{
+    // many vertices and crossings on the line x = 5, some of them on one point: the reflex tests of the monotone triangulation
+    // decide them as the order of the sweep does, after the perturbation of the points, else the triangles overlap
+    Contours2f conts = {
+        { { 8, 0 }, { 5, 1 }, { 5, 10 }, { 1, 12 }, { 5, 3 } },
+        { { 5, 7 }, { 8, 12 }, { 10, 0 }, { 8, 5 }, { 1, 1 }, { 12, 7 }, { 8, 10 } },
+        { { 5, 0 }, { 5, 8 }, { 6, 4 }, { 3, 9 }, { 9, 1 }, { 12, 6 } } };
+    for ( auto& cont : conts )
+        cont.push_back( cont.front() );
+    Vector<int, FaceId> faceWinding;
+    const Mesh mesh = PlanarTriangulation::triangulateContours( conts, { .outFaceWinding = &faceWinding } );
+    EXPECT_EQ( countWrongSamples( conts, mesh, faceWinding, Box2d( { 1, 0 }, { 12, 12 } ), 1e-3 ), 0 );
+}
+
+TEST( MRMesh, PlanarTriangulationCrossingThroughVertex )
+{
+    // a vertex of the quad is exactly on an edge of the triangle and on another edge of the quad, so three pairs of edges cross after
+    // the perturbation of the points, which a sweep ordering the crossings rounded to the grid by their ids took for two
+    checkPolygonsOnGrid( { { { 3, 6 }, { 11, 6 }, { 5, 12 } }, { { 9, 3 }, { 6, 6 }, { 7, 9 }, { 4, 0 } } }, 1 << 18, 3, Box2i( { 0, -1 }, { 13, 13 } ) );
+}
+
+TEST( MRMesh, PlanarTriangulationCrossingsOnSpike )
+{
+    // a spike of the quad goes down and back up along x = 9 across two edges of the triangle, and a quad vertex is on a triangle edge:
+    // the monotone triangulation must order the crossings on the spike as the sweep does, else its triangles overlap
+    checkPolygonsOnGrid( { { { 10, 8 }, { 10, 0 }, { 0, 12 } }, { { 9, 9 }, { 9, 0 }, { 9, 6 }, { 5, 6 } } }, 1000, 6, Box2i( { 0, -1 }, { 11, 13 } ) );
 }
 
 namespace

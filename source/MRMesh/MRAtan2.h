@@ -1,7 +1,8 @@
 #pragma once
 
+#include "MRBitCast.h"
+
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -24,10 +25,10 @@ template <typename T>
     // infinities become FLT_MAX * 1e260, which gives the std::atan2 results for them (0, pi/2, pi/4, pi...);
     // all in int32 bit patterns: GCC turns std::min with a constant and bool->double into branches, which stop vectorizing
     static_assert( std::is_same_v<T, float> );
-    const auto iy = std::bit_cast<std::int32_t>( std::abs( yT ) ), ix = std::bit_cast<std::int32_t>( std::abs( xT ) );
+    const auto iy = MR::bit_cast<std::int32_t>( std::abs( yT ) ), ix = MR::bit_cast<std::int32_t>( std::abs( xT ) );
     const auto cy = std::min( iy, std::int32_t( 0x7F7FFFFF ) ), cx = std::min( ix, std::int32_t( 0x7F7FFFFF ) ); // FLT_MAX
-    const double y = double( std::bit_cast<float>( cy ) ) * ( 1 + 1e260 * double( iy - cy ) ), x = xT; // iy - cy is 1 only for infinity
-    const double ax = double( std::bit_cast<float>( cx ) ) * ( 1 + 1e260 * double( ix - cx ) );
+    const double y = double( MR::bit_cast<float>( cy ) ) * ( 1 + 1e260 * double( iy - cy ) ), x = xT; // iy - cy is 1 only for infinity
+    const double ax = double( MR::bit_cast<float>( cx ) ) * ( 1 + 1e260 * double( ix - cx ) );
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
     const double big = 0.5 - std::copysign( 0.5, 0.41421356237309503 * mx - mn ); // atan(t) = pi/4 + atan((t-1)/(t+1)); 0 if x == y == 0
     const double num = mn - big * mx;
@@ -78,8 +79,8 @@ template <typename T>
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
     // exact scaling by a power of 2 to mx in [1, 4), which keeps Dekker's split away from overflow;
     // the max with DBL_MIN is for the largest exponent: a 64-bit integer clamp would stop GCC from vectorizing (no such SSE2 compare)
-    const auto ex = std::bit_cast<std::uint64_t>( mx ) >> 52;
-    const double scale = std::max( std::bit_cast<double>( ( 2046 - ex ) << 52 ), 2.2250738585072014e-308 );
+    const auto ex = MR::bit_cast<std::uint64_t>( mx ) >> 52;
+    const double scale = std::max( MR::bit_cast<double>( ( 2046 - ex ) << 52 ), 2.2250738585072014e-308 );
     const double mxs = mx * scale, mns = mn * scale;
     const double big = 0.5 - std::copysign( 0.5, 0.41421356237309503 * mxs - mns ); // atan(t) = pi/4 + atan((t-1)/(t+1)); 0 if x == y == 0
     double nh, nl, dh, dl;
@@ -118,16 +119,18 @@ template <typename T>
 } // namespace detail
 
 /// the angle of the point (x, y) in [-pi, pi], as std::atan2 including signed zeros;
-/// for two float or two double arguments it has no branches and vectorizes, so in loops it is faster than std::atan2,
-/// with max error 0.51 ulp for float and below 0.7 ulp for double (up to 1.8 ulp for subnormal results);
-/// these two paths support infinities only for float and NaNs not at all (a NaN y can give a finite result);
+/// for two float or two double arguments it has no branches, so clang and GCC vectorize it in loops,
+/// with max error 0.51 ulp for float and below 0.7 ulp for double results above 2^-1020 (up to 2 ulp below it);
+/// these two paths support infinities only for float and NaNs not at all: a NaN in either argument can give a finite result,
+/// e.g. float angle() of vectors with dot product inf - inf is pi;
 /// other argument types and MSVC arm64 builds call std::atan2
 template <typename Y, typename X>
 [[nodiscard]] inline auto atan2( Y y, X x )
 {
 #if defined( _MSC_VER ) && !defined( __clang__ ) && defined( _M_ARM64 )
     // MSVC does not vectorize the branchless code (it rejects std::copysign, std::min/max and bool->double);
-    // on x64 its scalar build beats the UCRT atan2 on Intel (1.2-1.8x) and is about even on AMD (0.83-1.16x), on arm64 it is slower
+    // on x64 its scalar build is usually still faster than the UCRT atan2 for float and about even for double, depending on the CPU model;
+    // on arm64 it is slower
     constexpr bool ownFloat = false, ownDouble = false;
 #else
     constexpr bool ownFloat = std::is_same_v<Y, float> && std::is_same_v<X, float>;

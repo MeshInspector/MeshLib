@@ -1,8 +1,10 @@
 #include "MRPrecisePredicates2.h"
 #include "MRHighPrecision.h"
+#include "MRFastInt.h"
 #include "MRInt64Mul128.h"
 #include "MRPrecisePredicates3.h"
 #include "MRSparsePolynomial.h"
+#include "MRVarBigInt.h"
 #include "MRDivRound.h"
 #include "MRBox.h"
 #include <optional>
@@ -470,6 +472,241 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     }
 
     return segmentIntersectionOrderDegenerate( vs );
+}
+
+namespace
+{
+
+using SweepPoint = std::array<PreciseVertCoords2, 4>; // a vertex or a crossing, as smallerX and ccwWithCrossings take them
+
+bool isCrossing( const SweepPoint & p )
+{
+    return p[1].id.valid();
+}
+
+/// whether point p is on segment uv: a vertex at its end, or a crossing of it
+bool isOnSegment( const SweepPoint & p, VertId u, VertId v )
+{
+    if ( !isCrossing( p ) )
+        return p[0].id == u || p[0].id == v;
+    auto isSegment = [&] ( int i ) { return ( p[i].id == u && p[i + 1].id == v ) || ( p[i].id == v && p[i + 1].id == u ); };
+    return isSegment( 0 ) || isSegment( 2 );
+}
+
+/// homogeneous coordinates ( x * w, y * w, w ) of a point: w = 1 for a vertex;
+/// the crossing of segments ab and cd has ( abd * c - abc * d, abd - abc ) with the signed areas abc = area( a, b, c ) and abd = area( a, b, d )
+template <typename T>
+struct Homogeneous
+{
+    T x, y, w;
+};
+
+/// the exact coordinates; with all coordinates within +-0.99*2^30 as getToIntConverter guarantees, |area| < 2^63, so |x|, |y| < 2^94 and |w| < 2^64
+Homogeneous<FastInt128> exactCoords( const SweepPoint & p )
+{
+    if ( !isCrossing( p ) )
+        return { FastInt128( p[0].pt.x ), FastInt128( p[0].pt.y ), FastInt128( 1 ) };
+    const auto abc = area( p[0].pt, p[1].pt, p[2].pt );
+    const auto abd = area( p[0].pt, p[1].pt, p[3].pt );
+    return {
+        Int64Mul128( abd ) * Int64Mul128( p[2].pt.x ) - Int64Mul128( abc ) * Int64Mul128( p[3].pt.x ),
+        Int64Mul128( abd ) * Int64Mul128( p[2].pt.y ) - Int64Mul128( abc ) * Int64Mul128( p[3].pt.y ),
+        FastInt128( abd ) - FastInt128( abc ) };
+}
+
+/// whether vertex a has smaller x than vertex b
+bool vertSmallerX( const PreciseVertCoords2 & a, const PreciseVertCoords2 & b )
+{
+    return smaller( { a.id, a.pt.x }, { b.id, b.pt.x } );
+}
+
+/// if x is a crossing and q another point on one of its segments uv, whether x has smaller x than q, by input points as x is strictly inside uv:
+/// than an end of uv iff the other end has; than a crossing on uv iff x comes first from u to v and u has smaller x than v, or neither
+std::optional<bool> smallerXOnSegment( const SweepPoint & x, const SweepPoint & q )
+{
+    if ( !isCrossing( x ) )
+        return {};
+    for ( int s : { 0, 2 } )
+    {
+        const auto & u = x[s], & v = x[s + 1];
+        if ( !isCrossing( q ) )
+        {
+            if ( q[0].id == u.id || q[0].id == v.id )
+                return q[0].id == u.id ? vertSmallerX( v, u ) : vertSmallerX( u, v );
+            continue;
+        }
+        for ( int t : { 0, 2 } )
+            if ( ( q[t].id == u.id && q[t + 1].id == v.id ) || ( q[t].id == v.id && q[t + 1].id == u.id ) )
+                return segmentIntersectionOrder( { u, v, x[2 - s], x[3 - s], q[2 - t], q[3 - t] } ) == vertSmallerX( u, v );
+    }
+    return {};
+}
+
+/// the derivatives of x and w of exactCoords( p ) as the point with the given id moves along axis, zero if p does not have it
+std::pair<FastInt128, std::int64_t> exactCoordsDerivative( const SweepPoint & p, VertId id, int axis )
+{
+    if ( !isCrossing( p ) )
+        return { FastInt128( p[0].id == id && axis == 0 ? 1 : 0 ), 0 };
+    // area( a, b, q ) changes by cross( e, next - prev ) in the cyclic order a, b, q as one of them moves by e
+    auto dArea = [&] ( int q ) -> std::int64_t
+    {
+        const int i = p[0].id == id ? 0 : p[1].id == id ? 1 : p[q].id == id ? 2 : -1;
+        if ( i < 0 )
+            return 0;
+        const Vector2i64 a( p[0].pt ), b( p[1].pt ), c( p[q].pt );
+        const auto d = i == 0 ? b - c : i == 1 ? c - a : a - b;
+        return axis == 0 ? d.y : -d.x;
+    };
+    const auto abc = area( p[0].pt, p[1].pt, p[2].pt ), abd = area( p[0].pt, p[1].pt, p[3].pt );
+    const auto dAbc = dArea( 2 ), dAbd = dArea( 3 );
+    // x = abd * c.x - abc * d.x
+    auto dx = Int64Mul128( dAbd ) * Int64Mul128( p[2].pt.x ) - Int64Mul128( dAbc ) * Int64Mul128( p[3].pt.x );
+    if ( axis == 0 && p[2].id == id )
+        dx += FastInt128( abd );
+    if ( axis == 0 && p[3].id == id )
+        dx -= FastInt128( abc );
+    return { dx, dAbd - dAbc };
+}
+
+/// the point with the k-th smallest id among the points of a predicate moves by eps^(4*16^k) along x and eps^(16^k) along y: this orders
+/// monomials with a point in up to the third power, as here, lexicographically, as ccw's 3*9^k and 9^k do up to the second; degrees < 2^48
+constexpr std::int64_t MaxPerturbationDeg = std::int64_t( 1 ) << 50;
+using PerturbedPoly = SparsePolynomial<VarBigInt, std::int64_t, MaxPerturbationDeg>;
+
+class PerturbedCoords
+{
+public:
+    explicit PerturbedCoords( std::initializer_list<const SweepPoint *> ps )
+    {
+        for ( const auto * p : ps )
+            for ( int i = 0; i < ( isCrossing( *p ) ? 4 : 1 ); ++i )
+                ids_[numIds_++] = ( *p )[i].id;
+        std::sort( ids_.begin(), ids_.begin() + numIds_ );
+        numIds_ = int( std::unique( ids_.begin(), ids_.begin() + numIds_ ) - ids_.begin() );
+    }
+
+    Homogeneous<PerturbedPoly> operator()( const SweepPoint & p ) const
+    {
+        auto c = [&] ( int i, int axis )
+        {
+            std::int64_t deg = axis == 0 ? 4 : 1;
+            for ( int k = 0; ids_[k] != p[i].id; ++k )
+                deg *= 16;
+            return PerturbedPoly( p[i].pt[axis], deg, 1 );
+        };
+        if ( !isCrossing( p ) )
+            return { c( 0, 0 ), c( 0, 1 ), PerturbedPoly( std::vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
+        auto area = [&] ( int q ) { return ( c( 0, 0 ) - c( q, 0 ) ) * ( c( 1, 1 ) - c( q, 1 ) ) - ( c( 0, 1 ) - c( q, 1 ) ) * ( c( 1, 0 ) - c( q, 0 ) ); };
+        const auto abc = area( 2 ), abd = area( 3 );
+        return { abd * c( 2, 0 ) - abc * c( 3, 0 ), abd * c( 2, 1 ) - abc * c( 3, 1 ), abd - abc };
+    }
+
+private:
+    std::array<VertId, 12> ids_;
+    int numIds_ = 0;
+};
+
+/// the sign of the lowest term of the sum of the given products, which must not be zero
+int perturbedSign( std::initializer_list<SignedProduct<PerturbedPoly, PerturbedPoly>> products )
+{
+    const int s = lowestTermOfSumOfProducts<VarBigInt>( std::data( products ), int( products.size() ) ).second;
+    assert( s != 0 );
+    return s;
+}
+
+} // anonymous namespace
+
+bool smallerX( const std::array<PreciseVertCoords2, 4> & l, const std::array<PreciseVertCoords2, 4> & r )
+{
+    assert( !isCrossing( l ) || doSegmentSegmentIntersect( l ) );
+    assert( !isCrossing( r ) || doSegmentSegmentIntersect( r ) );
+
+    if ( !isCrossing( l ) && !isCrossing( r ) )
+        return vertSmallerX( l[0], r[0] );
+
+    // sign( l.x - r.x ) = sign( xl * wr - xr * wl ) * sign( wl ) * sign( wr ), where |xl * wr - xr * wl| < 2^159;
+    // it is zero if the x-coordinates are equal or w = 0 (four points of a crossing on one line), then the perturbation decides
+    const auto el = exactCoords( l ), er = exactCoords( r );
+    auto mul = [] ( const FastInt128 & a, const FastInt128 & b ) { return Int128Mul256( a ) * Int128Mul256( b ); };
+    if ( const int s = ( mul( el.x, er.w ) - mul( er.x, el.w ) ).sign() )
+        return ( s < 0 ) == ( ( el.w < 0 ) == ( er.w < 0 ) );
+
+    if ( const auto res = smallerXOnSegment( l, r ) )
+        return *res;
+    if ( const auto res = smallerXOnSegment( r, l ) )
+        return !*res;
+
+    // the lowest terms of the perturbation are those of the point with the smallest id: in y, then in y^2 if it is in both l and r, then in x;
+    // with w = 0 the perturbation decides the sign of w too
+    if ( el.w != 0 && er.w != 0 )
+    {
+        auto has = [] ( const SweepPoint & p, VertId id ) { return p[0].id == id || ( isCrossing( p ) && ( p[1].id == id || p[2].id == id || p[3].id == id ) ); };
+        VertId first = l[0].id;
+        for ( const auto * p : { &l, &r } )
+            for ( int i = 0; i < ( isCrossing( *p ) ? 4 : 1 ); ++i )
+                first = std::min( first, ( *p )[i].id );
+        const bool inBoth = has( l, first ) && has( r, first );
+        for ( int axis : { 1, 0 } )
+        {
+            const auto [dlx, dlw] = exactCoordsDerivative( l, first, axis );
+            const auto [drx, drw] = exactCoordsDerivative( r, first, axis );
+            if ( const int s = ( mul( dlx, er.w ) + mul( el.x, FastInt128( drw ) ) - mul( drx, el.w ) - mul( er.x, FastInt128( dlw ) ) ).sign() )
+                return ( s < 0 ) == ( ( el.w < 0 ) == ( er.w < 0 ) );
+            if ( inBoth ) // the term in y^2 comes before that in x
+                break;
+        }
+    }
+
+    const PerturbedCoords perturbed{ &l, &r };
+    const auto pl = perturbed( l ), pr = perturbed( r );
+    return ( perturbedSign( { { &pl.x, &pr.w, false }, { &pr.x, &pl.w, true } } ) < 0 ) == ( pl.w.isPositive() == pr.w.isPositive() );
+}
+
+bool ccwWithCrossings( const std::array<PreciseVertCoords2, 4> & a, const std::array<PreciseVertCoords2, 4> & b, const std::array<PreciseVertCoords2, 4> & c )
+{
+    if ( !isCrossing( a ) && !isCrossing( b ) && !isCrossing( c ) )
+        return ccw( { a[0], b[0], c[0] } );
+
+    // a crossing x and another point q on one of its segments uv decide by input points, as x is strictly inside uv
+    const SweepPoint * ps[3] = { &a, &b, &c };
+    for ( int r = 0; r < 3; ++r )
+    {
+        const auto & x = *ps[r], & y = *ps[( r + 1 ) % 3], & z = *ps[( r + 2 ) % 3]; // ccw( x, y, z ) = ccw( a, b, c )
+        if ( !isCrossing( x ) )
+            continue;
+        for ( int s : { 0, 2 } )
+        {
+            const SweepPoint u{ x[s] }, v{ x[s + 1] };
+            const bool yOn = isOnSegment( y, u[0].id, v[0].id ), zOn = isOnSegment( z, u[0].id, v[0].id );
+            if ( yOn && zOn ) // three points on one segment stay on one line after the perturbation, so they bulge to the left along the sweep
+                return int( smallerX( x, y ) ) + int( smallerX( y, z ) ) + int( smallerX( z, x ) ) == 1;
+            if ( !yOn && !zOn )
+                continue;
+            const auto & q = yOn ? y : z, & o = yOn ? z : y; // ccw( x, y, z ) = ( ccw( x, q, o ) == yOn )
+            const bool res = isCrossing( q )
+                // x and q on uv: line xq is uv, directed alike if x comes before q from u to v
+                ? ccwWithCrossings( u, v, o ) == ( smallerX( x, q ) == smallerX( u, v ) )
+                // q is an end of uv, and the other end is on the ray from q through x
+                : ccwWithCrossings( q[0].id == u[0].id ? v : u, q, o );
+            return res == yOn;
+        }
+    }
+
+    // no two points on one segment: the sign of the determinant of the homogeneous coordinates times the signs of w,
+    // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each
+    const auto ea = exactCoords( a ), eb = exactCoords( b ), ec = exactCoords( c );
+    auto minor = [] ( const Homogeneous<FastInt128> & p, const Homogeneous<FastInt128> & q ) { return Int128Mul256( p.y ) * Int128Mul256( q.w ) - Int128Mul256( q.y ) * Int128Mul256( p.w ); };
+    const auto det = minor( eb, ec ) * ea.x + minor( ec, ea ) * eb.x + minor( ea, eb ) * ec.x;
+    const bool positiveW = ( ea.w < 0 ) != ( ( eb.w < 0 ) == ( ec.w < 0 ) );
+    if ( const int s = det.sign() )
+        return ( s > 0 ) == positiveW;
+
+    const PerturbedCoords perturbed{ &a, &b, &c };
+    const auto pa = perturbed( a ), pb = perturbed( b ), pc = perturbed( c );
+    auto perturbedMinor = [] ( const Homogeneous<PerturbedPoly> & p, const Homogeneous<PerturbedPoly> & q ) { return p.y * q.w - q.y * p.w; };
+    const auto mbc = perturbedMinor( pb, pc ), mca = perturbedMinor( pc, pa ), mab = perturbedMinor( pa, pb );
+    const bool positivePerturbedW = pa.w.isPositive() == ( pb.w.isPositive() == pc.w.isPositive() );
+    return ( perturbedSign( { { &pa.x, &mbc, false }, { &pb.x, &mca, false }, { &pc.x, &mab, false } } ) > 0 ) == positivePerturbedW;
 }
 
 // intersection of segments (a,b) and (c,d) from the doubled areas abc = |area(a,b,c)| and

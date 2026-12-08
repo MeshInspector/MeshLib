@@ -6,6 +6,7 @@
 #include "MRPch/MRFmt.h"
 #include "MRViewer/MRCommandLoop.h"
 #include "MRViewer/MRMcpCommon.h"
+#include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRRibbonMenuItem.h"
 #include "MRViewer/MRRibbonSchema.h"
 #include "MRViewer/MRSceneCache.h"
@@ -162,6 +163,21 @@ static nlohmann::json mcpToolsAction( const nlohmann::json& args )
     return res;
 }
 
+static nlohmann::json mcpToolsReset( const nlohmann::json& args )
+{
+    const auto id = args.at( "id" ).get<std::string>();
+    runOnMainThread( [&]
+    {
+        // a running operation may refer to the tool that ordered it
+        if ( ProgressBar::isOrdered() )
+            throw std::runtime_error( fmt::format( "tools_reset {}: an operation is in progress, see `ui_progressStatus`", id ) );
+        if ( auto res = RibbonSchemaHolder::resetItem( id ); !res )
+            throw std::runtime_error( fmt::format( "tools_reset {}: {}", id, res.error() ) );
+    } );
+    (void)waitFramesAfterInput();
+    return nlohmann::json::object();
+}
+
 MR_ON_INIT{
     Server& server = getDefaultServer();
 
@@ -228,6 +244,21 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{}.addMember( "id", Schema::String{} ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "active", Schema::Bool{} ).addMemberOpt( "busy", Schema::String{} ),
         /*func*/mcpToolsAction
+    );
+
+    server.addTool(
+        /*id*/"tools_reset",
+        /*name*/"Reset tool to defaults",
+        /*desc*/"Returns a tool with a dialog (`type` `stateBlocking` or `stateNonBlocking` in `tools_getInfo`) to the state "
+                "it has right after application start: closes it if it is open without applying anything, restores the default "
+                "values of its settings, and collapses the sections of its dialog expanded by the user. Open the tool again with "
+                "`tools_action`. A tool keeps its settings while the application runs, also after it is closed, so call this "
+                "before a scenario that must not depend on earlier ones. Settings a tool saves in the application's "
+                "configuration file survive a restart, and are not reset here either. Errors if the id isn't in "
+                "`tools_listAll`, for a one-shot `button`, and while an operation with the progress bar is running.",
+        /*input_schema*/Schema::Object{}.addMember( "id", Schema::String{} ),
+        /*output_schema*/Schema::Object{},
+        /*func*/mcpToolsReset
     );
 }; // MR_ON_INIT
 

@@ -195,10 +195,7 @@ inline Vector2<T> div( const Vector2<T>& a, const Vector2<T>& b )
 template <typename T>
 inline T angle( const Vector2<T> & a, const Vector2<T> & b )
 {
-    if constexpr ( std::is_same_v<T, float> || std::is_same_v<T, double> )
-        return MR::atan2( std::abs( cross( a, b ) ), dot( a, b ) );
-    else
-        return std::atan2( std::abs( cross( a, b ) ), dot( a, b ) );
+    return MR::atan2( std::abs( cross( a, b ) ), dot( a, b ) );
     // this version is slower and less precise
     //return std::acos( std::clamp( dot( a.normalized(), b.normalized() ), T(-1), T(1) ) );
 }

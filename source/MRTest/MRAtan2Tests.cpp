@@ -66,6 +66,17 @@ TEST( MRMesh, Atan2Special )
     EXPECT_EQ( MR::atan2( 0.0f, -1.0f ), PI_F );
 }
 
+TEST( MRMesh, Atan2Forwarding )
+{
+    // argument types other than two floats or two doubles go to std::atan2, keeping its result type
+    static_assert( std::is_same_v<decltype( MR::atan2( 1, 2 ) ), decltype( std::atan2( 1, 2 ) )> );
+    static_assert( std::is_same_v<decltype( MR::atan2( 1.0f, 2.0 ) ), decltype( std::atan2( 1.0f, 2.0 ) )> );
+    static_assert( std::is_same_v<decltype( MR::atan2( 1.0L, 2.0L ) ), long double> );
+    EXPECT_EQ( MR::atan2( 1, 2 ), std::atan2( 1, 2 ) );
+    EXPECT_EQ( MR::atan2( 1.0f, -2.0 ), std::atan2( 1.0f, -2.0 ) );
+    EXPECT_EQ( MR::atan2( -1.0L, 2.0L ), std::atan2( -1.0L, 2.0L ) );
+}
+
 TEST( MRMesh, AngleUsesAtan2 )
 {
     EXPECT_NEAR( angle( Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) ), PI2_F, 1e-7f );

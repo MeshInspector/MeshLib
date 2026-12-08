@@ -5,6 +5,7 @@
 #include <MRMesh/MRSphere.h>
 #include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
+#include <cfloat>
 #include <cstdint>
 #include <random>
 
@@ -654,7 +655,7 @@ TEST( MRMesh, RefineCone )
 }
 
 // on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle,
-// with the apex at most maxApexRatio times the size of the points away; with axes in various directions
+// with the apex at most sqrt( halfLength * radius / roundingEps ) away; with axes in various directions
 TEST( MRMesh, RefineConeOnCylinder )
 {
     std::mt19937 gen( 0 );
@@ -672,12 +673,13 @@ TEST( MRMesh, RefineConeOnCylinder )
                 pts.push_back( c + std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v + 0.2 * j * a );
         const Vector3d tilted = ( a + 0.05 * u ).normalized();
         const Cone3d start( Line3d( c - 3 * tilted, tilted ), 0.3, 1 );
-        for ( double ratio : { 1e6, 1e3 } )
+        for ( double eps : { DBL_EPSILON, double( FLT_EPSILON ) } )
         {
-            const auto res = refineCone( pts, start, 10000, ratio );
+            const auto res = refineCone( pts, start, 10000, eps );
             EXPECT_LT( res.angle, 1e-3 );
             EXPECT_NEAR( std::abs( dot( res.direction(), a ) ), 1, 1e-6 );
-            EXPECT_LE( ( res.apex() - c ).length(), 2 * ratio );
+            // the radius is 1, and the axis point is about in the middle of the points, 0.9 from both ends
+            EXPECT_LE( ( res.apex() - c ).length(), 1.1 * std::sqrt( 0.9 / eps ) + 2 );
             double maxDist = 0;
             for ( const auto& p : pts )
             {
@@ -685,8 +687,8 @@ TEST( MRMesh, RefineConeOnCylinder )
                 const double h = dot( d, res.direction() );
                 maxDist = std::max( maxDist, std::abs( ( d - h * res.direction() ).length() * std::cos( res.angle ) - h * std::sin( res.angle ) ) );
             }
-            // the cone differs from the cylinder by about the size of the points divided by the ratio
-            EXPECT_LT( maxDist, 3 / ratio );
+            // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps )
+            EXPECT_LT( maxDist, 3 * std::sqrt( 0.9 * eps ) );
         }
     }
 }

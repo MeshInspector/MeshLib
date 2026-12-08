@@ -645,9 +645,9 @@ Cylinder3d refineCylinder( const Vector<Vector3d>& points, const Cylinder3d& cyl
     return cylinderSpanning( points, Line3d( c, a ), radius );
 }
 
-Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints, double maxApexRatio )
+Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints, double roundingEps )
 {
-    assert( maxApexRatio > 0 );
+    assert( roundingEps > 0 );
     if ( points.size() < 7 )
         return cone;
     // the axis point at the mean position of the points along the axis, which moves in the plane orthogonal to the given axis
@@ -675,14 +675,17 @@ Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t ma
         angle = -angle;
         a = -a;
     }
-    // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed
-    // maxApexRatio times the size of the points away, where the cone differs from the cylinder little near the points;
+    // the radius is zero at the apex; it is infinitely far at the zero angle (the points of a cylinder), and then it is placed where
+    // the deviation from the cylinder near the points equals what rounding with roundingEps moves the cone there (see the header);
     // so is a farther apex of a slim cone, whose angle then grows
     double apexDist = x[5] / std::tan( angle );
-    double extent = 0;
+    double halfLength = 0, extent = 0;
     for ( const auto& p : points )
+    {
+        halfLength = std::max( halfLength, std::abs( dot( p - c, a ) ) );
         extent = std::max( extent, ( p - c ).length() );
-    const double maxApexDist = maxApexRatio * std::max( extent, std::abs( x[5] ) );
+    }
+    const double maxApexDist = std::max( std::sqrt( halfLength * std::abs( x[5] ) / roundingEps ), extent );
     if ( !( std::abs( apexDist ) <= maxApexDist ) )
     {
         apexDist = maxApexDist;

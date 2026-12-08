@@ -11,6 +11,7 @@
 #include "MRCone3.h"
 #include "MRTorus3.h"
 #include <array>
+#include <cfloat>
 #include <cstdint>
 #include <optional>
 
@@ -165,15 +166,16 @@ private:
 /// the direction of the result is unit, its angle is in [0, pi/2], and its height spans the points;
 /// it can be degenerate, so check its angle: about zero if the points are nearly on a cylinder (then the apex is far away),
 /// and about pi/2 if they are nearly on a plane;
-/// the apex is at most maxApexRatio (positive) times the size away, the larger of the radius at the axis point and the largest distance
-/// from the points to it, where the axis point is the refined one from the mean position of the points along the given axis;
-/// a farther apex is moved there with the same radius at the axis point, so the angle grows, also of a real slim cone; at zero angle
-/// (the points of a cylinder) the cone then differs from the cylinder by about the size divided by maxApexRatio;
-/// a smaller ratio suits a caller rounding the result to float, whose rounding of a far apex moves the cone near the points;
+/// the apex is at most sqrt( halfLength * radius / roundingEps ) away from the axis point, but not nearer than the farthest point, where
+/// the axis point is the refined one from the mean position of the points along the given axis, radius is that of the cone at it,
+/// and halfLength is the largest distance from it to the points along the axis; a farther apex is moved there with the same radius
+/// at the axis point, so the angle grows, also of a real slim cone; this balances the deviation of the cone from the cylinder of the points
+/// of a cylinder, about halfLength * radius / distance, with what rounding the apex and the direction with relative error roundingEps
+/// (positive) moves the cone near the points, about distance * roundingEps: pass FLT_EPSILON for a result kept in float;
 /// given cone is returned as is (e.g. with not-unit direction or the angle outside [0, pi/2]) for fewer than 7 points,
 /// or if the minimization gives not finite values or zero axis;
 /// more than maxPoints points are treated as in refineTorus (the minimization has 7 parameters here)
-[[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000, double maxApexRatio = 1e6 );
+[[nodiscard]] MRMESH_API Cone3d refineCone( const Vector<Vector3d>& points, const Cone3d& cone, size_t maxPoints = 10000, double roundingEps = DBL_EPSILON );
 
 /// calls f( i ) for one index i from each of maxNum equal ranges of [0, size) if size > maxNum, otherwise for every index;
 /// the index in a range is pseudo-random, because indices with a constant step can take one row of a regular grid; the generator is the same on all platforms

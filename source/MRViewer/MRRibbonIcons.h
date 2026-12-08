@@ -84,7 +84,8 @@ private:
         };
         MR_MAKE_FLAG_OPERATORS_IN_CLASS( AvailableColor )
 
-        std::filesystem::path pathDirectory;
+        // folder of these icons in <resources directory>/resource
+        const char* folder = nullptr;
         // first - min size, second - max size
         std::pair<Sizes, Sizes> minMaxSizes;
         AvailableColor availableColor = AvailableColor::White;

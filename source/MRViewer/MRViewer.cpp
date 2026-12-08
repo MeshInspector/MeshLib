@@ -997,6 +997,7 @@ int Viewer::launchInit_( const LaunchParams& params )
 #ifndef __EMSCRIPTEN__
     glfwWindowHint( GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE );
     glfwWindowHint( GLFW_FOCUS_ON_SHOW, GLFW_TRUE );
+    glfwWindowHint( GLFW_CENTER_CURSOR, GLFW_FALSE ); // a new full screen window must not move the mouse cursor to its center
     glfwWindowHint( GLFW_TRANSPARENT_FRAMEBUFFER, params.enableTransparentBackground );
 #endif
 

@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <span>
 
@@ -223,14 +224,20 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float
         return { cmd.radii.isFinite() && std::isfinite( cmd.xAxisRot ) ? p2 : Vector2f::diagonal( cQuietNan ) };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
+    // a small arc is its chord if it deviates from it (by at most max radius * lam) less than its points are rounded, e.g. with a radius 1e8 times the chord
+    if ( !cmd.largeArc && std::max( r.x, r.y ) * lam < std::numeric_limits<float>::epsilon() * ( c.length() + std::max( r.x, r.y ) ) )
+        return { p2 };
 
-    constexpr auto angle2 = [] ( auto v ) { return std::atan2( v.y, v.x ); };
-    auto th1 = angle2( div( +p0_ - c_, r ) );
-    auto th2 = angle2( div( -p0_ - c_, r ) );
-    if ( cmd.sweep && th2 < th1 )
-        th2 += 2.f * PI_F;
-    if ( !cmd.sweep && th1 < th2 )
-        th2 -= 2.f * PI_F;
+    const auto u = div( +p0_ - c_, r );
+    const auto v = div( -p0_ - c_, r );
+    const auto th1 = std::atan2( u.y, u.x );
+    // the flags that chose the center give the size and direction of the arc, so only the unsigned angle is computed:
+    // two atan2 calls, or the sign of a tiny cross product, may make a very flat arc a full circle
+    auto dth = angle( u, v );
+    if ( cmd.largeArc )
+        dth = 2.f * PI_F - dth;
+    if ( !cmd.sweep )
+        dth = -dth;
 
     auto results = getEllipsePoints( {
         .cx = c.x,
@@ -238,7 +245,7 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float
         .rx = r.x,
         .ry = r.y,
         .a0 = th1,
-        .a1 = th2,
+        .a1 = th1 + dth,
         .tolerance = tolerance,
     } );
     if ( phi != 0.f )

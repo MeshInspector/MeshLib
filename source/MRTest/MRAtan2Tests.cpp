@@ -15,11 +15,11 @@ namespace
 
 /// |v - ref| in units of the last place of ref in type T
 template <typename T>
-double ulpError( T v, double ref )
+double ulpError( T v, long double ref )
 {
     const T r = T( ref );
     const double ulp = double( std::nextafter( std::abs( r ), std::numeric_limits<T>::infinity() ) - std::abs( r ) );
-    return std::abs( double( v ) - ref ) / ulp;
+    return double( std::abs( (long double)v - ref ) ) / ulp;
 }
 
 template <typename T>
@@ -32,7 +32,10 @@ void checkAtan2( double maxUlp )
     {
         const double a = ang( rng ), m = std::pow( 10.0, lg( rng ) );
         const T y = T( m * std::sin( a ) ), x = T( m * std::cos( a ) );
-        worst = std::max( worst, ulpError( MR::atan2( y, x ), std::atan2( double( y ), double( x ) ) ) );
+        // a wider type than T makes the reference nearly exact
+        const long double ref = sizeof( T ) < sizeof( double ) ? (long double)std::atan2( double( y ), double( x ) )
+            : std::atan2( (long double)y, (long double)x );
+        worst = std::max( worst, ulpError( MR::atan2( y, x ), ref ) );
     }
     EXPECT_LE( worst, maxUlp );
 }
@@ -41,14 +44,15 @@ void checkAtan2( double maxUlp )
 
 TEST( MRMesh, Atan2Float )
 {
-    // the reference is double std::atan2, far more precise than float
     checkAtan2<float>( 0.6 );
 }
 
 TEST( MRMesh, Atan2Double )
 {
-    // the reference is std::atan2 itself, with its own error of up to about 1 ulp
-    checkAtan2<double>( 4 );
+    if constexpr ( sizeof( long double ) > sizeof( double ) )
+        checkAtan2<double>( 0.8 );
+    else // the reference is std::atan2 itself, with its own error of up to about 1.4 ulp
+        checkAtan2<double>( 2.5 );
 }
 
 TEST( MRMesh, Atan2Special )

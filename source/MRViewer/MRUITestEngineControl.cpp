@@ -70,11 +70,11 @@ static std::string_view entryDisabledReason( const TestEngine::Entry& entry )
 }
 
 // The text shown by the widget of an internal entry, if it differs from the entry name.
-static std::string_view entryLabel( const TestEngine::Entry& entry )
+static std::string_view entryCaption( const TestEngine::Entry& entry )
 {
     return std::visit( MR::overloaded{
-        []( const TestEngine::ButtonEntry& e ) -> std::string_view { return e.label; },
-        []( const TestEngine::ValueEntry& e )  -> std::string_view { return e.label; },
+        []( const TestEngine::ButtonEntry& e ) -> std::string_view { return e.caption; },
+        []( const TestEngine::ValueEntry& e )  -> std::string_view { return e.caption; },
         []( const TestEngine::GroupEntry& )    -> std::string_view { return {}; },
     }, entry.value );
 }
@@ -151,7 +151,7 @@ Expected<std::vector<TypedEntry>> listEntries( const std::vector<std::string>& p
             .name = elem.first,
             .type = typeOf( elem.second ),
             .status = composeStatus( entryDisabledReason( elem.second ) ),
-            .label = std::string( entryLabel( elem.second ) ),
+            .caption = std::string( entryCaption( elem.second ) ),
         } );
     }
     return ret;
@@ -165,7 +165,7 @@ static void walkAll( std::vector<std::string>& pathStack,
         .name   = pathStack.back(),
         .type   = typeOf( entry ),
         .status = composeStatus( entryDisabledReason( entry ) ),
-        .label  = std::string( entryLabel( entry ) ),
+        .caption = std::string( entryCaption( entry ) ),
     };
     out.emplace_back( pathStack, std::move( te ) );
 

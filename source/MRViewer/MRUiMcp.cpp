@@ -40,8 +40,8 @@ static nlohmann::json entryToJson( const UI::TestEngine::Control::TypedEntry& en
         { "type", mcpTypeStr( entry.type ) },
         { "status", entry.status },
     } );
-    if ( !entry.label.empty() )
-        ret["label"] = entry.label;
+    if ( !entry.caption.empty() )
+        ret["caption"] = entry.caption;
     return ret;
 }
 
@@ -79,7 +79,7 @@ static nlohmann::json mcpToolListAllUiEntries( const nlohmann::json& args )
     for ( const auto& pe : list )
     {
         if ( !filter.empty() && toLower( pe.second.name ).find( filter ) == std::string::npos
-            && toLower( pe.second.label ).find( filter ) == std::string::npos )
+            && toLower( pe.second.caption ).find( filter ) == std::string::npos )
             continue;
         auto entry = entryToJson( pe.second );
         entry["path"] = pe.first;
@@ -184,7 +184,7 @@ static constexpr std::string_view kPathSemantics =
     "`type`: `button` | `group` | `int` | `uint` | `float` | `string`.\n"
     "`status`: `\"available\"` | `\"disabled: <reason>\"` (widget greyed out) | "
     "`\"disabled: blocked by modal '<name>'\"` (dismiss the modal first; a group says so when nothing in it accepts input).\n"
-    "`label`: the caption of the widget in the UI language, given only if it differs from `name`, e.g. for ribbon tools and tabs, "
+    "`caption`: the text of the widget in the UI language, given only if it differs from `name`, e.g. for ribbon tools and tabs, "
     "whose `name` is the same in all languages.\n\n";
 
 // Appended to the descriptions of the tools that send an input.
@@ -282,7 +282,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
-                .addMemberOpt( "label", Schema::String{} )
+                .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListUiEntries,
         /*readOnly*/true
@@ -292,7 +292,7 @@ MR_ON_INIT{
         /*id*/"ui_listAllEntries",
         /*name*/"List UI entries (full subtree)",
         /*desc*/withPreamble( "Flat depth-first dump of every entry in the subtree at `path` (omit or empty = whole tree). Each row carries its own `path`, so tree structure is recoverable. Prefer this for first-contact exploration; use `ui_listEntries` for a single level after a state change. "
-            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name or label contains it, ignoring case." ),
+            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name or caption contains it, ignoring case." ),
         /*input_schema*/Schema::Object{}
             .addMemberOpt( "path", Schema::Array( Schema::String{} ) )
             .addMemberOpt( "filter", Schema::String{} ),
@@ -302,7 +302,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
-                .addMemberOpt( "label", Schema::String{} )
+                .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListAllUiEntries,
         /*readOnly*/true

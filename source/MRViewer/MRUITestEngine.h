@@ -29,7 +29,7 @@ struct EntryAttributes
     bool ignoreBlockingModal = false;
 
     // The text that the widget shows, if it differs from the entry name, e.g. a translated caption. Only read during the call.
-    std::string_view label;
+    std::string_view caption;
 };
 
 namespace detail
@@ -139,7 +139,7 @@ struct ButtonEntry
     std::string disabledReason;
 
     // The text shown on the button on the last frame, if it differs from the entry name.
-    std::string label;
+    std::string caption;
 
     static constexpr std::string_view kindName = "button";
 };
@@ -183,7 +183,7 @@ struct ValueEntry
     std::string disabledReason;
 
     // The text shown by the widget on the last frame, if it differs from the entry name.
-    std::string label;
+    std::string caption;
 
     static constexpr std::string_view kindName = "value";
 };

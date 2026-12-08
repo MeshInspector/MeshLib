@@ -285,7 +285,7 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
     const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
     pressed = UI::TestEngine::createButton(
         item.item->name(),
-        { .disabledReason = requirements, .label = caption == item.item->name() ? std::string_view{} : caption } ) || pressed; // Must not short-circuit.
+        { .disabledReason = requirements, .caption = caption == item.item->name() ? std::string_view{} : caption } ) || pressed; // Must not short-circuit.
     pressed = pressed || params.forcePressed;
 
     float fontScale = 1.f;

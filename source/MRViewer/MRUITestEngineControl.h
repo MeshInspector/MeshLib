@@ -54,7 +54,7 @@ struct TypedEntry
     std::string status;
 
     // The text that the widget shows, in the UI language, if it differs from `name`; otherwise empty.
-    std::string label;
+    std::string caption;
 };
 
 // Returns the elements of `path` combined into a single string.

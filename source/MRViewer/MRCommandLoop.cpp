@@ -142,8 +142,10 @@ void CommandLoop::removeCommands( bool closeLoop, std::string closeReason )
     std::vector<std::shared_ptr<Command>> droppedCommands;
     {
         std::unique_lock<std::mutex> lock( inst.mutex_ );
-        // the first reason is the cause, the shutdown that follows it gives none
-        if ( !closeLoop || !inst.queueClosed_ )
+        // a given reason stays until the loop is reopened: the shutdown that follows the cause gives none
+        if ( !closeLoop )
+            inst.closeReason_.clear();
+        else if ( inst.closeReason_.empty() )
             inst.closeReason_ = std::move( closeReason );
         inst.queueClosed_ = closeLoop;
         while ( !inst.commands_.empty() )

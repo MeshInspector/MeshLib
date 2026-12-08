@@ -442,19 +442,7 @@ int launchDefaultViewer( const Viewer::LaunchParams& params, const ViewerSetup& 
         firstLaunch = false;
     }
 
-    auto res = protectedLaunchPhase( [&]
-    {
-        try
-        {
-            return viewer.launch( params );
-        }
-        catch ( const std::exception& e )
-        {
-            // the threads waiting in CommandLoop, e.g. MCP calls, get the reason instead of a bare stop
-            CommandLoop::removeCommands( true, fmt::format( "exception in the event loop: {}", e.what() ) );
-            throw;
-        }
-    } );
+    auto res = protectedLaunchPhase( [&] { return viewer.launch( params ); } );
     postLaunchDefaultViewer( params, setup );
     return res;
 }
@@ -1099,8 +1087,22 @@ void Viewer::launchEventLoop()
     spdlog::info( "Launching event loop" );
 
     // Rendering loop
-    while ( !windowShouldClose() )
-        runEventLoopIteration();
+    try
+    {
+        while ( !windowShouldClose() )
+            runEventLoopIteration();
+    }
+    // the loop is over: the threads waiting in CommandLoop, e.g. MCP calls, get the reason instead of a bare stop
+    catch ( const std::exception& e )
+    {
+        CommandLoop::removeCommands( true, fmt::format( "exception in the event loop: {}", e.what() ) );
+        throw;
+    }
+    catch ( ... )
+    {
+        CommandLoop::removeCommands( true, "unknown exception in the event loop" );
+        throw;
+    }
 }
 
 void Viewer::runEventLoopIteration( double maxWaitSec )

@@ -72,7 +72,8 @@ public:
 
     // Clears the queue without executing the commands
     // if closeLoop is true, does not accept any new commands;
-    // closeReason, if given, is added to the error that the blocked and the later callers of runCommandFromGUIThread get
+    // closeReason, if given, is added to the error that the blocked and the later callers of runCommandFromGUIThread get,
+    // until the loop is reopened with closeLoop = false
     MRVIEWER_API static void removeCommands( bool closeLoop, std::string closeReason = {} );
 
 private:

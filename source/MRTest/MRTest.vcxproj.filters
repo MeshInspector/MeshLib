@@ -442,6 +442,9 @@
     <ClCompile Include="MRViewportIdTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRCommandLoopTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRViewportTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

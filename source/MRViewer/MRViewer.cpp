@@ -442,7 +442,19 @@ int launchDefaultViewer( const Viewer::LaunchParams& params, const ViewerSetup& 
         firstLaunch = false;
     }
 
-    auto res = protectedLaunchPhase( [&] { return viewer.launch( params ); } );
+    auto res = protectedLaunchPhase( [&]
+    {
+        try
+        {
+            return viewer.launch( params );
+        }
+        catch ( const std::exception& e )
+        {
+            // the threads waiting in CommandLoop, e.g. MCP calls, get the reason instead of a bare stop
+            CommandLoop::removeCommands( true, fmt::format( "exception in the event loop: {}", e.what() ) );
+            throw;
+        }
+    } );
     postLaunchDefaultViewer( params, setup );
     return res;
 }

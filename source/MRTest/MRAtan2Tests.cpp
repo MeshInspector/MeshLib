@@ -73,8 +73,8 @@ TEST( MRMesh, Atan2Special )
 TEST( MRMesh, Atan2FloatInfinity )
 {
     const float inf = std::numeric_limits<float>::infinity();
-    for ( float y : { inf, -inf, 1.0f, -1.0f, 0.0f } )
-        for ( float x : { inf, -inf, 1.0f, -1.0f, 0.0f } )
+    for ( float y : { inf, -inf, 3e38f, 1.0f, -1.0f, 0.0f } )
+        for ( float x : { inf, -inf, 3e38f, 1.0f, -1.0f, 0.0f } )
         {
             // the reference is double: float atan2 in Apple libm and musl rounds pi/2 and pi toward zero
             EXPECT_EQ( MR::atan2( y, x ), float( std::atan2( double( y ), double( x ) ) ) ) << y << ' ' << x;

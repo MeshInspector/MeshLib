@@ -21,9 +21,13 @@ namespace detail
 template <typename T>
 [[nodiscard]] inline T atan2Float( T yT, T xT )
 {
-    // infinities become a finite value far above FLT_MAX, which gives the std::atan2 results for them (pi/2, pi/4, pi)
-    const double y = std::min( std::abs( double( yT ) ), 1e300 ), x = xT;
-    const double ax = std::min( std::abs( x ), 1e300 );
+    // infinities become FLT_MAX * 1e260, which gives the std::atan2 results for them (0, pi/2, pi/4, pi...);
+    // all in int32 bit patterns: GCC turns std::min with a constant and bool->double into branches, which stop vectorizing
+    static_assert( std::is_same_v<T, float> );
+    const auto iy = std::bit_cast<std::int32_t>( std::abs( yT ) ), ix = std::bit_cast<std::int32_t>( std::abs( xT ) );
+    const auto cy = std::min( iy, std::int32_t( 0x7F7FFFFF ) ), cx = std::min( ix, std::int32_t( 0x7F7FFFFF ) ); // FLT_MAX
+    const double y = double( std::bit_cast<float>( cy ) ) * ( 1 + 1e260 * double( iy - cy ) ), x = xT; // iy - cy is 1 only for infinity
+    const double ax = double( std::bit_cast<float>( cx ) ) * ( 1 + 1e260 * double( ix - cx ) );
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
     const double big = 0.5 - std::copysign( 0.5, 0.41421356237309503 * mx - mn ); // atan(t) = pi/4 + atan((t-1)/(t+1)); 0 if x == y == 0
     const double num = mn - big * mx;
@@ -72,9 +76,10 @@ template <typename T>
 {
     const double y = std::abs( yIn ), ax = std::abs( x );
     const double mx = std::max( ax, y ), mn = std::min( ax, y );
-    // exact scaling by a power of 2 to mx in [1, 4), which keeps Dekker's split away from overflow
-    const auto ex = std::int64_t( std::bit_cast<std::uint64_t>( mx ) >> 52 );
-    const double scale = std::bit_cast<double>( std::uint64_t( std::clamp<std::int64_t>( 2046 - ex, 1, 2046 ) ) << 52 );
+    // exact scaling by a power of 2 to mx in [1, 4), which keeps Dekker's split away from overflow;
+    // the max with DBL_MIN is for the largest exponent: a 64-bit integer clamp would stop GCC from vectorizing (no such SSE2 compare)
+    const auto ex = std::bit_cast<std::uint64_t>( mx ) >> 52;
+    const double scale = std::max( std::bit_cast<double>( ( 2046 - ex ) << 52 ), 2.2250738585072014e-308 );
     const double mxs = mx * scale, mns = mn * scale;
     const double big = 0.5 - std::copysign( 0.5, 0.41421356237309503 * mxs - mns ); // atan(t) = pi/4 + atan((t-1)/(t+1)); 0 if x == y == 0
     double nh, nl, dh, dl;
@@ -116,7 +121,7 @@ template <typename T>
 /// for two float or two double arguments it has no branches and vectorizes, so in loops it is faster than std::atan2,
 /// with max error 0.51 ulp for float and below 0.7 ulp for double (up to 1.8 ulp for subnormal results);
 /// these two paths support infinities only for float and NaNs not at all (a NaN y can give a finite result);
-/// other argument types, MSVC builds and double in GCC x86-64 builds without FMA call std::atan2
+/// other argument types and MSVC builds call std::atan2
 template <typename Y, typename X>
 [[nodiscard]] inline auto atan2( Y y, X x )
 {
@@ -126,12 +131,7 @@ template <typename Y, typename X>
     constexpr bool ownFloat = false, ownDouble = false;
 #else
     constexpr bool ownFloat = std::is_same_v<Y, float> && std::is_same_v<X, float>;
-#if defined( __GNUC__ ) && !defined( __clang__ ) && defined( __x86_64__ ) && !defined( __FMA__ )
-    // GCC on x86-64 without FMA: Dekker's product makes the double version slower than glibc atan2 (0.64-0.92x with GCC 12-16)
-    constexpr bool ownDouble = false;
-#else
     constexpr bool ownDouble = std::is_same_v<Y, double> && std::is_same_v<X, double>;
-#endif
 #endif
     if constexpr ( ownFloat )
         return detail::atan2Float( y, x );

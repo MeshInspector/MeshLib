@@ -1484,7 +1484,7 @@ TEST( MRMesh, CutTrianglePredicatesDefinedAlike )
             const auto pts = layout( 0, ids );
             for ( int k = 0; k < 3; ++k )
             {
-                if ( cTrialDivisor > 1 && ( numSets + k ) % 9 != 0 )
+                if ( ( numSets + k ) % 9 != 0 && cTrialDivisor > 1 )
                     continue;
                 auto p = alike[1];
                 p.wedge = k == 0 ? alike[0].wedge : ( k == 1 ? std::array{ alike[0].wedge[1], alike[0].wedge[0] } : std::array<PreciseVertCoords, 2>{} );

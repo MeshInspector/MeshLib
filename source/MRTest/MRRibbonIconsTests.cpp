@@ -115,6 +115,7 @@ TEST( MRViewer, RibbonIconsSvg )
     EXPECT_EQ( find( "Tool", 33 ), std::pair( 33, Color::blue() ) ); // the drawing instead of upscaling the PNG
     EXPECT_EQ( find( "Tool", 40 ), std::pair( 40, Color::blue() ) ); // the 32-pixel drawing
     EXPECT_EQ( find( "Tool", 20 ), std::pair( 20, Color::red() ) ); // the 16-pixel drawing
+    EXPECT_EQ( find( "Tool", 23 ), std::pair( 23, Color::blue() ) ); // the drawing nearest by ratio, even if bigger
     EXPECT_EQ( find( "Tool", 12 ), std::pair( 12, Color::red() ) ); // the smallest drawing
     EXPECT_EQ( find( "Only", 24 ), std::pair( 24, Color::blue() ) );
     EXPECT_EQ( find( "Only", 24, RibbonIcons::ColorType::White ), std::pair( 24, Color::white() ) );

@@ -34,7 +34,7 @@ public:
     // this should be called once before program stops (called in RibbonMenu::shutdown)
     MRVIEWER_API static void free();
     // finds icon with best fitting size, if there is no returns nullptr:
-    // a PNG from 100% to 105% of the width, else the SVG drawing rasterized at the width on first request,
+    // a PNG from 100% to 105% of the width, else the SVG drawing of the nearest design size rasterized at the width on first request,
     // else the smallest PNG bigger than 95% of the width or the biggest one
     MRVIEWER_API static const ImGuiImage* findByName( const std::string& name, float width, 
                                                       ColorType colorType, IconType iconType );

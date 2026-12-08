@@ -7,6 +7,7 @@
 #include "MRVarBigInt.h"
 #include "MRDivRound.h"
 #include "MRBox.h"
+#include <limits>
 #include <optional>
 
 namespace MR
@@ -578,11 +579,13 @@ class PerturbedCoords
 public:
     explicit PerturbedCoords( std::initializer_list<const SweepPoint *> ps )
     {
+        ids_.fill( VertId( std::numeric_limits<int>::max() ) ); // after every id once sorted, and sorting all keeps GCC's bounds check quiet
+        auto end = ids_.begin();
         for ( const auto * p : ps )
             for ( int i = 0; i < ( isCrossing( *p ) ? 4 : 1 ); ++i )
-                ids_[numIds_++] = ( *p )[i].id;
-        std::sort( ids_.begin(), ids_.begin() + numIds_ );
-        numIds_ = int( std::unique( ids_.begin(), ids_.begin() + numIds_ ) - ids_.begin() );
+                if ( std::find( ids_.begin(), end, ( *p )[i].id ) == end )
+                    *end++ = ( *p )[i].id;
+        std::sort( ids_.begin(), ids_.end() );
     }
 
     Homogeneous<PerturbedPoly> operator()( const SweepPoint & p ) const
@@ -603,7 +606,6 @@ public:
 
 private:
     std::array<VertId, 12> ids_;
-    int numIds_ = 0;
 };
 
 /// the sign of the lowest term of the sum of the given products, which must not be zero

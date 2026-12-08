@@ -4,6 +4,9 @@
 #include "MRIOFilters.h"
 #include "MRStringConvert.h"
 #include "MRMesh.h"
+#include "MRObjectMesh.h"
+#include "MRObjectSave.h"
+#include "MRObjectsAccess.h"
 #include "MRUniqueTemporaryFolder.h"
 #include "MRZip.h"
 #include "MRTimer.h"
@@ -32,14 +35,14 @@ constexpr const char * sUnitNames[(int)LengthUnit::_count] =
 };
 
 template<typename I>
-Vector<int, I> makePalette( const Vector<Color, I>& colors, const TypedBitSet<I>& validColors, std::ostream& out )
+Vector<int, I> makePalette( const Vector<Color, I>& colors, const TypedBitSet<I>& validColors, std::ostream& out, int id )
 {
     MR_TIMER;
     Vector<int, I> res( colors.size() );
 
     HashMap<Color, int> hmap;
     int nextPaletteCell = 0;
-    out << "    <m:colorgroup id=\"1\">\n";
+    out << "    <m:colorgroup id=\"" << id << "\">\n";
     for ( I i : validColors )
     {
         if ( i >= colors.endId() )
@@ -59,35 +62,73 @@ Vector<int, I> makePalette( const Vector<Color, I>& colors, const TypedBitSet<I>
     return res;
 }
 
-} // anonymous namespace
-
-template<typename MeshType>
-static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out, const SaveSettings & settings );
-
-template<typename MeshType>
-static Expected<void> toModel3mfImpl( const MeshType & mesh, const std::filesystem::path & file, const SaveSettings & settings )
+void writeModelBegin( std::ostream & out, const std::optional<LengthUnit> & lengthUnit )
 {
-    std::ofstream out( file, std::ofstream::binary );
-    if ( !out )
-        return unexpected( std::string( "Cannot open file for writing " ) + utf8string( file ) );
-
-    return toModel3mfImpl( mesh, out, settings );
-}
-
-template<typename MeshType>
-static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out, const SaveSettings & settings )
-{
-    MR_TIMER;
-
-    assert( !settings.lengthUnit || *settings.lengthUnit < LengthUnit::_count );
-    const char * unitName = 
-        sUnitNames[int( settings.lengthUnit ? *settings.lengthUnit : LengthUnit::millimeters )];
+    assert( !lengthUnit || *lengthUnit < LengthUnit::_count );
+    const char * unitName = sUnitNames[int( lengthUnit ? *lengthUnit : LengthUnit::millimeters )];
 
     out <<
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<model unit=\"" << unitName << "\" xml:lang=\"en-US\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n"
         "  <resources>\n";
+}
 
+void writeBuildBegin( std::ostream & out )
+{
+    out <<
+        "  </resources>\n"
+        "  <build>\n";
+}
+
+void writeBuildItem( std::ostream & out, int objectId, const AffineXf3d & xf )
+{
+    const auto & A = xf.A;
+    const auto & b = xf.b;
+    out << fmt::format(
+        "    <item objectid=\"{}\" transform=\"{} {} {} {} {} {} {} {} {} {} {} {}\" />\n",
+        objectId,
+        A.x.x, A.y.x, A.z.x,
+        A.x.y, A.y.y, A.z.y,
+        A.x.z, A.y.z, A.z.z,
+        b.x,   b.y,   b.z );
+}
+
+void writeModelEnd( std::ostream & out )
+{
+    out <<
+        "  </build>\n"
+        "</model>\n";
+}
+
+std::string xmlEscaped( const std::string & s )
+{
+    std::string res;
+    res.reserve( s.size() );
+    for ( char c : s )
+    {
+        switch ( c )
+        {
+        case '&': res += "&amp;"; break;
+        case '<': res += "&lt;"; break;
+        case '>': res += "&gt;"; break;
+        case '"': res += "&quot;"; break;
+        default:
+            // other control characters are not allowed in XML 1.0
+            if ( (unsigned char)c >= 0x20 || c == '\t' )
+                res += c;
+        }
+    }
+    return res;
+}
+
+/// writes the resources of one mesh: the color group with id=(objectId-1) if any color is given, and the object itself;
+/// settings.xf is ignored here
+template<typename MeshType>
+Expected<void> writeObject( const MeshType & mesh, std::ostream & out, const SaveSettings & settings, int objectId, const std::string & name = {} )
+{
+    MR_TIMER;
+    const int colorsId = objectId - 1;
+    const auto nameAttr = name.empty() ? std::string{} : " name=\"" + xmlEscaped( name ) + "\"";
 
     const auto vertRenumber = getVertRenumber( mesh, settings.onlyValidPoints );
     const int numPoints = vertRenumber.sizeVerts();
@@ -100,27 +141,28 @@ static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out,
     Vector<int, FaceId> facePalette;
     if ( saveColors )
     {
-        vertPalette = makePalette( *settings.colors, validVerts( mesh ), out );
-        out << "    <object id=\"2\" type=\"model\">\n";
+        vertPalette = makePalette( *settings.colors, validVerts( mesh ), out, colorsId );
+        out << fmt::format( "    <object id=\"{}\"{} type=\"model\">\n", objectId, nameAttr );
     }
     else if ( savePrimColors )
     {
-        facePalette = makePalette( *settings.primitiveColors, validFaces( mesh ), out );
-        out << "    <object id=\"2\" type=\"model\">\n";
+        facePalette = makePalette( *settings.primitiveColors, validFaces( mesh ), out, colorsId );
+        out << fmt::format( "    <object id=\"{}\"{} type=\"model\">\n", objectId, nameAttr );
     }
     else if ( settings.solidColor )
     {
         out <<
             fmt::format(
-            "    <m:colorgroup id=\"1\">\n"
+            "    <m:colorgroup id=\"{}\">\n"
             "      <m:color color=\"#{:02X}{:02X}{:02X}{:02X}\" />\n"
             "    </m:colorgroup>\n"
-            "    <object id=\"2\" type=\"model\" pid=\"1\" pindex=\"0\">\n",
-                settings.solidColor->r, settings.solidColor->g, settings.solidColor->b, settings.solidColor->a );
+            "    <object id=\"{}\"{} type=\"model\" pid=\"{}\" pindex=\"0\">\n",
+                colorsId,
+                settings.solidColor->r, settings.solidColor->g, settings.solidColor->b, settings.solidColor->a,
+                objectId, nameAttr, colorsId );
     }
     else
-        out << "    <object id=\"2\" type=\"model\">\n";
-
+        out << fmt::format( "    <object id=\"{}\"{} type=\"model\">\n", objectId, nameAttr );
 
     // write vertices
     out <<
@@ -161,15 +203,15 @@ static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out,
             continue;
         if ( saveColors )
         {
-            out << fmt::format( "          <triangle p1=\"{}\" p2=\"{}\" p3=\"{}\" pid=\"1\" v1=\"{}\" v2=\"{}\" v3=\"{}\" />\n",
-                getAt( vertPalette, vs[0] ), getAt( vertPalette, vs[1] ), getAt( vertPalette, vs[2] ),
+            out << fmt::format( "          <triangle p1=\"{}\" p2=\"{}\" p3=\"{}\" pid=\"{}\" v1=\"{}\" v2=\"{}\" v3=\"{}\" />\n",
+                getAt( vertPalette, vs[0] ), getAt( vertPalette, vs[1] ), getAt( vertPalette, vs[2] ), colorsId,
                 v[0], v[1], v[2] );
         }
         else if ( savePrimColors )
         {
             auto p = getAt( facePalette, f );
-            out << fmt::format( "          <triangle p1=\"{}\" p2=\"{}\" p3=\"{}\" pid=\"1\" v1=\"{}\" v2=\"{}\" v3=\"{}\" />\n",
-                p, p, p, v[0], v[1], v[2] );
+            out << fmt::format( "          <triangle p1=\"{}\" p2=\"{}\" p3=\"{}\" pid=\"{}\" v1=\"{}\" v2=\"{}\" v3=\"{}\" />\n",
+                p, p, p, colorsId, v[0], v[1], v[2] );
         }
         else
         {
@@ -183,24 +225,23 @@ static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out,
     out <<
         "        </triangles>\n"
         "      </mesh>\n"
-        "    </object>\n"
-        "  </resources>\n";
+        "    </object>\n";
+    return {};
+}
 
-    AffineXf3d xf;
-    if ( settings.xf )
-        xf = *settings.xf;
-    const auto & A = xf.A;
-    const auto & b = xf.b;
-    out << fmt::format(
-        "  <build>\n"
-        "    <item objectid=\"2\" transform=\"{} {} {} {} {} {} {} {} {} {} {} {}\" />\n"
-        "  </build>\n", A.x.x, A.y.x, A.z.x,
-                        A.x.y, A.y.y, A.z.y,
-                        A.x.z, A.y.z, A.z.z,
-                        b.x,   b.y,   b.z );
+} // anonymous namespace
 
-    out <<
-        "</model>\n";
+template<typename MeshType>
+static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out, const SaveSettings & settings )
+{
+    MR_TIMER;
+
+    writeModelBegin( out, settings.lengthUnit );
+    if ( auto maybeDone = writeObject( mesh, out, settings, 2 ); !maybeDone )
+        return maybeDone;
+    writeBuildBegin( out );
+    writeBuildItem( out, 2, settings.xf ? *settings.xf : AffineXf3d{} );
+    writeModelEnd( out );
 
     if ( !out )
         return unexpected( std::string( "Error saving in 3MF model-format" ) );
@@ -210,7 +251,18 @@ static Expected<void> toModel3mfImpl( const MeshType & mesh, std::ostream & out,
 }
 
 template<typename MeshType>
-static Expected<void> to3mfImpl( const MeshType & mesh, const std::filesystem::path& file, const SaveSettings & settings )
+static Expected<void> toModel3mfImpl( const MeshType & mesh, const std::filesystem::path & file, const SaveSettings & settings )
+{
+    std::ofstream out( file, std::ofstream::binary );
+    if ( !out )
+        return unexpected( std::string( "Cannot open file for writing " ) + utf8string( file ) );
+
+    return toModel3mfImpl( mesh, out, settings );
+}
+
+/// makes .3mf package, where the model is written by the given function( modelFile, progress )
+template<typename F>
+static Expected<void> write3mfPackage( const std::filesystem::path& file, const ProgressCallback & progress, F && writeModel )
 {
     MR_TIMER;
     if ( file.empty() )
@@ -262,13 +314,22 @@ R"(<?xml version="1.0" encoding="utf-8"?>
         if ( !create_directory( dir3D, ec ) )
             return unexpected( "Cannot create subdirectory inside temporary folder" );
 
-        auto settings1 = settings;
-        settings1.progress = subprogress( settings.progress, 0.0f, 0.9f );
-        if ( auto maybeDone = toModel3mfImpl( mesh, dir3D / "3dmodel.model", settings1 ); !maybeDone )
+        if ( auto maybeDone = writeModel( dir3D / "3dmodel.model", subprogress( progress, 0.0f, 0.9f ) ); !maybeDone )
             return unexpected( std::move( maybeDone.error() ) );
     }
 
-    return compressZip( file, scenePath, { .cb = subprogress( settings.progress, 0.9f, 1.0f ) } );
+    return compressZip( file, scenePath, { .cb = subprogress( progress, 0.9f, 1.0f ) } );
+}
+
+template<typename MeshType>
+static Expected<void> to3mfImpl( const MeshType & mesh, const std::filesystem::path& file, const SaveSettings & settings )
+{
+    return write3mfPackage( file, settings.progress, [&]( const std::filesystem::path & modelFile, const ProgressCallback & cb )
+    {
+        auto settings1 = settings;
+        settings1.progress = cb;
+        return toModel3mfImpl( mesh, modelFile, settings1 );
+    } );
 }
 
 Expected<void> toModel3mf( const Mesh & mesh, const std::filesystem::path & file, const SaveSettings & settings )
@@ -306,5 +367,55 @@ MR_ADD_MESH_SAVER( IOFilter( "3D Manufacturing model (.model)", "*.model" ), toM
 MR_ON_INIT { using namespace MR::MeshSave; setMeshSaver( IOFilter( "3D Manufacturing format (.3mf)", "*.3mf" ), { to3mf, nullptr, {} } ); };
 
 } //namespace MeshSave
+
+Expected<void> serializeObjectTreeTo3mf( const Object & object, const std::filesystem::path & file, const SceneSave::Settings & settings )
+{
+    MR_TIMER;
+
+    std::vector<const ObjectMesh *> objs;
+    if ( const auto * objMesh = dynamic_cast<const ObjectMesh *>( &object ); objMesh && objMesh->meshPtr() )
+        objs.push_back( objMesh );
+    const auto descendants = getAllObjectsInTree<ObjectMesh>( const_cast<Object *>( &object ), ObjectSelectivityType::Selectable );
+    for ( const auto & objMesh : descendants )
+        if ( objMesh && objMesh->meshPtr() )
+            objs.push_back( objMesh.get() );
+    if ( objs.empty() )
+        return unexpected( "No meshes to save in 3MF" );
+
+    return MeshSave::write3mfPackage( file, settings.progress, [&]( const std::filesystem::path & modelFile, const ProgressCallback & cb ) -> Expected<void>
+    {
+        std::ofstream out( modelFile, std::ofstream::binary );
+        if ( !out )
+            return unexpected( std::string( "Cannot open file for writing " ) + utf8string( modelFile ) );
+
+        using namespace MeshSave;
+        writeModelBegin( out, settings.lengthUnit );
+        for ( size_t i = 0; i < objs.size(); ++i )
+        {
+            const auto & obj = *objs[i];
+            SaveSettings s;
+            if ( obj.getColoringType() == ColoringType::VertsColorMap && !obj.getVertsColorMap().empty() )
+                s.colors = &obj.getVertsColorMap();
+            else if ( obj.getColoringType() == ColoringType::FacesColorMap && !obj.getFacesColorMap().empty() )
+                s.primitiveColors = &obj.getFacesColorMap();
+            else
+                s.solidColor = obj.getFrontColor( false );
+            s.progress = subprogress( cb, i, objs.size() );
+            // i-th object has id=2*i+2, and its color group has id=2*i+1
+            if ( auto maybeDone = writeObject( *obj.meshPtr(), out, s, int( 2 * i + 2 ), obj.name() ); !maybeDone )
+                return maybeDone;
+        }
+        writeBuildBegin( out );
+        for ( size_t i = 0; i < objs.size(); ++i )
+            writeBuildItem( out, int( 2 * i + 2 ), AffineXf3d( objs[i]->worldXf() ) );
+        writeModelEnd( out );
+
+        if ( !out )
+            return unexpected( std::string( "Error saving in 3MF model-format" ) );
+        return {};
+    } );
+}
+
+MR_ADD_SCENE_SAVER( IOFilter( "3D Manufacturing format (.3mf)", "*.3mf" ), serializeObjectTreeTo3mf )
 
 } //namespace MR

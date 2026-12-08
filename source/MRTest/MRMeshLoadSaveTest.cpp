@@ -23,6 +23,7 @@
 #include <MRMesh/MRPointsLoad.h>
 #include <MRMesh/MRObjectLoad.h>
 #include <MRMesh/MRObjectSave.h>
+#include <MRMesh/MRObjectsAccess.h>
 #include <MRMesh/MRStringConvert.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <MRMesh/MRphmap.h>
@@ -257,6 +258,59 @@ TEST(MRMesh, TriMeshSaveAllFormats)
     EXPECT_GT( std::filesystem::file_size( dir / "tri.3mf" ), 0 );
     EXPECT_TRUE( MeshSave::to3mf( triMesh, dir / "region.3mf", {}, &region ).has_value() );
     EXPECT_GT( std::filesystem::file_size( dir / "region.3mf" ), 0 );
+}
+
+TEST(MRMesh, SaveScene3mf)
+{
+    const auto mesh = Mesh::fromTriangles(
+        VertCoords{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } },
+        Triangulation{ { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v } } );
+
+    Object root;
+    EXPECT_FALSE( serializeObjectTreeTo3mf( root, "empty.3mf" ).has_value() );
+
+    auto a = std::make_shared<ObjectMesh>();
+    a->setName( "A <&> \"a\"" );
+    a->setMesh( std::make_shared<Mesh>( mesh ) );
+    a->setFrontColor( Color( 10, 20, 30 ), false );
+    a->setXf( AffineXf3f::translation( { 1, 2, 3 } ) );
+    root.addChild( a );
+
+    auto b = std::make_shared<ObjectMesh>();
+    b->setName( "B" );
+    b->setMesh( std::make_shared<Mesh>( mesh ) );
+    b->setFacesColorMap( FaceColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ) } );
+    b->setColoringType( ColoringType::FacesColorMap );
+    b->setXf( AffineXf3f::translation( { 0, 0, 5 } ) );
+    a->addChild( b );
+
+    UniqueTemporaryFolder dir;
+    ASSERT_TRUE( dir );
+    const auto file = dir / "scene.3mf";
+    ASSERT_TRUE( SceneSave::getSceneSaver( "*.3mf" ) );
+    const auto saved = ObjectSave::toAnySupportedSceneFormat( root, file, { { .lengthUnit = LengthUnit::inches } } );
+    ASSERT_TRUE( saved.has_value() ) << saved.error();
+
+    const auto loader = SceneLoad::getSceneLoader( "*.3mf" );
+    if ( !loader )
+        return; // built without XML support
+    const auto loaded = loader( file, {} );
+    ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+    EXPECT_EQ( loaded->lengthUnit, LengthUnit::inches );
+    const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
+    ASSERT_EQ( objs.size(), 2 );
+
+    EXPECT_EQ( objs[0]->name(), a->name() );
+    EXPECT_EQ( objs[0]->xf(), a->worldXf() );
+    EXPECT_EQ( objs[0]->getFrontColor( false ), a->getFrontColor( false ) );
+    EXPECT_EQ( objs[0]->meshPtr()->points, mesh.points );
+    EXPECT_EQ( objs[0]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[1]->name(), b->name() );
+    EXPECT_EQ( objs[1]->xf(), b->worldXf() );
+    EXPECT_EQ( objs[1]->getColoringType(), ColoringType::FacesColorMap );
+    EXPECT_EQ( objs[1]->getFacesColorMap(), b->getFacesColorMap() );
+    EXPECT_EQ( objs[1]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
 }
 
 TEST(MRMesh, LoadPlyDuplicatingNonManifoldVertices)

@@ -1101,6 +1101,19 @@ TEST( MRMesh, sosInSphereDegenerate )
     EXPECT_EQ( tester( vc( 0_v, -1,2,-1 ) ), In );
 }
 
+TEST( MRMesh, sosInSphereHighDegree )
+{
+    // the inputs needing the highest degrees of the perturbation in an exhaustive search over all points with coordinates in [-1,1]
+    // relative to the first one, all orders of ids and rSq in [0,13]; the answers change if the polynomials are truncated below these degrees
+    auto vc = []( VertId id, int x, int y, int z ) { return PreciseVertCoords{ id, Vector3i{ x, y, z } }; };
+
+    // the leading term of A^2 W - E t^2 has degree 98308 = 6 * 128^2 + 4
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 3_v, -1,-1,0 ), vc( 2_v, -1,-1,0 ), vc( 1_v, -1,0,-1 ) }, 1 ), InSphereResult::Outside );
+
+    // the leading term of E has degree 65664 = 4 * 128^2 + 128
+    EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 1_v, -1,0,-1 ), vc( 0_v, -1,-1,0 ) }, 1 ), InSphereResult::Outside );
+}
+
 TEST( MRMesh, segmentIntersectionOrder2Scale )
 {
     // two segments crossing the third one at the same point (the origin): sa is the line x=0, sb is the line y=x;

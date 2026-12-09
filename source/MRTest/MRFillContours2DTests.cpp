@@ -11,6 +11,9 @@
 #include <MRMesh/MR2DContoursTriangulation.h>
 #include <MRMesh/MRContoursCut.h>
 #include <MRMesh/MRMeshBuilder.h>
+#include <MRMesh/MRMeshDivideWithPlane.h>
+#include <MRMesh/MRCube.h>
+#include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
 #include <limits>
 
@@ -364,6 +367,41 @@ TEST( MRMesh, cutMeshAlongBoundaryFillsSpikedHoles )
     cutMesh( mesh, { *contour }, { .forceFillMode = CutMeshParameters::ForceFill::All } );
     EXPECT_TRUE( mesh.topology.checkValidity() );
     EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
+}
+
+// the sections of two meshes put together cross each other: the filled part has no holes and the volume of the two parts filled one by one
+TEST( MRMesh, divideMeshWithPlaneCrossingContours )
+{
+    auto dividedVolume = [] ( const Mesh& mesh, const Plane3f& plane )
+    {
+        ObjectMeshData data;
+        data.mesh = std::make_shared<Mesh>( mesh );
+        std::vector<std::string> errors;
+        divideMeshWithPlane( data, plane, { .errors = &errors } );
+        EXPECT_TRUE( errors.empty() );
+        EXPECT_TRUE( data.mesh->topology.checkValidity() );
+        EXPECT_EQ( data.mesh->topology.findNumHoles(), 0 );
+        return data.mesh->volume();
+    };
+    auto check = [&] ( const Mesh& a, const Mesh& b )
+    {
+        Mesh ab = a;
+        ab.addMesh( b );
+        // the part on either side (for the cubes, a moved chord lands along an edge on one side and is dropped)
+        const auto plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f( 0, 0, 0.05f ) );
+        for ( const auto& p : { plane, -plane } )
+            EXPECT_NEAR( dividedVolume( ab, p ), dividedVolume( a, p ) + dividedVolume( b, p ), 1e-5 );
+    };
+
+    Mesh cube = makeCube();
+    cube.transform( AffineXf3f( Matrix3f::rotation( Vector3f::plusZ(), 0.5f ), Vector3f( 0.6f, 0.3f, 0.13f ) ) );
+    check( makeCube(), cube );
+
+    // a hollow sphere with the inner wall poking out: the inner contour is an island crossing the outer one
+    Mesh inner = makeUVSphere( 0.7f, 16, 16 );
+    inner.topology.flipOrientation();
+    inner.transform( AffineXf3f::translation( Vector3f( 0.5f, 0.1f, 0 ) ) );
+    check( makeUVSphere( 1.0f, 32, 32 ), inner );
 }
 
 }

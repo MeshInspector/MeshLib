@@ -15,6 +15,7 @@
 #include "MRMapEdge.h"
 #include "MRBitSet.h"
 #include "MRphmap.h"
+#include "MRMeshMetrics.h"
 #include <cfloat>
 
 namespace MR
@@ -333,6 +334,47 @@ Expected<HoleFillPlan> fillContours2DPlan( const Mesh& mesh, EdgeId holeEdgeId, 
     return res;
 }
 
+// fills the holes even if their boundary loops cross each other: the chords of getMonotonePlanWithCrossings split them in monotone parts,
+// which are filled by the minimal area metric; false if no such plan is found, and then the mesh is not changed
+static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
+{
+    EdgeLoops loops( holesEdges.size() );
+    Vector3d sumCross;
+    for ( int i = 0; i < int( loops.size() ); ++i )
+    {
+        loops[i] = trackRightBoundaryLoop( mesh.topology, holesEdges[i] );
+        for ( EdgeId e : loops[i] )
+            sumCross += cross( Vector3d( mesh.orgPnt( e ) ), Vector3d( mesh.destPnt( e ) ) );
+    }
+    auto plan = PlanarTriangulation::getMonotonePlanWithCrossings( mesh, loops, Vector3f( sumCross.normalized() ) );
+    if ( !plan )
+        return false;
+    executeHoleFillPlan( mesh, holesEdges.front(), *plan ); // only adds the chords
+
+    // every part has a loop edge or a chord on its boundary
+    EdgeBitSet visited( mesh.topology.edgeSize() );
+    EdgePath parts;
+    auto addPart = [&] ( EdgeId e )
+    {
+        if ( visited.test( e ) )
+            return;
+        parts.push_back( e );
+        for ( EdgeId g : leftRing( mesh.topology, e ) )
+            visited.set( g );
+    };
+    for ( const auto& loop : loops )
+        for ( EdgeId e : loop )
+            addPart( e );
+    for ( const auto& item : plan->items )
+    {
+        addPart( EdgeId( item.edgeCode1 ) ); // the chord made by this item
+        addPart( EdgeId( item.edgeCode1 ).sym() );
+    }
+    // the parts share vertices across the chords, where the simple check misses multiple edges
+    fillHoles( mesh, parts, { .metric = getMinAreaMetric( mesh ), .multipleEdgesResolveMode = FillHoleParams::MultipleEdgesResolveMode::Strong } );
+    return true;
+}
+
 Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours )
 {
     MR_TIMER;
@@ -371,11 +413,10 @@ Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& hole
     const auto fsz0 = tp.faceSize();
     if ( !holesEdges.empty() )
     {
+        // a failed fillContours2D leaves the mesh as it was, so the holes can still be filled if the contours cross (a self-intersecting mesh)
         auto fillSuccess = fillContours2D( mesh, holesEdges );
-        if ( !fillSuccess.has_value() )
-        {
+        if ( !fillSuccess.has_value() && !fillCrossingHoles( mesh, holesEdges ) )
             return unexpected( "Cannot fill section: " + fillSuccess.error() );
-        }
     }
 
     const auto fsz = tp.faceSize();

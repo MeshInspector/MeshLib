@@ -160,6 +160,13 @@ MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const 
 MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
     const std::function<Vector3d( VertId )>& pointOf );
 
+/// same as getMonotonePlan( mesh, loops, normal ) for loops that may cross each other, where the holes have positive winding numbers around \p normal:
+/// the sweep splits the loop edges at the crossings and the region of positive winding number in monotone parts; a chord end at a crossing,
+/// or at a vertex whose hole is not in the part, moves along the boundary of the part to the first vertex where the part is in its hole;
+/// a chord whose ends then are one vertex, or the ends of an edge or of another chord, is dropped, so the plan adds no multiple edges
+/// \return std::nullopt also if a part has no such vertex
+MRMESH_API std::optional<HoleFillPlan> getMonotonePlanWithCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
+
 /// same as above for the region of one triangle of a mesh cut by the boolean (the loops of all the holes of the triangle),
 /// on the exact predicates of \ref CutTrianglePredicates, which never contradict the boolean's ones, so the loops are disjoint
 /// whenever the boolean's contours are

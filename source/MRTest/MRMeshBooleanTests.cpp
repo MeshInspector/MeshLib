@@ -1172,8 +1172,6 @@ TEST( MRMesh, UniteByWinding )
         for ( auto f : res->topology.getValidFaces() )
             objNew2Old[f] = { ObjId( 0 ), new2old[f] };
         checkNew2OldFaces( *res, objNew2Old, { &all } );
-
-        EXPECT_FALSE( uniteByWinding( all, { .progressCb = [] ( float ) { return false; } } ).has_value() );
     };
     auto unite = [] ( const Mesh& a, const Mesh& b )
     {
@@ -1222,6 +1220,15 @@ TEST( MRMesh, UniteByWinding )
     const auto cubeB = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
     check( { &cubeA, &cubeB }, unite( cubeA, cubeB ).volume(), 1 );
 
+    // a box in a bigger box sharing a corner, so three faces of each partly coincide
+    const auto bigBox = makeCube( Vector3f::diagonal( 2 ), Vector3f() );
+    check( { &cubeB, &bigBox }, 8, 1 );
+    check( { &bigBox, &cubeB }, 8, 1 );
+
+    // cubes stacked on a common face make one shell
+    const auto upperCube = makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) );
+    check( { &cubeB, &upperCube }, 2, 1 );
+
     // a pillow (two opposite triangles on the same vertices) crossing a sphere, which selfBoolean eliminates, bounds nothing
     const auto pillow = Mesh::fromTriangles( { Vector3f( -2, -0.1f, -0.2f ), Vector3f( 2, -0.1f, 0.3f ), Vector3f( 0, 2, 0.1f ) },
         { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
@@ -1231,6 +1238,10 @@ TEST( MRMesh, UniteByWinding )
     // three spheres with a common part: the contours cross at triple points
     const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
     check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );
+
+    // canceled in the loop over the components, after the report of the cut
+    int numReports = 0;
+    EXPECT_FALSE( uniteByWinding( hollow, { .progressCb = [&numReports] ( float ) { return ++numReports < 2; } } ).has_value() );
 }
 
 } //namespace MR

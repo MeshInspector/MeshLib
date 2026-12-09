@@ -514,6 +514,7 @@ Expected<Mesh> uniteComponents( const Mesh& mesh,
 Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& params )
 {
     MR_TIMER;
+    mesh.getAABBTree(); // shared with the copy of the mesh in selfBoolean, and used by the inside tests below
     FaceMap new2Old;
     auto res = selfBoolean( mesh, &new2Old );
     if ( !res )
@@ -549,10 +550,9 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
 
     // the winding number behind each part, which is the same over the whole part (selfBoolean joins the sheets with consistent orientation),
     // summed over the input components in parallel, each with its faces in the bit set of its thread
-    const auto box = Box3d( mesh.computeBoundingBox() );
-    const CoordinateConverters conv{ .toInt = getToIntConverter( box ), .toFloat = getToFloatConverter( box ) }; // as in selfBoolean
+    const auto conv = getVectorConverters( mesh ); // the box of selfBoolean
     const auto comps = MeshComponents::getAllComponentsFaces( mesh );
-    auto behind = std::make_unique<std::atomic<int>[]>( numParts );
+    Vector<std::atomic<int>, RegionId> behind( numParts );
     tbb::enumerable_thread_specific<FaceBitSet> threadBits( mesh.topology.faceSize() );
     const auto keepGoing = ParallelFor( RegionId( 0 ), RegionId( comps.offsets.size() - 1 ), threadBits, [&] ( RegionId c, FaceBitSet& bits )
     {
@@ -583,7 +583,7 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
                     const auto inF = probeIn[p];
                     if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
                     {
-                        behind[size_t( p )] += !negative; // the part's own component
+                        behind[p] += !negative; // the part's own component
                         continue;
                     }
                     const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
@@ -591,7 +591,7 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
                         continue; // outside of the component, which adds nothing for either sign
                     const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
                     // behind the surface of a negative component is outside of its cavity
-                    behind[size_t( p )] += int( behindComp ) - negative;
+                    behind[p] += int( behindComp ) - negative;
                 }
             }
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
@@ -603,9 +603,11 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
 
     FaceBitSet del( res->topology.faceSize() );
     for ( auto f : res->topology.getValidFaces() )
-        if ( behind[size_t( outPart[f] )] != 1 )
+        if ( behind[outPart[f]] != 1 )
             del.set( f );
     res->deleteFaces( del );
+    if ( !reportProgress( params.progressCb, 1.0f ) )
+        return unexpectedOperationCanceled();
     if ( params.new2oldFaces )
         *params.new2oldFaces = std::move( new2Old );
     return res;

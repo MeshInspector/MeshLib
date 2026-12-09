@@ -8,6 +8,8 @@
 #include "MRMeshDecimate.h"
 #include "MRMeshCollidePrecise.h"
 #include "MRMeshProject.h"
+#include "MRAABBTreePoints.h"
+#include "MRPointsInBox.h"
 #include "MRBox.h"
 #include "MRParallelFor.h"
 #include "MRMeshComponents.h"
@@ -563,6 +565,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
         else // behind the center by 1e-3 of the face size, off the plane of another component the face may lie in; wrong in parts thinner than that
             probePoints[VertId( int( p ) )] = res->triCenter( probeOut[p] ) - 1e-3f * std::sqrt( probeOutArea[p] ) * res->normal( probeOut[p] );
     }
+    const AABBTreePoints probeTree( probePoints ); // each component visits only the probes in its box
 
     // the winding number behind each part, which is the same over the whole part (selfBoolean joins the sheets with consistent orientation),
     // summed over the input components in parallel, each with its faces in the bit set of its thread
@@ -590,22 +593,21 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
             }
             const MeshPart comp( mesh, &bits );
             const bool negative = volume6 < 0;
-            for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
+            // outside of its box, which contains the input vertices of its own parts, a component adds nothing for either sign
+            findPointsInBox( probeTree, compBox, [&] ( VertId v, const Vector3f& pt )
             {
+                const auto p = RegionId( int( v ) );
                 const auto inF = probeIn[p];
                 if ( inF && bits.test( inF ) )
                 {
                     behind[p] += !negative; // the part's own component
-                    continue;
+                    return;
                 }
-                const auto& pt = probePoints[VertId( int( p ) )];
-                if ( !compBox.contains( pt ) )
-                    continue; // outside of the component, which adds nothing for either sign
                 // a point behind a face is tested against every component, its own one too
                 const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : findSignedDistance( pt, comp )->dist < 0;
                 // behind the surface of a negative component is outside of its cavity
                 behind[p] += int( behindComp ) - negative;
-            }
+            } );
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
                 bits.reset( comps.faces[i] );
         } );

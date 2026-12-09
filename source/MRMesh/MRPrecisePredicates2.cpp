@@ -160,13 +160,16 @@ std::optional<bool> segmentIntersectionOrderDegenerate( const std::array<PointDe
     return res;
 }
 
-/// the same from the terms of degrees not above 840, which are enough for most inputs, or else from all terms
+/// the same from the terms of degrees not above 243 (x of the third point), which decide most inputs and were the fastest first pass
+/// in a timing of random degenerate inputs, or else from all terms
 bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
 {
     const auto ds = getPointDegrees( vs );
-    if ( const auto res = segmentIntersectionOrderDegenerate<840>( ds ) )
+    if ( const auto res = segmentIntersectionOrderDegenerate<243>( ds ) )
         return *res;
-    const auto res = segmentIntersectionOrderDegenerate<std::numeric_limits<int>::max()>( ds );
+    // all terms: with the degrees 9^i of the 6 points, a term of ccwPoly (x of one point times y of another) has degree at most 3 * 9^5 + 9^4,
+    // and the leading term of nom is among the products of two such terms
+    const auto res = segmentIntersectionOrderDegenerate<2 * ( 3 * 59049 + 6561 )>( ds );
     assert( res );
     return res.value_or( false );
 }

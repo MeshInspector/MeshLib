@@ -768,10 +768,25 @@ bool SaveSelectedMenuItem::action()
 
     if ( ext != u8".obj" )
     {
-        auto rootShallowClone = SceneRoot::get().shallowCloneTree();
-        auto children = rootShallowClone->children();
-        for ( auto& child : children )
-            removeUnselectedRecursive( *child );
+        std::shared_ptr<Object> rootShallowClone;
+        if ( ext == u8".3mf" )
+        {
+            // the hierarchy is flattened in 3MF, so unselected parents of selected objects must not be passed
+            rootShallowClone = std::make_shared<Object>();
+            for ( const auto& obj : selectedMeshes )
+            {
+                auto clone = obj->shallowClone();
+                clone->setXf( obj->worldXf() );
+                rootShallowClone->addChild( std::move( clone ) );
+            }
+        }
+        else
+        {
+            rootShallowClone = SceneRoot::get().shallowCloneTree();
+            auto children = rootShallowClone->children();
+            for ( auto& child : children )
+                removeUnselectedRecursive( *child );
+        }
 
         ProgressBar::orderWithMainThreadPostProcessing( "Saving selected", [savePath, rootShallowClone]()->std::function<void()>
         {

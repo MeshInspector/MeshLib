@@ -122,15 +122,22 @@ std::array<std::int64_t, 4> sosDegrees( const VertId * ids, int n )
     return res;
 }
 
-/// ( pTo + delta( degTo ) ) - ( pFrom + delta( degFrom ) ), where delta( d ) = ( eps^9d, eps^3d, eps^d )
+/// ( pTo + delta( degTo ) ) - ( pFrom + delta( degFrom ) ), where delta( d ) = ( eps^9d, eps^3d, eps^d ), and delta( 0 ) = 0
 EpsVec perturbedDiff( const Vector3i & pTo, const Vector3i & pFrom, std::int64_t degTo, std::int64_t degFrom )
 {
     constexpr int axisMult[3] = { 9, 3, 1 };
+    const BigInt one( std::int64_t( 1 ) ), minusOne( std::int64_t( -1 ) );
     EpsVec r;
     for ( int i = 0; i < 3; ++i )
-        r[i] = EpsPoly( BigInt( std::int64_t( pTo[i] ) - pFrom[i] ),
-            axisMult[i] * degTo, BigInt( std::int64_t( 1 ) ),
-            axisMult[i] * degFrom, BigInt( std::int64_t( -1 ) ) );
+    {
+        const BigInt d( std::int64_t( pTo[i] ) - pFrom[i] );
+        if ( degTo != 0 && degFrom != 0 )
+            r[i] = EpsPoly( d, axisMult[i] * degTo, one, axisMult[i] * degFrom, minusOne );
+        else if ( degTo != 0 || degFrom != 0 )
+            r[i] = EpsPoly( d, axisMult[i] * ( degTo + degFrom ), degTo != 0 ? one : minusOne );
+        else if ( d != 0 )
+            r[i] = EpsPoly( std::vector<EpsPoly::Term>{ { 0, d } } );
+    }
     return r;
 }
 
@@ -139,10 +146,15 @@ struct SosQuantities
     EpsPoly W, E, A, t;
 };
 
-/// the predicate polynomials on the perturbed points; A and t are computed only for n == 4
-SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq )
+/// the predicate polynomials on the perturbed points; A and t are computed only for n == 4;
+/// with onlyFirst only the point with the smallest id is perturbed, which keeps exactly the terms in its perturbation alone
+SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq, bool onlyFirst = false )
 {
-    const auto dg = sosDegrees( ids, n );
+    auto dg = sosDegrees( ids, n );
+    if ( onlyFirst )
+        for ( auto & d : dg )
+            if ( d != 1 )
+                d = 0;
     const auto u = perturbedDiff( pts[1], pts[0], dg[1], dg[0] );
     const auto v = perturbedDiff( pts[2], pts[0], dg[2], dg[0] );
     const auto w = cross( u, v );
@@ -172,6 +184,10 @@ SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int 
 /// resolves the existence of the sphere for the symbolically perturbed points of a degenerate triangle
 bool sosSphereExists( const Vector3i * pts, const VertId * ids, std::int64_t rSq )
 {
+    // the terms of E in the perturbation of the point with the smallest id alone have degrees below cSosLadder, so below every term
+    // with another point: they decide unless all of them vanish, and are much cheaper than the expansion in all points
+    if ( const int sE = signOf( buildSosQuantities( pts, ids, 3, rSq, true ).E ) )
+        return sE > 0;
     const auto qs = buildSosQuantities( pts, ids, 3, rSq );
     assert( signOf( qs.W ) > 0 ); // the perturbed triangle is never degenerate for distinct ids
     const int sE = signOf( qs.E );

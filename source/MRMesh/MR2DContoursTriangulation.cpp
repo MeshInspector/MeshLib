@@ -376,8 +376,8 @@ struct SweepLineParams
     WholeEdgeMap* outPatchMap{ nullptr };
 
     /// optional output: the chords makeMonotone() adds, in creation order. Because makeEdge() only
-    /// appends, chord k is the undirected edge patchToInEdges.size() + k - but only while nothing is
-    /// injected between the loop edges and the chords (i.e. findIntersections() found no intersection)
+    /// appends and injectIntersections() maps the parts of the edges it splits in outPatchMap too,
+    /// chord k is the undirected edge outPatchMap->size() + k if outPatchMap is set
     Vector<MonotoneChord>* outChords{ nullptr };
 };
 
@@ -2019,17 +2019,7 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
         }
     };
 
-    // the mesh vertex of the origin of an anchor
-    auto vertOf = [&] ( int code )
-    {
-        while ( code < 0 )
-        {
-            const auto [item, sym] = FillHoleItemEdge::decode( code );
-            code = sym ? res.items[item].edgeCode2 : res.items[item].edgeCode1;
-        }
-        return mesh.topology.org( EdgeId( code ) );
-    };
-    HashSet<uint64_t> keptEnds; // with crossings: the vertices of every kept chord, the smaller one in the high bits
+    HashSet<VertPair> keptEnds; // with crossings: the vertices of every kept chord, the smaller one first
     res.items.reserve( chords.size() );
     for ( int k = 0; k < int( chords.size() ); ++k )
     {
@@ -2043,8 +2033,8 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
         {
             anchors[k] = item;
             // moved ends can make a chord that adds nothing: from a vertex to itself, or along an edge of the mesh or another chord
-            const auto [v1, v2] = std::minmax( { vertOf( item.edgeCode1 ), vertOf( item.edgeCode2 ) } );
-            if ( v1 == v2 || mesh.topology.findEdge( v1, v2 ) || !keptEnds.insert( uint64_t( int( v1 ) ) << 32 | uint64_t( int( v2 ) ) ).second )
+            const auto [v1, v2] = std::minmax( { planEdgeOrg( mesh.topology, res, item.edgeCode1 ), planEdgeOrg( mesh.topology, res, item.edgeCode2 ) } );
+            if ( v1 == v2 || mesh.topology.findEdge( v1, v2 ) || !keptEnds.insert( { v1, v2 } ).second )
                 continue;
             itemOf[k] = int( res.items.size() );
         }

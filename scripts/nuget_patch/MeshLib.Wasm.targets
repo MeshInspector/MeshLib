@@ -1,0 +1,28 @@
+<!--
+    Links MeshLib into .NET projects built for browser-wasm (it needs the wasm-tools workload).
+    Unity does not read this file, there the libraries are enabled in the editor.
+-->
+<Project>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <!-- The Emscripten version of the libraries, one of the native/emsdk-* directories of the package:
+         the closest to the one of the wasm-tools workload (3.1.34 in .NET 8, 3.1.56 in .NET 9 and 10). -->
+    <MeshLibWasmEmsdk Condition="'$(MeshLibWasmEmsdk)' == ''">3.1.38</MeshLibWasmEmsdk>
+    <MeshLibWasmThreading Condition="'$(MeshLibWasmThreading)' == '' and '$(WasmEnableThreads)' == 'true'">multithreaded</MeshLibWasmThreading>
+    <MeshLibWasmThreading Condition="'$(MeshLibWasmThreading)' == ''">singlethreaded</MeshLibWasmThreading>
+    <_MeshLibWasmVariant>emsdk-$(MeshLibWasmEmsdk)/$(MeshLibWasmThreading)/</_MeshLibWasmVariant>
+    <_MeshLibWasmLibDir>$(MSBuildThisFileDirectory)../native/$(_MeshLibWasmVariant)</_MeshLibWasmLibDir>
+    <_MeshLibWasmSrcDir>$(MSBuildThisFileDirectory)../build/</_MeshLibWasmSrcDir>
+    <!-- File formats are registered by static objects that nothing refers to, so these libraries are linked as a whole. -->
+    <EmccExtraLDFlags>$(EmccExtraLDFlags) -Wl,--whole-archive "$(_MeshLibWasmLibDir)libMRMesh.a" "$(_MeshLibWasmLibDir)libMRVoxels.a" "$(_MeshLibWasmLibDir)libMRIOExtras.a" -Wl,--no-whole-archive</EmccExtraLDFlags>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <NativeFileReference Include="$(_MeshLibWasmLibDir)*.a"
+                         Exclude="$(_MeshLibWasmLibDir)libMRMesh.a;$(_MeshLibWasmLibDir)libMRVoxels.a;$(_MeshLibWasmLibDir)libMRIOExtras.a"
+                         ScanForPInvokes="false" />
+    <!-- P/Invoke functions are found by the names of these files, which must be the library names in DllImport of MRDotNet2Wasm.dll. -->
+    <NativeFileReference Include="$(_MeshLibWasmSrcDir)$(_MeshLibWasmVariant)MeshLibC2.c" />
+    <NativeFileReference Include="$(_MeshLibWasmSrcDir)MeshLibC2Cuda.c" />
+    <!-- The libraries are built with -mnontrapping-fptoint, and oneTBB has atomic instructions even without threads. -->
+    <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int;--enable-threads" />
+  </ItemGroup>
+</Project>

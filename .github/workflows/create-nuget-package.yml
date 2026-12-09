@@ -70,18 +70,27 @@ jobs:
          path: browser_wasm_runtime
          merge-multiple: true
 
+     - name: Download C files of the Wasm NuGet package
+       uses: actions/download-artifact@v8
+       with:
+         pattern: DotNetPatchArchiveLongjmpWasm-*
+         path: wasm_src
+         merge-multiple: true
+
      - name: Build C# Wasm package
        run: |
          mkdir meshlib_dotnet-wasm
          mkdir meshlib_dotnet-wasm/native
          move dotnet_dll/MRDotNet2Static.dll meshlib_dotnet-wasm
+         mkdir dotnet_wasm_dll
+         move dotnet_dll/MRDotNet2Wasm.* dotnet_wasm_dll
          move browser_wasm_runtime/* meshlib_dotnet-wasm/native
          Compress-Archive -Path meshlib_dotnet-wasm -DestinationPath meshlib_dotnet-wasm.zip
 
      - name: Generate NuGet specification
        run: |
         echo ${{ inputs.app_version }}
-        py -3 scripts\nuget_patch\generate_nuget_spec.py dotnet_dll windows_x64_runtime windows_arm64_runtime linux_x64_runtime linux_arm64_runtime macos_x64_runtime macos_arm64_runtime ${{ inputs.app_version }} meshlib_dotnet-wasm
+        py -3 scripts\nuget_patch\generate_nuget_spec.py dotnet_dll windows_x64_runtime windows_arm64_runtime linux_x64_runtime linux_arm64_runtime macos_x64_runtime macos_arm64_runtime ${{ inputs.app_version }} meshlib_dotnet-wasm wasm_src dotnet_wasm_dll
 
      - name: Download NuGet Executable
        run:  curl https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o nuget.exe

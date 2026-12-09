@@ -6,7 +6,7 @@
 		<authors>AMV Consulting</authors>
 		<owners>AMV Consulting</owners>
 		<projectUrl>https://meshlib.io</projectUrl>
-		<description>Mesh processing library: .NET bindings for Unity WebGL (WebAssembly), with static libraries built by Emscripten</description>
+		<description>Mesh processing library: WebAssembly static libraries for .NET (browser-wasm) and Unity WebGL, built by Emscripten</description>
 		<releaseNotes>https://github.com/MeshInspector/MeshLib/releases</releaseNotes>
 		<copyright>$COPYRIGHT</copyright>
 		<dependencies>
@@ -21,6 +21,9 @@
 		<file src="LICENSE.txt" target=""></file>
 		<file src="THIRD-PARTY-NOTICES.txt" target=""></file>
 		<file src="./scripts/nuget_patch/wasm_readme.md" target="docs/readme.md"></file>
+		<file src="./scripts/nuget_patch/MeshLib.Wasm.targets" target="build/"></file>
+		<file src="./scripts/nuget_patch/MeshLib.Wasm.targets" target="buildTransitive/"></file>
+		<file src="./scripts/nuget_patch/wasm_setjmp_helpers.c" target="build/MeshLibC2Cuda.c"></file>
 $FILES
 	</files>
 </package>

@@ -1,6 +1,6 @@
 # How to use MeshLib .NET bindings in Wasm?
 
-MeshLib has a separate binary distribution for Wasm. The MeshLib NuGet package does not support Wasm. (In particular, because at the time of writing Nuget-for-Unity [doesn't support targeting Wasm](https://github.com/GlitchEnzo/NuGetForUnity/pull/756).)
+MeshLib has a separate binary distribution for Wasm, for Unity (WebGL) and for .NET (`browser-wasm`, see [the NuGet package](#the-nuget-package)). The MeshLib NuGet package does not include it. (In particular, because at the time of writing Nuget-for-Unity [doesn't support targeting Wasm](https://github.com/GlitchEnzo/NuGetForUnity/pull/756).)
 
 Instead we provide a separate archive named `meshlib_vA.B.C.D_dotnet-wasm.zip`. Get it from the [Releases page](https://github.com/MeshInspector/MeshLib/releases).
 
@@ -52,12 +52,20 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
 ## The NuGet package
 
-`MeshLib.Wasm_vA.B.C.D.nupkg` contains `lib/netstandard2.0/MRDotNet2Static.dll` and the same `native/emsdk-X.Y.Z/...` directories as the archive. It is not published on nuget.org, install it from a local package source:
+`MeshLib.Wasm_vA.B.C.D.nupkg` contains the same `native/emsdk-X.Y.Z/...` directories as the archive, `unity/MRDotNet2Static.dll`, and what .NET projects need: the assembly `lib/netstandard2.0/MRDotNet2Wasm.dll` and `build/` linking the libraries. It is not published on nuget.org, install it from a local package source: rename the downloaded file to `MeshLib.Wasm.A.B.C.D.nupkg` and put it into the directory of the source.
 
-  1. Rename the downloaded file to `MeshLib.Wasm.A.B.C.D.nupkg` and put it into the directory of a local package source of Nuget-for-Unity (`NuGet.config`).
+### In Unity
 
-  2. Install `MeshLib.Wasm` in Nuget-for-Unity. It appears in `Assets/Packages/MeshLib.Wasm.A.B.C.D/`.
+  1. Install `MeshLib.Wasm` in Nuget-for-Unity. It appears in `Assets/Packages/MeshLib.Wasm.A.B.C.D/`.
 
-  3. Follow the instructions above from step 2 of "Add the Wasm version": Nuget-for-Unity does not select the platform of the files of this package, so `MRDotNet2Static.dll` and one directory of `.a` files must be enabled for `WebGL` only, and the other `.a` files disabled.
+  2. Follow the instructions above from step 2 of "Add the Wasm version": Nuget-for-Unity does not select the platform of the files of this package, so `unity/MRDotNet2Static.dll` and one directory of `.a` files must be enabled for `WebGL` only, and `lib/netstandard2.0/MRDotNet2Wasm.dll` (it is for .NET) and the other `.a` files disabled for all platforms.
 
-The package is for Unity only. A .NET project targeting `browser-wasm` (e.g. Blazor) can't link these libraries: they are built with the JavaScript-based `setjmp`/`longjmp`, and the .NET `wasm-tools` toolchain uses the WebAssembly-based one.
+### In .NET (`browser-wasm`, Blazor WebAssembly)
+
+  1. Install the workload: `dotnet workload install wasm-tools`.
+
+  2. Add `<PackageReference Include="MeshLib.Wasm" Version="A.B.C.D" />` to the project instead of `MeshLib`. Nothing else is needed: the package has the managed assembly `MRDotNet2Wasm.dll` with the same API (except for STEP, TIFF and PDF files), and the libraries are linked into `dotnet.native.wasm`.
+
+     A project built both for `browser-wasm` and for other platforms needs a condition on each of the two references, because the assemblies of the two packages define the same types.
+
+The libraries of Emscripten 3.1.38 without threads are linked by default, which is right for .NET 8, 9 and 10 (Emscripten 3.1.34 and 3.1.56). The properties `MeshLibWasmEmsdk` and `MeshLibWasmThreading` select another directory. Only the single-threaded build with .NET 9 and 10 is tested; `test_nuget/WasmTestProj` is the project of that test.

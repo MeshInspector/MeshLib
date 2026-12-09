@@ -65,18 +65,26 @@ with open(Path(__file__).parent / "template.nuspec", 'r') as template_file:
 with open(SPEC_FILE, 'w') as f:
 	f.write(updated_nuspec)
 
-# the Wasm package: the directory with MRDotNet2Static.dll and native/emsdk-*/*/*.a
-if len(sys.argv) > 9:
+# the Wasm package: the directory with MRDotNet2Static.dll and native/emsdk-*/*/*.a,
+# the directory with emsdk-*/*/MeshLibC2.c (see wasm_longjmp_shim.py), and the directory with MRDotNet2Wasm.dll
+if len(sys.argv) > 11:
 	WASM_DIR = WORK_DIR / sys.argv[9]
-	WASM_FILES = f'\t\t<file src="{str(WASM_DIR / "MRDotNet2Static.dll")}" target="lib/netstandard2.0/"></file>\n'
+	WASM_SRC_DIR = WORK_DIR / sys.argv[10]
+	FILES = ""
+	add_files( WORK_DIR / sys.argv[11], "lib/netstandard2.0/" )
+	# not in lib/: it has the same types as MRDotNet2Wasm.dll
+	FILES += f'\t\t<file src="{str(WASM_DIR / "MRDotNet2Static.dll")}" target="unity/"></file>\n'
 	# not in runtimes/browser-wasm/native/: there are several builds of the same libraries, and only one of them may be linked
 	for lib in sorted((WASM_DIR / "native").rglob("*.a")):
-		WASM_FILES += f'\t\t<file src="{str(lib)}" target="{lib.parent.relative_to(WASM_DIR).as_posix()}/"></file>\n'
+		FILES += f'\t\t<file src="{str(lib)}" target="{lib.parent.relative_to(WASM_DIR).as_posix()}/"></file>\n'
+	# in build/, which Unity package managers skip: Unity must not compile these files
+	for src in sorted(WASM_SRC_DIR.rglob("MeshLibC2.c")):
+		FILES += f'\t\t<file src="{str(src)}" target="build/{src.parent.relative_to(WASM_SRC_DIR).as_posix()}/"></file>\n'
 	with open(Path(__file__).parent / "template_wasm.nuspec", 'r') as template_file:
 		wasm_nuspec = Template(template_file.read()).substitute(
 			VERSION=VERSION,
 			COPYRIGHT=COPYRIGHT,
-			FILES=WASM_FILES
+			FILES=FILES
 		)
 	with open(WORK_DIR / "PackageWasm.nuspec", 'w') as f:
 		f.write(wasm_nuspec)

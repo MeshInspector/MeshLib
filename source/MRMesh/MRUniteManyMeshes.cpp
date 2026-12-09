@@ -517,6 +517,7 @@ Expected<Mesh> uniteComponents( const Mesh& mesh,
 Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& params )
 {
     MR_TIMER;
+    assert( inMesh.topology.isClosed() );
     // two triangles on the same vertices (a pillow, or a pair glued along two edges) bound nothing, but the inside tests near them depend
     // on which of the two is the closest; selfBoolean eliminates them only where they cross other parts
     Mesh mesh = inMesh;
@@ -531,7 +532,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     auto res = selfBoolean( mesh, &new2Old );
     if ( !res )
         return res;
-    const float cutProgress = 0.6f; // selfBoolean reports no progress; it took 50-80% of the time on 8-60 overlapping spheres
+    const float cutProgress = 0.6f; // selfBoolean reports no progress
     if ( !reportProgress( params.progressCb, cutProgress ) )
         return unexpectedOperationCanceled();
 

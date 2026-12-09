@@ -1250,9 +1250,9 @@ TEST( MRMesh, UniteByWinding )
     const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
     check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );
 
-    // canceled in the loop over the components, after the report of the cut
+    // canceled by the first report in the loop over the components only (after the report of the cut), so the loop must stop
     int numReports = 0;
-    EXPECT_FALSE( uniteByWinding( hollow, { .progressCb = [&numReports] ( float ) { return ++numReports < 2; } } ).has_value() );
+    EXPECT_FALSE( uniteByWinding( hollow, { .progressCb = [&numReports] ( float ) { return ++numReports != 2; } } ).has_value() );
 }
 
 } //namespace MR

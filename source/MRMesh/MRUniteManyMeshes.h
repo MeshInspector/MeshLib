@@ -108,6 +108,7 @@ struct UniteByWindingParams
     /// if set, receives for every valid face of the result the face of the input mesh that it is or is a part of
     FaceMap* new2oldFaces = nullptr;
 
+    /// to report progress and cancel the operation if it returns false
     ProgressCallback progressCb;
 };
 

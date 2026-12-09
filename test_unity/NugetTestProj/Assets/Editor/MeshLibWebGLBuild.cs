@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 // Builds the project for WebGL with the MeshLib.Wasm nuget package, in two editor runs (-executeMethod):
@@ -31,13 +32,6 @@ public static class MeshLibWebGLBuild
         var importer = GetImporter(path);
         importer.SetCompatibleWithAnyPlatform(false);
         importer.SetCompatibleWithEditor(false);
-        foreach (BuildTarget target in Enum.GetValues(typeof(BuildTarget)))
-        {
-            // obsolete and negative targets throw or are ignored
-            if ((int)target < 0 || target == BuildTarget.WebGL)
-                continue;
-            try { importer.SetCompatibleWithPlatform(target, false); } catch (Exception) { }
-        }
         importer.SetCompatibleWithPlatform(BuildTarget.WebGL, webGL);
         importer.SaveAndReimport();
     }
@@ -98,9 +92,14 @@ public static class MeshLibWebGLBuild
         {
             // no need to compress in a test
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
+            // an empty scene; MeshLib is called from MeshLibWebGLSmoke
+            const string scenePath = "Assets/MeshLibWebGLScene.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new Exception("cannot save " + scenePath);
             var options = new BuildPlayerOptions
             {
-                scenes = new string[0], // an empty scene; MeshLib is called from MeshLibWebGLSmoke
+                scenes = new[] { scenePath },
                 locationPathName = "Builds/WebGL",
                 target = BuildTarget.WebGL,
                 targetGroup = BuildTargetGroup.WebGL,

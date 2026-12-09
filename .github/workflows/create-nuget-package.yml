@@ -70,6 +70,13 @@ jobs:
          path: browser_wasm_runtime
          merge-multiple: true
 
+     - name: Download C files for .NET of the C# Wasm Archive
+       uses: actions/download-artifact@v8
+       with:
+         pattern: DotNetPatchArchiveLongjmpWasm-*
+         path: wasm_src
+         merge-multiple: true
+
      - name: Build C# Wasm package
        run: |
          mkdir meshlib_dotnet-wasm
@@ -79,6 +86,10 @@ jobs:
          mkdir -Force meshlib_dotnet-wasm/dotnet
          move dotnet_dll/MRDotNet2Wasm.* meshlib_dotnet-wasm/dotnet
          move browser_wasm_runtime/* meshlib_dotnet-wasm/native
+         # the longjmp support of the libraries, compiled by the toolchain of a .NET project (not for Unity)
+         mkdir -Force meshlib_dotnet-wasm/dotnet
+         move wasm_src/* meshlib_dotnet-wasm/dotnet
+         copy scripts/nuget_patch/wasm_setjmp_helpers.c meshlib_dotnet-wasm/dotnet/MeshLibC2Cuda.c
          Compress-Archive -Path meshlib_dotnet-wasm -DestinationPath meshlib_dotnet-wasm.zip
 
      - name: Generate NuGet specification

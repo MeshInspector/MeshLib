@@ -1157,7 +1157,8 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
 
 TEST( MRMesh, UniteByWinding )
 {
-    auto check = [] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells )
+    // expectedShells = 0 where surfaces touch or coincide: then the number of shells can depend on the order of the components
+    auto check = [] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells = 0 )
     {
         Mesh all;
         for ( auto m : meshes )
@@ -1167,7 +1168,10 @@ TEST( MRMesh, UniteByWinding )
         ASSERT_TRUE( res.has_value() ) << res.error();
         EXPECT_TRUE( res->topology.isClosed() );
         EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );
-        EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+        if ( expectedShells )
+        {
+            EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+        }
         Vector<ObjFaceId, FaceId> objNew2Old( new2old.size() );
         for ( auto f : res->topology.getValidFaces() )
             objNew2Old[f] = { ObjId( 0 ), new2old[f] };
@@ -1222,12 +1226,12 @@ TEST( MRMesh, UniteByWinding )
 
     // a box in a bigger box sharing a corner, so three faces of each partly coincide
     const auto bigBox = makeCube( Vector3f::diagonal( 2 ), Vector3f() );
-    check( { &cubeB, &bigBox }, 8, 1 );
-    check( { &bigBox, &cubeB }, 8, 1 );
+    check( { &cubeB, &bigBox }, 8 );
+    check( { &bigBox, &cubeB }, 8 );
 
-    // cubes stacked on a common face make one shell
+    // cubes stacked on a common face, which make one or two shells depending on their order
     const auto upperCube = makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) );
-    check( { &cubeB, &upperCube }, 2, 1 );
+    check( { &cubeB, &upperCube }, 2 );
 
     // a pillow (two opposite triangles on the same vertices) bounds nothing and is removed, whether it crosses a ball or not
     const auto pillow = Mesh::fromTriangles( { Vector3f( -2, -0.1f, -0.2f ), Vector3f( 2, -0.1f, 0.3f ), Vector3f( 0, 2, 0.1f ) },

@@ -511,9 +511,18 @@ Expected<Mesh> uniteComponents( const Mesh& mesh,
     return res;
 }
 
-Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& params )
+Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& params )
 {
     MR_TIMER;
+    // two triangles on the same vertices (a pillow, or a pair glued along two edges) bound nothing, but the inside tests near them depend
+    // on which of the two is the closest; selfBoolean eliminates them only where they cross other parts
+    Mesh mesh = inMesh;
+    bool eliminated = false;
+    for ( EdgeId e( 0 ); e < mesh.topology.edgeSize(); ++e )
+        if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
+            eliminated = true;
+    if ( eliminated )
+        mesh.invalidateCaches();
     mesh.getAABBTree(); // shared with the copy of the mesh in selfBoolean, and used by the inside tests below
     FaceMap new2Old;
     auto res = selfBoolean( mesh, &new2Old );
@@ -529,11 +538,9 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
     const auto numParts = size_t( numOutParts );
     Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
     Vector<float, RegionId> probeOutArea( numParts, -1.0f );
-    FaceBitSet inResult( mesh.topology.faceSize() ); // the input faces with a part in the result
     for ( auto f : res->topology.getValidFaces() )
     {
         const auto src = new2Old[f];
-        inResult.set( src );
         const auto p = outPart[f];
         if ( probeIn[p] )
             continue;
@@ -562,37 +569,32 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
             // from the faces of the component only, not scanning the whole mesh; the component is closed, so its volume has no hole term
             double volume6 = 0;
             Box3f compBox;
-            bool votes = false; // a component that selfBoolean eliminated (a pillow) has no face in the result and bounds nothing
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
             {
                 const auto f = comps.faces[i];
                 bits.set( f );
-                votes = votes || inResult.test( f );
                 const auto [p0, p1, p2] = mesh.getTriPoints( f );
                 volume6 += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
                 compBox.include( p0 );
                 compBox.include( p1 );
                 compBox.include( p2 );
             }
-            if ( votes )
+            const MeshPart comp( mesh, &bits );
+            const bool negative = volume6 < 0;
+            for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
             {
-                const MeshPart comp( mesh, &bits );
-                const bool negative = volume6 < 0;
-                for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
+                const auto inF = probeIn[p];
+                if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
                 {
-                    const auto inF = probeIn[p];
-                    if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
-                    {
-                        behind[p] += !negative; // the part's own component
-                        continue;
-                    }
-                    const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
-                    if ( !compBox.contains( pt ) )
-                        continue; // outside of the component, which adds nothing for either sign
-                    const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
-                    // behind the surface of a negative component is outside of its cavity
-                    behind[p] += int( behindComp ) - negative;
+                    behind[p] += !negative; // the part's own component
+                    continue;
                 }
+                const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
+                if ( !compBox.contains( pt ) )
+                    continue; // outside of the component, which adds nothing for either sign
+                const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
+                // behind the surface of a negative component is outside of its cavity
+                behind[p] += int( behindComp ) - negative;
             }
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
                 bits.reset( comps.faces[i] );

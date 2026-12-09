@@ -189,6 +189,7 @@
     <ClInclude Include="MRMinMaxArg.h" />
     <ClInclude Include="MRMisonLoad.h" />
     <ClInclude Include="MRMovementBuildBody.h" />
+    <ClInclude Include="MRSweepConvexBody.h" />
     <ClInclude Include="MRMultiwayAligningTransform.h" />
     <ClInclude Include="MRMultiwayICP.h" />
     <ClInclude Include="MRMutexOwner.h" />
@@ -658,6 +659,7 @@
     <ClCompile Include="MRMeshTopologyDiff.cpp" />
     <ClCompile Include="MRMisonLoad.cpp" />
     <ClCompile Include="MRMovementBuildBody.cpp" />
+    <ClCompile Include="MRSweepConvexBody.cpp" />
     <ClCompile Include="MRMultiwayAligningTransform.cpp" />
     <ClCompile Include="MRMultiwayICP.cpp" />
     <ClCompile Include="MRNormalDenoising.cpp" />

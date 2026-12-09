@@ -139,9 +139,9 @@ bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6>
 {
     const auto ds = getPointDegrees( vs );
 
-    // 840 was found experimentally to be enough for all cases with 6 points having equal coordinates (but different ids);
+    // 984 was found by an exhaustive search over all inputs with the points on 3x3 grid and all orders of ids;
     // if it is not enough then we will get assert violation on nomSign below, and increase the value
-    constexpr int MaxD = 840;
+    constexpr int MaxD = 984;
     const auto polySaOrg  = ccwPoly<MaxD>( ds[2], ds[3], ds[0], 3 );
     const auto polySaDest = ccwPoly<MaxD>( ds[2], ds[3], ds[1], 3 );
     assert( !polySaOrg.empty() || !polySaDest.empty() );

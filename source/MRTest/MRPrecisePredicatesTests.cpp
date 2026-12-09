@@ -1130,6 +1130,42 @@ TEST( MRMesh, segmentIntersectionOrder2Scale )
     EXPECT_EQ( mismatches, 0 );
 }
 
+TEST( MRMesh, segmentIntersectionOrder2HighDegree )
+{
+    // the end of s=01 is at the same place as an end of sa=23 and an end of sb=45, and only the term of degree 972 = 3*81+729 decides the order;
+    // swapping sa and sb or reversing s must change it
+    const std::array<PreciseVertCoords2, 6> vs =
+    {
+        PreciseVertCoords2{ 1_v, Vector2i( 2, 0 ) },
+        PreciseVertCoords2{ 4_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 0_v, Vector2i( 2, 2 ) },
+        PreciseVertCoords2{ 5_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 3_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 2_v, Vector2i( 1, 1 ) }
+    };
+    const bool order = segmentIntersectionOrder( vs );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[0], vs[1], vs[4], vs[5], vs[2], vs[3] } ) );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5] } ) );
+}
+
+TEST( MRMesh, segmentIntersectionOrder2MaxDegree )
+{
+    // the order is decided only by the term of degree 984 = (3*1+9) + (3*81+729),
+    // the highest degree needed by any input with the points on 3x3 grid and any order of ids
+    const std::array<PreciseVertCoords2, 6> vs =
+    {
+        PreciseVertCoords2{ 0_v, Vector2i( 0, 0 ) },
+        PreciseVertCoords2{ 4_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 2_v, Vector2i( 0, 0 ) },
+        PreciseVertCoords2{ 3_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 1_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 5_v, Vector2i( 0, 1 ) }
+    };
+    EXPECT_TRUE( segmentIntersectionOrder( vs ) );
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[0], vs[1], vs[4], vs[5], vs[2], vs[3] } ) ); // sa and sb swapped
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5] } ) ); // s reversed
+}
+
 TEST( MRMesh, segmentIntersectionOrder2b )
 {
     PreciseVertCoords2 vs[6] =

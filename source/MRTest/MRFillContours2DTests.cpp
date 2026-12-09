@@ -373,17 +373,17 @@ TEST( MRMesh, cutMeshAlongBoundaryFillsSpikedHoles )
 // and for two closed meshes put together, the volume of the two parts filled one by one
 TEST( MRMesh, divideMeshWithPlaneCrossingContours )
 {
-    auto divide = [] ( const Mesh& mesh, const Plane3f& plane, bool fillCrossingContours, std::vector<std::string>& errors )
+    auto divide = [] ( const Mesh& mesh, const Plane3f& plane, const DivideMeshWithPlaneParams& params )
     {
         ObjectMeshData data;
         data.mesh = std::make_shared<Mesh>( mesh );
-        divideMeshWithPlane( data, plane, { .errors = &errors, .fillCrossingContours = fillCrossingContours } );
+        divideMeshWithPlane( data, plane, params );
         return data.mesh;
     };
-    auto filled = [&] ( const Mesh& mesh, const Plane3f& plane, int numHoles = 0 )
+    auto filled = [&] ( const Mesh& mesh, const Plane3f& plane, int numHoles = 0, bool subdivideFilling = false )
     {
         std::vector<std::string> errors;
-        const auto res = divide( mesh, plane, true, errors );
+        const auto res = divide( mesh, plane, { .subdivideFilling = subdivideFilling, .errors = &errors, .fillCrossingContours = true } );
         EXPECT_TRUE( errors.empty() );
         EXPECT_TRUE( res->topology.checkValidity() );
         EXPECT_FALSE( hasMultipleEdges( res->topology ) );
@@ -398,14 +398,16 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
         // the part on either side (for the cubes, a moved chord lands along an edge on one side and is dropped)
         for ( const auto& p : { plane, -plane } )
             EXPECT_NEAR( filled( ab, p ), filled( a, p ) + filled( b, p ), 1e-5 );
+        filled( ab, -plane, 0, true ); // the fill subdivided too
         // without the flag, the error of the planar fill
         std::vector<std::string> errors;
-        divide( ab, plane, false, errors );
+        divide( ab, plane, { .errors = &errors } );
         EXPECT_EQ( errors.size(), 1 );
     };
 
+    // the second cube is turned around z by the rotation with cosine 0.8 and sine 0.6, written out to be the same on every platform
     Mesh cube = makeCube();
-    cube.transform( AffineXf3f( Matrix3f::rotation( Vector3f::plusZ(), 0.5f ), Vector3f( 0.6f, 0.3f, 0.13f ) ) );
+    cube.transform( AffineXf3f( Matrix3f( { 0.8f, -0.6f, 0 }, { 0.6f, 0.8f, 0 }, { 0, 0, 1 } ), Vector3f( 0.55f, 0.3f, 0.13f ) ) );
     check( makeCube(), cube );
 
     // a hollow sphere with the inner wall poking out: the inner contour is an island crossing the outer one

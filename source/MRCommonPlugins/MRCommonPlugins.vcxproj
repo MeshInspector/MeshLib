@@ -98,6 +98,7 @@
     <Image Include="resource\icons\X0_5\BestFit Plane.png" />
     <Image Include="resource\icons\X0_5\BestFit Point.png" />
     <Image Include="resource\icons\X0_5\BestFit Sphere.png" />
+    <Image Include="resource\icons\X0_5\Feature Alignment.svg" />
     <Image Include="resource\icons\X0_5\Invert View.svg" />
     <Image Include="resource\icons\X0_5\Object Info.svg" />
     <Image Include="resource\icons\X0_5\Ribbon Scene Hide all.png" />
@@ -113,6 +114,7 @@
     <Image Include="resource\icons\X0_75\BestFit Plane.png" />
     <Image Include="resource\icons\X0_75\BestFit Point.png" />
     <Image Include="resource\icons\X0_75\BestFit Sphere.png" />
+    <Image Include="resource\icons\X0_75\Feature Alignment.svg" />
     <Image Include="resource\icons\X0_75\Invert View.svg" />
     <Image Include="resource\icons\X0_75\Object Info.svg" />
     <Image Include="resource\icons\X0_75\Ribbon Scene Hide all.png" />
@@ -128,6 +130,7 @@
     <Image Include="resource\icons\X1\BestFit Plane.png" />
     <Image Include="resource\icons\X1\BestFit Point.png" />
     <Image Include="resource\icons\X1\BestFit Sphere.png" />
+    <Image Include="resource\icons\X1\Feature Alignment.svg" />
     <Image Include="resource\icons\X1\Invert View.svg" />
     <Image Include="resource\icons\X1\Object Info.svg" />
     <Image Include="resource\icons\X1\Ribbon Scene Hide all.png" />

@@ -174,6 +174,9 @@
     <Image Include="resource\icons\X0_5\Capture UI screenshot.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
+    <Image Include="resource\icons\X0_5\Feature Alignment.svg">
+      <Filter>resource\icons\X0_5</Filter>
+    </Image>
     <Image Include="resource\icons\X0_5\Fit data.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
@@ -270,6 +273,9 @@
     <Image Include="resource\icons\X0_75\Capture UI screenshot.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
+    <Image Include="resource\icons\X0_75\Feature Alignment.svg">
+      <Filter>resource\icons\X0_75</Filter>
+    </Image>
     <Image Include="resource\icons\X0_75\Fit data.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
@@ -364,6 +370,9 @@
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X1\Capture UI screenshot.svg">
+      <Filter>resource\icons\X1</Filter>
+    </Image>
+    <Image Include="resource\icons\X1\Feature Alignment.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X1\Fit data.svg">

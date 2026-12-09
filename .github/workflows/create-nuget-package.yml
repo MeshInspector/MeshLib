@@ -75,6 +75,9 @@ jobs:
          mkdir meshlib_dotnet-wasm
          mkdir meshlib_dotnet-wasm/native
          move dotnet_dll/MRDotNet2Static.dll meshlib_dotnet-wasm
+         # for .NET (not Unity)
+         mkdir -Force meshlib_dotnet-wasm/dotnet
+         move dotnet_dll/MRDotNet2Wasm.* meshlib_dotnet-wasm/dotnet
          move browser_wasm_runtime/* meshlib_dotnet-wasm/native
          Compress-Archive -Path meshlib_dotnet-wasm -DestinationPath meshlib_dotnet-wasm.zip
 

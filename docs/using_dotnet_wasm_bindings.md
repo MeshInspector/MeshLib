@@ -22,6 +22,8 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
   1. Unzip `meshlib_vA.B.C.D_dotnet-wasm.zip` and drag the contents into `Assets` in unity. They can be placed anywhere, but avoid putting them into `Packages/`, as Nuget-for-Unity can delete some files from there.
 
+     Delete the `dotnet` directory of the archive: it is for .NET projects, see [below](#instructions-for-net-browser-wasm), and its `MRDotNet2Wasm.dll` has the same types as `MRDotNet2Static.dll`.
+
   2. Click on `meshlib_vA.B.C.D_dotnet-wasm/MRDotNet2Static.dll`.
 
      * On the right panel, uncheck `Any Platform`, and enable only `Include Platforms`->`WebGL`.
@@ -47,3 +49,7 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
        Similarly, delete or disable all other `emsdk-X.Y.Z` versions, other than the one you're using.
 
      * To disable them (as an alternative to deleting the files), open the respective directory, select all files there (`.a` files), uncheck `Any Platform` and uncheck all platforms.
+
+## Instructions for .NET (`browser-wasm`)
+
+Unity imports the functions of the statically linked libraries as `[DllImport("__Internal")]`, which .NET built for Wasm does not support: there the functions are found by the names of the linked files. So the archive has one more assembly, `dotnet/MRDotNet2Wasm.dll`, with the same API as `MRDotNet2Static.dll` and with `MeshLibC2` and `MeshLibC2Cuda` as the library names.

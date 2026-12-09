@@ -234,10 +234,12 @@ jobs:
         #   command, so without these a generate_win.bat failure would be masked
         #   by the following dotnet build (see the Build step's note above).
         # `CSHARP_STATIC_DLLIMPORT=1` is used to build the version of the bindings that's suitable for use in Wasm in Unity.
+        # `CSHARP_WASM=1` is the same for .NET built for Wasm.
         run: |
           call "${{env.VC_PATH}}\Common7\Tools\VsDevCmd.bat" %VS_DEV_ARGS% -vcvars_ver=${{ env.VCVARS_VER }} || exit /b 1
           call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} || exit /b 1
           call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} CSHARP_STATIC_DLLIMPORT=1 CSHARP_INPUT_JSON=MeshLib/CbindingsTmp/MeshLibC2Wasm/temp/interop_desc.json || exit /b 1
+          call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} CSHARP_WASM=1 CSHARP_INPUT_JSON=MeshLib/CbindingsTmp/MeshLibC2Wasm/temp/interop_desc.json || exit /b 1
           dotnet build examples/c-sharp-examples -c ${{matrix.config}} -p:Platform=%MSBUILD_PLATFORM% -p:MeshLibArch=%MR_ARCH% || exit /b 1
 
       - name: Get and build C bindings
@@ -544,6 +546,8 @@ jobs:
           path: |
             ./source/x64/Release/MRDotNet2.dll
             ./source/x64/Release/MRDotNet2Static.dll
+            ./source/x64/Release/MRDotNet2Wasm.dll
+            ./source/x64/Release/MRDotNet2Wasm.xml
             ./source/x64/Release/MRDotNet2.xml
           retention-days: 1
           overwrite: true

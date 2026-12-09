@@ -163,9 +163,12 @@ jobs:
           echo "package_version=$pkgVersion" >> "$GITHUB_OUTPUT"
 
       - name: Build consumer
+        # in the project directory, for its global.json
+        working-directory: test_nuget/WasmTestProj
         run: |
           set -o pipefail
-          dotnet publish "$PROJECT_DIR" -c Release -p:MeshLibVersion=${{ steps.feed.outputs.package_version }} | tee publish.log
+          dotnet --version
+          dotnet publish -c Release -p:MeshLibVersion=${{ steps.feed.outputs.package_version }} | tee publish.log
           # a function without a P/Invoke wrapper fails only when it is called
           if grep -q "warning WASM0001" publish.log; then
             echo "::error::P/Invoke wrappers were not generated for some functions (WASM0001)"

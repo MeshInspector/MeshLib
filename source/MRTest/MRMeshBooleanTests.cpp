@@ -1218,6 +1218,11 @@ TEST( MRMesh, UniteByWinding )
     const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } );
     const auto beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );
     check( { &beamA, &beamB }, unite( beamA, beamB ).volume(), 1 );
+    // and with plates of equal thickness, the faces of the common block lie in the planes of both plates
+    const auto plateA = makeCube( { 10, 4, 0.2f }, { -5, -2, -0.1f } );
+    const auto plateB = makeCube( { 4, 10, 0.2f }, { -2, -5, -0.1f } );
+    check( { &plateA, &plateB }, 12.8 );
+    check( { &plateB, &plateA }, 12.8 );
 
     // cubes overlapping at a corner: all faces at the vertex inside the other cube are cut
     const auto cubeA = makeCube();

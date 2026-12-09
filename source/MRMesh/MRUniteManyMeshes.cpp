@@ -7,6 +7,7 @@
 #include "MRMeshFixer.h"
 #include "MRMeshDecimate.h"
 #include "MRMeshCollidePrecise.h"
+#include "MRMeshProject.h"
 #include "MRBox.h"
 #include "MRParallelFor.h"
 #include "MRMeshComponents.h"
@@ -533,7 +534,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
         return unexpectedOperationCanceled();
 
     // the probe of a part: preferably an input face, whose vertex 0 that isNonIntersectingInsidePrecise tests is a vertex of the part
-    // (selfBoolean keeps the ids of the input vertices), otherwise the largest face of the part with its rounded coordinates
+    // (selfBoolean keeps the ids of the input vertices), otherwise a point just behind the largest face of the part
     const auto [outPart, numOutParts] = MeshComponents::getAllComponentsMap( *res );
     const auto numParts = size_t( numOutParts );
     Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
@@ -548,11 +549,19 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
         const auto vs = res->topology.getTriVerts( f );
         if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] )
             probeIn[p] = src;
-        else if ( const auto area = res->dblArea( f ); area > probeOutArea[p] )
+        else if ( const auto area = res->area( f ); area > probeOutArea[p] )
         {
             probeOutArea[p] = area;
             probeOut[p] = f;
         }
+    }
+    VertCoords probePoints( numParts ); // indexed by the parts
+    for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
+    {
+        if ( const auto inF = probeIn[p] )
+            probePoints[VertId( int( p ) )] = mesh.points[mesh.topology.getTriVerts( inF )[0]];
+        else // behind the center by 1e-3 of the face size, off the plane of another component the face may lie in; wrong in parts thinner than that
+            probePoints[VertId( int( p ) )] = res->triCenter( probeOut[p] ) - 1e-3f * std::sqrt( probeOutArea[p] ) * res->normal( probeOut[p] );
     }
 
     // the winding number behind each part, which is the same over the whole part (selfBoolean joins the sheets with consistent orientation),
@@ -584,15 +593,16 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
             for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
             {
                 const auto inF = probeIn[p];
-                if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
+                if ( inF && bits.test( inF ) )
                 {
                     behind[p] += !negative; // the part's own component
                     continue;
                 }
-                const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
+                const auto& pt = probePoints[VertId( int( p ) )];
                 if ( !compBox.contains( pt ) )
                     continue; // outside of the component, which adds nothing for either sign
-                const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
+                // a point behind a face is tested against every component, its own one too
+                const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : findSignedDistance( pt, comp )->dist < 0;
                 // behind the surface of a negative component is outside of its cavity
                 behind[p] += int( behindComp ) - negative;
             }

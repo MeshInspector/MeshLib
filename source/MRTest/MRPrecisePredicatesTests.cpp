@@ -1132,7 +1132,7 @@ TEST( MRMesh, segmentIntersectionOrder2Scale )
 
 TEST( MRMesh, segmentIntersectionOrder2HighDegree )
 {
-    // the end of s=01 is at the same place as an end of sa=23 and an end of sb=45, and only the terms of degrees above 840 decide the order;
+    // the end of s=01 is at the same place as an end of sa=23 and an end of sb=45, and only the term of degree 972 = 3*81+729 decides the order;
     // swapping sa and sb or reversing s must change it
     const std::array<PreciseVertCoords2, 6> vs =
     {

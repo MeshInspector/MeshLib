@@ -168,12 +168,13 @@ const ImGuiImage* RibbonIcons::findRequiredSize_( const SizedIcons& icons, float
 #ifdef MR_SVG_ICONS
 const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name, int px, ColorType colorType, IconType iconType )
 {
-    // the drawing with the largest design size not bigger than the width, else the smallest one;
+    // the drawing with the design size nearest to the width by ratio, since its pixel-aligned edges blur the more it is scaled;
     // only ribbon item icons have drawings, other types have different pixel sizes of the size folders
     constexpr std::array<int, size_t( Sizes::Count )> designSizes = { 16, 24, 32, 96 };
+    const auto scaling = [px] ( int designSize ) { return std::abs( std::log( float( px ) / designSize ) ); };
     int sz = -1;
     for ( int i = 0; i < int( Sizes::Count ); ++i )
-        if ( !icons.svg[i].empty() && ( sz < 0 || designSizes[i] <= px ) )
+        if ( !icons.svg[i].empty() && ( sz < 0 || scaling( designSizes[i] ) < scaling( designSizes[sz] ) ) )
             sz = i;
     if ( sz < 0 )
         return nullptr;

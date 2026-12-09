@@ -2,6 +2,7 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRVector3.h>
 #include <MRMesh/MRMakeSphereMesh.h>
+#include <MRMesh/MRTorus.h>
 #include <MRMesh/MRMeshTrimWithPlane.h>
 #include <MRMesh/MRPlane3.h>
 #include <MRMesh/MRRegionBoundary.h>
@@ -33,6 +34,19 @@ TEST( MRMesh, fillContours2D )
     for ( FaceId f = firstNewFace; f <= sphereBig.topology.lastValidFace(); ++f )
     {
         EXPECT_TRUE( std::abs( dot( sphereBig.dirDblArea( f ).normalized(), Vector3f::minusZ() ) - 1.0f ) < std::numeric_limits<float>::epsilon() );
+    }
+}
+
+// the plane x=0 passes within float noise of a ring of torus vertices
+TEST( MRMesh, fillContours2DAfterTrimThroughVertices )
+{
+    const Mesh torus = makeTorus( 2.0f, 0.5f, 64, 32 );
+    for ( const auto& n : { Vector3f::plusX(), Vector3f::minusX() } )
+    {
+        Mesh mesh = torus;
+        trimWithPlane( mesh, TrimWithPlaneParams{ .plane = Plane3f::fromDirAndPt( n, Vector3f() ) } );
+        EXPECT_TRUE( fillContours2D( mesh, mesh.topology.findHoleRepresentiveEdges() ).has_value() );
+        EXPECT_TRUE( mesh.topology.findHoleRepresentiveEdges().empty() );
     }
 }
 

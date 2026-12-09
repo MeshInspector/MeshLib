@@ -369,28 +369,39 @@ TEST( MRMesh, cutMeshAlongBoundaryFillsSpikedHoles )
     EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
 }
 
-// the sections of two meshes put together cross each other: the filled part has no holes and the volume of the two parts filled one by one
+// the cut contours cross each other: the filled part is valid, has no multiple edges and no holes but the given number,
+// and for two closed meshes put together, the volume of the two parts filled one by one
 TEST( MRMesh, divideMeshWithPlaneCrossingContours )
 {
-    auto dividedVolume = [] ( const Mesh& mesh, const Plane3f& plane )
+    auto divide = [] ( const Mesh& mesh, const Plane3f& plane, bool fillCrossingContours, std::vector<std::string>& errors )
     {
         ObjectMeshData data;
         data.mesh = std::make_shared<Mesh>( mesh );
-        std::vector<std::string> errors;
-        divideMeshWithPlane( data, plane, { .errors = &errors } );
-        EXPECT_TRUE( errors.empty() );
-        EXPECT_TRUE( data.mesh->topology.checkValidity() );
-        EXPECT_EQ( data.mesh->topology.findNumHoles(), 0 );
-        return data.mesh->volume();
+        divideMeshWithPlane( data, plane, { .fillCrossingContours = fillCrossingContours, .errors = &errors } );
+        return data.mesh;
     };
+    auto filled = [&] ( const Mesh& mesh, const Plane3f& plane, int numHoles = 0 )
+    {
+        std::vector<std::string> errors;
+        const auto res = divide( mesh, plane, true, errors );
+        EXPECT_TRUE( errors.empty() );
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_FALSE( hasMultipleEdges( res->topology ) );
+        EXPECT_EQ( res->topology.findNumHoles(), numHoles );
+        return res->volume();
+    };
+    const auto plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f( 0, 0, 0.05f ) );
     auto check = [&] ( const Mesh& a, const Mesh& b )
     {
         Mesh ab = a;
         ab.addMesh( b );
         // the part on either side (for the cubes, a moved chord lands along an edge on one side and is dropped)
-        const auto plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f( 0, 0, 0.05f ) );
         for ( const auto& p : { plane, -plane } )
-            EXPECT_NEAR( dividedVolume( ab, p ), dividedVolume( a, p ) + dividedVolume( b, p ), 1e-5 );
+            EXPECT_NEAR( filled( ab, p ), filled( a, p ) + filled( b, p ), 1e-5 );
+        // without the flag, the error of the planar fill
+        std::vector<std::string> errors;
+        divide( ab, plane, false, errors );
+        EXPECT_EQ( errors.size(), 1 );
     };
 
     Mesh cube = makeCube();
@@ -402,6 +413,18 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
     inner.topology.flipOrientation();
     inner.transform( AffineXf3f::translation( Vector3f( 0.5f, 0.1f, 0 ) ) );
     check( makeUVSphere( 1.0f, 32, 32 ), inner );
+
+    // a prism over the polygon (0,0), (3,1), (3,0), (0,2), which crosses itself: one contour crossing itself
+    const VertCoords pts{ { 0, 0, 0 }, { 3, 1, 0 }, { 3, 0, 0 }, { 0, 2, 0 }, { 0, 0, 1 }, { 3, 1, 1 }, { 3, 0, 1 }, { 0, 2, 1 } };
+    const Triangulation t
+    {
+        { 0_v, 1_v, 5_v }, { 0_v, 5_v, 4_v }, { 1_v, 2_v, 6_v }, { 1_v, 6_v, 5_v },
+        { 2_v, 3_v, 7_v }, { 2_v, 7_v, 6_v }, { 3_v, 0_v, 4_v }, { 3_v, 4_v, 7_v },
+        { 0_v, 2_v, 1_v }, { 0_v, 3_v, 2_v }, { 4_v, 5_v, 6_v }, { 4_v, 6_v, 7_v },
+    };
+    const auto tilted = Plane3f::fromDirAndPt( Vector3f( 0.1f, 0.05f, 1 ).normalized(), Vector3f( 0, 0, 0.5f ) );
+    for ( const auto& p : { tilted, -tilted } )
+        filled( Mesh::fromTriangles( pts, t ), p );
 }
 
 }

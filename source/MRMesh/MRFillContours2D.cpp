@@ -375,7 +375,7 @@ static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
     return true;
 }
 
-Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours )
+Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, bool fillCrossingContours )
 {
     MR_TIMER;
 
@@ -415,7 +415,7 @@ Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& hole
     {
         // a failed fillContours2D leaves the mesh as it was, so the holes can still be filled if the contours cross (a self-intersecting mesh)
         auto fillSuccess = fillContours2D( mesh, holesEdges );
-        if ( !fillSuccess.has_value() && !fillCrossingHoles( mesh, holesEdges ) )
+        if ( !fillSuccess.has_value() && !( fillCrossingContours && fillCrossingHoles( mesh, holesEdges ) ) )
             return unexpected( "Cannot fill section: " + fillSuccess.error() );
     }
 

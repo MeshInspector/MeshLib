@@ -977,6 +977,65 @@ TEST(MRMesh, SaveObjSolidColor)
     EXPECT_EQ( frontColor( res->objs[0] ), solid );
 }
 
+// libpng reports an error in the data by longjmp, and aborts the program if it is not ready for that
+TEST(MRMesh, LoadSaveBadPng)
+{
+    if ( !ImageSave::getImageSaver( "*.png" ) || !ImageLoad::getImageLoader( "*.png" ) )
+    {
+        GTEST_SKIP() << "PNG format is not supported in this build";
+    }
+
+    UniqueTemporaryFolder dir;
+    const Image image{ .pixels = { Color::red(), Color::green(), Color::blue(), Color::white() }, .resolution = { 2, 2 } };
+    ASSERT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good.png" ).has_value() );
+    std::string good;
+    {
+        std::ifstream in( dir / "good.png", std::ios::binary );
+        good.assign( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
+    }
+    ASSERT_GT( good.size(), size_t( 8 + 25 + 12 + 12 ) ); // signature, IHDR, IDAT, IEND
+
+    auto load = [&]( const std::string& data )
+    {
+        {
+            std::ofstream out( dir / "test.png", std::ios::binary );
+            out << data;
+        }
+        return ImageLoad::fromAnySupportedFormat( dir / "test.png" );
+    };
+
+    auto res = load( good );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_EQ( res->resolution, image.resolution );
+    EXPECT_EQ( res->pixels, image.pixels );
+
+    // several times each: a failed loading must leave nothing behind
+
+    // cut inside the header chunk, and inside the pixel data
+    for ( size_t size : { size_t( 20 ), good.size() - 20, size_t( 20 ) } )
+    {
+        EXPECT_FALSE( load( good.substr( 0, size ) ).has_value() ) << size;
+    }
+
+    // wrong checksum of the header chunk, and wrong compressed pixels
+    for ( size_t pos : { size_t( 30 ), good.size() - 20, size_t( 30 ) } )
+    {
+        auto bad = good;
+        bad[pos] = char( bad[pos] ^ 0x55 );
+        EXPECT_FALSE( load( bad ).has_value() ) << pos;
+    }
+
+    res = load( good );
+    EXPECT_TRUE( res.has_value() );
+
+    // libpng does not write images with zero size
+    for ( int i = 0; i < 2; ++i )
+    {
+        EXPECT_FALSE( ImageSave::toAnySupportedFormat( Image{}, dir / "empty.png" ).has_value() );
+    }
+    EXPECT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good2.png" ).has_value() );
+}
+
 TEST(MRMesh, LoadObjWithTexture)
 {
     if ( !ImageSave::getImageSaver( "*.png" ) || !ImageLoad::getImageLoader( "*.png" ) )

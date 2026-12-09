@@ -10,16 +10,26 @@
 #include <libpng16/png.h>
 #endif
 
+#include <csetjmp>
 #include <fstream>
 
 namespace
 {
 
+// libpng calls it on an error, and it must not return (by default libpng aborts the program if nobody called setjmp);
+// the control returns to the last setjmp( png_jmpbuf( pngPtr ) )
+[[noreturn]] void onPngError( png_structp pngPtr, png_const_charp msg )
+{
+    if ( auto error = ( std::string* )png_get_error_ptr( pngPtr ) )
+        *error = msg;
+    png_longjmp( pngPtr, 1 );
+}
+
 struct ReadPng
 {
     ReadPng( std::istream& in )
     {
-        pngPtr = png_create_read_struct( PNG_LIBPNG_VER_STRING, NULL, NULL, NULL );
+        pngPtr = png_create_read_struct( PNG_LIBPNG_VER_STRING, &error, onPngError, NULL );
         if ( !pngPtr )
             return;
         infoPtr = png_create_info_struct( pngPtr );
@@ -36,9 +46,11 @@ struct ReadPng
     static void userReadData( png_structp pngPtr, png_bytep data, png_size_t length )
     {
         png_voidp a = png_get_io_ptr( pngPtr );
-        ( ( std::istream* )a )->read( ( char* )data, length );
+        if ( !( ( std::istream* )a )->read( ( char* )data, length ) )
+            png_error( pngPtr, "Unexpected end of data" );
     }
 
+    std::string error;
     png_structp pngPtr{ nullptr };
     png_infop infoPtr{ nullptr };
     png_colorp palette{ nullptr };
@@ -51,7 +63,7 @@ struct WritePng
 {
     WritePng()
     {
-        pngPtr = png_create_write_struct( PNG_LIBPNG_VER_STRING, NULL, NULL, NULL );
+        pngPtr = png_create_write_struct( PNG_LIBPNG_VER_STRING, &error, onPngError, NULL );
         if ( !pngPtr )
             return;
         infoPtr = png_create_info_struct( pngPtr );
@@ -62,6 +74,7 @@ struct WritePng
             png_destroy_write_struct( &pngPtr, &infoPtr );
     }
 
+    std::string error;
     png_structp pngPtr{ nullptr };
     png_infop infoPtr{ nullptr };
 };
@@ -77,6 +90,56 @@ static void flush_png( png_structp png_ptr )
     std::ostream* stream = ( std::ostream* )png_get_io_ptr( png_ptr );
     stream->flush();
 }
+
+#ifdef _MSC_VER
+#pragma warning( push )
+#pragma warning( disable: 4611 ) // interaction between '_setjmp' and C++ object destruction is non-portable
+#endif
+
+// The functions below return false if libpng reported an error. It does it by longjmp,
+// which skips destructors, so no object with a destructor is created in these functions.
+
+bool readInfo( png_structp pngPtr, png_infop infoPtr )
+{
+    if ( setjmp( png_jmpbuf( pngPtr ) ) )
+        return false;
+    png_read_info( pngPtr, infoPtr );
+    return true;
+}
+
+bool readImage( png_structp pngPtr, png_bytepp rows )
+{
+    if ( setjmp( png_jmpbuf( pngPtr ) ) )
+        return false;
+    png_read_image( pngPtr, rows );
+    png_read_end( pngPtr, NULL );
+    return true;
+}
+
+// writes 8-bit RGBA image
+bool writeImage( png_structp pngPtr, png_infop infoPtr, int width, int height, png_bytepp rows )
+{
+    if ( setjmp( png_jmpbuf( pngPtr ) ) )
+        return false;
+    png_set_IHDR(
+        pngPtr,
+        infoPtr,
+        width, height,
+        8,
+        PNG_COLOR_TYPE_RGBA,
+        PNG_INTERLACE_NONE,
+        PNG_COMPRESSION_TYPE_DEFAULT,
+        PNG_FILTER_TYPE_DEFAULT
+    );
+    png_write_info( pngPtr, infoPtr );
+    png_write_image( pngPtr, rows );
+    png_write_end( pngPtr, NULL );
+    return true;
+}
+
+#ifdef _MSC_VER
+#pragma warning( pop )
+#endif
 
 } // namespace
 
@@ -122,7 +185,8 @@ Expected<MR::Image> fromPng( std::istream& in )
     int compression{ 0 }; // PNG_COMPRESSION_TYPE_DEFAULT
     int filter{ 0 }; // PNG_FILTER_TYPE_DEFAULT
     // Read info
-    png_read_info( png.pngPtr, png.infoPtr );
+    if ( !readInfo( png.pngPtr, png.infoPtr ) )
+        return unexpected( "Cannot read png: " + png.error );
     png_get_IHDR(
         png.pngPtr,
         png.infoPtr,
@@ -146,7 +210,8 @@ Expected<MR::Image> fromPng( std::istream& in )
         std::vector<unsigned char> rawPixels( result.resolution.x * result.resolution.y );
         for ( int i = 0; i < result.resolution.y; ++i )
             ptrs[result.resolution.y - i - 1] = rawPixels.data() + result.resolution.x * i;
-        png_read_image( png.pngPtr, ptrs.data() );
+        if ( !readImage( png.pngPtr, ptrs.data() ) )
+            return unexpected( "Cannot read png: " + png.error );
         for ( size_t i = 0; i < result.pixels.size(); ++i )
         {
             auto v = rawPixels[i];
@@ -157,14 +222,16 @@ Expected<MR::Image> fromPng( std::istream& in )
     {
         for ( int i = 0; i < result.resolution.y; ++i )
             ptrs[result.resolution.y - i - 1] = ( unsigned char* )( result.pixels.data() + result.resolution.x * i );
-        png_read_image( png.pngPtr, ptrs.data() );
+        if ( !readImage( png.pngPtr, ptrs.data() ) )
+            return unexpected( "Cannot read png: " + png.error );
     }
     else if ( colorType == PNG_COLOR_TYPE_RGB )
     {
         std::vector<Vector3<unsigned char>> rawPixels( result.resolution.x * result.resolution.y );
         for ( int i = 0; i < result.resolution.y; ++i )
             ptrs[result.resolution.y - i - 1] = ( unsigned char* )( rawPixels.data() + result.resolution.x * i );
-        png_read_image( png.pngPtr, ptrs.data() );
+        if ( !readImage( png.pngPtr, ptrs.data() ) )
+            return unexpected( "Cannot read png: " + png.error );
         for ( size_t i = 0; i < result.pixels.size(); ++i )
             result.pixels[i] = Color( rawPixels[i] );
     }
@@ -185,7 +252,8 @@ Expected<MR::Image> fromPng( std::istream& in )
         for ( int i = 0; i < result.resolution.y; ++i )
             ptrs[result.resolution.y - i - 1] = ( unsigned char* )( rawPixels.data() + result.resolution.x * i );
 
-        png_read_image( png.pngPtr, ptrs.data() );
+        if ( !readImage( png.pngPtr, ptrs.data() ) )
+            return unexpected( "Cannot read png: " + png.error );
         for ( int i = 0; i < result.resolution.y; ++i )
             for ( int j = 0; j < result.resolution.x; ++j )
             {
@@ -195,7 +263,6 @@ Expected<MR::Image> fromPng( std::istream& in )
     else
         return unexpected( "Unsupported png color type" );
 
-    png_read_end( png.pngPtr, NULL );
     return result;
 }
 
@@ -226,25 +293,12 @@ Expected<void> toPng( const Image& image, std::ostream& os )
 
     png_set_write_fn( png.pngPtr, &os, write_to_png, flush_png );
 
-    // Output is 8bit depth, RGBA format.
-    png_set_IHDR(
-        png.pngPtr,
-        png.infoPtr,
-        image.resolution.x, image.resolution.y,
-        8,
-        PNG_COLOR_TYPE_RGBA,
-        PNG_INTERLACE_NONE,
-        PNG_COMPRESSION_TYPE_DEFAULT,
-        PNG_FILTER_TYPE_DEFAULT
-    );
-    png_write_info( png.pngPtr, png.infoPtr );
-
     std::vector<unsigned char*> ptrs( image.resolution.y );
     for ( int i = 0; i < image.resolution.y; ++i )
         ptrs[image.resolution.y - i - 1] = ( unsigned char* )( image.pixels.data() + image.resolution.x * i );
 
-    png_write_image( png.pngPtr, ptrs.data() );
-    png_write_end( png.pngPtr, NULL );
+    if ( !writeImage( png.pngPtr, png.infoPtr, image.resolution.x, image.resolution.y, ptrs.data() ) )
+        return unexpected( "Cannot write png: " + png.error );
     return {};
 }
 

@@ -273,7 +273,8 @@ TEST(MRMesh, SaveScene3mf)
     a->setName( "A <&> \"a\"" );
     a->setMesh( std::make_shared<Mesh>( mesh ) );
     a->setFrontColor( Color( 10, 20, 30 ), false );
-    a->setXf( AffineXf3f::translation( { 1, 2, 3 } ) );
+    // rotation with non-uniform scaling, which does not commute with the translation of the child
+    a->setXf( AffineXf3f( Matrix3f( { 0, -2, 0 }, { 1, 0, 0 }, { 0, 0, 3 } ), { 1, 2, 3 } ) );
     root.addChild( a );
 
     auto b = std::make_shared<ObjectMesh>();
@@ -281,8 +282,21 @@ TEST(MRMesh, SaveScene3mf)
     b->setMesh( std::make_shared<Mesh>( mesh ) );
     b->setFacesColorMap( FaceColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ) } );
     b->setColoringType( ColoringType::FacesColorMap );
-    b->setXf( AffineXf3f::translation( { 0, 0, 5 } ) );
+    b->setXf( AffineXf3f::translation( { 4, 0, 5 } ) );
     a->addChild( b );
+
+    auto c = std::make_shared<ObjectMesh>();
+    c->setName( "C" );
+    c->setMesh( std::make_shared<Mesh>( mesh ) );
+    c->setVertsColorMap( VertColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ), Color( 0, 0, 255 ), Color( 255, 255, 0 ) } );
+    c->setColoringType( ColoringType::VertsColorMap );
+    root.addChild( c );
+
+    // the object without triangles is not saved
+    auto empty = std::make_shared<ObjectMesh>();
+    empty->setName( "Empty" );
+    empty->setMesh( std::make_shared<Mesh>() );
+    root.addChild( empty );
 
     UniqueTemporaryFolder dir;
     ASSERT_TRUE( dir );
@@ -298,7 +312,7 @@ TEST(MRMesh, SaveScene3mf)
     ASSERT_TRUE( loaded.has_value() ) << loaded.error();
     EXPECT_EQ( loaded->lengthUnit, LengthUnit::inches );
     const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
-    ASSERT_EQ( objs.size(), 2 );
+    ASSERT_EQ( objs.size(), 3 );
 
     EXPECT_EQ( objs[0]->name(), a->name() );
     EXPECT_EQ( objs[0]->xf(), a->worldXf() );
@@ -311,6 +325,11 @@ TEST(MRMesh, SaveScene3mf)
     EXPECT_EQ( objs[1]->getColoringType(), ColoringType::FacesColorMap );
     EXPECT_EQ( objs[1]->getFacesColorMap(), b->getFacesColorMap() );
     EXPECT_EQ( objs[1]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[2]->name(), c->name() );
+    EXPECT_EQ( objs[2]->xf(), c->worldXf() );
+    EXPECT_EQ( objs[2]->getColoringType(), ColoringType::VertsColorMap );
+    EXPECT_EQ( objs[2]->getVertsColorMap(), c->getVertsColorMap() );
 }
 
 TEST(MRMesh, LoadPlyDuplicatingNonManifoldVertices)

@@ -372,12 +372,17 @@ Expected<void> serializeObjectTreeTo3mf( const Object & object, const std::files
 {
     MR_TIMER;
 
+    // 3MF object must have at least one triangle
+    auto hasTriangles = []( const ObjectMesh * objMesh )
+    {
+        return objMesh && objMesh->meshPtr() && objMesh->meshPtr()->topology.numValidFaces() > 0;
+    };
     std::vector<const ObjectMesh *> objs;
-    if ( const auto * objMesh = dynamic_cast<const ObjectMesh *>( &object ); objMesh && objMesh->meshPtr() )
+    if ( const auto * objMesh = dynamic_cast<const ObjectMesh *>( &object ); hasTriangles( objMesh ) )
         objs.push_back( objMesh );
     const auto descendants = getAllObjectsInTree<ObjectMesh>( const_cast<Object *>( &object ), ObjectSelectivityType::Selectable );
     for ( const auto & objMesh : descendants )
-        if ( objMesh && objMesh->meshPtr() )
+        if ( hasTriangles( objMesh.get() ) )
             objs.push_back( objMesh.get() );
     if ( objs.empty() )
         return unexpected( "No meshes to save in 3MF" );
@@ -394,12 +399,11 @@ Expected<void> serializeObjectTreeTo3mf( const Object & object, const std::files
         {
             const auto & obj = *objs[i];
             SaveSettings s;
-            if ( obj.getColoringType() == ColoringType::VertsColorMap && !obj.getVertsColorMap().empty() )
+            if ( obj.getColoringType() == ColoringType::VertsColorMap )
                 s.colors = &obj.getVertsColorMap();
-            else if ( obj.getColoringType() == ColoringType::FacesColorMap && !obj.getFacesColorMap().empty() )
+            else if ( obj.getColoringType() == ColoringType::FacesColorMap )
                 s.primitiveColors = &obj.getFacesColorMap();
-            else
-                s.solidColor = obj.getFrontColor( false );
+            s.solidColor = obj.getFrontColor( false );
             s.progress = subprogress( cb, i, objs.size() );
             // i-th object has id=2*i+2, and its color group has id=2*i+1
             if ( auto maybeDone = writeObject( *obj.meshPtr(), out, s, int( 2 * i + 2 ), obj.name() ); !maybeDone )

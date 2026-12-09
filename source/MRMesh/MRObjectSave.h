@@ -39,4 +39,9 @@ MRMESH_API Expected<void> serializeObjectTree( const Object& object, const std::
 MRMESH_API Expected<void> serializeObjectTree( const Object& object, const std::filesystem::path& path,
                                              const SceneSave::Settings& settings = {} );
 
+/// saves all meshes of the object subtree in .3mf file as separate models with their names, colors and world transformations;
+/// the hierarchy of objects is not preserved, and the objects of other types and the meshes without triangles are skipped
+MRMESH_API Expected<void> serializeObjectTreeTo3mf( const Object& object, const std::filesystem::path& file,
+                                                  const SceneSave::Settings& settings = {} );
+
 } // namespace MR

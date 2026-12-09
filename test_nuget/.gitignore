@@ -1,3 +1,6 @@
 NugetTestProj/bin/
 NugetTestProj/obj/
 NugetTestProj/nuget_repo/
+WasmTestProj/bin/
+WasmTestProj/obj/
+WasmTestProj/meshlib_dotnet-wasm/

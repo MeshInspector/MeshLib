@@ -72,4 +72,4 @@ To use it:
 
      Nothing else is needed, the libraries are linked into `dotnet.native.wasm`. The file does nothing when the project is built for another platform, where the `MeshLib` NuGet package can be referenced with a condition on `$(RuntimeIdentifier)`.
 
-The libraries of Emscripten 3.1.38 without threads are linked by default, which is right for .NET 8, 9 and 10 (Emscripten 3.1.34 and 3.1.56). The properties `MeshLibWasmEmsdk` and `MeshLibWasmThreading` select another directory of `native/`.
+The libraries of Emscripten 3.1.38 without threads are linked by default, which is right for .NET 8, 9 and 10 (Emscripten 3.1.34 and 3.1.56). The properties `MeshLibWasmEmsdk` and `MeshLibWasmThreading` select another directory of `native/`. Only the single-threaded build with .NET 10 is tested in CI; `test_nuget/WasmTestProj` is the project of that test.

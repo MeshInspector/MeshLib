@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <!-- Needs the wasm-tools workload: dotnet workload install wasm-tools -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <!-- the unpacked meshlib_vA.B.C.D_dotnet-wasm.zip -->
+    <MeshLibWasmDir Condition="'$(MeshLibWasmDir)' == ''">$(MSBuildProjectDirectory)/meshlib_dotnet-wasm</MeshLibWasmDir>
+  </PropertyGroup>
+
+  <Import Project="$(MeshLibWasmDir)/dotnet/MeshLib.Wasm.targets" />
+
+</Project>

@@ -115,3 +115,52 @@ jobs:
             fi
           done
           exit $exitCode
+
+  # A .NET application for browser-wasm with the C# Wasm archive, run in Node.js
+  dotnet-wasm-consumer-test:
+    name: .NET Wasm consumer test (browser-wasm, net10.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Install wasm-tools workload
+        # in the project directory: its global.json selects the SDK of the target framework,
+        # and wasm-tools of a newer SDK does not build for an older framework
+        working-directory: test_nuget/WasmTestProj
+        run: |
+          dotnet --version
+          ../../scripts/retry.sh -- dotnet workload install wasm-tools
+
+      - name: Download and unpack the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_dotnet-wasm.zip" --repo ${{ github.repository }} --clobber
+          scripts/unzip.sh meshlib_*_dotnet-wasm.zip test_nuget/WasmTestProj
+          ls test_nuget/WasmTestProj/meshlib_dotnet-wasm/dotnet
+
+      - name: Build consumer
+        # in the project directory, for its global.json
+        working-directory: test_nuget/WasmTestProj
+        run: |
+          set -o pipefail
+          dotnet --version
+          dotnet publish -c Release | tee publish.log
+          # a function without a P/Invoke wrapper fails only when it is called
+          if grep -q "warning WASM0001" publish.log; then
+            echo "::error::P/Invoke wrappers were not generated for some functions (WASM0001)"
+            exit 1
+          fi
+
+      - name: Run consumer
+        working-directory: test_nuget/WasmTestProj/bin/Release/net10.0/publish/wwwroot
+        run: node main.mjs

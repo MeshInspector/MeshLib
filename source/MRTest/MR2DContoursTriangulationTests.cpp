@@ -206,6 +206,18 @@ TEST( MRMesh, PlanarTriangulationMeshSpace )
         EXPECT_GT( inSign * dot( patch.normal( f ), normal ), 0.f );
 }
 
+// a reflex corner 2 above the plane of the others: unfolded in 3d its quadrangle is convex, but the only valid diagonal must stay
+TEST( MRMesh, PlanarTriangulationMeshSpaceLiftedReflexCorner )
+{
+    Mesh mesh;
+    const EdgeId e0 = mesh.addSeparateEdgeLoop( { { 201, -3, 0 }, { 200, 0, 0 }, { 100, -1, 2 }, { 0, 0, 0 } } );
+    const auto patch = PlanarTriangulation::triangulateDisjointContours( mesh, { trackRightBoundaryLoop( mesh.topology, e0 ) }, Vector3f::plusZ() );
+    ASSERT_TRUE( patch.has_value() );
+    EXPECT_EQ( patch->topology.numValidFaces(), 2 );
+    for ( auto f : patch->topology.getValidFaces() )
+        EXPECT_GT( patch->normal( f ).z, 0.f );
+}
+
 namespace
 {
 // circle of n points (closed: first == last)

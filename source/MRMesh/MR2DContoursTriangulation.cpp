@@ -53,6 +53,8 @@ struct SweepLinePredicates
     std::function<void( VertId v, VertId a, VertId b, VertId c, VertId d )> addIntersectionPoint;
     // position of vertex v; tp is passed at call time because the queue's topology is moved into the output mesh
     std::function<Vector3f( const MeshTopology& tp, VertId v )> point;
+    // flat position of vertex v for the Delone flips, empty if point() is flat: unfolding points off the plane can flip a concave quadrangle
+    std::function<Vector3f( VertId v )> flipPoint;
     // whether the predicates met points they cannot tell apart, after which their answers are arbitrary (empty if they cannot fail);
     // findIntersections and makeMonotone check it after every event, the former also before the first one, and then stop with a failure
     std::function<bool()> failed;
@@ -249,6 +251,16 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
         }
         assert( false ); // a disjoint triangulation vertex always originates from a copied input edge
         return Vector3f{};
+    };
+    // the projected points lifted onto the plane through the box center, relative to it to keep float precision far from the origin
+    p.flipPoint = [pts2, axes, dropAx = dominantAxis( normal ), n = Vector3d( normal ), unit = 1 / toInt.invRange] ( VertId v )
+    {
+        Vector3d q;
+        q[axes.x] = pts2->pts[v].x * unit;
+        q[axes.y] = pts2->pts[v].y * unit;
+        if ( n[dropAx] != 0 ) // a zero normal (loops of zero area) leaves the points in the projection
+            q[dropAx] = -( n[axes.x] * q[axes.x] + n[axes.y] * q[axes.y] ) / n[dropAx];
+        return Vector3f( q );
     };
     return p;
 }
@@ -534,6 +546,7 @@ public:
     {
         MeshTopology tp;
         VertCoords pointsCache; // scratch positions of tp's vertices for the Delone flips in triangulate()
+        VertCoords flipPointsCache; // positions for the Delone flips if the predicates have flipPoint
         // the projected points of the predicates built for the runs on this cache; they hold a plain
         // pointer to it, which is enough because a run's predicates never outlive the cache
         SweepPoints pts2Buffer;
@@ -569,6 +582,7 @@ private:
     Cache& cache_;
     MeshTopology& tp_ = cache_.tp;
     VertCoords& pointsCache_ = cache_.pointsCache;
+    VertCoords& flipPointsCache_ = cache_.flipPointsCache;
     Vector<EdgeWindingInfo, UndirectedEdgeId>& windingInfo_ = cache_.windingInfo;
     Vector<int>& reflexChainCache_ = cache_.reflexChainCache;
     Vector<Intersection>& intersections_ = cache_.intersections;
@@ -846,7 +860,17 @@ void SweepLineQueue::triangulate()
     } );
     // Delone flips could cross a contour edge between two inside regions and smear the face winding map
     if ( !params_.needOutline && !params_.outFaceWinding )
-        makeDeloneEdgeFlips( tp_, pointsCache_, { .cache = &deloneCache_ }, 300 );
+    {
+        if ( predicates_.flipPoint )
+        {
+            flipPointsCache_.resize( tp_.vertSize() );
+            BitSetParallelFor( tp_.getValidVerts(), [&] ( VertId v )
+            {
+                flipPointsCache_[v] = predicates_.flipPoint( v );
+            } );
+        }
+        makeDeloneEdgeFlips( tp_, predicates_.flipPoint ? flipPointsCache_ : pointsCache_, { .cache = &deloneCache_ }, 300 );
+    }
 }
 
 void SweepLineQueue::setupStartVertices_()

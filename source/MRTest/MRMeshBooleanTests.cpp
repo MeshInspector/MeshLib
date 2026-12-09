@@ -1162,11 +1162,18 @@ TEST( MRMesh, UniteByWinding )
         Mesh all;
         for ( auto m : meshes )
             all.addMesh( *m );
-        auto res = uniteByWinding( all );
+        FaceMap new2old;
+        auto res = uniteByWinding( all, { .new2oldFaces = &new2old } );
         ASSERT_TRUE( res.has_value() ) << res.error();
         EXPECT_TRUE( res->topology.isClosed() );
         EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );
         EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+        Vector<ObjFaceId, FaceId> objNew2Old( new2old.size() );
+        for ( auto f : res->topology.getValidFaces() )
+            objNew2Old[f] = { ObjId( 0 ), new2old[f] };
+        checkNew2OldFaces( *res, objNew2Old, { &all } );
+
+        EXPECT_FALSE( uniteByWinding( all, { .progressCb = [] ( float ) { return false; } } ).has_value() );
     };
     auto unite = [] ( const Mesh& a, const Mesh& b )
     {

@@ -511,13 +511,16 @@ Expected<Mesh> uniteComponents( const Mesh& mesh,
     return res;
 }
 
-Expected<Mesh> uniteByWinding( const Mesh& mesh )
+Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& params )
 {
     MR_TIMER;
     FaceMap new2Old;
     auto res = selfBoolean( mesh, &new2Old );
     if ( !res )
         return res;
+    const float cutProgress = 0.6f; // selfBoolean reports no progress; it took 50-80% of the time on 8-60 overlapping spheres
+    if ( !reportProgress( params.progressCb, cutProgress ) )
+        return unexpectedOperationCanceled();
 
     // the probe of a part: preferably an input face, whose vertex 0 that isNonIntersectingInsidePrecise tests is a vertex of the part
     // (selfBoolean keeps the ids of the input vertices), otherwise the largest face of the part with its rounded coordinates
@@ -549,7 +552,7 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh )
     const auto comps = MeshComponents::getAllComponentsFaces( mesh );
     auto behind = std::make_unique<std::atomic<int>[]>( numParts );
     tbb::enumerable_thread_specific<FaceBitSet> threadBits( mesh.topology.faceSize() );
-    ParallelFor( RegionId( 0 ), RegionId( comps.offsets.size() - 1 ), threadBits, [&] ( RegionId c, FaceBitSet& bits )
+    const auto keepGoing = ParallelFor( RegionId( 0 ), RegionId( comps.offsets.size() - 1 ), threadBits, [&] ( RegionId c, FaceBitSet& bits )
     {
         // a nested parallel loop below must not start another component in this thread, which would change its bits
         tbb::this_task_arena::isolate( [&]
@@ -576,13 +579,17 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh )
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
                 bits.reset( comps.faces[i] );
         } );
-    } );
+    }, subprogress( params.progressCb, cutProgress, 1.0f ), 1 );
+    if ( !keepGoing )
+        return unexpectedOperationCanceled();
 
     FaceBitSet del( res->topology.faceSize() );
     for ( auto f : res->topology.getValidFaces() )
         if ( behind[size_t( outPart[f] )] != 1 )
             del.set( f );
     res->deleteFaces( del );
+    if ( params.new2oldFaces )
+        *params.new2oldFaces = std::move( new2Old );
     return res;
 }
 

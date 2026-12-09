@@ -14,6 +14,7 @@
 #include "MRMapOrHashMap.h"
 #include "MRPartMapping.h"
 #include <random>
+#include <tuple>
 
 namespace MR
 {
@@ -281,7 +282,8 @@ Expected<Mesh> uniteByWinding( const std::vector<const Mesh*>& meshes )
         }
     }
 
-    const CoordinateConverters conv{ .toInt = getToIntConverter( Box3d( in.computeBoundingBox() ) ) }; // as in selfBoolean
+    const auto box = Box3d( in.computeBoundingBox() );
+    const CoordinateConverters conv{ .toInt = getToIntConverter( box ), .toFloat = getToFloatConverter( box ) }; // as in selfBoolean
     Vector<char, RegionId> keep( numParts );
     ParallelFor( keep, [&] ( RegionId p )
     {

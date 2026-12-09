@@ -1192,6 +1192,16 @@ TEST( MRMesh, UniteManyMeshesWinding )
     const auto island = sphere( 0.5f );
     check( { &island, &cavity, &outer }, outer.volume() + cavity.volume() + island.volume(), 3 );
 
+    // a positive in a positive, a cavity in a cavity and a cavity outside of everything add nothing
+    const auto inner = sphere( 0.5f );
+    check( { &inner, &outer }, outer.volume(), 1 );
+    auto innerCavity = sphere( 0.5f );
+    innerCavity.topology.flipOrientation();
+    check( { &innerCavity, &cavity, &outer }, outer.volume() + cavity.volume(), 2 );
+    auto farCavity = sphere( 1, { 10, 0, 0 } );
+    farCavity.topology.flipOrientation();
+    check( { &farCavity, &outer }, outer.volume(), 1 );
+
     // the common block of crossing beams has no input vertex
     const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } );
     const auto beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );

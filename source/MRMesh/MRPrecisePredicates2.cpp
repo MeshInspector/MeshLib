@@ -134,33 +134,41 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
-/// resolved by simulation-of-simplicity; the caller must have checked that neither segment is on one side of the other's line
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
+/// resolved by simulation-of-simplicity from the terms of degrees not above M, or nullopt if they do not decide it;
+/// the caller must have checked that neither segment is on one side of the other's line
+template <int M>
+std::optional<bool> segmentIntersectionOrderDegenerate( const std::array<PointDegree, 6> & ds )
 {
-    const auto ds = getPointDegrees( vs );
-
-    // 840 was found experimentally to be enough for all cases with 6 points having equal coordinates (but different ids);
-    // if it is not enough then we will get assert violation on nomSign below, and increase the value
-    constexpr int MaxD = 840;
-    const auto polySaOrg  = ccwPoly<MaxD>( ds[2], ds[3], ds[0], 3 );
-    const auto polySaDest = ccwPoly<MaxD>( ds[2], ds[3], ds[1], 3 );
-    assert( !polySaOrg.empty() || !polySaDest.empty() );
+    const auto polySaOrg  = ccwPoly<M>( ds[2], ds[3], ds[0], 3 );
+    const auto polySaDest = ccwPoly<M>( ds[2], ds[3], ds[1], 3 );
+    const auto polySbOrg  = ccwPoly<M>( ds[4], ds[5], ds[0], 3 );
+    const auto polySbDest = ccwPoly<M>( ds[4], ds[5], ds[1], 3 );
+    if ( ( polySaOrg.empty() && polySaDest.empty() ) || ( polySbOrg.empty() && polySbDest.empty() ) )
+        return {};
     assert( polySaOrg.empty() || polySaDest.empty() || polySaOrg.isPositive() != polySaDest.isPositive() );
     const bool posSaOrg = polySaOrg.empty() ? !polySaDest.isPositive() : polySaOrg.isPositive();
-
-    const auto polySbOrg  = ccwPoly<MaxD>( ds[4], ds[5], ds[0], 3 );
-    const auto polySbDest = ccwPoly<MaxD>( ds[4], ds[5], ds[1], 3 );
-    assert( !polySbOrg.empty() || !polySbDest.empty() );
     assert( polySbOrg.empty() || polySbDest.empty() || polySbOrg.isPositive() != polySbDest.isPositive() );
     const bool posSbOrg = polySbOrg.empty() ? !polySbDest.isPositive() : polySbOrg.isPositive();
 
     // the sign of the leading term of nom = polySaOrg * polySbDest - polySbOrg * polySaDest, whose zero-degree coefficient is nomSimple == 0
     const int nomSign = signOfProductsDiff<Int64Mul128>( polySaOrg, polySbDest, polySbOrg, polySaDest );
-    assert( nomSign != 0 );
+    if ( nomSign == 0 )
+        return {};
     bool res = nomSign > 0;
     if ( posSaOrg != posSbOrg ) // denominator is negative
         res = !res;
     return res;
+}
+
+/// the same from the terms of degrees not above 840, which are enough for most inputs, or else from all terms
+bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
+{
+    const auto ds = getPointDegrees( vs );
+    if ( const auto res = segmentIntersectionOrderDegenerate<840>( ds ) )
+        return *res;
+    const auto res = segmentIntersectionOrderDegenerate<std::numeric_limits<int>::max()>( ds );
+    assert( res );
+    return res.value_or( false );
 }
 
 } // anonymous namespace

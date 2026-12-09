@@ -192,7 +192,7 @@ TEST( MRMesh, segmentIntersectionOrder2FullDegen )
     EXPECT_TRUE(  doSegmentSegmentIntersect( { vs[0], vs[2], vs[1], vs[3] } ).doIntersect );
     EXPECT_FALSE( doSegmentSegmentIntersect( { vs[0], vs[3], vs[1], vs[2] } ).doIntersect );
 
-    // test that maximum degree in segmentIntersectionOrder can cope with most degenerate situation possible
+    // test that segmentIntersectionOrder copes with the most degenerate situation possible
     do
     {
         if ( doSegmentSegmentIntersect( { vs[0], vs[1], vs[2], vs[3] } ).doIntersect
@@ -1128,6 +1128,24 @@ TEST( MRMesh, segmentIntersectionOrder2Scale )
     }
     while ( std::next_permutation( ids.begin(), ids.end() ) );
     EXPECT_EQ( mismatches, 0 );
+}
+
+TEST( MRMesh, segmentIntersectionOrder2HighDegree )
+{
+    // the end of s=01 is at the same place as an end of sa=23 and an end of sb=45, and only the terms of degrees above 840 decide the order;
+    // swapping sa and sb or reversing s must change it
+    const std::array<PreciseVertCoords2, 6> vs =
+    {
+        PreciseVertCoords2{ 1_v, Vector2i( 2, 0 ) },
+        PreciseVertCoords2{ 4_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 0_v, Vector2i( 2, 2 ) },
+        PreciseVertCoords2{ 5_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 3_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 2_v, Vector2i( 1, 1 ) }
+    };
+    const bool order = segmentIntersectionOrder( vs );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[0], vs[1], vs[4], vs[5], vs[2], vs[3] } ) );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5] } ) );
 }
 
 TEST( MRMesh, segmentIntersectionOrder2b )

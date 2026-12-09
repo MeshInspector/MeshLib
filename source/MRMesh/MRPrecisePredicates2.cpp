@@ -728,13 +728,14 @@ bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
     if ( el.w == 0 || er.w == 0 )
     {
         std::array<VertId, 8> ids;
+        ids.fill( VertId( std::numeric_limits<int>::max() ) ); // after every id once sorted, and sorting all keeps GCC's bounds check quiet
         int numIds = 0;
         for ( const auto * p : { &l, &r } )
             for ( int i = 0; i < ( p->isCrossing() ? 4 : 1 ); ++i )
                 ids[numIds++] = p->vs[i].id;
-        std::sort( ids.begin(), ids.begin() + numIds );
-        numIds = int( std::unique( ids.begin(), ids.begin() + numIds ) - ids.begin() );
-        auto rankOf = [&] ( VertId id ) { return int( std::lower_bound( ids.begin(), ids.begin() + numIds, id ) - ids.begin() ); };
+        std::sort( ids.begin(), ids.end() );
+        const auto idsEnd = std::unique( ids.begin(), ids.end() );
+        auto rankOf = [&] ( VertId id ) { return int( std::lower_bound( ids.begin(), idsEnd, id ) - ids.begin() ); };
         const auto pl = perturbedX( l, el, rankOf ), pr = perturbedX( r, er, rankOf );
         if ( pl && pr )
         {

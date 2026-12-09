@@ -1,5 +1,9 @@
 #include "MRParallelFor.h"
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
 namespace MR
 {
 
@@ -94,6 +98,21 @@ bool parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t, void* )> 
             keepGoing.store( false, std::memory_order_relaxed );
     } );
     return keepGoing.load( std::memory_order_relaxed );
+}
+
+void startTbbWorkers()
+{
+    const int n = std::min( (int)tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ),
+        tbb::this_task_arena::max_concurrency() );
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 1 );
+    std::atomic<int> arrived{ 0 };
+    tbb::parallel_for( tbb::blocked_range( 0, n, 1 ), [&] ( const tbb::blocked_range<int>& )
+    {
+        ++arrived;
+        // sleeping lets the Emscripten main thread start the workers that the arrived ones request
+        while ( arrived < n && std::chrono::steady_clock::now() < deadline )
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+    }, tbb::static_partitioner() );
 }
 
 } // namespace MR

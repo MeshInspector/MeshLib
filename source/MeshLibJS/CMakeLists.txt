@@ -74,6 +74,7 @@ function(mr_add_js_module TARGET_NAME)
     # Keeps the wasm export names unminified (a side effect of the library, the only switch Emscripten offers): the generated JS
     # calls the C bindings through `wasmExports` by name, which lets the glue of these exports be dropped below.
     "-lexports.js"
+    "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js"
     ${ARG_LINK_OPTIONS}
   )
   add_custom_command(TARGET ${TARGET_NAME} POST_BUILD

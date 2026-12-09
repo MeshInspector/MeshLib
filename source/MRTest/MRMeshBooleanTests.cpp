@@ -1155,4 +1155,56 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
     checkNew2OldFaces( *res, new2old, meshes );
 }
 
+TEST( MRMesh, UniteManyMeshesWinding )
+{
+    auto check = [] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells )
+    {
+        auto res = uniteManyMeshes( meshes, { .nestedComponentsMode = NestedComponenetsMode::Winding } );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.isClosed() );
+        EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );
+        EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+    };
+    auto unite = [] ( const Mesh& a, const Mesh& b )
+    {
+        auto res = boolean( a, b, BooleanOperation::Union );
+        EXPECT_TRUE( res.valid() );
+        return res.mesh;
+    };
+    auto sphere = [] ( float r, const Vector3f& center = {} )
+    {
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 2000 } );
+        res.transform( AffineXf3f::translation( center ) );
+        return res;
+    };
+
+    const auto outer = sphere( 2 );
+    auto cavity = sphere( 1 );
+    cavity.topology.flipOrientation();
+    auto hollow = outer;
+    hollow.addMesh( cavity );
+
+    // a box from the cavity through both shells fills a part of the cavity
+    const auto box = makeCube( { 2.5f, 1, 1 }, { 0.5f, -0.5f, -0.5f } );
+    check( { &box, &cavity, &outer }, unite( hollow, box ).volume(), 2 );
+
+    // an island in the cavity stays
+    const auto island = sphere( 0.5f );
+    check( { &island, &cavity, &outer }, outer.volume() + cavity.volume() + island.volume(), 3 );
+
+    // the common block of crossing beams has no input vertex
+    const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } );
+    const auto beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );
+    check( { &beamA, &beamB }, unite( beamA, beamB ).volume(), 1 );
+
+    // cubes overlapping at a corner: all faces at the vertex inside the other cube are cut
+    const auto cubeA = makeCube();
+    const auto cubeB = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
+    check( { &cubeA, &cubeB }, unite( cubeA, cubeB ).volume(), 1 );
+
+    // three spheres with a common part: the contours cross at triple points
+    const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
+    check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );
+}
+
 } //namespace MR

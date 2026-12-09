@@ -227,6 +227,90 @@ private:
     std::vector<Mesh>& mergedMeshes_;
 };
 
+namespace
+{
+
+// keeps the parts of the cut surface with the winding number 1 behind them and 0 in front,
+// which is the same over a whole part (selfBoolean joins the sheets with consistent orientation), so one probe point decides
+Expected<Mesh> uniteByWinding( const std::vector<const Mesh*>& meshes )
+{
+    MR_TIMER;
+    Mesh in;
+    for ( auto m : meshes )
+        if ( m )
+            in.addMesh( *m );
+    FaceMap new2Old;
+    auto res = selfBoolean( in, &new2Old );
+    if ( !res )
+        return res;
+
+    Face2RegionMap inComp;
+    int numComps = 0;
+    std::tie( inComp, numComps ) = MeshComponents::getAllComponentsMap( in );
+    Vector<FaceBitSet, RegionId> comps( size_t( numComps ), FaceBitSet( in.topology.faceSize() ) );
+    for ( auto f : in.topology.getValidFaces() )
+        comps[inComp[f]].set( f );
+    Vector<char, RegionId> negative( comps.size() );
+    Vector<Box3f, RegionId> boxes( comps.size() );
+    ParallelFor( comps, [&] ( RegionId c )
+    {
+        negative[c] = in.volume( &comps[c] ) < 0;
+        boxes[c] = in.computeBoundingBox( &comps[c] );
+    } );
+
+    // the probe of a part: preferably an input face, whose vertex 0 that isNonIntersectingInsidePrecise tests is a vertex of the part
+    // (selfBoolean keeps the ids of the input vertices), otherwise the largest face of the part with its rounded coordinates
+    const auto [outPart, numOutParts] = MeshComponents::getAllComponentsMap( *res );
+    const auto numParts = size_t( numOutParts );
+    Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
+    Vector<float, RegionId> probeOutArea( numParts, -1.0f );
+    for ( auto f : res->topology.getValidFaces() )
+    {
+        const auto p = outPart[f];
+        if ( probeIn[p] )
+            continue;
+        const auto src = new2Old[f];
+        const auto v0 = in.topology.getTriVerts( src )[0];
+        const auto vs = res->topology.getTriVerts( f );
+        if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] )
+            probeIn[p] = src;
+        else if ( const auto area = res->dblArea( f ); area > probeOutArea[p] )
+        {
+            probeOutArea[p] = area;
+            probeOut[p] = f;
+        }
+    }
+
+    const CoordinateConverters conv{ .toInt = getToIntConverter( Box3d( in.computeBoundingBox() ) ) }; // as in selfBoolean
+    Vector<char, RegionId> keep( numParts );
+    ParallelFor( keep, [&] ( RegionId p )
+    {
+        const auto inF = probeIn[p];
+        const auto own = inComp[inF ? inF : new2Old[probeOut[p]]];
+        const auto pt = inF ? in.points[in.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
+        int behind = !negative[own];
+        for ( auto c = comps.beginId(); c < comps.endId(); ++c )
+        {
+            if ( c == own || !boxes[c].contains( pt ) )
+                continue; // outside of a component, which adds nothing for either sign
+            const MeshPart other( in, &comps[c] );
+            const bool behindOther = inF ? isNonIntersectingInsidePrecise( in, inF, other, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], other );
+            // behind the surface of a negative component is outside of its cavity
+            behind += int( behindOther ) - negative[c];
+        }
+        keep[p] = behind == 1;
+    } );
+
+    FaceBitSet del( res->topology.faceSize() );
+    for ( auto f : res->topology.getValidFaces() )
+        if ( !keep[outPart[f]] )
+            del.set( f );
+    res->deleteFaces( del );
+    return res;
+}
+
+} //anonymous namespace
+
 Expected<Mesh> uniteManyMeshes(
     const std::vector<const Mesh*>& meshes, const UniteManyMeshesParams& params /*= {} */ )
 {
@@ -235,6 +319,8 @@ Expected<Mesh> uniteManyMeshes(
         params.new2oldFaces->clear();
     if ( meshes.empty() )
         return Mesh{};
+    if ( params.nestedComponentsMode == NestedComponenetsMode::Winding )
+        return uniteByWinding( meshes );
 
     bool separateComponentsProcess = params.nestedComponentsMode != NestedComponenetsMode::Union;
     bool mergeNestedComponents = params.nestedComponentsMode == NestedComponenetsMode::Merge;

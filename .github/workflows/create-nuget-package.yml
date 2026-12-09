@@ -90,6 +90,7 @@ jobs:
          mkdir -Force meshlib_dotnet-wasm/dotnet
          move wasm_src/* meshlib_dotnet-wasm/dotnet
          copy scripts/nuget_patch/wasm_setjmp_helpers.c meshlib_dotnet-wasm/dotnet/MeshLibC2Cuda.c
+         copy scripts/nuget_patch/MeshLib.Wasm.targets meshlib_dotnet-wasm/dotnet
          Compress-Archive -Path meshlib_dotnet-wasm -DestinationPath meshlib_dotnet-wasm.zip
 
      - name: Generate NuGet specification

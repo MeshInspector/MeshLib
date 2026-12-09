@@ -85,7 +85,7 @@ FaceBitSet subdivideWithPlane( Mesh & mesh, const Plane3f & plane, FaceHashMap *
         // a vertex within float noise of the plane is moved on it even for eps = 0:
         // a split point there would round to (almost) the same coordinates and give a degenerate cut contour
         auto tol = [eps]( const Vector3f& p )
-            { return std::max( eps, 16 * FLT_EPSILON * std::max( { std::abs( p.x ), std::abs( p.y ), std::abs( p.z ) } ) ); };
+            { return std::max( eps, 8 * FLT_EPSILON * std::max( { std::abs( p.x ), std::abs( p.y ), std::abs( p.z ) } ) ); };
         if ( o <= tol( po ) )
         {
             // project existing positive vertex on plane if it was close

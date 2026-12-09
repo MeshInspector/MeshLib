@@ -79,12 +79,12 @@ SqrtVec cross( const SqrtVec & u, const SqrtVec & v, const BigInt & ew )
 constexpr std::int64_t cSosLadder = 128;
 
 /// everything above this degree is truncated in the polynomials below, which keeps the symbolic
-/// products small; it must exceed the leading (lowest surviving) degree of every polynomial whose
-/// sign is read, and the worst case over the degenerate classes and the rank permutations was
-/// found experimentally at 6 * ladder^2 + 2 (A^2 W - E t^2 for two coincident pairs of points) -
-/// value-dependent terms only appear at lower degrees than the surviving pure-perturbation terms;
+/// products small; it must not be below the leading (lowest surviving) degree of every polynomial whose
+/// sign is read; 6 * ladder^2 + 4 is the highest such degree (of A^2 W - E t^2, see test sosInSphereHighDegree)
+/// found by an exhaustive search over all points with coordinates in [-2,2] relative to the first one,
+/// all orders of ids and rSq in [0,49];
 /// if it is ever not enough, the polynomial comes out empty and the asserts on the signs fire
-constexpr std::int64_t cMaxEpsDeg = 8 * cSosLadder * cSosLadder;
+constexpr std::int64_t cMaxEpsDeg = 6 * cSosLadder * cSosLadder + 4;
 
 /// sparse polynomial in the perturbation parameter, as in the other precise predicates
 using EpsPoly = SparsePolynomial<BigInt, std::int64_t, cMaxEpsDeg>;

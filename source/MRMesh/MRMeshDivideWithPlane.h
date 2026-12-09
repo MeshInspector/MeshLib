@@ -17,15 +17,15 @@ struct DivideMeshWithPlaneParams
     /// if set and filled - function subdivides filling after cut
     bool subdivideFilling{ false };
 
-    /// if set and the cut contours cross each other, as on a self-intersecting mesh, and the planar fill fails, fills them anyway
-    /// by monotone chords and the minimal area metric, which can fold the fill and costs O(n^2) memory per part
-    bool fillCrossingContours{ false };
-
     /// optional output other part of dividing (expected to be empty)
     ObjectMeshData* otherPart{ nullptr };
 
     /// optional output list of errors that could possibly happen during 'divideMeshWithPlane' function call
     std::vector<std::string>* errors{ nullptr };
+
+    /// if set and fillContours2D fails, as on cut contours crossing each other (a self-intersecting mesh), fills the cut anyway
+    /// by monotone chords and the minimal area metric, which can fold the fill and costs O(n^2) memory per part
+    bool fillCrossingContours{ false };
 };
 
 /// divide mesh \param data (with attributes) on two parts by given \param plane

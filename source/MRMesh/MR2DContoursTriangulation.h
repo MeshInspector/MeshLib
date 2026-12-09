@@ -160,7 +160,8 @@ MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const 
 MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
     const std::function<Vector3d( VertId )>& pointOf );
 
-/// same as getMonotonePlan( mesh, loops, normal ) for loops that may cross each other, where the holes have positive winding numbers around \p normal:
+/// same as getMonotonePlan( mesh, loops, normal ) for loops that may cross each other, where the holes have positive winding numbers around \p normal
+/// (so, unlike there, the loops must run with their holes on the left, as trackRightBoundaryLoop gives them):
 /// the sweep splits the loop edges at the crossings and the region of positive winding number in monotone parts; a chord end at a crossing,
 /// or at a vertex whose hole is not in the face that the chord splits, moves forward along that face (as it was before the chord) to the first
 /// vertex left by an earlier chord or by a loop edge along its loop; a chord whose ends then are one vertex, or the ends of an edge or of another

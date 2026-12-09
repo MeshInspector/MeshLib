@@ -377,7 +377,7 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
     {
         ObjectMeshData data;
         data.mesh = std::make_shared<Mesh>( mesh );
-        divideMeshWithPlane( data, plane, { .fillCrossingContours = fillCrossingContours, .errors = &errors } );
+        divideMeshWithPlane( data, plane, { .errors = &errors, .fillCrossingContours = fillCrossingContours } );
         return data.mesh;
     };
     auto filled = [&] ( const Mesh& mesh, const Plane3f& plane, int numHoles = 0 )

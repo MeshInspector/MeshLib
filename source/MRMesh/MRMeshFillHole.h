@@ -184,7 +184,7 @@ MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan
 [[nodiscard]] MRMESH_API bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan );
 
 /// the origin vertex of the edge that \p code of \p plan denotes, before the plan is executed
-[[nodiscard]] MRMESH_API VertId planEdgeOrg( const MeshTopology & topology, const HoleFillPlan & plan, int code );
+[[nodiscard]] MRMESH_API MR_BIND_IGNORE VertId planEdgeOrg( const MeshTopology & topology, const HoleFillPlan & plan, int code );
 
 /** \brief Triangulates face of hole in mesh trivially\n
   * \ingroup FillHoleGroup

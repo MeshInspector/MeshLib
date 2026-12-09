@@ -528,12 +528,14 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
     const auto numParts = size_t( numOutParts );
     Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
     Vector<float, RegionId> probeOutArea( numParts, -1.0f );
+    FaceBitSet inResult( mesh.topology.faceSize() ); // the input faces with a part in the result
     for ( auto f : res->topology.getValidFaces() )
     {
+        const auto src = new2Old[f];
+        inResult.set( src );
         const auto p = outPart[f];
         if ( probeIn[p] )
             continue;
-        const auto src = new2Old[f];
         const auto v0 = mesh.topology.getTriVerts( src )[0];
         const auto vs = res->topology.getTriVerts( f );
         if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] )
@@ -557,24 +559,40 @@ Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& par
         // a nested parallel loop below must not start another component in this thread, which would change its bits
         tbb::this_task_arena::isolate( [&]
         {
-            comps.setComponentBits( c, bits );
-            const MeshPart comp( mesh, &bits );
-            const bool negative = mesh.volume( &bits ) < 0;
-            const auto compBox = mesh.computeBoundingBox( &bits );
-            for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
+            // from the faces of the component only, not scanning the whole mesh; the component is closed, so its volume has no hole term
+            double volume6 = 0;
+            Box3f compBox;
+            bool votes = false; // a component that selfBoolean eliminated (a pillow) has no face in the result and bounds nothing
+            for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
             {
-                const auto inF = probeIn[p];
-                if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
+                const auto f = comps.faces[i];
+                bits.set( f );
+                votes = votes || inResult.test( f );
+                const auto [p0, p1, p2] = mesh.getTriPoints( f );
+                volume6 += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
+                compBox.include( p0 );
+                compBox.include( p1 );
+                compBox.include( p2 );
+            }
+            if ( votes )
+            {
+                const MeshPart comp( mesh, &bits );
+                const bool negative = volume6 < 0;
+                for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
                 {
-                    behind[size_t( p )] += !negative; // the part's own component
-                    continue;
+                    const auto inF = probeIn[p];
+                    if ( bits.test( inF ? inF : new2Old[probeOut[p]] ) )
+                    {
+                        behind[size_t( p )] += !negative; // the part's own component
+                        continue;
+                    }
+                    const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
+                    if ( !compBox.contains( pt ) )
+                        continue; // outside of the component, which adds nothing for either sign
+                    const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
+                    // behind the surface of a negative component is outside of its cavity
+                    behind[size_t( p )] += int( behindComp ) - negative;
                 }
-                const auto pt = inF ? mesh.points[mesh.topology.getTriVerts( inF )[0]] : res->triCenter( probeOut[p] );
-                if ( !compBox.contains( pt ) )
-                    continue; // outside of the component, which adds nothing for either sign
-                const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : isNonIntersectingInside( *res, probeOut[p], comp );
-                // behind the surface of a negative component is outside of its cavity
-                behind[size_t( p )] += int( behindComp ) - negative;
             }
             for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
                 bits.reset( comps.faces[i] );

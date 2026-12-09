@@ -1222,6 +1222,12 @@ TEST( MRMesh, UniteByWinding )
     const auto cubeB = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
     check( { &cubeA, &cubeB }, unite( cubeA, cubeB ).volume(), 1 );
 
+    // a pillow (two opposite triangles on the same vertices) crossing a sphere, which selfBoolean eliminates, bounds nothing
+    const auto pillow = Mesh::fromTriangles( { Vector3f( -2, -0.1f, -0.2f ), Vector3f( 2, -0.1f, 0.3f ), Vector3f( 0, 2, 0.1f ) },
+        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+    const auto ball = sphere( 0.3f, { 0, 0.7f, 0.1f } );
+    check( { &pillow, &ball }, ball.volume(), 1 );
+
     // three spheres with a common part: the contours cross at triple points
     const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
     check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );

@@ -13,7 +13,7 @@ Exactly one directory of the static libraries is linked into an application: the
 
 ## .NET (browser-wasm, Blazor WebAssembly)
 
-Install the `wasm-tools` workload (`dotnet workload install wasm-tools`) and reference this package instead of `MeshLib`: it has the managed assembly and passes the libraries to the linker.
+Install the `wasm-tools` workload (`dotnet workload install wasm-tools`, or e.g. `wasm-tools-net10` if the target framework is older than the SDK) and reference this package instead of `MeshLib`: it has the managed assembly and passes the libraries to the linker.
 
 ```xml
 <PackageReference Include="MeshLib.Wasm" Version="..." />

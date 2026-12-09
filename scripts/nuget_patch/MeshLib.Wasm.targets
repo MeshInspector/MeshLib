@@ -25,4 +25,8 @@
     <!-- The libraries are built with -mnontrapping-fptoint, and oneTBB has atomic instructions even without threads. -->
     <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int;--enable-threads" />
   </ItemGroup>
+  <!-- Without the workload the SDK only warns and builds an application where every call of MeshLib fails. -->
+  <Target Name="MeshLibWasmCheckWorkload" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' == 'browser-wasm' and '$(WasmNativeWorkloadAvailable)' != 'true'">
+    <Error Text="MeshLib.Wasm: the native libraries of MeshLib can't be linked, because the wasm-tools workload for $(TargetFramework) is not installed. Run 'dotnet workload install wasm-tools', or 'dotnet workload install wasm-tools-net10' and the like if the target framework is older than the SDK." />
+  </Target>
 </Project>

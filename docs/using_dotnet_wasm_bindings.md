@@ -62,7 +62,7 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
 ### In .NET (`browser-wasm`, Blazor WebAssembly)
 
-  1. Install the workload: `dotnet workload install wasm-tools`.
+  1. Install the workload: `dotnet workload install wasm-tools` (or e.g. `wasm-tools-net10` if the target framework is older than the SDK). Without it the package stops the build with an error.
 
   2. Add `<PackageReference Include="MeshLib.Wasm" Version="A.B.C.D" />` to the project instead of `MeshLib`. Nothing else is needed: the package has the managed assembly `MRDotNet2Wasm.dll` with the same API (except for STEP, TIFF and PDF files), and the libraries are linked into `dotnet.native.wasm`.
 

@@ -135,7 +135,12 @@ jobs:
           dotnet-version: '10.x'
 
       - name: Install wasm-tools workload
-        run: scripts/retry.sh -- dotnet workload install wasm-tools
+        # in the project directory: its global.json selects the SDK of the target framework,
+        # and wasm-tools of a newer SDK does not build for an older framework
+        working-directory: test_nuget/WasmTestProj
+        run: |
+          dotnet --version
+          ../../scripts/retry.sh -- dotnet workload install wasm-tools
 
       - name: Download nuget package
         env:

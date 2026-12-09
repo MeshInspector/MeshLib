@@ -669,6 +669,39 @@ int perturbedSign( std::initializer_list<SignedProduct<PerturbedPoly, PerturbedP
     return s;
 }
 
+/// x of a point as the exact x0 plus the lowest term sign * eps^deg of its perturbation by PerturbedCoords
+struct PerturbedX
+{
+    Homogeneous<FastInt128> x0;
+    std::int64_t deg = 0;
+    int sign = 0;
+};
+
+/// x of a vertex, or of a crossing of two segments on one line (w = 0), given the rank of every id among the ids of the predicate;
+/// nullopt for other crossings, and for a line that is vertical or where the crossing is at an end of both segments
+template <typename RankOf>
+std::optional<PerturbedX> perturbedX( const PreciseSweepPoint2 & p, const Homogeneous<FastInt128> & e, const RankOf & rankOf )
+{
+    auto pow16 = [] ( int k ) { return std::int64_t( 1 ) << ( 4 * k ); };
+    if ( !p.isCrossing() )
+        return PerturbedX{ e, 4 * pow16( rankOf( p.vs[0].id ) ), 1 };
+    if ( e.w != 0 )
+        return {};
+    // the crossing is next to the far end b of segment ab with the smallest id a (see findSegmentSegmentIntersectionPrecise), strictly inside the
+    // other segment cd; x - b.x ~ t * ( a.x - b.x ), where t ~ -k * eps_n.y / eps_a.y with n the smallest id of b, c, d and k = 1 for b,
+    // k = ( b - c ) / ( d - c ) - 1 < 0 for c and k = -( b - c ) / ( d - c ) < 0 for d along the line, as the y perturbations lead on a non-vertical line
+    int m = 0;
+    for ( int i = 1; i < 4; ++i )
+        if ( p.vs[i].id < p.vs[m].id )
+            m = i;
+    const auto & a = p.vs[m], & b = p.vs[m ^ 1], & c = p.vs[m < 2 ? 2 : 0], & d = p.vs[m < 2 ? 3 : 1];
+    if ( a.pt.x == b.pt.x || b.pt.x <= std::min( c.pt.x, d.pt.x ) || b.pt.x >= std::max( c.pt.x, d.pt.x ) )
+        return {};
+    const VertId n = std::min( { b.id, c.id, d.id } );
+    return PerturbedX{ { FastInt128( b.pt.x ), FastInt128( b.pt.y ), FastInt128( 1 ) }, pow16( rankOf( n ) ) - pow16( rankOf( a.id ) ),
+        ( n == b.id ) == ( a.pt.x < b.pt.x ) ? 1 : -1 };
+}
+
 } // anonymous namespace
 
 bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
@@ -690,6 +723,28 @@ bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
         return *res;
     if ( const auto res = smallerXOnSegment( r, l ) )
         return !*res;
+
+    // a crossing of two segments on one line (w = 0) next to a vertex or another such crossing: the lowest terms of their x decide
+    if ( el.w == 0 || er.w == 0 )
+    {
+        std::array<VertId, 8> ids;
+        ids.fill( VertId( std::numeric_limits<int>::max() ) ); // after every id once sorted, and sorting all keeps GCC's bounds check quiet
+        int numIds = 0;
+        for ( const auto * p : { &l, &r } )
+            for ( int i = 0; i < ( p->isCrossing() ? 4 : 1 ); ++i )
+                ids[numIds++] = p->vs[i].id;
+        std::sort( ids.begin(), ids.end() );
+        const auto idsEnd = std::unique( ids.begin(), ids.end() );
+        auto rankOf = [&] ( VertId id ) { return int( std::lower_bound( ids.begin(), idsEnd, id ) - ids.begin() ); };
+        const auto pl = perturbedX( l, el, rankOf ), pr = perturbedX( r, er, rankOf );
+        if ( pl && pr )
+        {
+            if ( const int s = ( mul( pl->x0.x, pr->x0.w ) - mul( pr->x0.x, pl->x0.w ) ).sign() )
+                return s < 0;
+            if ( pl->deg != pr->deg ) // equal only for two crossings with the same two smallest ids
+                return pl->deg < pr->deg ? pl->sign < 0 : pr->sign > 0;
+        }
+    }
 
     // the lowest terms of the perturbation are those of the point with the smallest id: in y, then in y^2 if it is in both l and r, then in x;
     // with w = 0 the perturbation decides the sign of w too

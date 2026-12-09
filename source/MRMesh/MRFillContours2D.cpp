@@ -370,7 +370,7 @@ static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
         addPart( EdgeId( item.edgeCode1 ) ); // the chord made by this item
         addPart( EdgeId( item.edgeCode1 ).sym() );
     }
-    // the parts share vertices across the chords, where the simple check misses multiple edges
+    // a part can pass a vertex twice, and then Simple, which only avoids the edges that the mesh already has, can add two new ones on the same vertices
     fillHoles( mesh, parts, { .metric = getMinAreaMetric( mesh ), .multipleEdgesResolveMode = FillHoleParams::MultipleEdgesResolveMode::Strong } );
     return true;
 }
@@ -415,8 +415,12 @@ Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& hole
     {
         // a failed fillContours2D leaves the mesh as it was, so the holes can still be filled if the contours cross (a self-intersecting mesh)
         auto fillSuccess = fillContours2D( mesh, holesEdges );
-        if ( !fillSuccess.has_value() && !( fillCrossingContours && fillCrossingHoles( mesh, holesEdges ) ) )
-            return unexpected( "Cannot fill section: " + fillSuccess.error() );
+        if ( !fillSuccess.has_value() )
+        {
+            if ( !fillCrossingContours || !fillCrossingHoles( mesh, holesEdges ) )
+                return unexpected( "Cannot fill section: " + fillSuccess.error() );
+            resizeAttributesToMesh( data ); // fillHole adds a vertex in a part it fills trivially
+        }
     }
 
     const auto fsz = tp.faceSize();

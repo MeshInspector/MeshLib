@@ -22,6 +22,8 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
   1. Unzip `meshlib_vA.B.C.D_dotnet-wasm.zip` and drag the contents into `Assets` in unity. They can be placed anywhere, but avoid putting them into `Packages/`, as Nuget-for-Unity can delete some files from there.
 
+     Delete the `dotnet` directory of the archive: its files are for .NET projects, not for Unity.
+
   2. Click on `meshlib_vA.B.C.D_dotnet-wasm/MRDotNet2Static.dll`.
 
      * On the right panel, uncheck `Any Platform`, and enable only `Include Platforms`->`WebGL`.

@@ -2,6 +2,7 @@
 #include "MRMesh.h"
 #include "MRAffineXf3.h"
 #include "MRBitSet.h"
+#include "MRBox.h"
 #include "MRContoursStitch.h"
 #include "MRFixSelfIntersections.h"
 #include "MRMeshFillHole.h"
@@ -45,6 +46,27 @@ Mesh sweepAlongSegment( const Mesh& body, const Vector3f& from, const Vector3f& 
 }
 
 } // anonymous namespace
+
+void sharpenFlatEnds( Mesh& body, float height )
+{
+    MR_TIMER;
+    const auto box = body.computeBoundingBox();
+    for ( const auto& [z, lift] : { std::pair{ box.min.z, -height }, std::pair{ box.max.z, height } } )
+    {
+        FaceBitSet flat( body.topology.faceSize() );
+        for ( auto f : body.topology.getValidFaces() )
+        {
+            const auto [a, b, c] = body.getTriPoints( f );
+            if ( a.z == z && b.z == z && c.z == z )
+                flat.set( f );
+        }
+        if ( flat.none() )
+            continue;
+        body.topology.deleteFaces( flat );
+        const auto apex = fillHoleTrivially( body, body.topology.findHoleRepresentiveEdges().front() );
+        body.points[apex].z += lift;
+    }
+}
 
 Expected<Mesh> sweepConvexBody( const Mesh& body, const Contours3f& trajectory, const SweepConvexBodyParams& params )
 {

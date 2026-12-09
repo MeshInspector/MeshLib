@@ -425,6 +425,16 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
     const auto tilted = Plane3f::fromDirAndPt( Vector3f( 0.1f, 0.05f, 1 ).normalized(), Vector3f( 0, 0, 0.5f ) );
     for ( const auto& p : { tilted, -tilted } )
         filled( Mesh::fromTriangles( pts, t ), p );
+
+    // two hemispheres open at the rims, cut through both rims: a bridge edge closes each contour, and the rims stay two holes
+    Mesh hemi = makeUVSphere( 1.0f, 16, 16 );
+    trimWithPlane( hemi, TrimWithPlaneParams{ .plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f() ) } );
+    Mesh hemis = hemi;
+    hemi.transform( AffineXf3f::translation( Vector3f( 0, 0.5f, -0.2f ) ) );
+    hemis.addMesh( hemi );
+    const auto vertical = Plane3f::fromDirAndPt( Vector3f( 1, 0.05f, 0.03f ).normalized(), Vector3f() );
+    for ( const auto& p : { vertical, -vertical } )
+        filled( hemis, p, 2 );
 }
 
 }

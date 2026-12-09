@@ -1999,13 +1999,15 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
         return FillHoleItemEdge{ .item = item, .sym = sym }.encode();
     };
     // chord k is spliced right after each of its anchors, so it lands in the wedge left( anchor ), which must be a hole of the mesh:
-    // the anchor is an earlier chord or a loop edge leaving a mesh vertex with no face on its left; with crossings, another anchor moves
-    // along the boundary of its part of the region (as before chord k) to the first such edge, otherwise the plan fails
+    // the anchor is an earlier chord or a loop edge leaving a mesh vertex with no face on its left; with crossings, only along its loop
+    // (the even half, see initMeshByLoops_), as a bridge closing an open contour has another hole on its right; and another anchor moves
+    // forward along the face that chord k splits (as before chord k) to the first such edge, otherwise the plan fails
     auto anchorOf = [&] ( EdgeId a, int k ) -> EdgeId
     {
         for ( EdgeId g = a;; )
         {
-            if ( chordOf( g ) >= 0 || ( tp.org( g ) < firstCrossing && !mesh.topology.left( mapEdge( patchToInEdges, g ) ) ) )
+            if ( chordOf( g ) >= 0 || ( ( !allowCrossings || g.even() ) && tp.org( g ) < firstCrossing
+                && !mesh.topology.left( mapEdge( patchToInEdges, g ) ) ) )
                 return g;
             if ( !allowCrossings )
                 return {};

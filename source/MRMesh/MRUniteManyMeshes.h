@@ -11,12 +11,7 @@ enum class NestedComponenetsMode
 {
     Remove, ///< Default: separate nested meshes and remove them, just like union operation should do, use this if input meshes are single component
     Merge, ///< merge nested meshes, useful if input meshes are components of single object
-    Union, ///< does not separate components and call union for all input meshes, works slower than Remove and Merge method but returns valid result if input meshes has multiple components
-    /// cuts all meshes with one another by selfBoolean and keeps the boundary of the points with positive winding number:
-    /// a component with negative volume is a cavity in the components around it, which other components can fill;
-    /// every component must be closed and without self-intersections;
-    /// the other options of UniteManyMeshesParams are not used, and newFaces and new2oldFaces are not filled
-    Winding
+    Union ///< does not separate components and call union for all input meshes, works slower than Remove and Merge method but returns valid result if input meshes has multiple components
 };
 
 /// face of one of the input meshes of uniteManyMeshes function
@@ -106,5 +101,10 @@ MRMESH_API Expected<Mesh> uniteManyMeshesMutable( const std::vector<Mesh*>& mesh
 /// - unite merged groups
 MRMESH_API Expected<Mesh> uniteComponents( const Mesh& mesh, 
     const UniteManyMeshesParams& params = {}, const UniteMeshNormalizationParams& normalizeParams = {} );
+
+/// cuts the components of the mesh with one another by selfBoolean and keeps the boundary of the points with positive winding number:
+/// a component with negative volume is a cavity in the components around it, which other components can fill;
+/// every component must be closed and without self-intersections
+MRMESH_API Expected<Mesh> uniteByWinding( const Mesh& mesh );
 
 }

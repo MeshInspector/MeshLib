@@ -1155,11 +1155,14 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
     checkNew2OldFaces( *res, new2old, meshes );
 }
 
-TEST( MRMesh, UniteManyMeshesWinding )
+TEST( MRMesh, UniteByWinding )
 {
     auto check = [] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells )
     {
-        auto res = uniteManyMeshes( meshes, { .nestedComponentsMode = NestedComponenetsMode::Winding } );
+        Mesh all;
+        for ( auto m : meshes )
+            all.addMesh( *m );
+        auto res = uniteByWinding( all );
         ASSERT_TRUE( res.has_value() ) << res.error();
         EXPECT_TRUE( res->topology.isClosed() );
         EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );

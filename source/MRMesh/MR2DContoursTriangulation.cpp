@@ -376,8 +376,8 @@ struct SweepLineParams
     WholeEdgeMap* outPatchMap{ nullptr };
 
     /// optional output: the chords makeMonotone() adds, in creation order. Because makeEdge() only
-    /// appends, chord k is the undirected edge patchToInEdges.size() + k - but only while nothing is
-    /// injected between the loop edges and the chords (i.e. findIntersections() found no intersection)
+    /// appends and injectIntersections() maps the parts of the edges it splits in outPatchMap too,
+    /// chord k is the undirected edge outPatchMap->size() + k if outPatchMap is set
     Vector<MonotoneChord>* outChords{ nullptr };
 };
 
@@ -793,6 +793,13 @@ void SweepLineQueue::injectIntersections( IntersectionsMap* interMap )
         // winding modifiers of new parts should be same as old parts
         windingInfo_[ll.undirected()].windingModifier = windingInfo_[inter.lower.undirected()].windingModifier;
         windingInfo_[ul.undirected()].windingModifier = windingInfo_[inter.upper.undirected()].windingModifier;
+        // the new parts copy the same input edges in the same directions (as the oddity above)
+        if ( auto* p2in = params_.outPatchMap )
+        {
+            const EdgeId inL = ( *p2in )[inter.lower.undirected()], inU = ( *p2in )[inter.upper.undirected()];
+            p2in->autoResizeSet( ll.undirected(), inL );
+            p2in->autoResizeSet( ul.undirected(), inU );
+        }
 
         auto& otfnL = oldToFirstNewEdgeMap[inter.lower.undirected()];
         if ( !otfnL )
@@ -2003,6 +2010,62 @@ std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& 
     {
         return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
+}
+
+bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+{
+    SweepLineQueue::Cache cache;
+    WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
+    Vector<MonotoneChord> chords;
+    SweepLineQueue triangulator( cache, mesh.topology, meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer ), loops,
+        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+    auto& tp = cache.tp;
+    const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
+    if ( !triangulator.findIntersections() )
+        return false;
+    triangulator.injectIntersections( nullptr ); // the parts of the loop edges between the crossings join patchToInEdges
+    if ( !triangulator.makeMonotone() )
+        return false;
+
+    // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
+    auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
+    // a chord lands in the wedge left of each of its anchors, which must be a hole of the mesh. So an anchor moves forward along its face to the
+    // first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see initMeshByLoops_: both sides of a bridge are holes)
+    auto meshAnchor = [&] ( EdgeId a )
+    {
+        for ( EdgeId g : leftRing( tp, a ) )
+            if ( chordOf( g ) >= 0 || ( g.even() && tp.org( g ) < firstCrossing ) )
+                return g;
+        return EdgeId{};
+    };
+    // before the mesh changes, the chords are taken out from the last, so that the left ring of an anchor of chord k is the face that it splits
+    for ( int k = int( chords.size() ) - 1; k >= 0; --k )
+    {
+        // makeEdge() only appends, and the parts of the loop edges come before the chords, so chord k is the k-th edge past them
+        assert( chords[k].edge.undirected() == patchToInEdges.size() + k );
+        for ( EdgeId c : { chords[k].edge, chords[k].edge.sym() } )
+            tp.splice( tp.prev( c ), c );
+        chords[k].anchor1 = meshAnchor( chords[k].anchor1 );
+        chords[k].anchor2 = meshAnchor( chords[k].anchor2 );
+        if ( !chords[k].anchor1 || !chords[k].anchor2 )
+            return false;
+    }
+
+    // the mesh edges at both ends of every chord: its halves, or its anchors if makeBridgeEdge does not add it, as it would join a vertex
+    // with itself or two vertices joined by an edge of the mesh or an earlier chord
+    Vector<std::array<EdgeId, 2>> ends( chords.size() );
+    auto meshEdge = [&] ( EdgeId patch )
+    {
+        const int k = chordOf( patch );
+        return k < 0 ? mapEdge( patchToInEdges, patch ) : ends[k][patch.odd() != chords[k].edge.odd()];
+    };
+    for ( int k = 0; k < int( chords.size() ); ++k )
+    {
+        const EdgeId a1 = meshEdge( chords[k].anchor1 ), a2 = meshEdge( chords[k].anchor2 );
+        const EdgeId e = makeBridgeEdge( mesh.topology, a1, a2 );
+        ends[k] = e ? std::array{ e, e.sym() } : std::array{ a1, a2 };
+    }
+    return true;
 }
 
 // the exact predicates on the vertices of the loops of one cut triangle, for a sweep over them

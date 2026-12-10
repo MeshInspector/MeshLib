@@ -140,6 +140,13 @@ MRMESH_API std::optional<Mesh> triangulateDisjointContours( const Mesh& mesh, co
 // This is skipped in the bindings: the result points inside the cache and must not outlive it.
 MR_BIND_IGNORE MRMESH_API MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, WholeEdgeMap& outPatchMap, ISweepLineCache& cache );
 
+/// adds to \p mesh the chords that split the region of positive winding number of \p loops around \p normal in monotone parts; the loops must
+/// run with their holes on the left, as trackRightBoundaryLoop gives them, and may cross each other, as the sweep splits them at the crossings.
+/// A chord end that the mesh lacks moves forward along the face that the chord splits to the first earlier chord or loop edge leaving a mesh vertex
+/// along its loop, and a chord joining a vertex with itself or two joined vertices is skipped
+/// \return false if no chords fit, and then \p mesh is not changed
+MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
+
 /**
  * @brief splits the near-planar region bounded by \p loops in monotone parts, without triangulating them
  * this is the sweep-line triangulation stopped right after monotonation

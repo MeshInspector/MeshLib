@@ -80,12 +80,12 @@ MR_BIND_IGNORE inline std::string stringUnsupportedFileFormat()
         return unexpected( std::move( res.error() ) );
 
 /// Evaluates the given expression returning Expected<T>, exits the current function with its error if any,
-/// otherwise declares local variable `auto var` with the moved value, e.g.:
+/// otherwise declares local variable `var` referencing the value, e.g.:
 /// MR_TRY_ASSIGN( mesh, MeshLoad::fromAnySupportedFormat( path ) );
-#define MR_TRY_ASSIGN( var, expr ) \
-    auto&& var##Expected_ = ( expr ); \
+#define MR_TRY_ASSIGN( var, ... ) \
+    auto&& var##Expected_ = ( __VA_ARGS__ ); \
     if ( !var##Expected_ ) \
         return unexpected( std::move( var##Expected_.error() ) ); \
-    auto var = *std::move( var##Expected_ )
+    auto&& var = *std::move( var##Expected_ )
 
 } //namespace MR

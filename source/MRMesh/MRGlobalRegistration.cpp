@@ -84,15 +84,11 @@ Expected<GlobalRegistrationResult> globalRegistration( const Vector<MeshOrPoints
     descriptors.reserve( n );
     for ( const auto & o : objects )
     {
-        auto s = sampleSurface( o, spacing );
-        if ( !s )
-            return unexpected( std::move( s.error() ) );
+        MR_TRY_ASSIGN( s, sampleSurface( o, spacing ) );
         // the neighborhood of 5 sampling steps is a usual choice for FPFH
-        auto d = computeFPFH( *s, 5 * spacing, subprogress( progress, 0.1f * samples.size() / n, 0.1f * ( samples.size() + 1 ) / n ) );
-        if ( !d )
-            return unexpected( std::move( d.error() ) );
-        samples.push_back( std::move( *s ) );
-        descriptors.push_back( std::move( *d ) );
+        MR_TRY_ASSIGN( d, computeFPFH( s, 5 * spacing, subprogress( progress, 0.1f * samples.size() / n, 0.1f * ( samples.size() + 1 ) / n ) ) );
+        samples.push_back( std::move( s ) );
+        descriptors.push_back( std::move( d ) );
     }
 
     ICPProperties icpParams;

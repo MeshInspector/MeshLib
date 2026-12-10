@@ -521,14 +521,11 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
 {
     MR_TIMER;
     assert( inMesh.topology.isClosed() );
-    // two triangles on the same vertices (a pillow, or a pair glued along two edges) bound nothing, but the inside tests near them depend
-    // on which of the two is the closest; selfBoolean eliminates them only where they cross other parts
+    // double triangles bound nothing, but the inside tests near them depend on which is the closest; selfBoolean eliminates only crossing ones
     Mesh mesh = inMesh;
-    bool eliminated = false;
     for ( EdgeId e( 0 ); e < mesh.topology.edgeSize(); ++e )
-        if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
-            eliminated = true;
-    if ( eliminated )
+        eliminateDoubleTris( mesh.topology, e, nullptr, true );
+    if ( mesh.topology.numValidFaces() != inMesh.topology.numValidFaces() )
         mesh.invalidateCaches();
     mesh.getAABBTree(); // shared with the copy of the mesh in selfBoolean, and used by the inside tests below
     FaceMap new2Old;
@@ -539,16 +536,14 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     if ( !reportProgress( params.progressCb, cutProgress ) )
         return unexpectedOperationCanceled();
 
-    // the probe of a part: preferably an input face, whose vertex 0 that isNonIntersectingInsidePrecise tests is a vertex of the part
-    // (selfBoolean keeps the ids of the input vertices), otherwise a point just behind the largest face of the part
+    // the probe of a part: an input face whose vertex 0 (the one isNonIntersectingInsidePrecise tests) is on the part, else its largest face
     const auto [outPart, numOutParts] = MeshComponents::getAllComponentsMap( *res );
-    const auto numParts = size_t( numOutParts );
-    Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
-    Vector<float, RegionId> probeOutArea( numParts, -1.0f );
+    Vector<FaceId, RegionId> probeIn( numOutParts ), probeOut( numOutParts );
+    Vector<float, RegionId> probeOutArea( numOutParts, -1.0f );
     // and the volume of each part, from a vertex of it for less cancellation
-    Vector<Vector3d, RegionId> origin( numParts );
-    Vector<double, RegionId> volume6( numParts ), area( numParts );
-    Vector<Box3f, RegionId> box( numParts );
+    Vector<Vector3d, RegionId> origin( numOutParts );
+    Vector<double, RegionId> volume6( numOutParts ), area( numOutParts );
+    Vector<Box3f, RegionId> box( numOutParts );
     for ( auto f : res->topology.getValidFaces() )
     {
         const auto src = new2Old[f];
@@ -566,7 +561,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
             continue;
         const auto v0 = mesh.topology.getTriVerts( src )[0];
         const auto vs = res->topology.getTriVerts( f );
-        if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] )
+        if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] ) // selfBoolean keeps the ids of the input vertices
             probeIn[p] = src;
         else if ( a > probeOutArea[p] )
         {
@@ -574,7 +569,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
             probeOut[p] = f;
         }
     }
-    VertCoords probePoints( numParts ); // indexed by the parts
+    VertCoords probePoints( numOutParts ); // indexed by the parts
     for ( auto p = probeIn.beginId(); p < probeIn.endId(); ++p )
     {
         if ( const auto inF = probeIn[p] )
@@ -590,13 +585,12 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     }
     const AABBTreePoints probeTree( probePoints ); // each component visits only the probes in its box
 
-    // the winding number behind each part, which is the same over the whole part (selfBoolean joins the sheets with consistent orientation),
-    // summed over the input components in parallel, each with its faces in the bit set of its thread
+    // the winding number behind each part (the same over it, as selfBoolean joins sheets consistently), summed over the components in parallel
     const auto conv = getVectorConverters( mesh ); // the box of selfBoolean
     const auto comps = MeshComponents::getAllComponentsFaces( mesh );
-    Vector<std::atomic<int>, RegionId> behind( numParts );
-    tbb::enumerable_thread_specific<FaceBitSet> threadBits( mesh.topology.faceSize() );
-    const auto keepGoing = ParallelFor( RegionId( 0 ), RegionId( comps.offsets.size() - 1 ), threadBits, [&] ( RegionId c, FaceBitSet& bits )
+    Vector<std::atomic<int>, RegionId> behind( numOutParts );
+    tbb::enumerable_thread_specific<FaceBitSet> threadBits( mesh.topology.faceSize() ); // the faces of the component of each thread
+    const auto keepGoing = ParallelFor( RegionId( 0 ), comps.offsets.backId(), threadBits, [&] ( RegionId c, FaceBitSet& bits )
     {
         // a nested parallel loop below must not start another component in this thread, which would change its bits
         tbb::this_task_arena::isolate( [&]
@@ -621,13 +615,9 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
             {
                 const auto p = RegionId( int( v ) );
                 const auto inF = probeIn[p];
-                if ( inF && bits.test( inF ) )
-                {
-                    behind[p] += !negative; // the part's own component
-                    return;
-                }
-                // a point behind a face is tested against every component, its own one too
-                const bool behindComp = inF ? isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 ) : findSignedDistance( pt, comp )->dist < 0;
+                // the own component of the part counts as behind it; a point behind a face is tested against every component, its own one too
+                const bool behindComp = inF ? bits.test( inF ) || isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 )
+                    : findSignedDistance( pt, comp )->dist < 0;
                 // behind the surface of a negative component is outside of its cavity
                 behind[p] += int( behindComp ) - negative;
             } );
@@ -638,8 +628,7 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     if ( !keepGoing )
         return unexpectedOperationCanceled();
 
-    // a part without volume, e.g. from coincident opposite surfaces, bounds nothing and is removed, as in a regularized union;
-    // a part thinner than the float precision of its size counts as such
+    // a part without volume (e.g. coincident opposite surfaces, or thinner than float precision at its size) is removed, as in a regularized union
     FaceBitSet del( res->topology.faceSize() );
     for ( auto f : res->topology.getValidFaces() )
         if ( const auto p = outPart[f]; behind[p] != 1 || std::abs( volume6[p] ) <= 6 * FLT_EPSILON * area[p] * box[p].diagonal() )

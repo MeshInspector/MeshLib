@@ -1251,6 +1251,18 @@ TEST( MRMesh, UniteByWinding )
     const auto ballBelow = sphere( 0.08f, { 0, 0.3f, -0.06f } ); // 0.12 below the plane of the pillow
     check( { &pillow, &ballBelow }, ballBelow.volume(), 1 );
 
+    // coincident opposite surfaces bound nothing and leave no skin
+    auto flippedCube = cubeA;
+    flippedCube.topology.flipOrientation();
+    for ( bool flippedFirst : { false, true } )
+    {
+        auto twins = flippedFirst ? flippedCube : cubeA;
+        twins.addMesh( flippedFirst ? cubeA : flippedCube );
+        const auto res = uniteByWinding( twins );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_EQ( res->topology.numValidFaces(), 0 );
+    }
+
     // three spheres with a common part: the contours cross at triple points
     const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
     check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );

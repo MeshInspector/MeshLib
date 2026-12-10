@@ -13,6 +13,7 @@
 #include "MRAABBTreePoints.h"
 #include "MRPointsInBox.h"
 #include "MRBox.h"
+#include "MRTriMath.h"
 #include "MRParallelFor.h"
 #include "MRMeshComponents.h"
 #include "MRMeshFillHole.h"
@@ -544,19 +545,32 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     const auto numParts = size_t( numOutParts );
     Vector<FaceId, RegionId> probeIn( numParts ), probeOut( numParts );
     Vector<float, RegionId> probeOutArea( numParts, -1.0f );
+    // and the volume of each part, from a vertex of it for less cancellation
+    Vector<Vector3d, RegionId> origin( numParts );
+    Vector<double, RegionId> volume6( numParts ), area( numParts );
+    Vector<Box3f, RegionId> box( numParts );
     for ( auto f : res->topology.getValidFaces() )
     {
         const auto src = new2Old[f];
         const auto p = outPart[f];
+        const auto [p0, p1, p2] = res->getTriPoints( f );
+        if ( !box[p].valid() )
+            origin[p] = Vector3d( p0 );
+        volume6[p] += mixed( Vector3d( p0 ) - origin[p], Vector3d( p1 ) - origin[p], Vector3d( p2 ) - origin[p] );
+        const auto a = MR::area( p0, p1, p2 );
+        area[p] += a;
+        box[p].include( p0 );
+        box[p].include( p1 );
+        box[p].include( p2 );
         if ( probeIn[p] )
             continue;
         const auto v0 = mesh.topology.getTriVerts( src )[0];
         const auto vs = res->topology.getTriVerts( f );
         if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] )
             probeIn[p] = src;
-        else if ( const auto area = res->area( f ); area > probeOutArea[p] )
+        else if ( a > probeOutArea[p] )
         {
-            probeOutArea[p] = area;
+            probeOutArea[p] = a;
             probeOut[p] = f;
         }
     }
@@ -624,9 +638,11 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     if ( !keepGoing )
         return unexpectedOperationCanceled();
 
+    // a part without volume, e.g. from coincident opposite surfaces, bounds nothing and is removed, as in a regularized union;
+    // a part thinner than the float precision of its size counts as such
     FaceBitSet del( res->topology.faceSize() );
     for ( auto f : res->topology.getValidFaces() )
-        if ( behind[outPart[f]] != 1 )
+        if ( const auto p = outPart[f]; behind[p] != 1 || std::abs( volume6[p] ) <= 6 * FLT_EPSILON * area[p] * box[p].diagonal() )
             del.set( f );
     res->deleteFaces( del );
     if ( !reportProgress( params.progressCb, 1.0f ) )

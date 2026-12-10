@@ -140,13 +140,11 @@ MRMESH_API std::optional<Mesh> triangulateDisjointContours( const Mesh& mesh, co
 // This is skipped in the bindings: the result points inside the cache and must not outlive it.
 MR_BIND_IGNORE MRMESH_API MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, WholeEdgeMap& outPatchMap, ISweepLineCache& cache );
 
-/// adds to \p mesh the chords that split the region of positive winding number of \p loops around \p normal in monotone parts,
-/// like getMonotonePlan below for the region of nonzero winding, but the loops may cross each other and must run with their holes on the left,
-/// as trackRightBoundaryLoop gives them: the sweep splits the loop edges at the crossings; a chord end at a crossing, or at a vertex whose hole
-/// is not in the face that the chord splits, moves forward along that face (as it was before the chord) to the first vertex left by an earlier
-/// chord or by a loop edge along its loop (of an edge taken both ways, only the way it comes first in \p loops, which can only move the end
-/// further); a chord that would then join a vertex with itself or two joined vertices is not added
-/// \return false if the sweep fails or a face has no such vertex, and then \p mesh is not changed
+/// adds to \p mesh the chords that split the region of positive winding number of \p loops around \p normal in monotone parts; the loops must
+/// run with their holes on the left, as trackRightBoundaryLoop gives them, and may cross each other, as the sweep splits them at the crossings.
+/// A chord end that the mesh lacks moves forward along the face that the chord splits to the first earlier chord or loop edge leaving a mesh vertex
+/// along its loop, and a chord joining a vertex with itself or two joined vertices is skipped
+/// \return false if no chords fit, and then \p mesh is not changed
 MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
 
 /**

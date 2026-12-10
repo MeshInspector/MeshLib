@@ -2029,10 +2029,8 @@ bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const V
 
     // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
     auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
-    // chord k is spliced right after each of its anchors, so it lands in the wedge left( anchor ), which must be a hole of the mesh: an anchor moves
-    // forward along its left ring, from itself, to the first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see
-    // initMeshByLoops_; a slit is along a loop both ways, but skipping its odd half only moves the end further), as a bridge closing an open
-    // contour has another hole on its right
+    // a chord lands in the wedge left of each of its anchors, which must be a hole of the mesh. So an anchor moves forward along its face to the
+    // first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see initMeshByLoops_: both sides of a bridge are holes)
     auto meshAnchor = [&] ( EdgeId a )
     {
         for ( EdgeId g : leftRing( tp, a ) )

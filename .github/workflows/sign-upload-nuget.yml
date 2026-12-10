@@ -55,24 +55,34 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Remove old local NuGet packages
-        run: Remove-Item "MeshLib_*.nupkg"
+        run: Remove-Item "MeshLib_*.nupkg", "MeshLib.Wasm_*.nupkg"
 
-      - name: Download NuGet package
+      # MeshLib and MeshLib.Wasm (the build for .NET browser-wasm)
+      - name: Download NuGet packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download ${{needs.setup.outputs.version_tag}} `
                               --repo $env:GITHUB_REPOSITORY `
-                              --pattern "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg"
+                              --pattern "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg" `
+                              --pattern "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg"
 
       - name: Make Beta
         if: ${{ inputs.beta }}
-        run: py -3 scripts\nuget_patch\nuget_make_beta.py "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg"
-
-      - name: Sign NuGet package with certificate
         run: |
-          jsign --storetype ETOKEN --storepass "${{ secrets.WINDOWS_SIGNTOOL_KC_PARAM_TOKEN_PASSWORD }}" -tsaurl http://timestamp.digicert.com MeshLib_${{needs.setup.outputs.version_tag}}.nupkg
-          nuget verify -All -Verbosity detailed MeshLib_${{needs.setup.outputs.version_tag}}.nupkg
+          foreach ($pkg in "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg", "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg") {
+            py -3 scripts\nuget_patch\nuget_make_beta.py $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Sign NuGet packages with certificate
+        run: |
+          foreach ($pkg in "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg", "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg") {
+            jsign --storetype ETOKEN --storepass "${{ secrets.WINDOWS_SIGNTOOL_KC_PARAM_TOKEN_PASSWORD }}" -tsaurl http://timestamp.digicert.com $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            nuget verify -All -Verbosity detailed $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: NuGet login (OIDC -> temporary API key)
         id: nuget-login
@@ -80,8 +90,11 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
 
-      - name: Upload signed NuGet package
+      - name: Upload signed NuGet packages
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          nuget push MeshLib_${{needs.setup.outputs.version_tag}}.nupkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json
+          foreach ($pkg in "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg", "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg") {
+            nuget push $pkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }

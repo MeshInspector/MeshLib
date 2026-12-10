@@ -6,7 +6,7 @@ Instead we provide, on the [Releases page](https://github.com/MeshInspector/Mesh
 
   * for Unity (WebGL), an archive named `meshlib_vA.B.C.D_unity-wasm.zip` (`meshlib_vA.B.C.D_dotnet-wasm.zip` in older releases),
 
-  * for .NET (`browser-wasm`), a NuGet package `MeshLib.Wasm_vA.B.C.D.nupkg` (package id `MeshLib.Wasm`), see [below](#instructions-for-net-browser-wasm-blazor-webassembly).
+  * for .NET (`browser-wasm`), a NuGet package `MeshLib.Wasm_vA.B.C.D.nupkg`, also published as [MeshLib.Wasm](https://www.nuget.org/packages/MeshLib.Wasm) on nuget.org, see [below](#instructions-for-net-browser-wasm-blazor-webassembly).
 
 ## Instructions for Unity
 
@@ -54,7 +54,7 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
 ## Instructions for .NET (`browser-wasm`, Blazor WebAssembly)
 
-`MeshLib.Wasm_vA.B.C.D.nupkg` contains the static libraries, the assembly `lib/netstandard2.0/MRDotNet2Wasm.dll` and `build/` linking the libraries. It is not published on nuget.org, install it from a local package source: rename the downloaded file to `MeshLib.Wasm.A.B.C.D.nupkg` and put it into the directory of the source.
+The package `MeshLib.Wasm` contains the static libraries, the assembly `lib/netstandard2.0/MRDotNet2Wasm.dll` and `build/` linking the libraries.
 
   1. Install the workload: `dotnet workload install wasm-tools` (or e.g. `wasm-tools-net10` if the target framework is older than the SDK). Without it the package stops the build with an error.
 

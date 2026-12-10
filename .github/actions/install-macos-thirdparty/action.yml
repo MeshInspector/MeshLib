@@ -126,7 +126,8 @@ runs:
         HOMEBREW_NO_INSTALL_CLEANUP: '1'   # don't prune the known-good keg
       run: |
         # explicitly overwrite the preinstalled Python package
-        brew install --quiet --overwrite python@3.12
+        # --overwrite doesn't reach upgraded dependencies: openssl@3's bin/openssl link conflicts with openssl@1.1 on the Intel image
+        brew install --quiet --overwrite python@3.12 || { brew link --overwrite openssl@3 && brew install --quiet --overwrite python@3.12; }
         ./scripts/install_brew_requirements.sh
         ./scripts/strip_brew_dylibs.sh
 

@@ -428,8 +428,13 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
         { 0_v, 2_v, 1_v }, { 0_v, 3_v, 2_v }, { 4_v, 5_v, 6_v }, { 4_v, 6_v, 7_v },
     };
     const auto tilted = Plane3f::fromDirAndPt( Vector3f( 0.1f, 0.05f, 1 ).normalized(), Vector3f( 0, 0, 0.5f ) );
+    Mesh prism = Mesh::fromTriangles( pts, t );
     for ( const auto& p : { tilted, -tilted } )
-        filled( Mesh::fromTriangles( pts, t ), p );
+        filled( prism, p );
+    // the prism inside out, whose inverted lobe (of area 2, the other one 0.5) is the larger one, is filled as well
+    prism.topology.flipOrientation();
+    for ( const auto& p : { tilted, -tilted } )
+        filled( prism, p );
 
     // two hemispheres open at the rims, cut through both rims: a bridge edge closes each contour, and the rims stay two holes
     Mesh hemi = makeUVSphere( 1.0f, 16, 16 );

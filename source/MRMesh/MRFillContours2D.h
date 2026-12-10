@@ -2,7 +2,9 @@
 
 #include "MRHoleFillPlan.h"
 #include "MRExpected.h"
+#include "MRVector3.h"
 #include <memory>
+#include <optional>
 
 namespace MR
 {
@@ -51,12 +53,18 @@ MRMESH_API Expected<HoleFillPlan> fillContours2DPlan( const Mesh& mesh, EdgeId h
 MRMESH_API AffineXf3f getXfFromOxyPlane( const Contours3f& contours );
 MRMESH_API AffineXf3f getXfFromOxyPlane( const Mesh& mesh, const std::vector<EdgePath>& paths );
 
+/// the parameters of \ref fillPlanarHole
+struct FillPlanarHoleParams
+{
+    /// if set and fillContours2D fails, as on contours crossing each other (a self-intersecting mesh), fills them anyway by the monotone chords
+    /// of PlanarTriangulation::addMonotoneChordsWithCrossings in the region of positive winding number around this direction (the outer normal
+    /// of the fill; every contour alone if no chords fit) and the minimal area metric, which can fold the fill and costs O(n^2) memory per part
+    std::optional<Vector3f> crossingNormal;
+};
+
 /// given an ObjectMeshData and the contours of a planar hole in it,
 /// fills the hole using fillContours2D function and updates all per-element attributes;
 /// if some contours were not closed on input, then it closes them by adding a bridge edge in each
-/// \param fillCrossingContours if fillContours2D fails, as on contours crossing each other (a self-intersecting mesh), fills them anyway
-///        by the monotone chords of PlanarTriangulation::addMonotoneChordsWithCrossings (every contour alone if it adds none) and the minimal
-///        area metric, which can fold the fill and costs O(n^2) memory per part
-MRMESH_API Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, bool fillCrossingContours = false );
+MRMESH_API Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, const FillPlanarHoleParams& params = {} );
 
 } //namespace MR

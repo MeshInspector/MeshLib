@@ -162,7 +162,7 @@ void divideMeshWithPlane( ObjectMeshData& data, const Plane3f& plane, const Divi
         return;
 
     auto fillCutContours = [subdivide = params.subdivideFilling, fillCrossing = params.fillCrossingContours]
-        ( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours ) -> Expected<void>
+        ( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, const Vector3f& outerNormal ) -> Expected<void>
     {
         auto& mesh = *data.mesh;
         auto& tp = mesh.topology;
@@ -181,7 +181,8 @@ void divideMeshWithPlane( ObjectMeshData& data, const Plane3f& plane, const Divi
 
         auto selRegion = data.selectedFaces;
         const bool someInitialSelection = selRegion.any();
-        auto res = fillPlanarHole( data, holeContours, fillCrossing ).and_then( [&] () ->Expected<void>
+        const FillPlanarHoleParams fillParams{ .crossingNormal = fillCrossing ? std::optional( outerNormal ) : std::nullopt };
+        auto res = fillPlanarHole( data, holeContours, fillParams ).and_then( [&] () ->Expected<void>
         {
             if ( subdivide && numBdEdges > 0 )
             {
@@ -205,12 +206,13 @@ void divideMeshWithPlane( ObjectMeshData& data, const Plane3f& plane, const Divi
     if ( params.errors )
         params.errors->clear();
 
-    auto fillPartRes = fillCutContours( data, holeContours );
+    // trimWithPlane leaves in data the part on the positive side of the plane, so the outer normal of its fill is -plane.n
+    auto fillPartRes = fillCutContours( data, holeContours, -plane.n );
     if ( params.errors && !fillPartRes.has_value() )
         params.errors->push_back( fillPartRes.error() );
     if ( params.otherPart )
     {
-        fillPartRes = fillCutContours( *params.otherPart, otherHoleContours );
+        fillPartRes = fillCutContours( *params.otherPart, otherHoleContours, plane.n );
         if ( params.errors && !fillPartRes.has_value() )
             params.errors->push_back( fillPartRes.error() + " (other part)" );
     }

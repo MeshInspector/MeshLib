@@ -68,8 +68,9 @@ SqrtVec cross( const SqrtVec & u, const SqrtVec & v, const BigInt & ew )
 }
 
 // ---------- exact graded simulation-of-simplicity evaluation on symbolically perturbed points ----------
-// used only when the not-perturbed sphere is degenerate: coincident or collinear triangle points
-// (W == 0) or rSq exactly equal to the squared circumradius (E == 0); each coordinate becomes
+// used when the not-perturbed sphere is degenerate: coincident or collinear triangle points
+// (W == 0) or rSq exactly equal to the squared circumradius (E == 0), and for the on-sphere ties
+// that the closed form in InSphereTesterSoS::operator() does not resolve; each coordinate becomes
 // (value + eps^k), and the answer is given by the signs of the leading terms of the same predicate
 // polynomials in eps
 
@@ -519,7 +520,18 @@ InSphereResult InSphereTesterSoS::operator()( const PreciseVertCoords & d ) cons
         const int q1 = idx == 0 ? 1 : 0;
         const int q2 = idx == 2 ? 1 : 2;
         if ( vs[q1].pt == vs[3].pt || vs[q2].pt == vs[3].pt )
-            continue; // idle point: its perturbation keeps vs[3] exactly on the sphere
+        {
+            // idle point: its perturbation alone keeps vs[3] exactly on the sphere, but it moves the sphere, so its products with
+            // the perturbation of the deciding point (vs[3] or the triangle point at vs[3]) come before that point's second-order
+            // terms; they can be the lowest only if the first-order term vanishes, i.e. vs[3] is level with the center in z
+            if ( signOf( ch[3][2], ew ) == 0 )
+            {
+                const Vector3i pts[4] = { vs[0].pt, vs[1].pt, vs[2].pt, vs[3].pt };
+                const VertId ids[4] = { vs[0].id, vs[1].id, vs[2].id, vs[3].id };
+                return sosInSphereFull( pts, ids, rSq );
+            }
+            continue;
+        }
         const auto T = cross( ch[q1], ch[q2], ew );
         const int sG = signOf( dot( ch[3], T, ew ), ew );
         const int sN = signOf( dot( ch[idx], T, ew ), ew );

@@ -416,6 +416,9 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
     inner.transform( AffineXf3f::translation( Vector3f( 0.5f, 0.1f, 0 ) ) );
     check( makeUVSphere( 1.0f, 32, 32 ), inner );
 
+    // a closed inner shell of the same orientation (the inner disc has winding number 2): no chords fit, and every contour is filled alone
+    check( makeUVSphere( 1.0f, 16, 16 ), makeUVSphere( 0.5f, 8, 8 ) );
+
     // a prism over the polygon (0,0), (3,1), (3,0), (0,2), which crosses itself: one contour crossing itself
     const VertCoords pts{ { 0, 0, 0 }, { 3, 1, 0 }, { 3, 0, 0 }, { 0, 2, 0 }, { 0, 0, 1 }, { 3, 1, 1 }, { 3, 0, 1 }, { 0, 2, 1 } };
     const Triangulation t

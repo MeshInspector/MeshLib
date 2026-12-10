@@ -41,5 +41,8 @@ struct MovementBuildBodyParams
 [[nodiscard]] MRMESH_API Mesh makeMovementBuildBody( const Contours3f& body, const Contours3f& trajectory,
     const MovementBuildBodyParams& params = {} );
 
+/// the sections of `tool` by the plane x = 0: the profile of a tool whose axis is Z, for makeMovementBuildBody
+[[nodiscard]] MRMESH_API Contours3f makeToolProfile( const MeshPart& tool );
+
 }
 

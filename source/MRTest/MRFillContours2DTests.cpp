@@ -409,6 +409,23 @@ TEST( MRMesh, divideMeshWithPlaneCrossingContours )
     Mesh cube = makeCube();
     cube.transform( AffineXf3f( Matrix3f( { 0.8f, -0.6f, 0 }, { 0.6f, 0.8f, 0 }, { 0, 0, 1 } ), Vector3f( 0.55f, 0.3f, 0.13f ) ) );
     check( makeCube(), cube );
+    // the normal decides where the chords go: around the outer normal of the cut on the positive side (-plane.n) they split it,
+    // around the reversed one no region has a positive winding number and none are added
+    Mesh cubes = makeCube();
+    cubes.addMesh( cube );
+    const auto cut = divide( cubes, plane, { .fillCut = false } );
+    auto numChordEdges = [&] ( const Vector3f& normal )
+    {
+        Mesh m = *cut;
+        EdgeLoops loops;
+        for ( EdgeId e : m.topology.findHoleRepresentiveEdges() )
+            loops.push_back( trackRightBoundaryLoop( m.topology, e ) );
+        const int numEdges = int( m.topology.edgeSize() );
+        PlanarTriangulation::addMonotoneChordsWithCrossings( m, loops, normal );
+        return int( m.topology.edgeSize() ) - numEdges;
+    };
+    EXPECT_GT( numChordEdges( -plane.n ), 0 );
+    EXPECT_EQ( numChordEdges( plane.n ), 0 );
 
     // a hollow sphere with the inner wall poking out: the inner contour is an island crossing the outer one
     Mesh inner = makeUVSphere( 0.7f, 16, 16 );

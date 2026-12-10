@@ -1,3 +1,4 @@
+#include "MRMesh/MRAtan2.h"
 #include "MRMesh/MRFeatureObject.h"
 #include "MRMesh/MRMeasurementObject.h"
 #include "MRViewport.h"
@@ -138,15 +139,21 @@ void Viewport::setRotation( bool state )
         updateSceneBox_();
     }
 
+    using RCM = Parameters::RotationCenterMode;
     bool pickedSuccessfuly_{ false };
-    if ( params_.rotationMode != Parameters::RotationCenterMode::Static )
+    if ( params_.rotationMode != RCM::Static )
     {
         auto [obj, pick] = pick_render_object();
         pickedSuccessfuly_ = obj && pick.face.valid();
         if ( pickedSuccessfuly_ )
             setRotationPivot_( obj->worldXf()( pick.point ) );
+        else if ( params_.rotationMode == RCM::DynamicNearest )
+        {
+            if ( auto point = findVisiblePointClosestToMouse_() )
+                setRotationPivot_( *point );
+        }
     }
-    if ( params_.rotationMode != Parameters::RotationCenterMode::Dynamic && !pickedSuccessfuly_ )
+    if ( ( params_.rotationMode == RCM::Static || params_.rotationMode == RCM::DynamicStatic ) && !pickedSuccessfuly_ )
     {
         if ( !boxUpdated )
             updateSceneBox_(); // need update here anyway, but under flag, not to update twice
@@ -513,7 +520,7 @@ Viewport::Parameters Viewport::preciseFitToScreenBorder_( Parameters params, con
         if ( maxD == 0.0f )
             maxD = 1.0f;
 
-        params.cameraViewAngle = ( 2.f * atan2( maxD * params.cameraZoom, params.cameraDnear ) ) / PI_F * 180.f / fitParams.factor;
+        params.cameraViewAngle = ( 2.f * MR::atan2( maxD * params.cameraZoom, params.cameraDnear ) ) / PI_F * 180.f / fitParams.factor;
     }
     else
     {
@@ -708,7 +715,7 @@ std::pair<float, bool> Viewport::getZoomFOVtoScreen_( const Parameters& params, 
     auto maxX = std::max( box.max.x, -box.min.x ) / winRatio;
     auto maxY = std::max( box.max.y, -box.min.y );
     if ( params.orthographic )
-        return std::make_pair( ( 2.f * atan2( std::max( maxX, maxY ), params.cameraDnear ) ) / PI_F * 180.f, allInside );
+        return std::make_pair( ( 2.f * MR::atan2( std::max( maxX, maxY ), params.cameraDnear ) ) / PI_F * 180.f, allInside );
     else
         return std::make_pair( (2.f * atan( std::max( maxX, maxY ) ) ) / PI_F * 180.f, allInside );
 }
@@ -893,7 +900,7 @@ Vector3f turnVector( const Quaternionf& a, const Quaternionf& b )
         d = -d;
     const auto im = d.im();
     const float sinHalf = im.length();
-    return sinHalf > 0 ? ( 2 * std::atan2( sinHalf, d.a ) / sinHalf ) * im : Vector3f{};
+    return sinHalf > 0 ? ( 2 * MR::atan2( sinHalf, d.a ) / sinHalf ) * im : Vector3f{};
 }
 
 }

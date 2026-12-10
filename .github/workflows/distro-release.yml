@@ -65,6 +65,7 @@ jobs:
     needs: [ config ]
     uses: ./.github/workflows/build-test-windows.yml
     with:
+      app_version:           ${{ needs.config.outputs.app_version }}
       config_matrix:         ${{ needs.config.outputs.windows_x64_config_matrix }}
       full_config_build:     ${{ needs.config.outputs.full_config_build == 'true' }}
       internal_build:        ${{ needs.config.outputs.internal_build == 'true' }}

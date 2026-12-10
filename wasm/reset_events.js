@@ -3,17 +3,21 @@ var mouseState = [0, 0, 0];
 var touchId = [-1, -1];
 var reinterpretEvent = false;
 var pointerSize = 0;
+// the text last copied in the app or pasted with Ctrl/Cmd+V, read by GetClipboardText
+var clipboardText = "";
 
 var overrideKeyDown = function (event) {
     GLFW.onKeydown(event);
-    // suppress some browser hotkeys
-    if (event.key == "F1" || event.key == "F2" || event.key == "F3" || event.key == "F4" || event.ctrlKey || event.metaKey)
+    // suppress some browser hotkeys, but not Ctrl/Cmd+V (key code 86, as GLFW reads it), which fires the paste event
+    if (event.key == "F1" || event.key == "F2" || event.key == "F3" || event.key == "F4" || ((event.ctrlKey || event.metaKey) && event.keyCode != 86))
         event.preventDefault();
 }
 
 var updateKeyEvents = function () {
     window.removeEventListener("keydown", GLFW.onKeydown, true);
     window.addEventListener("keydown", overrideKeyDown, true);
+    // the only way to read the browser clipboard without a permission prompt; the app reads the text on its next frame
+    window.addEventListener("paste", (event) => { clipboardText = event.clipboardData.getData('text/plain'); });
 }
 
 var keyboardEventsArePresent = true;
@@ -89,7 +93,7 @@ var drop_files_or_dir = function (event) {
         else if (typeof (dynCall_vjij) == 'function')
             dynCall_vjij(GLFW.active.dropFunc, BigInt(GLFW.active.id), length, BigInt(filenamesPtr));
         else
-            getWasmTableEntry(GLFW.active.dropFunc)(toPointer(GLFW.active.id), length, filenamesPtr);
+            getWasmTableEntry(GLFW.active.dropFunc)(toPointer(GLFW.active.id), length, toPointer(filenamesPtr));
     };
 
     if (!GLFW.active || !GLFW.active.dropFunc) return;
@@ -406,9 +410,9 @@ var updateEvents = function () {
             if (typeof (dynCall_viii) == 'function')
                 dynCall_viii(win.windowSizeFunc, win.id, width, height);
             else if (typeof (dynCall_vjii) == 'function')
-                dynCall_vjii(win.windowSizeFunc, win.id, width, height);
+                dynCall_vjii(win.windowSizeFunc, toPointer(win.id), width, height);
             else
-                getWasmTableEntry(win.windowSizeFunc)(win.id, width, height);
+                getWasmTableEntry(win.windowSizeFunc)(toPointer(win.id), width, height);
         }
     }
 }

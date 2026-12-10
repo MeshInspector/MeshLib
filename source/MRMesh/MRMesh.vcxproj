@@ -273,6 +273,7 @@
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
     <ClInclude Include="MRPriorityQueue.h" />
     <ClInclude Include="MRPrism.h" />
+    <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />
     <ClInclude Include="MRProtectedRun.h" />
     <ClInclude Include="MRRadiusCompensation.h" />
@@ -318,6 +319,7 @@
     <ClInclude Include="MRTriMeshPart.h" />
     <ClInclude Include="MRTripleFaceIntersections.h" />
     <ClInclude Include="MRTunnelDetector.h" />
+    <ClInclude Include="MRNarrowConnections.h" />
     <ClInclude Include="MRMeshDirMax.h" />
     <ClInclude Include="MRMeshIntersect.h" />
     <ClInclude Include="MRMeshToPointCloud.h" />
@@ -331,10 +333,14 @@
     <ClInclude Include="MRClosestPointInTriangle.h" />
     <ClInclude Include="MRArrow.h" />
     <ClInclude Include="MRColor.h" />
+    <ClInclude Include="MRAtan2.h" />
     <ClInclude Include="MRConstants.h" />
     <ClInclude Include="MREdgeIterator.h" />
     <ClInclude Include="MRAffineXf3.h" />
     <ClInclude Include="MRBestFit.h" />
+    <ClInclude Include="MRBSpline.h" />
+    <ClInclude Include="MRConformalMap.h" />
+    <ClInclude Include="MRFittedBSplineSurface.h" />
     <ClInclude Include="MRLocalConvexity.h" />
     <ClInclude Include="MRAllocator.h" />
     <ClInclude Include="MRBitSet.h" />
@@ -356,6 +362,7 @@
     <ClInclude Include="MRMeshCollide.h" />
     <ClInclude Include="MRSceneColors.h" />
     <ClInclude Include="MRMeshComponents.h" />
+    <ClInclude Include="MRTopologyMetrics.h" />
     <ClInclude Include="MRMeshDiff.h" />
     <ClInclude Include="MRMeshDistance.h" />
     <ClInclude Include="MREdgePoint.h" />
@@ -381,6 +388,7 @@
     <ClInclude Include="MRPointsLoad.h" />
     <ClInclude Include="MRMultiScanLoad.h" />
     <ClInclude Include="MRPointsSave.h" />
+    <ClInclude Include="MRPolylineDistance.h" />
     <ClInclude Include="MRPolylineProject.h" />
     <ClInclude Include="MRPrecisePredicates3.h" />
     <ClInclude Include="MRPrecisePredicates3Poly.h" />
@@ -401,6 +409,7 @@
     <ClInclude Include="MRSymMatrix3.h" />
     <ClInclude Include="MRFreeFormDeformer.h" />
     <ClInclude Include="MRToFromEigen.h" />
+    <ClInclude Include="MRTorus3.h" />
     <ClInclude Include="MRTriangleIntersection.h" />
     <ClInclude Include="MRTriMath.h" />
     <ClInclude Include="MRTriPoint.h" />
@@ -427,6 +436,7 @@
     <ClInclude Include="MRMeshEigen.h" />
     <ClInclude Include="MRMeshFillHole.h" />
     <ClInclude Include="MRMeshNormals.h" />
+    <ClInclude Include="MRMeshSmoothSurfaces.h" />
     <ClInclude Include="MRMeshRelax.h" />
     <ClInclude Include="MRMeshSave.h" />
     <ClInclude Include="MRMeshOrTriMesh.h" />
@@ -573,6 +583,9 @@
     <ClCompile Include="MRDirectory.cpp" />
     <ClCompile Include="MRDistanceMap.cpp" />
     <ClCompile Include="MRBestFit.cpp" />
+    <ClCompile Include="MRBSpline.cpp" />
+    <ClCompile Include="MRConformalMap.cpp" />
+    <ClCompile Include="MRFittedBSplineSurface.cpp" />
     <ClCompile Include="MRLocalConvexity.cpp" />
     <ClCompile Include="MRBitSet.cpp" />
     <ClCompile Include="MRBase64.cpp" />
@@ -699,6 +712,7 @@
     <ClCompile Include="MRLinesLoad.cpp" />
     <ClCompile Include="MRPolylineComponents.cpp" />
     <ClCompile Include="MRPolylineDecimate.cpp" />
+    <ClCompile Include="MRPolylineDistance.cpp" />
     <ClCompile Include="MRPolylineProject.cpp" />
     <ClCompile Include="MRLinesSave.cpp" />
     <ClCompile Include="MRPolylineSubdivide.cpp" />
@@ -713,6 +727,7 @@
     <ClCompile Include="MRMathInstatiate.cpp" />
     <ClCompile Include="MRMeshCollide.cpp" />
     <ClCompile Include="MRPrism.cpp" />
+    <ClCompile Include="MRGridPlate.cpp" />
     <ClCompile Include="MRProgressReadWrite.cpp" />
     <ClCompile Include="MRProjectionMeshAttribute.cpp" />
     <ClCompile Include="MRProtectedRun.cpp" />
@@ -735,6 +750,7 @@
     <ClCompile Include="MRRectIndexer.cpp" />
     <ClCompile Include="MRSceneColors.cpp" />
     <ClCompile Include="MRMeshComponents.cpp" />
+    <ClCompile Include="MRTopologyMetrics.cpp" />
     <ClCompile Include="MRMeshDistance.cpp" />
     <ClCompile Include="MREdgePoint.cpp" />
     <ClCompile Include="MRMeshMetrics.cpp" />
@@ -757,6 +773,7 @@
     <ClCompile Include="MRDelaunayTriangulationXY.cpp" />
     <ClCompile Include="MRCameraPointsTriangulation.cpp" />
     <ClCompile Include="MRTunnelDetector.cpp" />
+    <ClCompile Include="MRNarrowConnections.cpp" />
     <ClCompile Include="MRTwoLineSegmDist.cpp" />
     <ClCompile Include="MRUniformSampling.cpp" />
     <ClCompile Include="MRUniqueThreadSafeOwner.cpp" />
@@ -785,6 +802,7 @@
     <ClCompile Include="MRMeshEigen.cpp" />
     <ClCompile Include="MRMeshFillHole.cpp" />
     <ClCompile Include="MRMeshNormals.cpp" />
+    <ClCompile Include="MRMeshSmoothSurfaces.cpp" />
     <ClCompile Include="MRMeshRelax.cpp" />
     <ClCompile Include="MRMeshSave.cpp" />
     <ClCompile Include="MRTriMesh.cpp" />

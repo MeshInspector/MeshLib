@@ -537,7 +537,7 @@ void ViewerSettingsPlugin::drawViewportTab_( float menuWidth )
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, style.ItemSpacing.y * 1.5f } );
 
     ImGui::PushStyleVar( ImGuiStyleVar_FramePadding, { style.FramePadding.x, cButtonPadding * UI::scale() } );
-    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ) } );
+    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ), _tr( "Pick / Nearest Visible" ) } );
     viewport.rotationCenterMode( rotMode );
     ImGui::PopStyleVar();
 
@@ -1282,7 +1282,7 @@ void ViewerSettingsPlugin::drawMouseSceneControlsSettings_( float menuWidth )
         }
 
         ImGui::SetCursorPosX( menuWidth - 120.0f * UI::scale() );
-		ImGui::SetCursorPosY( posY - cRibbonButtonWindowPaddingY * UI::scale() / 2.f );
+        ImGui::SetCursorPosY( posY - cRibbonButtonWindowPaddingY * UI::scale() / 2.f );
         UI::buttonCommonSize( fmt::format( "{}##{}", _tr( "Set other" ), i ).c_str(), Vector2f( 80 * UI::scale(), 0 ) );
         if ( ImGui::IsItemHovered() )
         {
@@ -1386,11 +1386,13 @@ void ViewerSettingsPlugin::drawTouchpadSettings_()
 
     drawSeparator_( _t( "Touchpad" ) );
 
-    const std::vector<std::string> swipeModeList = { _tr( "Swipe Rotates Camera" ), _tr( "Swipe Moves Camera" ) };
+    const std::vector<std::string> swipeModeList = { _tr( "Swipe Rotates Camera" ), _tr( "Swipe Moves Camera" ), _tr( "Swipe Does Nothing" ) };
     assert( swipeModeList.size() == (size_t)TouchpadParameters::SwipeMode::Count );
 
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, style.ItemSpacing.y * 1.5f } );
     bool updateSettings = false;
+    if ( UI::checkbox( _tr( "Enable Touchpad Gestures" ), &touchpadParameters_.gesturesEnabled ) )
+        updateSettings = true;
     if ( UI::checkbox( _tr( "Ignore Kinetic Movements" ), &touchpadParameters_.ignoreKineticMoves ) )
         updateSettings = true;
     if ( UI::checkbox( _tr( "Allow System to Interrupt Gestures" ), &touchpadParameters_.cancellable ) )

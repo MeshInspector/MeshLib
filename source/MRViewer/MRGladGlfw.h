@@ -22,6 +22,9 @@ namespace MR {
 // Returns modifier id of SUPER on mac or wasm on macos, or CTRL otherwise
 MRVIEWER_API int getGlfwModPrimaryCtrl();
 
+// Returns the other one of CTRL and SUPER than getGlfwModPrimaryCtrl()
+MRVIEWER_API int getGlfwModPrimarySuper();
+
 // Returns GLFW key id for the "delete selection" shortcut:
 // macos / wasm-on-mac - GLFW_KEY_BACKSPACE (Mac keyboards lack a dedicated forward-Delete key)
 // otherwise           - GLFW_KEY_DELETE

@@ -294,7 +294,7 @@ IF(MESHLIB_BUILD_MRVIEWER)
   IF(MR_EMSCRIPTEN)
     include(EmscriptenHelpers)
     mr_emscripten_pack_directory("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets" "/")
-    IF(NOT MR_DISABLE_EMSCRIPTEN_ASYNCIFY)
+    IF(MR_EMSCRIPTEN_ASYNCIFY)
       mr_emscripten_set_async_func_list("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/wasm_async_func_list.txt")
     ENDIF()
   ENDIF()
@@ -382,6 +382,12 @@ install(
 install(
   FILES ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/licenses/THIRD-PARTY-NOTICES.txt
   DESTINATION ${MR_RESOURCES_DIR}
+)
+
+install(
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/MeshLib.spdx.json
+  DESTINATION ${MR_RESOURCES_DIR}
+  OPTIONAL
 )
 
 IF(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

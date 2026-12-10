@@ -778,6 +778,7 @@ static Expected<TriMesh> fromPlyAsTriMesh( std::istream& in, const MeshLoadSetti
         .triCornerUvCoords = settings.triCornerUvCoords,
         .normals = settings.normals,
         .texture = settings.texture,
+        .xf = settings.xf,
         .dir = dir,
         .callback = subprogress( settings.callback, 0.0f, 0.9f ),
         .telemetrySignal = settings.telemetrySignal
@@ -905,7 +906,7 @@ Expected<TriMesh> fromDxfAsTriMesh( std::istream& in, const MeshLoadSettings& se
     }
 
     if ( triangles.empty() )
-        return unexpected( "No mesh is found" );
+        return unexpected( stringUnsupportedFileFormat() + ": no mesh is found in DXF file" ); // lines or points can be there
 
     MeshBuilder::VertexIdentifier vi;
     vi.reserve( triangles.size() );

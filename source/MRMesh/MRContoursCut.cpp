@@ -568,7 +568,7 @@ struct FaceHoles
 };
 
 // removes the faces that no other contour removed, and finds the holes of all of them; sets the contour points at the ends of the path edges
-// in exact if it has sortData, and the cut triangle of every path edge in edgeCuts (see ExactCutPoints::cutTriangle) if it is given
+// in exact, and every path edge in edgeCuts if given, with its cut triangle (see ExactCutPoints::cutTriangle) if exact has sortData
 FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge,
     ExactCutPoints& exact, HashMap<UndirectedEdgeId, FaceId>* edgeCuts = nullptr )
 {
@@ -581,7 +581,7 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
         {
             const auto e = preRes.paths[i][j];
             const auto pk = k;
-            if ( exact.crossings.empty() || !e || topology.dest( e ) < exact.firstCrossing )
+            if ( !e || topology.dest( e ) < exact.firstCrossing )
                 ++k;
             const auto f = preRes.oldFaces( i )[j].left;
             const auto it = std::lower_bound( faces.begin(), faces.end(), f, [] ( const CutFace& cf, FaceId g ) { return cf.f < g; } );
@@ -591,12 +591,10 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
             edges.push_back( e );
             if ( e.undirected() >= firstNewEdge ) // a new edge is inside the face, while an old one has it on the left only
                 edges.push_back( e.sym() );
-            if ( !exact.sortData )
-                continue;
             exact.vertInters[topology.org( e )] = { i, pk };
             exact.vertInters[topology.dest( e )] = { i, pk + 1 };
             if ( edgeCuts )
-                ( *edgeCuts )[e.undirected()] = exact.cutTriangle( i, pk );
+                ( *edgeCuts )[e.undirected()] = exact.sortData ? exact.cutTriangle( i, pk ) : FaceId{};
         }
     }
 
@@ -613,6 +611,40 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
         res.loops[i] = holeLoops( topology, res.edges[i], inLoops );
     }
     return res;
+}
+
+// the coordinates of the vertices on the loops of face cf for the float predicates with the sides moved outward: a face point on a side
+// in floats can be outside the face for the sweep, whose exact predicates tell it from the side by the ids, and then its edge crosses the side;
+// the corners and the contour points on the sides (the vertices of the loops but the face points and the crossings, see isPointOf) are scaled
+// from the center of the corners, which moves every side out by at least 4 * FLT_EPSILON times the largest corner coordinate on the axes
+// that the predicates keep, and by at least 1/sqrt(3) of that in their projection, so that a face point up to about 1.5 ulps of that coordinate
+// off a side is strictly inside; every point moves by up to maxCenterToCorner / minCenterToSide times as much, also along the sides, which
+// turns the inner edges, so a face where that ratio is above 8 gets none (an empty function), as does one where the scale is above 1/16
+// (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
+std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
+{
+    const int dropAx = PlanarTriangulation::dominantAxis( normal );
+    const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
+    const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
+    double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
+    for ( int i = 0; i < 3; ++i )
+    {
+        maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
+        maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
+        maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
+    }
+    const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
+    const double scale = 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide;
+    if ( maxCenterToCorner > 8 * minCenterToSide || scale > 1.0 / 16 )
+        return {};
+    return [&mesh, &exact, center, scale] ( VertId v )
+    {
+        const Vector3d p( mesh.points[v] );
+        const auto it = exact.vertInters.find( v );
+        const bool inside = v >= exact.firstCrossing
+            || ( it != exact.vertInters.end() && exact.contours.intersection( it->second.first, it->second.second ).isFace() );
+        return inside ? p : p + ( p - center ) * scale;
+    };
 }
 
 // adds the chords that split the holes of the faces (bounded by all their loops together) in monotone parts, on the exact predicates
@@ -638,6 +670,10 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
         if ( normal == Vector3f() )
             return;
         plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal );
+        // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
+        if ( !plans[i] || plans[i]->items.empty() )
+            if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
+                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, pointOf );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -743,21 +779,22 @@ void insertPieces( PreCutResult& preRes, const HashMap<UndirectedEdgeId, EdgePat
 }
 
 // splits the path edges inside the given faces (where contours cross, see findCrossingFaces) at new vertices shared by the crossing paths,
-// puts the pieces in the paths and the definitions of the new vertices in exact, and adds a face where a hole passes a new vertex twice
-// to the sorted loneFaces, for connectLoneContours to split its holes in monotone parts; a face where an edge of the paths crosses a side
-// or the predicates fail stays as it is
+// found on the exact predicates if exact has sortData, or on the float ones otherwise; puts the pieces in the paths and the definitions
+// of the new vertices in exact, removes the split faces from badFaces, and adds a face where a hole passes a new vertex twice to the sorted
+// loneFaces, for connectLoneContours to split its holes in monotone parts; a face where an edge of the paths crosses a side or the predicates
+// fail stays as it is
 void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& preRes, UndirectedEdgeId firstNewEdge,
-    ExactCutPoints& exact, NewEdgesMap* new2OldEdgeMap, Vector<CutFace>& loneFaces )
+    ExactCutPoints& exact, NewEdgesMap* new2OldEdgeMap, Vector<CutFace>& loneFaces, FaceBitSet& badFaces )
 {
     MR_TIMER;
     auto& tp = mesh.topology;
-    const auto& sortData = *exact.sortData;
+    const auto* sortData = exact.sortData;
     HashMap<UndirectedEdgeId, FaceId> edgeCuts;
     const auto holes = makeFaceHoles( tp, faces, preRes, firstNewEdge, exact, &edgeCuts );
     auto cutOf = [&] ( UndirectedEdgeId ue )
     {
         const auto t = getAt( edgeCuts, ue );
-        return t ? preciseOtherTri( t, sortData ) : std::array<PreciseVertCoords, 3>{}; // invalid ids for an edge along a side
+        return t ? preciseOtherTri( t, *sortData ) : std::array<PreciseVertCoords, 3>{}; // invalid ids for an edge along a side
     };
 
     // the faces are independent, so find their crossings in parallel
@@ -765,12 +802,42 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
     ParallelFor( crossings, [&] ( size_t k )
     {
         const auto& cf = faces[k];
-        for ( const auto& loop : holes.loops[k] )
+        const auto& loops = holes.loops[k];
+        for ( const auto& loop : loops )
             for ( auto e : loop )
                 if ( !exact.isPointOf( cf, tp.org( e ) ) )
                     return;
-        const auto tri = preciseOwnTri( cf.verts, mesh, sortData );
-        crossings[k] = PlanarTriangulation::findCrossings( mesh, holes.loops[k], tri, [&] ( VertId v ) { return exact.point( cf, tri, v ); }, cutOf );
+        if ( sortData )
+        {
+            const auto tri = preciseOwnTri( cf.verts, mesh, *sortData );
+            crossings[k] = PlanarTriangulation::findCrossings( mesh, loops, tri, [&] ( VertId v ) { return exact.point( cf, tri, v ); }, cutOf );
+            return;
+        }
+        // as in addMonotoneChords; the float sweep takes the sides as other edges, so a crossing with a side (or a path along it) leaves the face as it is
+        const auto normal = cornersNormal( mesh, cf.verts );
+        if ( normal == Vector3f() )
+            return;
+        auto inside = [&] ( EdgeId e ) { return e.undirected() >= firstNewEdge && edgeCuts.contains( e.undirected() ); };
+        auto insideOnly = [&] ( const std::optional<Vector<EdgePair>>& r )
+        {
+            return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
+        };
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
+        if ( !insideOnly( res ) )
+        {
+            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
+            if ( !res )
+                return;
+            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
+            // once more with the sides moved outward
+            const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
+            if ( !pointOf )
+                return;
+            res = PlanarTriangulation::findCrossings( mesh, loops, normal, pointOf );
+            if ( !insideOnly( res ) )
+                return;
+        }
+        crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;
@@ -780,12 +847,14 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         // a face of lone contours only stays until connectLoneContours, which removes it again
         if ( holes.removedHere.test( k ) )
             tp.setLeft( faces[k].edges[0], faces[k].f );
-        if ( !crossings[k] )
+        if ( !crossings[k] || crossings[k]->empty() )
             continue;
         const VertId firstVert( tp.vertSize() );
         splitCrossings( mesh, *crossings[k], faces[k].f, pieces, new2OldEdgeMap );
-        for ( const auto& [a, b] : *crossings[k] )
-            exact.crossings.push_back( { .tri = cutOf( a.undirected() ), .tri2 = cutOf( b.undirected() ) } );
+        badFaces.reset( faces[k].f );
+        if ( sortData )
+            for ( const auto& [a, b] : *crossings[k] )
+                exact.crossings.push_back( { .tri = cutOf( a.undirected() ), .tri2 = cutOf( b.undirected() ) } );
         // a hole passing a new vertex twice, as the part of a face around a loop of a contour crossing itself does at the crossing
         // (the faces of lone contours only are in loneFaces already)
         auto passesTwice = [&]
@@ -803,8 +872,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
     insertPieces( preRes, pieces );
 
     // the planar fill of the holes cannot tell apart the two corners of a hole at a vertex that it passes twice (the float points can even
-    // coincide there), unlike the monotone split on the exact predicates; where that fails, the face falls back to the planar fill
-    // of its split crossings, which can leave a face that is no triangle (as without the monotone split; the face is reported already)
+    // coincide there), unlike the monotone split; where that fails, the face falls back to the planar fill
+    // of its split crossings, which can leave a face that is no triangle (as without the monotone split), and connectLoneContours reports it
     if ( loneFaces.size() == numLone )
         return;
     std::inplace_merge( loneFaces.begin(), loneFaces.begin() + numLone, loneFaces.end(), [] ( const CutFace& a, const CutFace& b ) { return a.f < b.f; } );
@@ -1612,7 +1681,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     if ( params.forceFillMode != CutMeshParameters::ForceFill::None )
     {
         res.fbsWithContourIntersections = findCrossingFaces( mesh, contours, preRes, firstNewEdge, params.sortData );
-        if ( params.forceFillMode == CutMeshParameters::ForceFill::SplitCrossings && params.sortData )
+        if ( params.forceFillMode == CutMeshParameters::ForceFill::SplitCrossings )
         {
             crossingFaces.reserve( res.fbsWithContourIntersections.count() );
             for ( auto f : res.fbsWithContourIntersections )
@@ -1634,9 +1703,9 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
 
     cutEdgesIntoPieces( mesh, preRes, contours, params.new2OldMap, params.new2oldEdgesMap );
     ExactCutPoints exact{ mesh, contours, params.sortData, VertId( mesh.topology.vertSize() ) };
-    // the crossing contours are split at the crossings, so that the holes of their faces can be filled as usual; the faces stay reported
+    // the crossing contours are split at the crossings, so that the holes of their faces can be filled as usual, and the faces are not reported
     if ( !crossingFaces.empty() )
-        insertCrossings( mesh, crossingFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, loneFaces );
+        insertCrossings( mesh, crossingFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, loneFaces, res.fbsWithContourIntersections );
     FaceBitSet badLoneFaces;
     connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badLoneFaces );
 
@@ -1775,11 +1844,12 @@ Expected<FaceBitSet> cutMeshByContours( Mesh& mesh, const Contours3f& contours, 
         oneMeshContours.push_back( *c );
     }
 
-    auto cutRes = cutMesh( mesh, oneMeshContours );
+    auto cutRes = cutMesh( mesh, oneMeshContours, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     if ( !cutRes.fbsWithContourIntersections.none() )
-        return unexpected( "Cannot cut mesh because of contour self intersections" );
-    auto sideFbv = fillContourLeftByGraphCut( mesh.topology, cutRes.resultCut, edgeLengthMetric( mesh ) );
-    return sideFbv;
+        return unexpected( "Cannot cut mesh: contours cross or touch where they cannot be split" );
+    const auto metric = edgeLengthMetric( mesh );
+    orientContoursEvenOdd( mesh.topology, cutRes.resultCut, metric );
+    return fillContourLeftByGraphCut( mesh.topology, cutRes.resultCut, metric );
 }
 
 Expected<std::vector<MR::EdgePath>> cutMeshByProjection( Mesh& mesh, const Contours3f& contours, const CutByProjectionSettings& settings )
@@ -1856,9 +1926,9 @@ Expected<std::vector<MR::EdgePath>> cutMeshByProjection( Mesh& mesh, const Conto
     for ( const auto& c : projected )
         cutConts.push_back( c );
 
-    auto cutRes = cutMesh( mesh, cutConts );
+    auto cutRes = cutMesh( mesh, cutConts, { .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     if ( cutRes.fbsWithContourIntersections.any() )
-        return unexpected( "Some projected contours have self-intersections" );
+        return unexpected( "Cannot cut mesh: projected contours cross or touch where they cannot be split" );
     return std::move( cutRes.resultCut );
 }
 

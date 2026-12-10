@@ -5,6 +5,7 @@
 #include "MRMesh/MRStringConvert.h"
 #include "MRPch/MRFmt.h"
 #include "MRViewer/MRCommandLoop.h"
+#include "MRViewer/MRLocale.h"
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRUITestEngine.h"
@@ -32,6 +33,18 @@ static const char* mcpTypeStr( UI::TestEngine::Control::EntryType type )
     return "invalid";
 }
 
+static nlohmann::json entryToJson( const UI::TestEngine::Control::TypedEntry& entry )
+{
+    auto ret = nlohmann::json::object( {
+        { "name", entry.name },
+        { "type", mcpTypeStr( entry.type ) },
+        { "status", entry.status },
+    } );
+    if ( !entry.caption.empty() )
+        ret["caption"] = entry.caption;
+    return ret;
+}
+
 static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
 {
     std::vector<UI::TestEngine::Control::TypedEntry> list;
@@ -45,13 +58,7 @@ static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
 
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& elem : list )
-    {
-        ret.push_back( nlohmann::json::object( {
-            { "name", elem.name },
-            { "type", mcpTypeStr( elem.type ) },
-            { "status", elem.status },
-        } ) );
-    }
+        ret.push_back( entryToJson( elem ) );
 
     return nlohmann::json::object( { { "result", ret } } );
 }
@@ -71,14 +78,12 @@ static nlohmann::json mcpToolListAllUiEntries( const nlohmann::json& args )
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& pe : list )
     {
-        if ( !filter.empty() && toLower( pe.second.name ).find( filter ) == std::string::npos )
+        if ( !filter.empty() && toLower( pe.second.name ).find( filter ) == std::string::npos
+            && toLower( pe.second.caption ).find( filter ) == std::string::npos )
             continue;
-        ret.push_back( nlohmann::json::object( {
-            { "path", pe.first },
-            { "name", pe.second.name },
-            { "type", mcpTypeStr( pe.second.type ) },
-            { "status", pe.second.status },
-        } ) );
+        auto entry = entryToJson( pe.second );
+        entry["path"] = pe.first;
+        ret.push_back( std::move( entry ) );
     }
 
     return nlohmann::json::object( { { "result", ret } } );
@@ -178,7 +183,9 @@ static constexpr std::string_view kPathSemantics =
     "as returned by `ui_listEntries` / `ui_listAllEntries`, do not strip `##<suffix>`.\n"
     "`type`: `button` | `group` | `int` | `uint` | `float` | `string`.\n"
     "`status`: `\"available\"` | `\"disabled: <reason>\"` (widget greyed out) | "
-    "`\"disabled: blocked by modal '<name>'\"` (dismiss the modal first; a group says so when nothing in it accepts input).\n\n";
+    "`\"disabled: blocked by modal '<name>'\"` (dismiss the modal first; a group says so when nothing in it accepts input).\n"
+    "`caption`: the text of the widget in the UI language, given only if it differs from `name`, e.g. for ribbon tools and tabs, "
+    "whose `name` is the same in all languages.\n\n";
 
 // Appended to the descriptions of the tools that send an input.
 static constexpr std::string_view kBusySemantics =
@@ -229,6 +236,39 @@ static nlohmann::json mcpToolProgressStatus( const nlohmann::json& args )
     }
 }
 
+#ifndef MRVIEWER_NO_LOCALE
+static nlohmann::json mcpToolGetLanguage( const nlohmann::json& )
+{
+    nlohmann::json out;
+    runOnMainThread( [&]
+    {
+        auto available = nlohmann::json::array();
+        for ( const auto& locale : Locale::getAvailableLocales() )
+            available.push_back( { { "language", locale }, { "name", Locale::getDisplayName( locale ) } } );
+        out = { { "language", Locale::getName() }, { "available", std::move( available ) } };
+    } );
+    return out;
+}
+
+static nlohmann::json mcpToolSetLanguage( const nlohmann::json& args )
+{
+    const auto language = args.at( "language" ).get<std::string>();
+    runOnMainThread( [&]
+    {
+        const auto available = Locale::getAvailableLocales();
+        if ( std::find( available.begin(), available.end(), language ) == available.end() )
+        {
+            std::string list;
+            for ( const auto& locale : available )
+                list += ( list.empty() ? "" : ", " ) + locale;
+            throw std::runtime_error( fmt::format( "Unknown language \"{}\", available: {}", language, list ) );
+        }
+        Locale::set( language );
+    } );
+    return nlohmann::json::object();
+}
+#endif
+
 MR_ON_INIT{
     Server& server = getDefaultServer();
 
@@ -242,6 +282,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
+                .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListUiEntries,
         /*readOnly*/true
@@ -251,7 +292,7 @@ MR_ON_INIT{
         /*id*/"ui_listAllEntries",
         /*name*/"List UI entries (full subtree)",
         /*desc*/withPreamble( "Flat depth-first dump of every entry in the subtree at `path` (omit or empty = whole tree). Each row carries its own `path`, so tree structure is recoverable. Prefer this for first-contact exploration; use `ui_listEntries` for a single level after a state change. "
-            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name contains it, ignoring case." ),
+            "The whole tree is large (over 10k characters): to find an entry, pass `filter`, which keeps only the entries whose name or caption contains it, ignoring case." ),
         /*input_schema*/Schema::Object{}
             .addMemberOpt( "path", Schema::Array( Schema::String{} ) )
             .addMemberOpt( "filter", Schema::String{} ),
@@ -261,6 +302,7 @@ MR_ON_INIT{
                 .addMember( "name", Schema::String{} )
                 .addMember( "type", Schema::String{} )
                 .addMember( "status", Schema::String{} )
+                .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListAllUiEntries,
         /*readOnly*/true
@@ -364,6 +406,35 @@ MR_ON_INIT{
         /*func*/mcpToolProgressStatus,
         /*readOnly*/true
     );
+
+#ifndef MRVIEWER_NO_LOCALE
+    server.addTool(
+        /*id*/"ui_getLanguage",
+        /*name*/"Read UI language",
+        /*desc*/"Returns `{language: string, available: [{language: string, name: string}]}`: the locale of the user "
+                "interface, e.g. `\"en\"` or `\"ru\"`, and all locales with translations, each with its display name "
+                "as shown in the Language combo of Settings.",
+        /*input_schema*/Schema::Object{},
+        /*output_schema*/Schema::Object{}
+            .addMember( "language",  Schema::String{} )
+            .addMember( "available", Schema::Array( Schema::Object{}
+                .addMember( "language", Schema::String{} )
+                .addMember( "name",     Schema::String{} ) ) ),
+        /*func*/mcpToolGetLanguage,
+        /*readOnly*/true
+    );
+
+    server.addTool(
+        /*id*/"ui_setLanguage",
+        /*name*/"Change UI language",
+        /*desc*/"Switches the user interface to `language`, one of the locales returned by `ui_getLanguage`, "
+                "as the Language combo of Settings does; the language is saved in the settings on exit. "
+                "UI entry names are translated, so list them again with `ui_listEntries` after the change.",
+        /*input_schema*/Schema::Object{}.addMember( "language", Schema::String{} ),
+        /*output_schema*/Schema::Object{},
+        /*func*/mcpToolSetLanguage
+    );
+#endif
 }; // MR_ON_INIT
 
 } // namespace MR::Mcp

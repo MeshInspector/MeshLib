@@ -207,14 +207,15 @@ cd MeshLib
 git submodule update --init thirdparty/imgui
 ```
  3. **Install/Build [Dependencies](\ref ThirdParty) and Compile**:
+ <br/> Each script asks *"Build with emscripten?"* and waits 5 seconds: `y` (multi-threaded), `s` (single-threaded) and `l` (multi-threaded wasm64) select an [Emscripten build](\ref CppSetupWASMLocalBuild); any other key, or no keypress within 5 seconds, gives the native build needed here.
 ```sh
-./scripts/build_cpm_thirdparty.sh  # Do not select emscripten in the corresponding question
-./scripts/build_source.sh          # Do not select emscripten in the corresponding question
+./scripts/build_cpm_thirdparty.sh
+./scripts/build_source.sh
 ```
-You may also run the scripts in the non-interactive mode (see [Building WebAssembly with MeshLib Using Emscripten](\ref CppSetupWASM) for more info):
+`build_source.sh` then also asks, with the same 5-second timeout, whether to build Release (default yes) and Debug (default no). To run both scripts without any prompt (scripts, CI), pre-set all the answers:
 ```sh
 MR_EMSCRIPTEN=OFF ./scripts/build_cpm_thirdparty.sh
-MR_EMSCRIPTEN=OFF ./scripts/build_source.sh
+MR_EMSCRIPTEN=OFF MESHLIB_BUILD_RELEASE=ON MESHLIB_BUILD_DEBUG=OFF ./scripts/build_source.sh
 ```
 > [!NOTE]
 > Dependencies are installed automatically on Ubuntu only. Elsewhere `build_cpm_thirdparty.sh` prints *"Unsupported system. Installing dependencies is your responsibility."*, so install the equivalents of [`requirements/ubuntu.txt`](https://github.com/MeshInspector/MeshLib/blob/master/requirements/ubuntu.txt) yourself first.
@@ -247,13 +248,7 @@ meshconv --help
  <br/> Open the [MeshLib GitHub Releases](https://github.com/MeshInspector/MeshLib/releases) page: the release description links one `.pkg` installer for macOS Arm (Apple silicon) and one for macOS x64 (Intel). Take the one matching `uname -m` (`arm64` or `x86_64`).
  2. **Install**
   - Double-click the downloaded `.pkg` and follow the installer. The release asset is the installer itself, so there is nothing to unpack first.
-  - The framework is installed into `/Library/Frameworks/MeshLib.framework`, or into `~/Library/Frameworks/MeshLib.framework` if you choose to install for the current user only.
-  - **Install Dependencies via Homebrew**
-  <br/> The `.pkg` does not pull in the Homebrew formulae MeshLib links against, so install them yourself. Skip this step if your project enables only the C language. This needs Homebrew — if you do not have it, install it first as described under [Prerequisites](\ref CppSetupMacOSPrereq). Open Terminal and run the following command:
-```sh
-xargs brew install < /Library/Frameworks/MeshLib.framework/Versions/Current/requirements/macos.txt
-```
-  - If you installed for the current user only, prefix the path with `~`: `~/Library/Frameworks/MeshLib.framework/Versions/Current/requirements/macos.txt`.
+  - The framework is installed into `/Library/Frameworks/MeshLib.framework`, or into `~/Library/Frameworks/MeshLib.framework` if you choose to install for the current user only. It bundles its third-party dependencies, so nothing else needs installing.
  3. **Verify the installation**
  <br/> Run the checks in [Verify your setup](\ref CppSetupVerify). `meshconv` is not on `PATH`; it lives in the framework and needs no graphical session:
 ```sh
@@ -470,10 +465,10 @@ Failures most often hit while following the steps above, with the message each o
 | Path | Symptom | Cause | Fix |
 |------|---------|-------|-----|
 | Windows, prebuilt | Compilation of any file including MeshLib stops with `#error _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib`. This is a **compile** error raised by MeshLib itself, not a linker error. | The archive was built for a different iterator-debug setting than your project uses. `MR_ITERATOR_DEBUG_LEVEL` is the level MeshLib's own binaries were built with — taken from `install/include/MRMesh/config_dist.h` when the archive ships one, otherwise defaulting to `0` — and MeshLib refuses to compile when your `_ITERATOR_DEBUG_LEVEL` differs from it. A Debug configuration implies `_ITERATOR_DEBUG_LEVEL=2`, which is why an unconfigured Debug build hits this against the per-Visual-Studio archives. | Take the archive matching your toolset and iterator-debug setting from the table in [Windows](\ref CppSetupWindows), then define `_ITERATOR_DEBUG_LEVEL` to that row's value, plus `MR_ITERATOR_DEBUG_LEVEL` to the same value if the archive has no `config_dist.h`. |
+| Windows, prebuilt | A file including a MeshLib header that uses Eigen (e.g. `MRMesh/MRMeshEigen.h`) stops with ``fatal error C1083: Cannot open include file: 'Eigen/Core'``. | Older archives keep Eigen in `install/include/eigen3` instead of `install/include/Eigen`. | Add `C:\meshlib-built\install\include\eigen3` to the include directories as well, or take a newer archive. |
 | Windows, from source | `thirdparty\install.bat` finishes, but the Visual Studio solution stops with `fatal error C1083: Cannot open include file` on a third-party header. Hits **Visual Studio 2019 and 2022** builds, i.e. the ones step 4 of [Installing the local build](\ref CppSetupWindowsLocalBuild) has set `VCPKG_DEFAULT_TRIPLET` for. | The solution and vcpkg disagree on the triplet. `source/common.props` takes `VcpkgTriplet` from `VCPKG_DEFAULT_TRIPLET` and reads `<vcpkg>\installed\$(VcpkgTriplet)`, so this needs the variable to have reached `install.bat` but not the build: set with `set` in the one terminal that ran the script, or set after Visual Studio was started, so the build fell back to the `x64-windows-meshlib` default while the packages are in `installed\x64-windows-vs2019-meshlib`. A stale `CustomMRProps.props` above `source\` naming a third triplet does the same. Rerunning the script cannot help. | Name the triplet vcpkg actually installed — check which folder exists under `<vcpkg>\installed\` — and do not edit `common.props`. For the IDE, `setx VCPKG_DEFAULT_TRIPLET x64-windows-vs2022-meshlib` and restart Visual Studio; from the command line, `msbuild -m source\MeshLib.sln -p:Configuration=Release -p:VcpkgTriplet=x64-windows-vs2022-meshlib`, which overrides the environment. Both are step 5 of the same list. |
 | Linux, macOS, WASM (consuming an installed MeshLib) | `MRMeshFwd.h:70:10: fatal error: parallel_hashmap/phmap_fwd_decl.h: No such file or directory` | MeshLib's public headers include third-party headers, and `${MESHLIB_THIRDPARTY_INCLUDE_DIR}` is missing from your target's include directories. | Add it next to `${MESHLIB_INCLUDE_DIR}`: `target_include_directories(${TARGET} PUBLIC ${MESHLIB_INCLUDE_DIR} ${MESHLIB_THIRDPARTY_INCLUDE_DIR})`. See \ref MeshLibCmakeSetupGuide and [examples/cpp-examples/CMakeLists.txt](https://github.com/MeshInspector/MeshLib/blob/master/examples/cpp-examples/CMakeLists.txt). |
 | Linux, macOS (consuming an installed MeshLib) | CMake configuration stops with `Target "..." links to: MeshLib::MeshLibC2 but the target was not found`, suggesting a typo. | `meshlib-config.cmake` defines the C API target only when the project has the C language enabled. | Add `C` to the languages of your `project()` call. |
-| macOS | CMake configuration fails inside `MRMeshConfig.cmake` with `find_dependency`: `Could NOT find Boost (missing: Boost_INCLUDE_DIR)` (Boost is just the first of several such dependencies). | The Homebrew requirements were never installed — the `.pkg` installer does not pull them in. | `xargs brew install < /Library/Frameworks/MeshLib.framework/Versions/Current/requirements/macos.txt` (for a current-user-only install, prefix the path with `~`). |
 | WASM | `build_thirdparty.sh` or `build_source.sh` silently produces a native build although Emscripten was selected. | The prompt is a `read -t 5`: with no keypress within five seconds it falls back to `OFF`. Each script asks separately, so the two can disagree. | Skip the prompt entirely — `export MR_EMSCRIPTEN=ON` once, before running **both** scripts. Each script prints its resolved mode (`Emscripten ON …`); check that line before waiting on a long build. |
 | WASM, runtime | `SharedArrayBuffer is not defined` in the browser console. | The page is served without the cross-origin isolation headers that the multithreaded build needs for shared memory. | Serve with `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Opener-Policy: same-origin` — see [Running the WebAssembly Build](\ref CppSetupWASMRun). |
 | Any, runtime | `glfw_error_callback: X11: The DISPLAY environment variable is missing`, then `glfwInit failed`. | `MeshViewer` was started without a graphical session. Expected over plain SSH or on a headless server — not a broken installation. Its exit status is not a dependable success signal (`1` on the Ubuntu package, reported as `0` on other builds), so do not gate an automated check on it. | Open a desktop session, or run under a virtual display the way MeshLib CI does: `xvfb-run -a MeshViewer -hidden -noEventLoop -unloadPluginsAtEnd`. To check an installation without a display, use [Verify your setup](\ref CppSetupVerify) instead. |
@@ -481,7 +476,7 @@ Failures most often hit while following the steps above, with the message each o
 
 ### Where the logs are
 
- - **Runtime.** `MeshViewer` writes a log per run to `<system temp>/MeshLib/Logs/MRLog_<YYYY-MM-DD_HH-MM-SS>_<pid>.txt` — `/tmp/MeshLib/Logs/` on Linux, `%TEMP%\MeshLib\Logs\` on Windows, `$TMPDIR/MeshLib/Logs/` on macOS. The exact path is printed on startup as a `Log file: …` line, which is the reliable way to find it. Logs older than 24 hours are deleted at startup, so collect the file before the next run.
+ - **Runtime.** `MeshViewer` writes a log per run to `<system temp>/MeshLib/Logs/MRLog_<YYYY-MM-DD_HH-MM-SS>_<pid>.txt` — `/tmp/MeshLib/Logs/` on Linux, `%%TEMP%\MeshLib\Logs\` on Windows, `$TMPDIR/MeshLib/Logs/` on macOS. The exact path is printed on startup as a `Log file: …` line, which is the reliable way to find it. Logs older than 24 hours are deleted at startup, so collect the file before the next run.
  - **Third-party build.** `scripts/build_thirdparty.sh` writes `install_thirdparty_<dd-mm-YYYY_HH:MM:SS>.log` in the current directory and announces it on its second line of output (`You could find output in …`). The console shows only a fraction of the output; the failing compiler invocation is in that file.
 
 Anything not listed here: please open an issue at [MeshLib Issues](https://github.com/MeshInspector/MeshLib/issues), attaching the relevant log above.

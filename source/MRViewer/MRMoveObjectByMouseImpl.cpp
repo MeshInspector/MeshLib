@@ -32,14 +32,14 @@ void MoveObjectByMouseImpl::onDrawDialog() const
         if ( objects_.empty() )
         {
             int mods = 0;
-            if ( ImGui::GetIO().KeyMods & ImGuiMod_Ctrl )
-                mods |= GLFW_MOD_CONTROL;
+            if ( ImGui::GetIO().KeyMods & UI::getImGuiModPrimaryCtrl() )
+                mods |= getGlfwModPrimaryCtrl();
             if ( ImGui::GetIO().KeyMods & ImGuiMod_Shift )
                 mods |= GLFW_MOD_SHIFT;
             if ( ImGui::GetIO().KeyMods & ImGuiMod_Alt )
                 mods |= GLFW_MOD_ALT;
-            if ( ImGui::GetIO().KeyMods & ImGuiMod_Super )
-                mods |= GLFW_MOD_SUPER;
+            if ( ImGui::GetIO().KeyMods & UI::getImGuiModPrimarySuper() )
+                mods |= getGlfwModPrimarySuper();
             expectedMode = modeFromPickModifiers_( mods );
             if ( expectedMode == TransformMode::Rotation || expectedMode == TransformMode::UniformScale || expectedMode == TransformMode::NonUniformScale )
                 pickObjects_( tempObjects, mods );

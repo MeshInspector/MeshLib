@@ -25,6 +25,11 @@ int getGlfwModPrimaryCtrl()
 #endif
 }
 
+int getGlfwModPrimarySuper()
+{
+    return getGlfwModPrimaryCtrl() == GLFW_MOD_CONTROL ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL;
+}
+
 int getGlfwKeyDelete()
 {
 #ifndef __EMSCRIPTEN__

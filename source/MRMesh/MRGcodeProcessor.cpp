@@ -1,4 +1,5 @@
 #include "MRGcodeProcessor.h"
+#include "MRAtan2.h"
 #include "MRVector2.h"
 #include "MRMatrix2.h"
 #include "MRQuaternion.h"
@@ -414,8 +415,8 @@ GcodeProcessor::BaseAction2f GcodeProcessor::getArcPoints2_( const Vector2f& beg
 
     const Vector2f v1 = beginPoint / beginPoint.length();
     const Vector2f v2 = endPoint / endPoint.length();
-    float beginAngle = std::atan2( v1.y, v1.x );
-    float endAngle = std::atan2( v2.y, v2.x );
+    float beginAngle = MR::atan2( v1.y, v1.x );
+    float endAngle = MR::atan2( v2.y, v2.x );
     if ( clockwise && ( beginAngle <= endAngle ) )
         beginAngle += PI_F * 2.f;
     else if ( !clockwise && ( endAngle <= beginAngle ) )

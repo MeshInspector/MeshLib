@@ -9,7 +9,7 @@ namespace MR
 void straightenBoundary( Mesh & mesh, EdgeId bd, float minNeiNormalsDot, float maxTriAspectRatio, FaceBitSet* newFaces )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
 
     assert( !mesh.topology.left( bd ).valid() );
 

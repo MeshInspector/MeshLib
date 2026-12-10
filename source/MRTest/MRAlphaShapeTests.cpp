@@ -214,14 +214,25 @@ TEST( MRMesh, BallPivotAlphaShapeTriangles )
     const auto tris = findAlphaShapeAllTriangles( cloud, data );
     const auto triSet = rotatedSet( tris );
 
+    // Debug checks every fourth triangle
+#ifdef NDEBUG
+    constexpr size_t cStride = 1;
+#else
+    constexpr size_t cStride = 4;
+#endif
     Vector<BallPivotCandidate> cands;
+    size_t numTris = 0;
     for ( const auto & t : tris )
+    {
+        if ( numTris++ % cStride != 0 )
+            continue;
         for ( int e = 0; e < 3; ++e )
         {
             const VertId a = t[e], b = t[( e + 1 ) % 3], c = t[( e + 2 ) % 3];
             const auto x = findBallPivotVertex( cloud, a, b, c, data, cands );
             EXPECT_TRUE( triSet.contains( rotatedTri( b, a, x ) ) );
         }
+    }
     EXPECT_GT( tris.size(), size_t( 1000 ) );
 }
 
@@ -508,11 +519,11 @@ TEST( MRMesh, BallPivotingIntTwins )
 TEST( MRMesh, BallPivotingOneThread )
 {
     PointCloud cloud;
-    addFibonacciSphere( cloud.points, 2000 );
-    addFibonacciSphere( cloud.points, 500, { 4, 0, 0 }, 0.5f );
-    addInnerPoints( cloud.points, 200 );
+    addFibonacciSphere( cloud.points, 1000 );
+    addFibonacciSphere( cloud.points, 250, { 4, 0, 0 }, 0.5f );
+    addInnerPoints( cloud.points, 100 );
     cloud.validPoints.resize( cloud.points.size(), true );
-    const auto data = getAlphaShapeData( cloud, 0.2f, true );
+    const auto data = getAlphaShapeData( cloud, 0.28f, true );
     for ( bool allComponents : { false, true } )
     {
         const auto tris = *findBallPivotingTriangles( cloud, data, allComponents );

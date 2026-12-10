@@ -1,5 +1,6 @@
 #include "MRDipole.h"
 #include "MRAABBTree.h"
+#include "MRAtan2.h"
 #include "MRInplaceStack.h"
 #include "MRMesh.h"
 #include "MRParallelFor.h"
@@ -93,7 +94,7 @@ static float triangleSolidAngle( const Vector3f & p, const Triangle3f & tri )
     auto y = m.y.length();
     auto z = m.z.length();
     auto den = x * y * z + dot( m.x, m.y ) * z + dot( m.y, m.z ) * x + dot( m.z, m.x ) * y;
-    return 2 * std::atan2( m.det(), den );
+    return 2 * MR::atan2( m.det(), den );
 }
 
 float calcFastWindingNumber( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,

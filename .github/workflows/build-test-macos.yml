@@ -286,6 +286,18 @@ jobs:
           scripts/junit_to_csv.py unit_tests_report.csv unit_tests_report_*.xml
           cat unit_tests_report.csv
 
+      - name: Generate SBOM
+        if: ${{ matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          python3 scripts/sbom/generate_sbom.py \
+            --installed vcpkg_installed \
+            --triplet "$VCPKG_TRIPLET" \
+            --manifest thirdparty/vcpkg/vcpkg.json \
+            --version "${APP_VERSION#v}" \
+            --output build/Release/MeshLib.spdx.json
+
       - name: Create Pkg
         if: ${{ matrix.config == 'Release' }}
         run: |

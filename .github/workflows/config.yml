@@ -244,11 +244,16 @@ jobs:
           fi
           echo "image_tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
 
-          if [ "${CAN_PUSH_DOCKER_TAGS}" != "true" ] || scripts/devops/sync_docker_image_tags.sh linux "${IMAGE_TAG}"; then
-            echo "need_rebuild=false" >> $GITHUB_OUTPUT
-          else
-            echo "need_rebuild=true" >> $GITHUB_OUTPUT
+          # exit code 1: some image must be built; any other failure (the registry does not answer) fails the job
+          rc=0
+          if [ "${CAN_PUSH_DOCKER_TAGS}" = "true" ]; then
+            scripts/devops/sync_docker_image_tags.sh linux "${IMAGE_TAG}" || rc=$?
           fi
+          case "${rc}" in
+            0) echo "need_rebuild=false" >> $GITHUB_OUTPUT ;;
+            1) echo "need_rebuild=true" >> $GITHUB_OUTPUT ;;
+            *) exit "${rc}" ;;
+          esac
 
       - name: Select vcpkg Docker image tag
         id: select-vcpkg-docker-image-tag
@@ -260,11 +265,16 @@ jobs:
           fi
           echo "image_tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
 
-          if [ "${CAN_PUSH_DOCKER_TAGS}" != "true" ] || scripts/devops/sync_docker_image_tags.sh linux-vcpkg "${IMAGE_TAG}"; then
-            echo "need_rebuild=false" >> $GITHUB_OUTPUT
-          else
-            echo "need_rebuild=true" >> $GITHUB_OUTPUT
+          # exit code 1: some image must be built; any other failure (the registry does not answer) fails the job
+          rc=0
+          if [ "${CAN_PUSH_DOCKER_TAGS}" = "true" ]; then
+            scripts/devops/sync_docker_image_tags.sh linux-vcpkg "${IMAGE_TAG}" || rc=$?
           fi
+          case "${rc}" in
+            0) echo "need_rebuild=false" >> $GITHUB_OUTPUT ;;
+            1) echo "need_rebuild=true" >> $GITHUB_OUTPUT ;;
+            *) exit "${rc}" ;;
+          esac
 
       - name: Checkout full history
         if: ${{ env.upload_artifacts == 'true' }}

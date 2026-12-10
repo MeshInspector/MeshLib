@@ -1,4 +1,5 @@
 #include "MRQuadraticForm.h"
+#include <type_traits>
 
 namespace MR
 {
@@ -33,7 +34,16 @@ std::pair< QuadraticForm<V>, V > sum(
     else
     {
         const auto center = T(0.5) * ( x0 + x1 );
-        x2 = q2.A.pseudoinverse() * ( q0.A * ( x0 - center ) + q1.A * ( x1 - center ) ) + center;
+        const auto b = q0.A * ( x0 - center ) + q1.A * ( x1 - center );
+        if constexpr ( std::is_same_v<T, float> )
+        {
+            // in double, the fast direct inverse is precise for much worse conditioned matrices (flat regions in decimation)
+            using VD = std::conditional_t<V::elements == 3, Vector3d, Vector2d>;
+            using SMD = typename VD::SymMatrixType;
+            x2 = V( SMD( q2.A ).pseudoinverse() * VD( b ) ) + center;
+        }
+        else
+            x2 = q2.A.pseudoinverse() * b + center;
         q2.c = q0.eval( x0 - x2 ) + q1.eval( x1 - x2 );
     }
 

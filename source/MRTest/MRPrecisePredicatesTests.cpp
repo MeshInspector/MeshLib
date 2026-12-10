@@ -981,6 +981,13 @@ TEST( MRMesh, sosInSphere )
     // the query point coincides with a triangle point (distinct ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 4,0,3 ), vc( 2_v, 0,3,4 ), vc( 3_v, 3,4,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, 3,4,0 ), vc( 2_v, 4,0,3 ), vc( 1_v, 0,3,4 ), vc( 0_v, 3,4,0 ) }, 25 ), Out );
+    // a triangle point whose perturbation alone keeps the query on the sphere comes first, and the query is level with
+    // the center in z: the products of its perturbation and the next one decide
+    EXPECT_EQ( inSphere( { vc( 1_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 2_v, -1,-1,1 ), vc( 3_v, 0,0,0 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 2_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 3_v, -1,-1,1 ), vc( 1_v, 0,0,0 ) }, 2 ), In );
+    // the same, not level with the center in z: the first-order term of the next point decides
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, -1,-1,-1 ), vc( 2_v, -1,-1,0 ), vc( 3_v, -1,-1,-1 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 2_v, -1,-1,-1 ), vc( 3_v, -1,-1,0 ), vc( 1_v, -1,-1,-1 ) }, 2 ), In );
 
     // the first derivative vanishes for the smallest-id point: query coplanar with the center and two others
     EXPECT_EQ( inSphere( { vc( 0_v, -5,0,0 ), vc( 1_v, -4,-3,0 ), vc( 2_v, -4,0,-3 ), vc( 3_v, 4,0,3 ) }, 25 ), Out );

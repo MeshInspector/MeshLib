@@ -74,8 +74,10 @@ function(mr_add_js_module TARGET_NAME)
     # Keeps the wasm export names unminified (a side effect of the library, the only switch Emscripten offers): the generated JS
     # calls the C bindings through `wasmExports` by name, which lets the glue of these exports be dropped below.
     "-lexports.js"
+    "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js"
     ${ARG_LINK_OPTIONS}
   )
+  set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js")
   add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/strip_export_glue.py" "$<TARGET_FILE:${TARGET_NAME}>"
     COMMENT "Dropping the per-export glue from ${ARG_OUTPUT_NAME}.mjs"

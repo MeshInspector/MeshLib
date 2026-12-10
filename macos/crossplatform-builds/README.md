@@ -20,7 +20,7 @@ runners are being retired).
   Intel build did. [`test-distribution.yml`](../../.github/workflows/test-distribution.yml)
   installs the package on Intel macOS 12, 15 and 26, checks that every Mach-O in it is x86_64
   with a deployment target of at most 12.0, and runs MeshViewer and the examples.
-- The `x64` `Homebrew` entry still runs on `macos-15-intel`.
+- There is no x64 Homebrew build: its package is not distributed.
 
 ## How it works
 

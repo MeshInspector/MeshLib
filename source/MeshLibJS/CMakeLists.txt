@@ -77,6 +77,7 @@ function(mr_add_js_module TARGET_NAME)
     "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js"
     ${ARG_LINK_OPTIONS}
   )
+  set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js")
   add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/strip_export_glue.py" "$<TARGET_FILE:${TARGET_NAME}>"
     COMMENT "Dropping the per-export glue from ${ARG_OUTPUT_NAME}.mjs"

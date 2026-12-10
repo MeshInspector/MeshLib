@@ -1223,6 +1223,11 @@ TEST( MRMesh, UniteByWinding )
     const auto plateB = makeCube( { 4, 10, 0.2f }, { -2, -5, -0.1f } );
     check( { &plateA, &plateB }, 12.8 );
     check( { &plateB, &plateA }, 12.8 );
+    // and with a sheet much thinner than its faces
+    const auto sheet = makeCube( { 10, 4, 0.002f }, { -5, -2, -0.001f } );
+    const auto slab = makeCube( { 4, 10, 1 }, { -2, -5, -0.5f } );
+    check( { &sheet, &slab }, unite( sheet, slab ).volume() );
+    check( { &slab, &sheet }, unite( sheet, slab ).volume() );
 
     // cubes overlapping at a corner: all faces at the vertex inside the other cube are cut
     const auto cubeA = makeCube();

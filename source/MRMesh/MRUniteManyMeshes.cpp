@@ -8,6 +8,8 @@
 #include "MRMeshDecimate.h"
 #include "MRMeshCollidePrecise.h"
 #include "MRMeshProject.h"
+#include "MRMeshIntersect.h"
+#include "MRLine3.h"
 #include "MRAABBTreePoints.h"
 #include "MRPointsInBox.h"
 #include "MRBox.h"
@@ -563,8 +565,14 @@ Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& p
     {
         if ( const auto inF = probeIn[p] )
             probePoints[VertId( int( p ) )] = mesh.points[mesh.topology.getTriVerts( inF )[0]];
-        else // behind the center by 1e-3 of the face size, off the plane of another component the face may lie in; wrong in parts thinner than that
-            probePoints[VertId( int( p ) )] = res->triCenter( probeOut[p] ) - 1e-3f * std::sqrt( probeOutArea[p] ) * res->normal( probeOut[p] );
+        else // in the middle between the face and the first surface behind it, so off every surface however thin the part is
+        {
+            const auto f = probeOut[p];
+            const auto center = res->triCenter( f );
+            const auto back = -res->normal( f );
+            const auto hit = rayMeshIntersect( *res, Line3f( center, back ), 0.0f, FLT_MAX, nullptr, true, [f] ( FaceId g ) { return g != f; } );
+            probePoints[VertId( int( p ) )] = center + 0.5f * hit.distanceAlongLine * back;
+        }
     }
     const AABBTreePoints probeTree( probePoints ); // each component visits only the probes in its box
 

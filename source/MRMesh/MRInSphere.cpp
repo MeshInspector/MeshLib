@@ -136,7 +136,7 @@ EpsVec perturbedDiff( const Vector3i & pTo, const Vector3i & pFrom, std::int64_t
         else if ( degTo != 0 || degFrom != 0 )
             r[i] = EpsPoly( d, axisMult[i] * ( degTo + degFrom ), degTo != 0 ? one : minusOne );
         else if ( d != 0 )
-            r[i] = EpsPoly( std::vector<EpsPoly::Term>{ { 0, d } } );
+            r[i] = EpsPoly( Vector<EpsPoly::Term>{ { 0, d } } );
     }
     return r;
 }
@@ -168,7 +168,7 @@ SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int 
     EpsVec M;
     for ( int i = 0; i < 3; ++i )
         M[i] = su * u[i] + sv * v[i];
-    std::vector<EpsPoly::Term> rSq4;
+    Vector<EpsPoly::Term> rSq4;
     if ( rSq > 0 )
         rSq4.emplace_back( 0, BigInt( rSq ) * 4 );
     res.E = EpsPoly( std::move( rSq4 ) ) * res.W * res.W - dot( M, M );

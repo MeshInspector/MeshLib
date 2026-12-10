@@ -78,7 +78,7 @@ Poly<M> ccwPoly( const PointDegree & a, const PointDegree & b, const PointDegree
 
     // the determinant is m00*m11 - m01*m10, each product has up to 9 monomials;
     // the product of the last terms of two elements (eps^((db+1)*degC) with the sign of the permutation) is excluded, since the two of them cancel one another
-    std::vector<typename Poly<M>::Term> terms;
+    Vector<typename Poly<M>::Term> terms;
     terms.reserve( 2 * 8 );
     for ( int perm = 0; perm < 2; ++perm )
     {
@@ -593,7 +593,7 @@ public:
         }
         if ( !p.isCrossing() )
             return { PerturbedPoly( p.vs[0].pt.x, deg[0].x, 1 ), PerturbedPoly( p.vs[0].pt.y, deg[0].y, 1 ),
-                PerturbedPoly( std::vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
+                PerturbedPoly( Vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
 
         // the terms of area( a, b, q ) as all three points move by e: the exact area, the derivatives cross( e, next - prev ) in the cyclic order a, b, q,
         // and cross( e_m, e_n ) for every two points m, n in that order; built directly, since generic products of polynomials take most of the time
@@ -622,7 +622,7 @@ public:
         auto poly = [] ( RawTerm * begin, RawTerm * end )
         {
             std::sort( begin, end, [] ( const RawTerm & x, const RawTerm & y ) { return x.first < y.first; } );
-            std::vector<PerturbedPoly::Term> terms;
+            Vector<PerturbedPoly::Term> terms;
             terms.reserve( end - begin );
             for ( auto it = begin; it != end; )
             {

@@ -65,7 +65,7 @@ def invoke_function(sig: str) -> str:
 def find_signatures(llvm_nm: str, libs: list) -> list:
     out = subprocess.run([llvm_nm, '--undefined-only', '--format=just-symbols'] + [str(l) for l in libs],
                          check=True, capture_output=True, text=True).stdout
-    sigs = set(re.findall(r'^invoke_([a-z]+)$', out, flags=re.MULTILINE))
+    sigs = set(re.findall(r'^invoke_([A-Za-z]+)$', out, flags=re.MULTILINE))
     unknown = [s for s in sigs if set(s) - set(C_TYPES)]
     if unknown:
         sys.exit(f"Unknown invoke signatures: {unknown}")

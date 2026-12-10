@@ -3,12 +3,11 @@
 -->
 <Project>
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
-    <!-- The Emscripten version of the libraries of the package (see WASM_EMSDK in generate_nuget_spec.py):
-         the closest to the one of the wasm-tools workload (3.1.34 in .NET 8, 3.1.56 in .NET 9 and 10). -->
-    <MeshLibWasmEmsdk Condition="'$(MeshLibWasmEmsdk)' == ''">3.1.38</MeshLibWasmEmsdk>
     <MeshLibWasmThreading Condition="'$(MeshLibWasmThreading)' == '' and '$(WasmEnableThreads)' == 'true'">multithreaded</MeshLibWasmThreading>
     <MeshLibWasmThreading Condition="'$(MeshLibWasmThreading)' == ''">singlethreaded</MeshLibWasmThreading>
-    <_MeshLibWasmVariant>emsdk-$(MeshLibWasmEmsdk)/$(MeshLibWasmThreading)/</_MeshLibWasmVariant>
+    <!-- The Emscripten version of the libraries of the package (see WASM_EMSDK in generate_nuget_spec.py):
+         the closest to the one of the wasm-tools workload (3.1.34 in .NET 8, 3.1.56 in .NET 9 and 10). -->
+    <_MeshLibWasmVariant>emsdk-3.1.38/$(MeshLibWasmThreading)/</_MeshLibWasmVariant>
     <_MeshLibWasmLibDir>$(MSBuildThisFileDirectory)../native/$(_MeshLibWasmVariant)</_MeshLibWasmLibDir>
     <_MeshLibWasmSrcDir>$(MSBuildThisFileDirectory)../build/</_MeshLibWasmSrcDir>
     <!-- File formats are registered by static objects that nothing refers to, so these libraries are linked as a whole. -->
@@ -21,11 +20,16 @@
     <!-- P/Invoke functions are found by the names of these files, which must be the library names in DllImport of MRDotNet2Wasm.dll. -->
     <NativeFileReference Include="$(_MeshLibWasmSrcDir)$(_MeshLibWasmVariant)MeshLibC2.c" />
     <NativeFileReference Include="$(_MeshLibWasmSrcDir)MeshLibC2Cuda.c" />
-    <!-- The libraries are built with -mnontrapping-fptoint, and oneTBB has atomic instructions even without threads. -->
-    <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int;--enable-threads" />
+    <!-- The libraries are built with -mnontrapping-fptoint and -mbulk-memory (.NET 8 enables the latter only with threads),
+         and oneTBB has atomic instructions even without threads. -->
+    <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int;--enable-bulk-memory;--enable-threads" />
   </ItemGroup>
-  <!-- Without the workload the SDK only warns and builds an application where every call of MeshLib fails. -->
-  <Target Name="MeshLibWasmCheckWorkload" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' == 'browser-wasm' and '$(WasmNativeWorkloadAvailable)' != 'true'">
-    <Error Text="MeshLib.Wasm: the native libraries of MeshLib can't be linked, because the wasm-tools workload for $(TargetFramework) is not installed. Run 'dotnet workload install wasm-tools', or 'dotnet workload install wasm-tools-net10' and the like if the target framework is older than the SDK." />
+  <Target Name="MeshLibWasmCheck" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <!-- Without the workload the SDK only warns and builds an application where every call of MeshLib fails. -->
+    <Error Condition="'$(WasmNativeWorkloadAvailable)' != 'true'"
+           Text="MeshLib.Wasm: the native libraries of MeshLib can't be linked, because the wasm-tools workload for $(TargetFramework) is not installed. Run 'dotnet workload install wasm-tools', or 'dotnet workload install wasm-tools-net10' and the like if the target framework is older than the SDK." />
+    <!-- Then Emscripten links its JavaScript-based longjmp, which MeshLibC2.c of this package replaces. -->
+    <Error Condition="'$(WasmEnableExceptionHandling)' == 'false'"
+           Text="MeshLib.Wasm: WasmEnableExceptionHandling=false is not supported, the native libraries of MeshLib are linked with the WebAssembly-based exception handling only." />
   </Target>
 </Project>

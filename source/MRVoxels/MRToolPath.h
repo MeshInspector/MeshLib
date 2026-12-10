@@ -142,6 +142,14 @@ struct ToolPathResult
     std::vector<GCommand> commands;
 };
 
+/// Tool position on a tool path, either at a path vertex or at a refresh moment
+struct ToolPathSample
+{
+    Vector3f point;
+    /// whether the tool is at `point` at a refresh moment, or `point` is only a path vertex
+    bool refresh = false;
+};
+
 /// Computes a Z-level (constant-Z) milling tool path for the given mesh.
 /// Sections are built along the Z-axis from top to bottom.
 /// The mesh can be transformed using params.xf.
@@ -185,6 +193,12 @@ MRVOXELS_API Expected<void> interpolateLines( std::vector<GCommand>& commands, c
 /// \param axis principal axis used for interpolation
 /// \return error string on failure
 MRVOXELS_API Expected<void> interpolateArcs( std::vector<GCommand>& commands, const ArcInterpolationParams& params, Axis axis );
+
+/// Samples the tool moving along `path` from its front at constant `feedrate`, in the order of travel: every path vertex
+/// and the position at every refresh moment k / refreshRate seconds; a refresh at a vertex gives one sample with `refresh` set.
+/// \param feedrate positive speed in path length units per minute, as in the G-code F word
+/// \param refreshRate refreshes per second
+[[nodiscard]] MRVOXELS_API Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedrate, float refreshRate );
 
 /// Smooths the given face selection by expanding the boundary outward and then shrinking it back.
 /// The input mesh is modified because new edges are cut along the new boundaries.

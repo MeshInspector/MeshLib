@@ -1534,6 +1534,30 @@ Expected<void> interpolateArcs( std::vector<GCommand>& commands, const ArcInterp
     return {};
 }
 
+Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedrate, float refreshRate )
+{
+    const double refreshStep = feedrate / ( 60.0 * refreshRate );
+    Vector<ToolPathSample> res;
+    size_t refreshIndex = 0;
+    double segStart = 0;
+    for ( size_t i = 0; i < path.size(); ++i )
+    {
+        const double segEnd = segStart + ( i ? distance( path[i - 1], path[i] ) : 0.f );
+        while ( refreshIndex * refreshStep < segEnd )
+        {
+            const auto t = float( ( refreshIndex * refreshStep - segStart ) / ( segEnd - segStart ) );
+            res.push_back( { lerp( path[i - 1], path[i], t ), true } );
+            ++refreshIndex;
+        }
+        const bool refresh = refreshIndex * refreshStep == segEnd;
+        if ( refresh )
+            ++refreshIndex;
+        res.push_back( { path[i], refresh } );
+        segStart = segEnd;
+    }
+    return res;
+}
+
 std::shared_ptr<ObjectGcode> exportToolPathToGCode( const std::vector<GCommand>& commands )
 {
     auto gcodeSource = std::make_shared<std::vector<std::string>>();

@@ -1,16 +1,6 @@
 {
   "include": [
     {
-      "arch": "x64",
-      "config": "Release",
-      "lib-source": "Homebrew",
-      "compiler": "AppleClang",
-      "llvm-keg-version": "22.1.8_2",
-      "runner": "macos-15-intel",
-      "instance": "macos-15-intel",
-      "xcode-version": "16.4"
-    },
-    {
       "arch": "arm64",
       "config": "Release",
       "lib-source": "Homebrew",

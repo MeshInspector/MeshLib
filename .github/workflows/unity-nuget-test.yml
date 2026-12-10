@@ -266,6 +266,9 @@ jobs:
         timeout-minutes: 60
         shell: pwsh
         run: |
+          # with the default limit of 1024 open files the editor aborts in ToFileDescriptor() while compiling scripts for WebGL
+          $openFiles = bash -c 'ulimit -Hn'
+          prlimit --pid $PID --nofile="${openFiles}:${openFiles}"
           $unityArgs = @(
             "-batchmode", "-nographics", "-quit",
             "-projectPath", (Join-Path $env:GITHUB_WORKSPACE $env:UNITY_PROJECT),

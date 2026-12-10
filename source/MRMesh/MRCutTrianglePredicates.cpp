@@ -273,7 +273,7 @@ bool startsAt( const SosStages & ps, const SosPointVerts & v, int s )
 template <typename C>
 SosPolyOf<C> sosCoord( const PointDegree & v, int i )
 {
-    std::vector<typename SosPolyOf<C>::Term> terms;
+    Vector<typename SosPolyOf<C>::Term> terms;
     if ( v.pt[i] != 0 )
         terms.emplace_back( 0, C( std::int64_t( v.pt[i] ) ) );
     if ( v.d != 0 )
@@ -289,7 +289,7 @@ template <typename To, typename From, typename MaxDeg = AllDegrees>
 SosPolyOf<To> convertPoly( const SosPolyOf<From> & p, MaxDeg maxDeg = {} )
 {
     static_assert( std::is_integral_v<MaxDeg> || std::is_same_v<MaxDeg, AllDegrees> ); // no other cap at compile time
-    std::vector<typename SosPolyOf<To>::Term> terms;
+    Vector<typename SosPolyOf<To>::Term> terms;
     terms.reserve( p.get().size() );
     for ( const auto & [deg, c] : p.get() )
     {
@@ -431,7 +431,7 @@ std::optional<SosFraction> sosPoint( const PreciseCutPoint & p, const Stage & st
         const auto x = st.at( v.idx[0] );
         res.nx = sosCoord<FastInt256>( x, kx );
         res.ny = sosCoord<FastInt256>( x, ky );
-        res.d = SosPoly256( std::vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
+        res.d = SosPoly256( Vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
         return res;
     }
     if ( p.isCrossing() )
@@ -943,7 +943,7 @@ bool onPlane( const std::array<PreciseVertCoords, 3> & t, const CutPoint & x )
 }
 
 /// the exact coordinates of point x in the integers of a crossing of two cuts
-WideCoords wideOf( const CutPoint & x, const std::vector<CrossingData> & crossings )
+WideCoords wideOf( const CutPoint & x, const Vector<CrossingData> & crossings )
 {
     if ( x.crossing >= 0 )
         return crossings[x.crossing].exact;
@@ -1017,13 +1017,14 @@ struct CutTrianglePredicates::Impl
     Vector<CutPoint, VertId> points;
 
     /// the data of the crossings of two cuts, which few points are
-    std::vector<CrossingData> crossings;
+    Vector<CrossingData> crossings;
 
     /// the directions from p to q of the points that coincide before the perturbation, found by the slower rules, while a sweep compares
     /// the same points often: from a side (the order of two crossings of it, or a plane line through a point on it), or by expanding
     /// the perturbation; the key is ( p << 32 ) | q for p < q, and a zero direction marks points that coincide after the perturbation too;
     /// a sweep sorts the points in parallel, hence the map with a mutex in every submap
-    phmap::parallel_flat_hash_map_m<std::uint64_t, Vector2i> dirs;
+    phmap::parallel_flat_hash_map_m<std::uint64_t, Vector2i, phmap::priv::hash_default_hash<std::uint64_t>,
+        phmap::priv::hash_default_eq<std::uint64_t>, Allocator<std::pair<const std::uint64_t, Vector2i>>> dirs;
 
     /// the orientations of the triangles with the vertices sorted by ids that the slower rules decide: 1 if counterclockwise,
     /// -1 otherwise; the sweep asks about the same triangles often; ccw may be called concurrently, but one mutex is enough,
@@ -1231,7 +1232,7 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     {
         const auto S = numOf( wedge( 0 ) );
         res.num = { convertPoly<FastInt512>( S[kx] ), convertPoly<FastInt512>( S[ky] ) };
-        res.c = SosPolyW( std::vector<SosPolyW::Term>{ { 0, FastInt512( 1 ) } } );
+        res.c = SosPolyW( Vector<SosPolyW::Term>{ { 0, FastInt512( 1 ) } } );
         return res;
     }
     const auto uP = wedge( 0 ), uQ = wedge( 1 );

@@ -79,12 +79,12 @@ SqrtVec cross( const SqrtVec & u, const SqrtVec & v, const BigInt & ew )
 constexpr std::int64_t cSosLadder = 128;
 
 /// everything above this degree is truncated in the polynomials below, which keeps the symbolic
-/// products small; it must exceed the leading (lowest surviving) degree of every polynomial whose
-/// sign is read, and the worst case over the degenerate classes and the rank permutations was
-/// found experimentally at 6 * ladder^2 + 2 (A^2 W - E t^2 for two coincident pairs of points) -
-/// value-dependent terms only appear at lower degrees than the surviving pure-perturbation terms;
+/// products small; it must not be below the leading (lowest surviving) degree of every polynomial whose
+/// sign is read; 6 * ladder^2 + 4 is the highest such degree (of A^2 W - E t^2, see test sosInSphereHighDegree)
+/// found by an exhaustive search over all points with coordinates in [-2,2] relative to the first one,
+/// all orders of ids and rSq in [0,49];
 /// if it is ever not enough, the polynomial comes out empty and the asserts on the signs fire
-constexpr std::int64_t cMaxEpsDeg = 8 * cSosLadder * cSosLadder;
+constexpr std::int64_t cMaxEpsDeg = 6 * cSosLadder * cSosLadder + 4;
 
 /// sparse polynomial in the perturbation parameter, as in the other precise predicates
 using EpsPoly = SparsePolynomial<BigInt, std::int64_t, cMaxEpsDeg>;
@@ -136,7 +136,7 @@ EpsVec perturbedDiff( const Vector3i & pTo, const Vector3i & pFrom, std::int64_t
         else if ( degTo != 0 || degFrom != 0 )
             r[i] = EpsPoly( d, axisMult[i] * ( degTo + degFrom ), degTo != 0 ? one : minusOne );
         else if ( d != 0 )
-            r[i] = EpsPoly( std::vector<EpsPoly::Term>{ { 0, d } } );
+            r[i] = EpsPoly( Vector<EpsPoly::Term>{ { 0, d } } );
     }
     return r;
 }
@@ -168,7 +168,7 @@ SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int 
     EpsVec M;
     for ( int i = 0; i < 3; ++i )
         M[i] = su * u[i] + sv * v[i];
-    std::vector<EpsPoly::Term> rSq4;
+    Vector<EpsPoly::Term> rSq4;
     if ( rSq > 0 )
         rSq4.emplace_back( 0, BigInt( rSq ) * 4 );
     res.E = EpsPoly( std::move( rSq4 ) ) * res.W * res.W - dot( M, M );

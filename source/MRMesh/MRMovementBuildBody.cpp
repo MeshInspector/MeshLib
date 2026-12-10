@@ -6,6 +6,7 @@
 #include "MRTimer.h"
 #include "MRMatrix3.h"
 #include "MRContour.h"
+#include "MRExtractIsolines.h"
 
 namespace MR
 {
@@ -251,6 +252,38 @@ Mesh makeMovementBuildBody( const Contours3f& bodyContours, const Contours3f& tr
     }
 
     return res;
+}
+
+namespace
+{
+
+bool fuzzyEqual( const Vector3f& a, const Vector3f& b, float eps )
+{
+    return ( a - b ).lengthSq() <= sqr( eps );
+}
+
+} // anonymous namespace
+
+Contours3f makeToolProfile( const MeshPart& tool )
+{
+    Contours3f results;
+    for ( const auto& section : extractPlaneSections( tool, { Vector3f::minusX(), 0.f } ) )
+    {
+        Contour3f contour;
+        contour.reserve( section.size() );
+
+        Vector3f prevP;
+        for ( const auto& ep : section )
+        {
+            const auto p = tool.mesh.edgePoint( ep );
+            if ( contour.empty() || !fuzzyEqual( p, prevP, 1e-6f ) )
+                contour.emplace_back( p );
+            prevP = p;
+        }
+
+        results.emplace_back( std::move( contour ) );
+    }
+    return results;
 }
 
 }

@@ -11,11 +11,6 @@ on:
       app_version:
         required: true
         type: string
-      upload_macos_crossplatform:
-        # The package of the macOS x64-cross leg: for test releases, see the step below.
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -33,14 +28,6 @@ jobs:
         with:
           pattern: Distributives*
           merge-multiple: true
-
-      # Only the test release of a PR run carries the package of the x64-cross leg, a twin
-      # of the x64 one built during the trial of that leg. A release made from master may
-      # get published: sign-notarize-macos-pkg.yml signs the x64 and arm64 packages only,
-      # and the release table does not list it.
-      - name: Drop the macOS x64-cross package
-        if: ${{ !inputs.upload_macos_crossplatform }}
-        run: rm -fv meshlib_x64-cross.pkg
 
       # The crate without libraries downloads them from this release (or uses a MeshLib installation), the other one bundles them for all platforms.
       # The libraries come from the NuGet package, the generated `src` from the Ubuntu job, `Cargo.toml` and `build.rs` from the checkout.

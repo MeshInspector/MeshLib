@@ -15,11 +15,6 @@ on:
       test_macos:
         required: true
         type: boolean
-      test_macos_crossplatform:
-        # The *x64-cross.pkg is in the release only when the self-hosted cross build ran
-        # and the release is a test one (config.yml, step set-macos-matrix).
-        required: true
-        type: boolean
       test_windows:
         required: true
         type: boolean
@@ -38,9 +33,6 @@ on:
         type: boolean
         default: false
       test_macos:
-        type: boolean
-        default: false
-      test_macos_crossplatform:
         type: boolean
         default: false
       test_windows:
@@ -235,8 +227,6 @@ jobs:
           cmake --build build
           ./build/MeshModification
 
-  # The x64-cross legs are dropped when the release has no *x64-cross.pkg to
-  # download (test_macos_crossplatform is false).
   macos-test-matrix:
     if: ${{ inputs.test_macos }}
     runs-on: ubuntu-latest
@@ -250,16 +240,7 @@ jobs:
           sparse-checkout: .github/workflows/matrix
       - name: Set matrix
         id: matrix
-        env:
-          TEST_CROSS: ${{ inputs.test_macos_crossplatform }}
-          MATRIX_FILE: .github/workflows/matrix/macos-test-config.json
-        run: |
-          if [[ "$TEST_CROSS" == "true" ]]; then
-            FILTER='.'
-          else
-            FILTER='del(.include[] | select(.arch == "x64-cross"))'
-          fi
-          echo "matrix=$(jq -c "$FILTER" "$MATRIX_FILE")" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(jq -c . .github/workflows/matrix/macos-test-config.json)" >> "$GITHUB_OUTPUT"
 
   macos-test:
     needs: macos-test-matrix

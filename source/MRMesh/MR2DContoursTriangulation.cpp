@@ -1946,10 +1946,9 @@ MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeL
     return triangulator.runTopology();
 }
 
-// the monotone plan of the region bounded by loops, with the predicates that makePredicates builds for the given patch-to-input edge map;
-// the loops may cross if allowCrossings, see getMonotonePlanWithCrossings
+// the monotone plan of the region bounded by loops, with the predicates that makePredicates builds for the given patch-to-input edge map
 template <typename MakePredicates>
-static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const EdgeLoops& loops, bool allowCrossings, MakePredicates&& makePredicates )
+static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const EdgeLoops& loops, MakePredicates&& makePredicates )
 {
     HoleFillPlan res;
     if ( loops.empty() )
@@ -1959,86 +1958,42 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
     WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
     Vector<MonotoneChord> chords;
     SweepLineQueue triangulator( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .abortWhenIntersect = !allowCrossings, .windingMode = allowCrossings ? WindingMode::Positive : WindingMode::NonZero,
-          .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
-    const auto& tp = cache.tp;
-    const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
+        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
     if ( !triangulator.findIntersections() )
         return {};
-    // without crossings there is nothing to inject, so monotonation can run at once;
-    // and it is where to stop - monotone parts are what the caller fills
-    if ( allowCrossings )
-        triangulator.injectIntersections( nullptr ); // the parts of the loop edges between the crossings join patchToInEdges
+    // passing findIntersections here means there is nothing to inject, so monotonation can run at
+    // once; and it is where to stop - monotone parts are what the caller fills
     if ( !triangulator.makeMonotone() )
         return {};
 
-    // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
-    auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
-    // with crossings only (without them chord k is item k): the codes of the anchors of every chord, and its item, -1 if dropped
-    Vector<FillHoleItem> anchors;
-    Vector<int> itemOf;
-    if ( allowCrossings )
-    {
-        anchors.resize( chords.size() );
-        itemOf.resize( chords.size(), -1 );
-    }
+    // an anchor is a patch edge: either a loop edge copied from the mesh (patchToInEdges maps it back),
+    // or, past those, a chord referenced by the item that will create it
     auto codeOf = [&] ( EdgeId patch )
     {
-        const int k = chordOf( patch );
-        if ( k < 0 )
+        if ( patch.undirected() < patchToInEdges.size() )
         {
             const EdgeId inE = mapEdge( patchToInEdges, patch );
             assert( inE );
             return int( inE );
         }
-        // a chord: its item, reversed if directed against the recorded edge; a dropped chord gives its anchor at this end
-        const bool sym = patch.odd() != chords[k].edge.odd();
-        const int item = itemOf.empty() ? k : itemOf[k];
-        if ( item < 0 )
-            return sym ? anchors[k].edgeCode2 : anchors[k].edgeCode1;
-        return FillHoleItemEdge{ .item = item, .sym = sym }.encode();
-    };
-    // chord k is spliced right after each of its anchors, so it lands in the wedge left( anchor ), which must be a hole of the mesh:
-    // the anchor is an earlier chord or a loop edge leaving a mesh vertex with no face on its left; with crossings, only along its loop
-    // (the even half, see initMeshByLoops_), as a bridge closing an open contour has another hole on its right; and another anchor moves
-    // forward along the face that chord k splits (as before chord k) to the first such edge, otherwise the plan fails
-    auto anchorOf = [&] ( EdgeId a, int k ) -> EdgeId
-    {
-        for ( EdgeId g = a;; )
-        {
-            if ( chordOf( g ) >= 0 || ( ( !allowCrossings || g.even() ) && tp.org( g ) < firstCrossing
-                && !mesh.topology.left( mapEdge( patchToInEdges, g ) ) ) )
-                return g;
-            if ( !allowCrossings )
-                return {};
-            g = tp.prev( g.sym() );
-            while ( chordOf( g ) >= k )
-                g = tp.prev( g );
-            if ( g == a )
-                return {};
-        }
+        // a chord: the item of the same index, reversed if directed against the recorded edge
+        const int k = int( patch.undirected() ) - int( patchToInEdges.size() );
+        return FillHoleItemEdge{ .item = k, .sym = patch.odd() != chords[k].edge.odd() }.encode();
     };
 
-    HashSet<VertPair> keptEnds; // with crossings: the vertices of every kept chord, the smaller one first
-    res.items.reserve( chords.size() );
+    res.items.resize( chords.size() );
     for ( int k = 0; k < int( chords.size() ); ++k )
     {
-        // makeEdge() only appends, and the parts of the loop edges come before the chords, so chord k is the k-th edge past them
+        // makeEdge() only appends and nothing was injected, so chord k is the k-th edge past the loops
         assert( chords[k].edge.undirected() == patchToInEdges.size() + k );
-        const EdgeId a1 = anchorOf( chords[k].anchor1, k ), a2 = anchorOf( chords[k].anchor2, k );
-        if ( !a1 || !a2 )
-            return {};
-        const FillHoleItem item{ codeOf( a1 ), codeOf( a2 ) };
-        if ( allowCrossings )
-        {
-            anchors[k] = item;
-            // moved ends can make a chord that adds nothing: from a vertex to itself, or along an edge of the mesh or another chord
-            const auto [v1, v2] = std::minmax( { planEdgeOrg( mesh.topology, res, item.edgeCode1 ), planEdgeOrg( mesh.topology, res, item.edgeCode2 ) } );
-            if ( v1 == v2 || mesh.topology.findEdge( v1, v2 ) || !keptEnds.insert( { v1, v2 } ).second )
-                continue;
-            itemOf[k] = int( res.items.size() );
-        }
-        res.items.push_back( item );
+        const int code1 = codeOf( chords[k].anchor1 );
+        const int code2 = codeOf( chords[k].anchor2 );
+        // the chord is spliced right after each of its anchors, so it lands in the wedge left( anchor );
+        // that wedge must be a hole of the mesh, otherwise the loops do not bound a region of this mesh
+        for ( const int code : { code1, code2 } )
+            if ( code >= 0 && mesh.topology.left( EdgeId( code ) ) )
+                return {};
+        res.items[k] = { code1, code2 };
     }
     return res;
 }
@@ -2051,18 +2006,68 @@ std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
     const std::function<Vector3d( VertId )>& pointOf )
 {
-    return getMonotonePlanImpl( mesh, loops, false, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
+    return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
         return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
     } );
 }
 
-std::optional<HoleFillPlan> getMonotonePlanWithCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
-    return getMonotonePlanImpl( mesh, loops, true, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
+    SweepLineQueue::Cache cache;
+    WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
+    Vector<MonotoneChord> chords;
+    SweepLineQueue triangulator( cache, mesh.topology, meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer ), loops,
+        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+    auto& tp = cache.tp;
+    const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
+    if ( !triangulator.findIntersections() )
+        return false;
+    triangulator.injectIntersections( nullptr ); // the parts of the loop edges between the crossings join patchToInEdges
+    if ( !triangulator.makeMonotone() )
+        return false;
+
+    // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
+    auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
+    // chord k is spliced right after each of its anchors, so it lands in the wedge left( anchor ), which must be a hole of the mesh: an anchor moves
+    // forward along its left ring, from itself, to the first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see
+    // initMeshByLoops_; a slit is along a loop both ways, but skipping its odd half only moves the end further), as a bridge closing an open
+    // contour has another hole on its right
+    auto meshAnchor = [&] ( EdgeId a )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
-    } );
+        for ( EdgeId g : leftRing( tp, a ) )
+            if ( chordOf( g ) >= 0 || ( g.even() && tp.org( g ) < firstCrossing ) )
+                return g;
+        return EdgeId{};
+    };
+    // before the mesh changes, the chords are taken out from the last, so that the left ring of an anchor of chord k is the face that it splits
+    for ( int k = int( chords.size() ) - 1; k >= 0; --k )
+    {
+        // makeEdge() only appends, and the parts of the loop edges come before the chords, so chord k is the k-th edge past them
+        assert( chords[k].edge.undirected() == patchToInEdges.size() + k );
+        for ( EdgeId c : { chords[k].edge, chords[k].edge.sym() } )
+            tp.splice( tp.prev( c ), c );
+        chords[k].anchor1 = meshAnchor( chords[k].anchor1 );
+        chords[k].anchor2 = meshAnchor( chords[k].anchor2 );
+        if ( !chords[k].anchor1 || !chords[k].anchor2 )
+            return false;
+    }
+
+    // the mesh edges at both ends of every chord: its halves, or its anchors if makeBridgeEdge does not add it, as it would join a vertex
+    // with itself or two vertices joined by an edge of the mesh or an earlier chord
+    Vector<std::array<EdgeId, 2>> ends( chords.size() );
+    auto meshEdge = [&] ( EdgeId patch )
+    {
+        const int k = chordOf( patch );
+        return k < 0 ? mapEdge( patchToInEdges, patch ) : ends[k][patch.odd() != chords[k].edge.odd()];
+    };
+    for ( int k = 0; k < int( chords.size() ); ++k )
+    {
+        const EdgeId a1 = meshEdge( chords[k].anchor1 ), a2 = meshEdge( chords[k].anchor2 );
+        const EdgeId e = makeBridgeEdge( mesh.topology, a1, a2 );
+        ends[k] = e ? std::array{ e, e.sym() } : std::array{ a1, a2 };
+    }
+    return true;
 }
 
 // the exact predicates on the vertices of the loops of one cut triangle, for a sweep over them
@@ -2146,7 +2151,7 @@ std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& 
     SweepLinePredicates p; // addIntersectionPoint stays empty too: the sweep stops at the first crossing
     if ( !setLoopPredicates( p, lp, mesh, loops, tri, pointOf ) )
         return {};
-    return getMonotonePlanImpl( mesh, loops, false, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& ) { return std::move( p ); } );
+    return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& ) { return std::move( p ); } );
 }
 
 // the crossings of the edges of the loops by the sweep, which does not stop at them, with the predicates that makePredicates builds

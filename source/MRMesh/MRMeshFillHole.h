@@ -183,9 +183,6 @@ MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan
 /// note: this function can be used for checking a fill plan that was generated before filling other holes
 [[nodiscard]] MRMESH_API bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan );
 
-/// the origin vertex of the edge that \p code of \p plan denotes, before the plan is executed
-[[nodiscard]] MRMESH_API MR_BIND_IGNORE VertId planEdgeOrg( const MeshTopology & topology, const HoleFillPlan & plan, int code );
-
 /** \brief Triangulates face of hole in mesh trivially\n
   * \ingroup FillHoleGroup
   *

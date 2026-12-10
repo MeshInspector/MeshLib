@@ -55,7 +55,7 @@ MRMESH_API AffineXf3f getXfFromOxyPlane( const Mesh& mesh, const std::vector<Edg
 /// fills the hole using fillContours2D function and updates all per-element attributes;
 /// if some contours were not closed on input, then it closes them by adding a bridge edge in each
 /// \param fillCrossingContours if fillContours2D fails, as on contours crossing each other (a self-intersecting mesh), fills them anyway
-///        by the monotone chords of PlanarTriangulation::getMonotonePlanWithCrossings and the minimal area metric, which can fold the fill
+///        by the monotone chords of PlanarTriangulation::addMonotoneChordsWithCrossings and the minimal area metric, which can fold the fill
 ///        and costs O(n^2) memory per part
 MRMESH_API Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, bool fillCrossingContours = false );
 

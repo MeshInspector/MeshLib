@@ -334,8 +334,8 @@ Expected<HoleFillPlan> fillContours2DPlan( const Mesh& mesh, EdgeId holeEdgeId, 
     return res;
 }
 
-// fills the holes even if their boundary loops cross each other: the chords of getMonotonePlanWithCrossings split them in monotone parts,
-// which are filled by the minimal area metric; false if no such plan is found, and then the mesh is not changed
+// fills the holes even if their boundary loops cross each other: the chords of addMonotoneChordsWithCrossings split them in monotone parts,
+// which are filled by the minimal area metric; false if the chords are not found, and then the mesh is not changed
 static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
 {
     EdgeLoops loops( holesEdges.size() );
@@ -346,10 +346,9 @@ static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
         for ( EdgeId e : loops[i] )
             sumCross += cross( Vector3d( mesh.orgPnt( e ) ), Vector3d( mesh.destPnt( e ) ) );
     }
-    auto plan = PlanarTriangulation::getMonotonePlanWithCrossings( mesh, loops, Vector3f( sumCross.normalized() ) );
-    if ( !plan )
+    const EdgeId firstChord( mesh.topology.edgeSize() );
+    if ( !PlanarTriangulation::addMonotoneChordsWithCrossings( mesh, loops, Vector3f( sumCross.normalized() ) ) )
         return false;
-    executeHoleFillPlan( mesh, holesEdges.front(), *plan ); // only adds the chords
 
     // every part has a loop edge or a chord on its boundary
     EdgeBitSet visited( mesh.topology.edgeSize() );
@@ -365,11 +364,8 @@ static bool fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges )
     for ( const auto& loop : loops )
         for ( EdgeId e : loop )
             addPart( e );
-    for ( const auto& item : plan->items )
-    {
-        addPart( EdgeId( item.edgeCode1 ) ); // the chord made by this item
-        addPart( EdgeId( item.edgeCode1 ).sym() );
-    }
+    for ( EdgeId e = firstChord; e < mesh.topology.edgeSize(); ++e ) // both halves of every chord, as makeEdge only appends
+        addPart( e );
     // a part can pass a vertex twice, and then Simple, which only avoids the edges that the mesh already has, can add two new ones on the same vertices
     fillHoles( mesh, parts, { .metric = getMinAreaMetric( mesh ), .multipleEdgesResolveMode = FillHoleParams::MultipleEdgesResolveMode::Strong } );
     return true;

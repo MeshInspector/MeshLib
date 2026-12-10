@@ -140,6 +140,15 @@ MRMESH_API std::optional<Mesh> triangulateDisjointContours( const Mesh& mesh, co
 // This is skipped in the bindings: the result points inside the cache and must not outlive it.
 MR_BIND_IGNORE MRMESH_API MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, WholeEdgeMap& outPatchMap, ISweepLineCache& cache );
 
+/// adds to \p mesh the chords that split the region of positive winding number of \p loops around \p normal in monotone parts, as
+/// getMonotonePlan( mesh, loops, normal ) below plans them, but the loops may cross each other and must run with their holes on the left,
+/// as trackRightBoundaryLoop gives them: the sweep splits the loop edges at the crossings; a chord end at a crossing, or at a vertex whose hole
+/// is not in the face that the chord splits, moves forward along that face (as it was before the chord) to the first vertex left by an earlier
+/// chord or by a loop edge along its loop (of an edge taken both ways, only the way it comes first in \p loops, which can only move the end
+/// further); a chord that would then join a vertex with itself or two joined vertices is not added
+/// \return false if the sweep fails or a face has no such vertex, and then \p mesh is not changed
+MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
+
 /**
  * @brief splits the near-planar region bounded by \p loops in monotone parts, without triangulating them
  * this is the sweep-line triangulation stopped right after monotonation
@@ -159,15 +168,6 @@ MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const 
 /// same as above with \p pointOf the coordinates of the vertices of the loops for the predicates instead of the points of \p mesh, if set
 MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
     const std::function<Vector3d( VertId )>& pointOf );
-
-/// same as getMonotonePlan( mesh, loops, normal ) for loops that may cross each other, where the holes have positive winding numbers around \p normal
-/// (so, unlike there, the loops must run with their holes on the left, as trackRightBoundaryLoop gives them):
-/// the sweep splits the loop edges at the crossings and the region of positive winding number in monotone parts; a chord end at a crossing,
-/// or at a vertex whose hole is not in the face that the chord splits, moves forward along that face (as it was before the chord) to the first
-/// vertex left by an earlier chord or by a loop edge along its loop; a chord whose ends then are one vertex, or the ends of an edge or of another
-/// chord, is dropped, so the plan adds no multiple edges
-/// \return std::nullopt also if a face has no such vertex
-MRMESH_API std::optional<HoleFillPlan> getMonotonePlanWithCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
 
 /// same as above for the region of one triangle of a mesh cut by the boolean (the loops of all the holes of the triangle),
 /// on the exact predicates of \ref CutTrianglePredicates, which never contradict the boolean's ones, so the loops are disjoint

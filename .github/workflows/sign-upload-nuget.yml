@@ -95,6 +95,7 @@ jobs:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           foreach ($pkg in "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg", "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg") {
-            nuget push $pkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json
+            # -SkipDuplicate: a re-run after a partial failure must not stop on the package already pushed
+            nuget push $pkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json -SkipDuplicate
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

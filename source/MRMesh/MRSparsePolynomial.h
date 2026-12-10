@@ -4,7 +4,7 @@
 #include <cassert>
 #include <type_traits>
 #include <utility>
-#include <vector>
+#include "MRVector.h"
 
 namespace MR
 {
@@ -81,7 +81,7 @@ public:
 
     /// takes existing terms in ownership, which must be sorted by ascending degree
     /// with not-zero coefficients and no repeating degrees
-    SparsePolynomial( std::vector<Term> && );
+    SparsePolynomial( Vector<Term> && );
 
     /// constructs polynomial c0 + c1*x^d1
     SparsePolynomial( C c0, D d1, C c1 );
@@ -90,7 +90,7 @@ public:
     SparsePolynomial( C c0, D d1, C c1, D d2, C c2 );
 
     /// constructs polynomial from arbitrary terms with degrees not above M: sorts them by degree, sums the coefficients of equal degrees and drops zero coefficients
-    [[nodiscard]] static SparsePolynomial fromUnsortedTerms( std::vector<Term> && terms );
+    [[nodiscard]] static SparsePolynomial fromUnsortedTerms( Vector<Term> && terms );
 
     /// sets coefficient for given degree to zero
     void setZeroCoeff( D d )
@@ -108,7 +108,7 @@ public:
     [[nodiscard]] bool isPositive() const;
 
     /// gets read-only access to all not-zero coefficients
-    [[nodiscard]] const std::vector<Term> & get() const { return terms_; }
+    [[nodiscard]] const Vector<Term> & get() const { return terms_; }
 
     SparsePolynomial& operator +=( const SparsePolynomial& b );
     SparsePolynomial& operator -=( const SparsePolynomial& b );
@@ -121,11 +121,11 @@ private:
     /// merges the terms of a degree-sorted sequence, dropping the vanished ones
     void mergeTerms_();
 
-    std::vector<Term> terms_; // sorted by ascending degree
+    Vector<Term> terms_; // sorted by ascending degree
 };
 
 template <typename C, typename D, D M>
-SparsePolynomial<C,D,M>::SparsePolynomial( std::vector<Term> && terms ) : terms_( std::move( terms ) )
+SparsePolynomial<C,D,M>::SparsePolynomial( Vector<Term> && terms ) : terms_( std::move( terms ) )
 {
 #ifndef NDEBUG
     for ( size_t i = 0; i < terms_.size(); ++i )
@@ -170,7 +170,7 @@ SparsePolynomial<C,D,M>::SparsePolynomial( C c0, D d1, C c1, D d2, C c2 )
 }
 
 template <typename C, typename D, D M>
-SparsePolynomial<C,D,M> SparsePolynomial<C,D,M>::fromUnsortedTerms( std::vector<Term> && terms )
+SparsePolynomial<C,D,M> SparsePolynomial<C,D,M>::fromUnsortedTerms( Vector<Term> && terms )
 {
     std::sort( terms.begin(), terms.end(), []( const Term & x, const Term & y ) { return x.first < y.first; } );
     assert( terms.empty() || terms.back().first <= M );
@@ -209,7 +209,7 @@ void SparsePolynomial<C,D,M>::mergeTerms_()
 template <typename C, typename D, D M>
 SparsePolynomial<C,D,M>& SparsePolynomial<C,D,M>::operator +=( const SparsePolynomial& b )
 {
-    std::vector<Term> res;
+    Vector<Term> res;
     res.reserve( terms_.size() + b.terms_.size() );
     std::merge( std::make_move_iterator( terms_.begin() ), std::make_move_iterator( terms_.end() ),
         b.terms_.begin(), b.terms_.end(), std::back_inserter( res ),
@@ -222,7 +222,7 @@ SparsePolynomial<C,D,M>& SparsePolynomial<C,D,M>::operator +=( const SparsePolyn
 template <typename C, typename D, D M>
 SparsePolynomial<C,D,M>& SparsePolynomial<C,D,M>::operator -=( const SparsePolynomial& b )
 {
-    std::vector<Term> res;
+    Vector<Term> res;
     res.reserve( terms_.size() + b.terms_.size() );
     auto itA = terms_.begin();
     auto itB = b.terms_.begin();
@@ -256,7 +256,7 @@ template <typename T, typename C, typename D, D M, typename MaxDeg>
     // a cap at run time may keep few of all the products, which are not reserved then
     constexpr bool capped = std::is_integral_v<decltype( maxDeg )>;
     static_assert( capped || std::is_same_v<MaxDeg, std::integral_constant<D, M>> ); // M is the only cap at compile time
-    std::vector<Term> res;
+    Vector<Term> res;
     if constexpr ( !capped )
         res.reserve( a.terms_.size() * b.terms_.size() );
     for ( const auto & [degA, cfA] : a.terms_ )
@@ -295,7 +295,7 @@ std::pair<D, int> lowestTermOfSumOfProducts( const SignedProduct<SparsePolynomia
         int p, i, j; // the product and the indices of the terms in its two factors
     };
     auto greater = []( const RowTerm & x, const RowTerm & y ) { return x.deg > y.deg; };
-    std::vector<RowTerm> heap;
+    Vector<RowTerm> heap;
     size_t numRows = 0;
     for ( int p = 0; p < numProducts; ++p )
         numRows += products[p].a->get().size();

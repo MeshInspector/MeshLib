@@ -11,6 +11,12 @@ inputs:
     description: >
       Absolute path of the directory with the MeshLib and MeshLibC2 shared
       libraries, for `java.library.path` when running.
+  jdk-arch:
+    required: false
+    default: ''
+    description: >
+      The `arch` of `setup-java`: the architecture of the JDK that runs the examples
+      and tests, when it differs from the runner's.
   windows-vsdevcmd:
     required: false
     default: ''
@@ -23,6 +29,8 @@ runs:
   steps:
     - name: Install Java
       uses: ./.github/actions/setup-java
+      with:
+        arch: ${{ inputs.jdk-arch }}
 
     - name: Generate and build Java bindings
       if: runner.os != 'Windows'

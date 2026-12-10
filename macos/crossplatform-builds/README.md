@@ -50,14 +50,14 @@ runners are being retired).
 - **The Python bindings** are compiled with an explicit `-arch x86_64` (`EXTRA_CFLAGS` and
   `EXTRA_LDFLAGS` of `scripts/mrbind/generate.mk`): the keg's clang targets the host otherwise.
 - **Rust bindings** are built with `CARGO_BUILD_TARGET=x86_64-apple-darwin` (the `target` input
-  of `build-rust-bindings`). **Java bindings** are skipped: the host's arm64 JVM cannot load
-  x86_64 libraries.
+  of `build-rust-bindings`). **Java bindings** are tested with an x64 JDK under Rosetta (the
+  `jdk-arch` input of `build-java-bindings`): the host's arm64 JVM cannot load x86_64 libraries.
 
 ## What still runs under Rosetta
 
 1. The x86_64 host tools of vcpkg.
 2. Running the Intel output: MRTest, MRTestC2, MeshViewer, the Python tests (with vcpkg's x86_64
-   `python3`), the Rust examples and tests. On the self-hosted runner `DYLD_*` variables set in
+   `python3`), the Rust and Java examples and tests. On the self-hosted runner `DYLD_*` variables set in
    a step's `env` are stripped by System Integrity Protection; export them inside the script.
 
 ## Provisioning a self-hosted runner

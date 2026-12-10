@@ -336,15 +336,13 @@ jobs:
           lib-dir: ${{ github.workspace }}/build/${{ matrix.config }}/bin
           target: ${{ matrix.cross-osx-arch == 'x86_64' && 'x86_64-apple-darwin' || '' }}
 
-      # Not on the cross build: the JVM of the arm64 host loads arm64 libraries only
-      # (an x86_64 JDK under Rosetta would be needed).
+      # On the cross build an x64 JDK runs under Rosetta: the arm64 JVM loads arm64 libraries only.
       - name: Build and test Java bindings
-        if: >-
-          ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg'
-          && !matrix.cross-osx-arch }}
+        if: ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
         uses: ./.github/actions/build-java-bindings
         with:
           lib-dir: ${{ github.workspace }}/build/${{ matrix.config }}/bin
+          jdk-arch: ${{ matrix.cross-osx-arch == 'x86_64' && 'x64' || '' }}
 
       - name: Build C examples
         if: ${{ matrix.config == 'Release' }}

@@ -6,7 +6,7 @@ using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-// Builds the project for WebGL with the MeshLib.Wasm nuget package, in two editor runs (-executeMethod):
+// Builds the project for WebGL with the Unity Wasm archive unpacked into Assets/MeshLibWasm, in two editor runs (-executeMethod):
 // ConfigurePlugins does what docs/using_dotnet_wasm_bindings.md tells to do in the editor by hand, then Build makes the player.
 public static class MeshLibWebGLBuild
 {
@@ -42,10 +42,10 @@ public static class MeshLibWebGLBuild
         {
             AssetDatabase.Refresh();
             var packages = "Assets/Packages";
-            var wasmDir = Directory.GetDirectories(packages, "MeshLib.Wasm.*").Select(d => d.Replace('\\', '/')).SingleOrDefault();
-            var desktopDir = Directory.GetDirectories(packages, "MeshLib.*").Select(d => d.Replace('\\', '/')).SingleOrDefault(d => !d.Contains("MeshLib.Wasm."));
-            if (wasmDir == null || desktopDir == null)
-                throw new Exception("MeshLib and MeshLib.Wasm packages are expected in " + packages);
+            const string wasmDir = "Assets/MeshLibWasm/meshlib_unity-wasm";
+            var desktopDir = Directory.GetDirectories(packages, "MeshLib.*").Select(d => d.Replace('\\', '/')).SingleOrDefault();
+            if (desktopDir == null)
+                throw new Exception("the MeshLib package is expected in " + packages);
 
             // the assembly of the desktop package is for everything but WebGL
             var desktopDll = GetImporter(desktopDir + "/lib/netstandard2.0/MRDotNet2.dll");
@@ -53,9 +53,7 @@ public static class MeshLibWebGLBuild
             desktopDll.SetExcludeFromAnyPlatform(BuildTarget.WebGL, true);
             desktopDll.SaveAndReimport();
 
-            SetOnlyWebGL(wasmDir + "/unity/MRDotNet2Static.dll", true);
-            // the assembly for .NET
-            SetOnlyWebGL(wasmDir + "/lib/netstandard2.0/MRDotNet2Wasm.dll", false);
+            SetOnlyWebGL(wasmDir + "/MRDotNet2Static.dll", true);
 
             int enabled = 0, disabled = 0;
             foreach (var file in Directory.GetFiles(wasmDir + "/native", "*.a", SearchOption.AllDirectories))
@@ -72,10 +70,8 @@ public static class MeshLibWebGLBuild
                 throw new Exception("no libraries in " + wasmDir + NativeDir + ", or no other ones");
             Debug.Log("MeshLibWebGLBuild: " + enabled + " libraries enabled for WebGL, " + disabled + " disabled");
 
-            // the package manager must not have changed the settings back on reimport
-            if (!GetImporter(wasmDir + "/unity/MRDotNet2Static.dll").GetCompatibleWithPlatform(BuildTarget.WebGL)
-                || GetImporter(wasmDir + "/lib/netstandard2.0/MRDotNet2Wasm.dll").GetCompatibleWithPlatform(BuildTarget.WebGL)
-                || GetImporter(wasmDir + "/lib/netstandard2.0/MRDotNet2Wasm.dll").GetCompatibleWithEditor()
+            // the settings must have been kept on reimport
+            if (!GetImporter(wasmDir + "/MRDotNet2Static.dll").GetCompatibleWithPlatform(BuildTarget.WebGL)
                 || GetImporter(desktopDir + "/lib/netstandard2.0/MRDotNet2.dll").GetCompatibleWithPlatform(BuildTarget.WebGL))
                 throw new Exception("the plugin settings were not kept");
             AssetDatabase.SaveAssets();

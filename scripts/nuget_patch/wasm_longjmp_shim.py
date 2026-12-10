@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a C file letting the static libraries of the C# Wasm package be linked by the .NET `wasm-tools` toolchain.
+"""Writes a C file letting the static libraries of the MeshLib.Wasm package be linked by the .NET `wasm-tools` toolchain.
 
 The third-party libraries calling `setjmp` (freetype, libpng, libjpeg-turbo, gdcm) are built with the JavaScript-based
 `setjmp`/`longjmp` of Emscripten: every call that can `longjmp` goes through an imported `invoke_<signature>` function,

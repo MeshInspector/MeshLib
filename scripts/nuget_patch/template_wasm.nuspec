@@ -6,7 +6,7 @@
 		<authors>AMV Consulting</authors>
 		<owners>AMV Consulting</owners>
 		<projectUrl>https://meshlib.io</projectUrl>
-		<description>Mesh processing library: WebAssembly static libraries for .NET (browser-wasm) and Unity WebGL, built by Emscripten</description>
+		<description>Mesh processing library: WebAssembly static libraries for .NET (browser-wasm), built by Emscripten</description>
 		<releaseNotes>https://github.com/MeshInspector/MeshLib/releases</releaseNotes>
 		<copyright>$COPYRIGHT</copyright>
 		<dependencies>

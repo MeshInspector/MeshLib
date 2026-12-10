@@ -1,10 +1,9 @@
 <!--
     Links MeshLib into .NET projects built for browser-wasm (it needs the wasm-tools workload).
-    Unity does not read this file, there the libraries are enabled in the editor.
 -->
 <Project>
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
-    <!-- The Emscripten version of the libraries, one of the native/emsdk-* directories of the package:
+    <!-- The Emscripten version of the libraries of the package (see WASM_EMSDK in generate_nuget_spec.py):
          the closest to the one of the wasm-tools workload (3.1.34 in .NET 8, 3.1.56 in .NET 9 and 10). -->
     <MeshLibWasmEmsdk Condition="'$(MeshLibWasmEmsdk)' == ''">3.1.38</MeshLibWasmEmsdk>
     <MeshLibWasmThreading Condition="'$(MeshLibWasmThreading)' == '' and '$(WasmEnableThreads)' == 'true'">multithreaded</MeshLibWasmThreading>

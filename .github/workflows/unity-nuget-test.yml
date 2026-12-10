@@ -33,7 +33,7 @@ jobs:
       matrix:
         os: [ windows-latest, ubuntu-24.04, macos-latest, macos-15-intel ]
         include:
-          # After the test, this job also builds a WebGL player with the MeshLib.Wasm package.
+          # After the test, this job also builds a WebGL player with the Unity Wasm archive.
           - os: ubuntu-24.04
             webgl: true
     runs-on: ${{ matrix.os }}
@@ -52,9 +52,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download ${{ inputs.release_tag }} --pattern "MeshLib_*.nupkg" --repo ${{ github.repository }} --clobber
-          if ('${{ matrix.webgl }}' -eq 'true') {
-            gh release download ${{ inputs.release_tag }} --pattern "MeshLib.Wasm_*.nupkg" --repo ${{ github.repository }} --clobber
-          }
 
       - name: Put package into local NuGet feed
         shell: pwsh
@@ -75,9 +72,6 @@ jobs:
           $feedDir = Join-Path $env:GITHUB_WORKSPACE "$env:UNITY_PROJECT/nuget_repo"
           New-Item -ItemType Directory -Force -Path $feedDir | Out-Null
           Move-Item $pkg.FullName (Join-Path $feedDir "MeshLib.$pkgVersion.nupkg")
-          # installed after the test, see "Install Wasm nuget package"
-          Get-ChildItem -Filter "MeshLib.Wasm_*.nupkg" | Move-Item -Destination (Join-Path $feedDir "MeshLib.Wasm.$pkgVersion.nupkg")
-          "MESHLIB_PACKAGE_VERSION=$pkgVersion" >> $env:GITHUB_ENV
 
           # NuGetForUnity resolves relative feed paths inconsistently; use an
           # absolute path.
@@ -228,22 +222,18 @@ jobs:
         shell: pwsh
         run: Get-Content unity-test.log -ErrorAction SilentlyContinue
 
-      # The WebGL player with the MeshLib.Wasm package: its static libraries must link into the player.
-      # The package comes after the test, because its assemblies have the same types as the one of MeshLib.
-      - name: Install Wasm nuget package
+      # The WebGL player with the Unity Wasm archive: its static libraries must link into the player.
+      # The archive comes after the test, because its assembly has the same types as the one of the package.
+      - name: Add the Wasm archive
         if: ${{ matrix.webgl }}
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $xmlPath = Join-Path $env:GITHUB_WORKSPACE "$env:UNITY_PROJECT/Assets/packages.config"
-          $xml = [xml](Get-Content -Path $xmlPath)
-          $pkg = $xml.CreateElement("package")
-          $pkg.SetAttribute("id", "MeshLib.Wasm")
-          $pkg.SetAttribute("version", $env:MESHLIB_PACKAGE_VERSION)
-          $pkg.SetAttribute("manuallyInstalled", "true")
-          $xml.packages.AppendChild($pkg) | Out-Null
-          $xml.Save($xmlPath)
-          nugetforunity restore "$env:UNITY_PROJECT"
-          Get-ChildItem (Join-Path $env:UNITY_PROJECT "Assets/Packages") -Depth 1 | ForEach-Object { $_.FullName }
+          gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_unity-wasm.zip" --repo ${{ github.repository }} --clobber
+          $dir = Join-Path $env:UNITY_PROJECT "Assets/MeshLibWasm"
+          Expand-Archive -Path (Get-ChildItem meshlib_*_unity-wasm.zip) -DestinationPath $dir
+          Get-ChildItem $dir -Depth 3 | ForEach-Object { $_.FullName }
 
       - name: Select Wasm plugins for WebGL
         if: ${{ matrix.webgl }}

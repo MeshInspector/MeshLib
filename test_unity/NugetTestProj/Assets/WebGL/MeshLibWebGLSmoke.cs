@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// Compiled only into the WebGL player (see MeshLibWebGL.asmdef), with the C# Wasm archive:
+// Compiled only into the WebGL player (see MeshLibWebGL.asmdef), with the Unity Wasm archive:
 // makes the player build link the static libraries of MeshLib.
 public static class MeshLibWebGLSmoke
 {

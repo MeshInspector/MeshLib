@@ -6,7 +6,7 @@ using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-// Builds the project for WebGL with the C# Wasm archive unpacked into Assets/MeshLibWasm, in two editor runs (-executeMethod):
+// Builds the project for WebGL with the Unity Wasm archive unpacked into Assets/MeshLibWasm, in two editor runs (-executeMethod):
 // ConfigurePlugins does what docs/using_dotnet_wasm_bindings.md tells to do in the editor by hand, then Build makes the player.
 public static class MeshLibWebGLBuild
 {
@@ -42,7 +42,7 @@ public static class MeshLibWebGLBuild
         {
             AssetDatabase.Refresh();
             var packages = "Assets/Packages";
-            const string wasmDir = "Assets/MeshLibWasm/meshlib_dotnet-wasm";
+            const string wasmDir = "Assets/MeshLibWasm/meshlib_unity-wasm";
             var desktopDir = Directory.GetDirectories(packages, "MeshLib.*").Select(d => d.Replace('\\', '/')).SingleOrDefault();
             if (desktopDir == null)
                 throw new Exception("the MeshLib package is expected in " + packages);

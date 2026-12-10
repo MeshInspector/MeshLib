@@ -89,8 +89,9 @@ jobs:
             esac
             mv "$PKG_FILE" "${NAME}${ARCH_SUFFIX}.zip"
           done
+          # MeshLib.nupkg -> MeshLib_<version>.nupkg, MeshLib.Wasm.nupkg -> MeshLib.Wasm_<version>.nupkg
           for PKG_FILE in MeshLib*.nupkg ; do
-            mv "$PKG_FILE" "${PKG_FILE/MeshLib/MeshLib_${{ inputs.app_version }}}"
+            mv "$PKG_FILE" "${PKG_FILE%.nupkg}_${VERSION}.nupkg"
           done
           for PKG_FILE in meshlib*-dev.deb meshlib*.pkg meshlib_*.zip meshlib_*.tar.xz; do
             mv "$PKG_FILE" "${PKG_FILE/meshlib/meshlib_${{ inputs.app_version }}}"

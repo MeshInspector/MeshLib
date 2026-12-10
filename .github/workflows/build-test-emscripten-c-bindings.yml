@@ -154,11 +154,25 @@ jobs:
             ${{ matrix.config == 'Multithreaded' && '--pthread' || '' }}
           rm ${OUT_DIR}/libjpeg.a ${OUT_DIR}/libturbojpeg.a
           cp namespaced_deps/*.a ${OUT_DIR}
+          # For .NET projects (not Unity): the longjmp support these libraries import, as a C file for the NuGet package.
+          # It has only the libraries of this Emscripten version (see WASM_EMSDK in generate_nuget_spec.py).
+          if [ "${{matrix.emsdk_ver}}" = "3.1.38" ]; then
+            python3 scripts/nuget_patch/wasm_longjmp_shim.py --llvm-nm ${EMSDK}/upstream/bin/llvm-nm --libs-dir ${OUT_DIR} --out wasm_src/emsdk-${{matrix.emsdk_ver}}/${{matrix.short_name}}/MeshLibC2.c
+          fi
 
       - name: Upload to Artifacts
         uses: actions/upload-artifact@v7
         with:
           name: DotNetPatchArchiveWasm-${{matrix.emsdk_ver}}-${{matrix.short_name}}
           path: ./wasm_files/*
+          retention-days: 1
+          overwrite: true
+
+      - name: Upload the C file for .NET to Artifacts
+        if: ${{ matrix.emsdk_ver == '3.1.38' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: DotNetPatchArchiveLongjmpWasm-${{matrix.emsdk_ver}}-${{matrix.short_name}}
+          path: ./wasm_src/*
           retention-days: 1
           overwrite: true

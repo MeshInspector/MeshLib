@@ -33,7 +33,7 @@ jobs:
       matrix:
         os: [ windows-latest, ubuntu-24.04, macos-latest, macos-15-intel ]
         include:
-          # After the test, this job also builds a WebGL player with the C# Wasm archive.
+          # After the test, this job also builds a WebGL player with the Unity Wasm archive.
           - os: ubuntu-24.04
             webgl: true
     runs-on: ${{ matrix.os }}
@@ -51,20 +51,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{ inputs.release_tag }} --pattern "*.nupkg" --repo ${{ github.repository }} --clobber
+          gh release download ${{ inputs.release_tag }} --pattern "MeshLib_*.nupkg" --repo ${{ github.repository }} --clobber
 
       - name: Put package into local NuGet feed
         shell: pwsh
         run: |
-          $pkg = Get-ChildItem -Filter "MeshLib*.nupkg" | Select-Object -First 1
+          $pkg = Get-ChildItem -Filter "MeshLib_*.nupkg" | Select-Object -First 1
           if (!$pkg) {
-            Write-Error "No MeshLib*.nupkg file found"
+            Write-Error "No MeshLib_*.nupkg file found"
             exit 1
           }
           $matches = $null
           $foundVersion = $pkg.Name -match '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
           if (!$foundVersion) {
-            Write-Error "Cannot extract version from MeshLib*.nupkg"
+            Write-Error "Cannot extract version from MeshLib_*.nupkg"
             exit 1
           }
           $pkgVersion = $matches[0]
@@ -222,7 +222,7 @@ jobs:
         shell: pwsh
         run: Get-Content unity-test.log -ErrorAction SilentlyContinue
 
-      # The WebGL player with the C# Wasm archive: its static libraries must link into the player.
+      # The WebGL player with the Unity Wasm archive: its static libraries must link into the player.
       # The archive comes after the test, because its assembly has the same types as the one of the package.
       - name: Add the Wasm archive
         if: ${{ matrix.webgl }}
@@ -230,11 +230,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_dotnet-wasm.zip" --repo ${{ github.repository }} --clobber
+          gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_unity-wasm.zip" --repo ${{ github.repository }} --clobber
           $dir = Join-Path $env:UNITY_PROJECT "Assets/MeshLibWasm"
-          Expand-Archive -Path (Get-ChildItem meshlib_*_dotnet-wasm.zip) -DestinationPath $dir
-          # the files for .NET projects, not for Unity
-          Remove-Item (Join-Path $dir "meshlib_dotnet-wasm/dotnet") -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path (Get-ChildItem meshlib_*_unity-wasm.zip) -DestinationPath $dir
           Get-ChildItem $dir -Depth 3 | ForEach-Object { $_.FullName }
 
       - name: Select Wasm plugins for WebGL

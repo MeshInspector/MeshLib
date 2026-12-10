@@ -76,7 +76,7 @@ runs:
         mv MeshLib/CbindingsTmp/MeshLibC2PythonViewer source
         rm -rf source/MeshLibC2/temp/python
         mv MeshLib/PythonSourcesTmp source/MeshLibC2/temp/python
-        for d in MRDotNet2 MRDotNet2Static MeshLibRust MeshLibJava; do
+        for d in MRDotNet2 MRDotNet2Static MRDotNet2Wasm MeshLibRust MeshLibJava; do
           rm -rf source/$d/src
           mkdir -p source/$d
           mv MeshLib/BindingsSourcesTmp/$d/src source/$d/src

@@ -38,6 +38,6 @@ NugetTestProj/Assets/InitTestScene*
 # The scene MeshLibWebGLBuild creates for the WebGL player
 NugetTestProj/Assets/MeshLibWebGLScene.unity
 
-# The C# Wasm archive unpacked for the WebGL player
+# The Unity Wasm archive unpacked for the WebGL player
 NugetTestProj/Assets/MeshLibWasm/
 NugetTestProj/Assets/MeshLibWasm.meta

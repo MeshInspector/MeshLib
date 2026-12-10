@@ -1588,7 +1588,7 @@ TEST( MRMesh, segmentIntersectionOrder3c )
 TEST( MRMesh, signOfProductsDiff )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P onePlusX( 1, 1, 1 );
     const P oneMinusX( 1, 1, -1 );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
@@ -1609,7 +1609,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
     using S = SignedProduct<P, P>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
     const P b( 1, 1, 2, 2, 3 ); // 1 + 2x + 3x^2 = the first three terms of a*a
     const P c( 0, 3, 2 ); // 2x^3, the next term of a*a
@@ -1636,7 +1636,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // factors with different coefficient types, multiplied in different types: the other branches of the multiplication
     using Q = SparsePolynomial<FastInt128, int, 1000>;
-    const Q qOne( std::vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
+    const Q qOne( Vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
     const Q qa( FastInt128( 1 ), 1, FastInt128( 1 ), 2, FastInt128( 1 ) );
     const Q qb( FastInt128( 1 ), 1, FastInt128( 2 ), 2, FastInt128( 3 ) );
     const Q qc( FastInt128( 0 ), 3, FastInt128( 2 ) );
@@ -1650,7 +1650,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // `from` takes no part in deducing the type of degrees, so an int works with int64 degrees
     using P64 = SparsePolynomial<std::int64_t, std::int64_t, 1000>;
-    const P64 one64( std::vector<P64::Term>{ { 0, 1 } } );
+    const P64 one64( Vector<P64::Term>{ { 0, 1 } } );
     const P64 a64( 1, 1, 1, 2, 1 );
     const P64 d64( 1, 1, 1, 2, 2 );
     EXPECT_EQ( lowestTermOfProductsDiff<std::int64_t>( a64, one64, one64, d64, 2 ), ( std::pair<std::int64_t, int>( 2, -1 ) ) );
@@ -1668,7 +1668,7 @@ TEST( MRMesh, mulAsMaxDeg )
     for ( int maxDeg = 0; maxDeg <= 10; ++maxDeg )
     {
         auto terms = full.get();
-        std::erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
+        erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
         EXPECT_EQ( mulAs<std::int64_t>( a, b, maxDeg ).get(), terms );
     }
 }

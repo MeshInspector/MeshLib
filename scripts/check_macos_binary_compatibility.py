@@ -54,7 +54,12 @@ def main():
             continue
         count += 1
         name = path.relative_to(root)
-        arches = output('lipo', '-archs', str(path)).split()
+        try:
+            arches = output('lipo', '-archs', str(path)).split()
+        except subprocess.CalledProcessError:
+            # A Java class file starts with the magic of a universal binary.
+            count -= 1
+            continue
         if args.arch not in arches:
             failures.append(f'{name}: missing {args.arch}; found {arches}')
             continue

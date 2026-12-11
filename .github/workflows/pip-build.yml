@@ -607,10 +607,13 @@ jobs:
       matrix:
         platform: ["x64", "arm64"]
         include:
+          # Cross-built on the arm64 runner, see macos/crossplatform-builds/README.md.
           - platform: "x64"
             plat-name: macosx_12_0_x86_64
-            runner: macos-15-intel
-            instance: macos-15-intel
+            runner: macos-15
+            instance: macos-15
+            cross-osx-arch: x86_64
+            vcpkg-triplet: x64-cross-osx-meshlib
             xcode-version: '16.4'
             # mrbind and the bindings use the PGO keg fetched from
             # MeshInspector/toolchains releases.
@@ -628,7 +631,10 @@ jobs:
       contents: read  # This is required for actions/checkout
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode-version }}.app/Contents/Developer
-      VCPKG_TRIPLET: ${{ matrix.platform }}-osx-meshlib
+      VCPKG_TRIPLET: ${{ matrix.vcpkg-triplet || format('{0}-osx-meshlib', matrix.platform) }}
+      # printf format of a uv Python request for a version: the cross build asks for the
+      # interpreters of its target, which run under Rosetta.
+      UV_PYTHON_FMT: ${{ matrix.cross-osx-arch && format('cpython-%s-macos-{0}-none', matrix.cross-osx-arch) || '%s' }}
     steps:
       # GitHub-hosted runners enable Spotlight by default
       # https://github.com/actions/runner-images/discussions/5032
@@ -647,6 +653,11 @@ jobs:
         # Retried via retry.sh: submodule endpoints occasionally 500.
         run: bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh --vcpkg
 
+      # Before every `brew --prefix`.
+      - name: Configure native x86_64 cross-build environment
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        run: ./macos/crossplatform-builds/setup-ci-environment.sh
+
       - name: Set up vcpkg
         uses: ./.github/actions/setup-vcpkg-macos
         with:
@@ -661,7 +672,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Install all Python versions
-        run: uv python install $(cat scripts/wheel/python_versions.txt | xargs)
+        run: uv python install $(printf "${UV_PYTHON_FMT}\n" $(cat scripts/wheel/python_versions.txt))
 
       - name: Create virtualenv
         run: |
@@ -708,8 +719,13 @@ jobs:
             -DMR_PCH_USE_EXTRA_HEADERS=ON
             -DMRVOXELS_UNITY_BUILD=ON
             -DMESHLIB_BUILD_MCP=OFF
+            ${{ matrix.cross-osx-arch == 'x86_64' && '-DMR_PLATFORM=APPLE_x86_64' || '' }}
           # not realy needed
           CMAKE_C_COMPILER: /usr/bin/clang
+
+      - name: Verify x86_64 output
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        run: lipo -archs build/Release/bin/libMRMesh.dylib | grep -qx x86_64
 
       # The Python modules are generated from the C bindings and link them.
       - name: Get and build C bindings
@@ -729,18 +745,22 @@ jobs:
 
           PKG_CONFIG_PATH=
           for PYTHON_VER in ${PYTHON_VERSIONS} ; do
-            PKG_CONFIG_PATH=${PKG_CONFIG_PATH}:$(uv run --no-project --python ${PYTHON_VER} ${GET_SYSCONFIG_VAR} LIBPC)
+            PKG_CONFIG_PATH=${PKG_CONFIG_PATH}:$(uv run --no-project --python $(printf "${UV_PYTHON_FMT}" ${PYTHON_VER}) ${GET_SYSCONFIG_VAR} LIBPC)
           done
           export PKG_CONFIG_PATH=${PKG_CONFIG_PATH#:}
 
+          # The cross build names its target: the keg's clang defaults to the architecture
+          # it runs as, which is the host's.
+          ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"
           make --version
-          make -f scripts/mrbind/generate.mk -B --trace MODE=release FOR_WHEEL=1 PYTHON_SOURCES_DIR=source/MeshLibC2/temp/python MACOS_MIN_VER=12.7 PYTHON_VERSIONS="${PYTHON_VERSIONS}" DEPS_BASE_DIR=vcpkg_installed/${VCPKG_TRIPLET}
+          make -f scripts/mrbind/generate.mk -B --trace MODE=release FOR_WHEEL=1 PYTHON_SOURCES_DIR=source/MeshLibC2/temp/python MACOS_MIN_VER=12.7 PYTHON_VERSIONS="${PYTHON_VERSIONS}" DEPS_BASE_DIR=vcpkg_installed/${VCPKG_TRIPLET} EXTRA_CFLAGS="$ARCH_FLAGS" EXTRA_LDFLAGS="$ARCH_FLAGS"
 
       - name: Verify meshlib.mrmeshpy import
         timeout-minutes: 3
         uses: ./.github/actions/verify-meshlib-python-import
         with:
           build-bin-dir: ./build/Release/bin
+          arch: ${{ matrix.cross-osx-arch }}
 
       - name: Unit Tests
         timeout-minutes: 10
@@ -754,7 +774,7 @@ jobs:
           cd build/Release/bin
           for PYTHON_VER in ${PYTHON_VERSIONS} ; do
             uv run --no-project \
-              --python ${PYTHON_VER} \
+              --python $(printf "${UV_PYTHON_FMT}" ${PYTHON_VER}) \
               --with-requirements ${REQUIREMENTS_FILE} \
               --with pytest \
               python3 -u ./../../../scripts/run_python_test_script.py -d '../test_python'

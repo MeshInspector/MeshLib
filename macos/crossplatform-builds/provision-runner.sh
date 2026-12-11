@@ -56,7 +56,7 @@ for t in cmake ninja; do
 done
 
 echo "==> 3/3  Rosetta 2 (runs the x86_64 host tools of vcpkg and the built x86_64 binaries)"
-/usr/bin/pgrep -q oahd ||
+arch -x86_64 /usr/bin/true 2>/dev/null ||
   need_admin "Rosetta 2 is not installed" "sudo softwareupdate --install-rosetta --agree-to-license"
 echo "    present"
 

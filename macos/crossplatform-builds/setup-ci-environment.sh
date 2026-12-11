@@ -1,12 +1,12 @@
 #!/bin/bash
-# CI step of the x64-cross leg (build-test-macos.yml): prepares the job for
-# building x86_64 on the arm64 runner with the native toolchain, see README.md.
+# CI step of the x86_64 cross builds (build-test-macos.yml, pip-build.yml): prepares
+# the job for building x86_64 on the arm64 runner with the native toolchain, see README.md.
 # Must run before the compiler setup and any other `brew --prefix`.
 #
 # Puts a shim directory first on the job's PATH ($GITHUB_PATH) with the native arm64
 # cmake and ninja, so that the compiler is not run under Rosetta, and exports
-# CMAKE_OSX_ARCHITECTURES and CMAKE_MAKE_PROGRAM ($GITHUB_ENV), which
-# scripts/build_source.sh forwards to cmake.
+# ($GITHUB_ENV) CMAKE_OSX_ARCHITECTURES, which cmake reads from the environment, and
+# CMAKE_MAKE_PROGRAM, which scripts/build_source.sh forwards to cmake.
 #
 # The Homebrew is the runner's own, the one its other legs use: its llvm-pgo keg
 # compiles MeshLib and the bindings, its GNU make drives the latter. It has to be a

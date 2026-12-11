@@ -39,11 +39,8 @@ MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS:-}"
 # Extra flags for `cmake --build`.
 MR_CMAKE_BUILD_OPTIONS="${MR_CMAKE_BUILD_OPTIONS:-}"
 
-# Cross-compilation knobs for building x86_64 on an arm64 macOS host with a native
-# toolchain (no-ops when unset). See macos/crossplatform-builds/README.md.
-if [ -n "${CMAKE_OSX_ARCHITECTURES}" ]; then
-  MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS} -D CMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
-fi
+# The x86_64 cross build on an arm64 macOS host pins its native ninja, see
+# macos/crossplatform-builds/README.md. (cmake itself reads CMAKE_OSX_ARCHITECTURES.)
 if [ -n "${CMAKE_MAKE_PROGRAM}" ]; then
   MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS} -D CMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
 fi

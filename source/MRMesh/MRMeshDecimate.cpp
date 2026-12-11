@@ -573,6 +573,10 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
 
+    // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
+    if ( res->c == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
+        res->c = -1 / std::max( ( po - pd ).lengthSq(), FLT_MIN );
+
     if ( outCollapseForm )
         *outCollapseForm = qf;
     if ( outCollapsePos )
@@ -1062,7 +1066,7 @@ DecimateResult MeshDecimator::run()
         prefetchNextTops_();
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
-            res_.errorIntroduced = std::sqrt( topQE.c );
+            res_.errorIntroduced = std::sqrt( std::max( topQE.c, 0.f ) );
             break;
         }
 

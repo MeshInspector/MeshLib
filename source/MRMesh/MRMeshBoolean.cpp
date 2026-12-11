@@ -195,8 +195,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
     // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
     const auto numFaces = mesh.topology.numValidFaces();
-    VertBitSet next( mesh.topology.vertSize() ); // the ends that became fins, for the next sweep: it takes what a rescan would find, in its order
-    for ( auto fins = findInnerVertsOfDegree( mesh.topology, 2 ); fins.any(); fins = std::exchange( next, VertBitSet( fins.size() ) ) )
+    VertBitSet newFins( mesh.topology.vertSize() ); // the ends that became fins, for the next sweep: it takes what a rescan would find, in its order
+    for ( auto fins = findInnerVertsOfDegree( mesh.topology, 2 ); fins.any(); fins = std::exchange( newFins, VertBitSet( fins.size() ) ) )
         for ( auto v : fins )
         {
             if ( !mesh.topology.hasVert( v ) )
@@ -208,7 +208,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
                 for ( auto x : { ep, ep.sym() } )
                     if ( mesh.topology.isOrgInnerAndHasDegree( x, 2 ) )
-                        next.set( mesh.topology.org( x ) );
+                        newFins.set( mesh.topology.org( x ) );
         }
     if ( mesh.topology.numValidFaces() != numFaces )
         mesh.invalidateCaches(); // the search tree of the input

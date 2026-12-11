@@ -66,6 +66,7 @@ std::shared_ptr<Object> makeLevelOfDetails( Mesh && mesh, int maxDepth )
         dsettings.decimateBetweenParts = false;
         dsettings.partFaces = &meshParts;
         dsettings.maxError = FLT_MAX;
+        dsettings.stabilizer = 1e-3f;
         dsettings.minFacesInPart = numFacesPerObj;
         decimateMesh( mesh, dsettings );
 
@@ -107,6 +108,7 @@ std::shared_ptr<Object> makeLevelOfDetails( Mesh && mesh, int maxDepth )
     // final decimation of least precise mesh of whole object
     DecimateSettings dsettings;
     dsettings.maxError = FLT_MAX;
+    dsettings.stabilizer = 1e-3f;
     dsettings.maxDeletedFaces = mesh.topology.numValidFaces() - numFacesPerObj;
     dsettings.packMesh = true;
     decimateMesh( mesh, dsettings );

@@ -104,7 +104,7 @@ Expected<Mesh> preprocessMesh( const Mesh& inputMesh, const ToolPathParams& para
 
     if ( needToDecimate )
     {
-        const auto decimateResult = decimateMesh( meshCopy, { .progressCallback = subprogress( params.cb, 0.20f, 0.25f ) } );
+        const auto decimateResult = decimateMesh( meshCopy, { .stabilizer = 1e-3f, .progressCallback = subprogress( params.cb, 0.20f, 0.25f ) } );
         if ( decimateResult.cancelled )
             return unexpectedOperationCanceled();
     }

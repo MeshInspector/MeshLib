@@ -23,6 +23,8 @@
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
 
+#include <bit>
+
 namespace MR
 {
 
@@ -76,6 +78,7 @@ private:
     PriorityQueue<QueueElement> queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
+    UndirectedEdgeBitSet outdatedOp0_, outdatedOp1_; // the bits of EdgeOp of outdated edges, used only inside updateQueue_ and all zeros outside
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
     DecimateResult res_;
@@ -87,6 +90,8 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
+    /// moves the kept elements of queue_ in its first keep elements (not preserving their order) and finds the range of ids of the outdated elements
+    void compactInParallel_( const BitSet & kept, size_t keep, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi );
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         QuadraticForm3f * outCollapseForm = nullptr, Vector3f * outCollapsePos = nullptr ) const;
@@ -432,25 +437,197 @@ void MeshDecimator::initializeQueue_()
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
+    outdatedOp0_.resize( mesh_.topology.undirectedEdgeSize(), false );
+    outdatedOp1_.resize( mesh_.topology.undirectedEdgeSize(), false );
     numOutdated_ = 0;
+}
+
+void MeshDecimator::compactInParallel_( const BitSet & kept, size_t keep, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi )
+{
+    MR_TIMER;
+    auto & vec = queue_.c;
+    const size_t n = vec.size();
+    constexpr size_t B = BitSet::bits_per_block;
+    const auto & keptBlocks = kept.bits();
+    // the bits of block b of kept (or of its complement) at positions in [from, to)
+    auto block = [&]( size_t b, bool ones, size_t from, size_t to )
+    {
+        auto w = ones ? keptBlocks[b] : ~keptBlocks[b];
+        const size_t b0 = b * B;
+        if ( from > b0 )
+            w &= ~BitSet::block_type{} << ( from - b0 );
+        if ( to < b0 + B )
+            w &= ( BitSet::block_type( 1 ) << ( to - b0 ) ) - 1;
+        return w;
+    };
+
+    // holes are not kept elements before keep, movers are kept elements after it: the i-th mover goes to the i-th hole;
+    // count them per chunk, and find the range of outdated edges
+    constexpr size_t cChunk = 1 << 16;
+    const size_t numChunks = ( n + cChunk - 1 ) / cChunk;
+    Vector<size_t> holes( numChunks + 1, 0 ), movers( numChunks + 1, 0 );
+    const UndirectedEdgeId noLo( (int)outdated_.size() );
+    Vector<UndirectedEdgeId> chunkLo( numChunks, noLo ), chunkHi( numChunks, 0_ue );
+    const auto & outBlocks = outdated.bits();
+    ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
+    {
+        const size_t beg = c * cChunk, end = std::min( n, beg + cChunk );
+        size_t h = 0, m = 0;
+        auto clo = noLo;
+        auto chi = 0_ue;
+        for ( size_t b = beg / B; b * B < end; ++b )
+        {
+            if ( b * B < keep )
+                h += std::popcount( block( b, false, b * B, std::min( end, keep ) ) );
+            if ( b * B + B > keep )
+                m += std::popcount( block( b, true, std::max( b * B, keep ), end ) );
+            for ( auto w = outBlocks[b]; w; w &= w - 1 )
+            {
+                const auto ue = vec[b * B + std::countr_zero( w )].uedgeId();
+                clo = std::min( clo, ue );
+                chi = std::max( chi, ue );
+            }
+        }
+        holes[c + 1] = h;
+        movers[c + 1] = m;
+        chunkLo[c] = clo;
+        chunkHi[c] = chi;
+    } );
+    for ( size_t c = 0; c < numChunks; ++c )
+    {
+        holes[c + 1] += holes[c];
+        movers[c + 1] += movers[c];
+        lo = std::min( lo, chunkLo[c] );
+        hi = std::max( hi, chunkHi[c] );
+    }
+    assert( holes.back() == movers.back() );
+
+    ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
+    {
+        if ( holes[c] == holes[c + 1] )
+            return;
+        // the first mover for the holes of this chunk
+        const size_t t = size_t( std::upper_bound( movers.begin(), movers.end(), holes[c] ) - movers.begin() ) - 1;
+        size_t skip = holes[c] - movers[t];
+        size_t mb = std::max( t * cChunk, keep ) / B;
+        auto mw = block( mb, true, std::max( t * cChunk, keep ), n );
+        for ( auto cnt = (size_t)std::popcount( mw ); skip >= cnt; cnt = (size_t)std::popcount( mw ) )
+        {
+            skip -= cnt;
+            ++mb;
+            mw = block( mb, true, mb * B, n );
+        }
+        for ( ; skip > 0; --skip )
+            mw &= mw - 1;
+
+        const size_t beg = c * cChunk, end = std::min( { n, beg + cChunk, keep } );
+        for ( size_t b = beg / B; b * B < end; ++b )
+        {
+            for ( auto w = block( b, false, b * B, end ); w; w &= w - 1 )
+            {
+                while ( !mw )
+                {
+                    ++mb;
+                    mw = block( mb, true, mb * B, n );
+                }
+                vec[b * B + std::countr_zero( w )] = vec[mb * B + std::countr_zero( mw )];
+                mw &= mw - 1;
+            }
+        }
+    } );
 }
 
 void MeshDecimator::updateQueue_()
 {
     MR_TIMER;
 
-    Timer t( "compute" );
+    Timer t( "partition" );
     auto & vec = queue_.c;
-    // recompute errors for outdated edges
-    BitSet del( vec.size(), false );
+    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements
+    // in outdatedOp0_ and outdatedOp1_, which are all zeros here
+    size_t keep = 0;
+    UndirectedEdgeId lo( (int)outdated_.size() ), hi( 0 );
+    auto noteOutdated = [&]( const QueueElement & qe )
+    {
+        const auto ue = qe.uedgeId();
+        lo = std::min( lo, ue );
+        hi = std::max( hi, ue );
+    };
+    // the tests of validInQueue_ and outdated_ are at random places; in a large queue they pay off in parallel,
+    // but in a small one (e.g. of a part, when parts are decimated in parallel) the overhead dominates
+    constexpr size_t cMinParallelSize = 1 << 22;
+    if ( vec.size() >= cMinParallelSize )
+    {
+        BitSet kept( vec.size(), false ), outdated( vec.size(), false );
+        BitSetParallelForAll( kept, [&]( size_t i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                return;
+            if ( !outdated_.test( ue ) )
+            {
+                kept.set( i );
+                return;
+            }
+            outdated.set( i );
+            if ( (unsigned)qe.x.edgeOp & 1 )
+                (void)outdatedOp0_.atomicTestSet( ue );
+            if ( (unsigned)qe.x.edgeOp & 2 )
+                (void)outdatedOp1_.atomicTestSet( ue );
+        } );
+        keep = kept.count();
+        compactInParallel_( kept, keep, outdated, lo, hi );
+    }
+    else
+    {
+        for ( size_t i = 0; i < vec.size(); ++i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                continue;
+            if ( !outdated_.test( ue ) )
+            {
+                vec[keep++] = qe;
+                continue;
+            }
+            if ( (unsigned)qe.x.edgeOp & 1 )
+                outdatedOp0_.set( ue );
+            if ( (unsigned)qe.x.edgeOp & 2 )
+                outdatedOp1_.set( ue );
+            noteOutdated( qe );
+        }
+    }
+    vec.resize( keep );
+
+    t.restart( "collect" );
+    // put outdated edges in the order of their ids: neighboring edges are close in memory, unlike in heap order
+    if ( lo <= hi )
+    {
+        // an edge can stay in outdated_ after it left the queue
+        const auto & outBlocks = outdated_.bits();
+        const auto & validBlocks = validInQueue_.bits();
+        for ( size_t b = lo / BitSet::bits_per_block; b <= hi / BitSet::bits_per_block; ++b )
+        {
+            for ( auto w = outBlocks[b] & validBlocks[b]; w; w &= w - 1 )
+            {
+                const UndirectedEdgeId ue( int( b * BitSet::bits_per_block + std::countr_zero( w ) ) );
+                QueueElement qe;
+                qe.x.uedgeId = (unsigned)(int)ue;
+                qe.x.edgeOp = EdgeOp( ( outdatedOp0_.test( ue ) ? 1 : 0 ) | ( outdatedOp1_.test( ue ) ? 2 : 0 ) );
+                vec.push_back( qe );
+            }
+        }
+        outdatedOp0_.reset( lo, hi - lo + 1 );
+        outdatedOp1_.reset( lo, hi - lo + 1 );
+    }
+
+    t.restart( "compute" );
+    BitSet del( vec.size() - keep, false );
     BitSetParallelForAll( del, [&]( size_t i )
     {
-        auto& qe = vec[i];
-        const auto ue = qe.uedgeId();
-        if ( !validInQueue_.test( ue ) )
-            return;
-        if ( !outdated_.test( ue ) )
-            return;
+        auto & qe = vec[keep + i];
         if ( auto n = computeQueueElement_( qe.uedgeId(), qe.x.edgeOp ) )
             qe = *n;
         else
@@ -462,11 +639,15 @@ void MeshDecimator::updateQueue_()
     t.restart( "invalidate" );
     // removed valid flag for outdated edges with failed computeQueueElement_
     for ( auto i : del )
-        validInQueue_.reset( vec[i].uedgeId() );
+        validInQueue_.reset( vec[keep + i].uedgeId() );
 
     t.restart( "remove deleted" );
-    // remove invalid and deleted edges from the queue
-    erase_if( vec, [&]( QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
+    // remove the edges with failed computeQueueElement_ from the queue
+    size_t w = keep;
+    for ( size_t i = keep; i < vec.size(); ++i )
+        if ( !del.test( i - keep ) )
+            vec[w++] = vec[i];
+    vec.resize( w );
 
     t.restart( "restore heap" );
     // sort elements to restore heap property

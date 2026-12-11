@@ -1438,8 +1438,9 @@ void CutTrianglePredicates::addPoint( VertId v, const PreciseCutPoint & in )
     }
     auto & pt = points[v];
     // the point is set again: forget the orders found for its old definition; or a point with a wedge may change the shifts
-    // of the points defined alike as it, and so the orders found by them
-    if ( pt.def.seg[0].id.valid() || pt.def.isCrossing() || ( impl_->shifted.load( std::memory_order_relaxed ) && hasWedge( p ) ) )
+    // of the points defined alike as it, and so the orders found by them; and a crossing of two cuts on the line of a cut makes the bulge
+    // decide the triangles of two points defined alike on it with a third point there, which the second-order term decided without it
+    if ( pt.def.seg[0].id.valid() || pt.def.isCrossing() || ( impl_->shifted.load( std::memory_order_relaxed ) && ( hasWedge( p ) || p.isCrossing() ) ) )
         impl_->clearCaches();
     pt.def = p;
     pt.delta = delta;

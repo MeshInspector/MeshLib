@@ -465,9 +465,9 @@ void MeshDecimator::compactInParallel_( const BitSet & kept, size_t keep, const 
     // count them per chunk, and find the range of outdated edges
     constexpr size_t cChunk = 1 << 16;
     const size_t numChunks = ( n + cChunk - 1 ) / cChunk;
-    std::vector<size_t> holes( numChunks + 1, 0 ), movers( numChunks + 1, 0 );
+    Vector<size_t> holes( numChunks + 1, 0 ), movers( numChunks + 1, 0 );
     const UndirectedEdgeId noLo( (int)outdated_.size() );
-    std::vector<UndirectedEdgeId> chunkLo( numChunks, noLo ), chunkHi( numChunks, 0_ue );
+    Vector<UndirectedEdgeId> chunkLo( numChunks, noLo ), chunkHi( numChunks, 0_ue );
     const auto & outBlocks = outdated.bits();
     ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
     {

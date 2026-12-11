@@ -20,6 +20,7 @@
 #include "MREdgePaths.h"
 #include "MRRingIterator.h"
 #include "MRPch/MRSpdlog.h"
+#include "MRPch/MRTBB.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
@@ -477,8 +478,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     };
 
     // the pairs to cut, and the number of their new edges (one for every edge of their paths) before every pair
-    std::vector<detail::JoinedSelfLoops> todo;
-    std::vector<int> firstNew( 1 );
+    Vector<detail::JoinedSelfLoops> todo;
+    Vector<int> firstNew( 1 );
     for ( const auto& pair : holePairs )
     {
         if ( changes[pair.first].dropped )
@@ -496,18 +497,19 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // the pairs are cut in parallel if every vertex of their paths is only once on them: then each gets one new vertex at its edge
     // of a path, so the new edges and vertices are known in advance as the pairs make them one after another; a pair changes only
     // the rings of its vertices and the faces at the edges of its paths, and reads the rings of their other vertices only at these faces;
-    // that takes passes over all vertices and faces, worth it only for many edges of the paths
-    std::vector<std::atomic<bool>> onPath; // the vertices met on the paths
-    std::atomic<bool> once{ todo.size() > 1 && 64 * size_t( firstNew.back() ) > mesh.topology.vertSize() };
+    // that takes passes over all vertices and faces, worth it only for many edges of the paths and several threads
+    VertBitSet onPath; // the vertices met on the paths
+    std::atomic<bool> once{ todo.size() > 1 && 64 * size_t( firstNew.back() ) > mesh.topology.vertSize()
+        && tbb::this_task_arena::max_concurrency() > 1 && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1 };
     if ( once )
     {
-        onPath = std::vector<std::atomic<bool>>( mesh.topology.vertSize() );
+        onPath.resize( mesh.topology.vertSize() );
         ParallelFor( todo, [&] ( size_t p )
         {
             forPaths( p, [&] ( const EdgePath& path )
             {
                 for ( auto e : path )
-                    if ( onPath[mesh.topology.org( e )].exchange( true ) )
+                    if ( onPath.atomicTestSet( mesh.topology.org( e ) ) )
                         once = false;
             } );
         } );

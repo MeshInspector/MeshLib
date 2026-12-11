@@ -17,6 +17,7 @@
 #include "MRSurfaceDistance.h"
 #include "MRExtractIsolines.h"
 #include "MRParallelFor.h"
+#include "MRBitSetParallelFor.h"
 #include "MRMeshIntersect.h"
 #include "MRSurfacePath.h"
 #include "MRphmap.h"
@@ -25,6 +26,7 @@
 #include "MRTwoLineSegmDist.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
+#include <algorithm>
 #include <numeric>
 #include <span>
 
@@ -1788,20 +1790,115 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     if ( params.new2OldMap )
         params.new2OldMap->reserve( expectedTotalTris );
 
-    for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
+    // a plan is made again, if its execution (prepared before filling of other holes) leads to the appearance of multiple edges:
+    // with an edge of the mesh before the fill, found here in parallel, or with an edge of a plan executed before it, found below
+    // from the edges of all plans by their end-vertices
+    const auto numHoles = holeRepresentativeEdges.size();
+    BitSet remake( numHoles );
+    BitSetParallelForAll( remake, [&] ( size_t i )
     {
-        // regenerate fill plan, if the execution of the old one (prepared before filling of other holes)
-        // leads to the appearance of multiple edges; the new plan can make another number of triangles (as a trivial fill)
         if ( !isFillingMultipleEdgeFree( mesh.topology, fillPlans[i] ) )
+            remake.set( i );
+    } );
+    struct PlanEdge
+    {
+        std::uint64_t verts; // the smaller vertex in the high bits
+        int plan;
+        auto operator<=>( const PlanEdge& ) const = default;
+    };
+    auto planEdge = [] ( VertPair vs, size_t plan )
+    {
+        const auto [a, b] = std::minmax( vs.first, vs.second );
+        return PlanEdge{ std::uint64_t( std::uint32_t( a ) ) << 32 | std::uint32_t( b ), int( plan ) };
+    };
+    // the new edges and faces of the plans, in their order
+    std::vector<int> firstItem( numHoles + 1 ), firstNewTri( numHoles + 1 );
+    for ( size_t i = 0; i < numHoles; ++i )
+    {
+        firstItem[i + 1] = firstItem[i] + int( fillPlans[i].items.size() );
+        firstNewTri[i + 1] = firstNewTri[i] + fillPlans[i].numTris - 1; // every hole has its face already
+    }
+    std::vector<PlanEdge> planEdges( firstItem.back() );
+    ParallelFor( fillPlans, [&] ( size_t i )
+    {
+        for ( int k = 0; k < fillPlans[i].items.size(); ++k )
+            planEdges[firstItem[i] + k] = planEdge( getFillingEdgeVerts( mesh.topology, fillPlans[i], k ), i );
+    } );
+    tbb::parallel_sort( planEdges.begin(), planEdges.end() );
+    BitSet shared( numHoles ); // the plans with an edge of another plan
+    for ( size_t j = 1; j < planEdges.size(); ++j )
+    {
+        if ( planEdges[j].verts == planEdges[j - 1].verts && planEdges[j].plan != planEdges[j - 1].plan )
+        {
+            shared.set( planEdges[j].plan );
+            shared.set( planEdges[j - 1].plan );
+        }
+    }
+    // the plans after plan i with an edge of this plan of hole i are made again
+    auto remakeLater = [&] ( size_t i, const HoleFillPlan& plan )
+    {
+        for ( int k = 0; k < plan.items.size(); ++k )
+        {
+            const auto e = planEdge( getFillingEdgeVerts( mesh.topology, plan, k ), i );
+            for ( auto it = std::upper_bound( planEdges.begin(), planEdges.end(), e ); it != planEdges.end() && it->verts == e.verts; ++it )
+                remake.set( it->plan );
+        }
+    };
+
+    // the holes are filled in runs of plans executed in parallel, which only touch their own holes, with the new edges and faces
+    // made in advance as one plan after another would make them; a plan made again or filling a hole trivially (with a new vertex)
+    // is executed alone between the runs; the map of new edges is a hash map, so it gets no runs
+    const bool runs = !params.new2oldEdgesMap;
+    if ( runs )
+        mesh.topology.stopUpdatingValids(); // the plans of a run add faces in parallel
+    for ( size_t i = 0; i < numHoles; )
+    {
+        size_t end = i;
+        while ( runs && end < numHoles && !remake.test( end )
+            && !( fillPlans[end].items.empty() && !mesh.topology.isLeftTri( holeRepresentativeEdges[end] ) ) )
+        {
+            if ( shared.test( end ) )
+                remakeLater( end, fillPlans[end] );
+            ++end;
+        }
+        if ( end > i )
+        {
+            const auto firstEdge = mesh.topology.makeEdges( firstItem[end] - firstItem[i] );
+            const FaceId firstFace( mesh.topology.faceSize() );
+            mesh.topology.faceResize( mesh.topology.faceSize() + ( firstNewTri[end] - firstNewTri[i] ) );
+            if ( params.new2OldMap )
+                params.new2OldMap->resize( mesh.topology.faceSize() );
+            ParallelFor( i, end, [&] ( size_t k )
+            {
+                if ( fillPlans[k].items.empty() )
+                    return; // a triangle with its face
+                const auto f = firstFace + ( firstNewTri[k] - firstNewTri[i] );
+                executeHoleFillPlanWithIds( mesh.topology, holeRepresentativeEdges[k], fillPlans[k],
+                    firstEdge + 2 * ( firstItem[k] - firstItem[i] ), f );
+                if ( params.new2OldMap )
+                    for ( auto nf = f; nf < f + ( fillPlans[k].numTris - 1 ); ++nf )
+                        ( *params.new2OldMap )[nf] = oldFaces[k];
+            } );
+            i = end;
+            continue;
+        }
+        // the new plan can make another number of triangles (as a trivial fill)
+        if ( remake.test( i ) )
         {
             const auto oldNumTris = fillPlans[i].numTris;
             fillPlans[i] = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
             expectedTotalTris += fillPlans[i].numTris - oldNumTris;
+            remakeLater( i, fillPlans[i] );
         }
+        else if ( shared.test( i ) )
+            remakeLater( i, fillPlans[i] );
 
         executeTriangulateContourPlan( mesh, holeRepresentativeEdges[i], fillPlans[i],
             needOldFaces ? oldFaces[i] : FaceId{}, params.new2OldMap, params.new2oldEdgesMap );
+        ++i;
     }
+    if ( runs )
+        mesh.topology.computeValidsFromEdges();
 
     assert( mesh.topology.faceSize() == expectedTotalTris );
     if ( params.new2OldMap )

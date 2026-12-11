@@ -553,6 +553,46 @@ void executeEdgesOnlyPlan( MeshTopology & topology, HoleFillPlan & plan )
     }
 }
 
+// executes the items of the plan in the hole or face to the left of a0, with the new edges and faces from the given functions;
+// a face there stays as the first triangle
+template<typename NewEdge, typename NewFace>
+void executeItems( MeshTopology & topology, EdgeId a0, HoleFillPlan & plan, NewEdge && newEdge, NewFace && newFace )
+{
+    const FaceId f0 = topology.left( a0 );
+    if ( f0 )
+        topology.setLeft( a0, {} );
+    // make new edges
+    for ( int i = 0; i < plan.items.size(); ++i )
+    {
+        EdgeId a = executedPlanEdge( plan, plan.items[i].edgeCode1 );
+        EdgeId b = executedPlanEdge( plan, plan.items[i].edgeCode2 );
+        const EdgeId c = newEdge();
+        topology.splice( a, c );
+        topology.splice( b, c.sym() );
+        plan.items[i].edgeCode1 = (int)c;
+    }
+    // restore old face
+    if ( f0 )
+    {
+        auto e = EdgeId( plan.items[0].edgeCode1 );
+        assert( !topology.left( e ) );
+        assert( topology.isLeftTri( e ) );
+        topology.setLeft( e, f0 );
+    }
+    // introduce new faces
+    for ( int i = 0; i < plan.items.size(); ++i )
+    {
+        auto e = EdgeId( plan.items[i].edgeCode1 );
+        for ( int j = 0; j < 2; ++j, e = e.sym() )
+        {
+            if ( topology.left( e ) )
+                continue;
+            assert( topology.isLeftTri( e ) );
+            topology.setLeft( e, newFace() );
+        }
+    }
+}
+
 void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces )
 {
     if ( plan.numTris == 0 )
@@ -583,68 +623,51 @@ void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSe
     }
     else
     {
-        if ( f0 )
-            mesh.topology.setLeft( a0, {} );
-        // make new edges
-        for ( int i = 0; i < plan.items.size(); ++i )
+        executeItems( mesh.topology, a0, plan, [&] { return mesh.topology.makeEdge(); }, [&]
         {
-            EdgeId a = executedPlanEdge( plan, plan.items[i].edgeCode1 );
-            EdgeId b = executedPlanEdge( plan, plan.items[i].edgeCode2 );
-            EdgeId c = makeNewEdge( mesh.topology, a, b );
-            plan.items[i].edgeCode1 = (int)c;
-        }
-        // restore old face
-        if ( f0 )
-        {
-            auto e = EdgeId( plan.items[0].edgeCode1 );
-            assert( !mesh.topology.left( e ) );
-            assert( mesh.topology.isLeftTri( e ) );
-            mesh.topology.setLeft( e, f0 );
-        }
-        // introduce new faces
-        for ( int i = 0; i < plan.items.size(); ++i )
-        {
-            auto e = EdgeId( plan.items[i].edgeCode1 );
-            for ( int j = 0; j < 2; ++j, e = e.sym() )
-            {
-                if ( mesh.topology.left( e ) )
-                    continue;
-                assert( mesh.topology.isLeftTri( e ) );
-                auto f = mesh.topology.addFaceId();
-                if ( outNewFaces )
-                    outNewFaces->autoResizeSet( f );
-                mesh.topology.setLeft( e, f );
-            }
-        }
+            auto f = mesh.topology.addFaceId();
+            if ( outNewFaces )
+                outNewFaces->autoResizeSet( f );
+            return f;
+        } );
     }
     [[maybe_unused]] const auto fsz = mesh.topology.faceSize();
     assert( plan.numTris == int( fsz - fsz0 + ( f0 ? 1 : 0 ) ) );
 }
 
+void executeHoleFillPlanWithIds( MeshTopology & topology, EdgeId a0, HoleFillPlan & plan, EdgeId firstNewEdge, FaceId firstNewFace )
+{
+    assert( !plan.items.empty() && topology.left( a0 ) );
+    [[maybe_unused]] const auto f1 = firstNewFace + ( plan.numTris - 1 );
+    executeItems( topology, a0, plan, [&] { const auto e = firstNewEdge; firstNewEdge += 2; return e; }, [&] { return firstNewFace++; } );
+    assert( firstNewFace == f1 );
+}
+
 bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan )
 {
-    if ( plan.items.empty() )
-        return true;
+    for ( int i = 0; i < plan.items.size(); ++i )
+    {
+        const auto [v1, v2] = getFillingEdgeVerts( topology, plan, i );
+        if ( topology.findEdge( v1, v2 ) )
+            return false;
+    }
+    return true;
+}
 
+VertPair getFillingEdgeVerts( const MeshTopology & topology, const HoleFillPlan & plan, int item )
+{
     auto getVert = [&]( int code )
     {
         // makeNewEdge( a, b ) runs from org(a) to org(b), so the origin of a not yet created edge
         // taken in the opposite direction is the origin of the second code of its item
         while ( code < 0 )
         {
-            const auto [item, sym] = FillHoleItemEdge::decode( code );
-            code = sym ? plan.items[item].edgeCode2 : plan.items[item].edgeCode1;
+            const auto [i, sym] = FillHoleItemEdge::decode( code );
+            code = sym ? plan.items[i].edgeCode2 : plan.items[i].edgeCode1;
         }
         return topology.org( EdgeId( code ) );
     };
-    for ( int i = 0; i < plan.items.size(); ++i )
-    {
-        auto v1 = getVert( plan.items[i].edgeCode1 );
-        auto v2 = getVert( plan.items[i].edgeCode2 );
-        if ( topology.findEdge( v1, v2 ) )
-            return false;
-    }
-    return true;
+    return { getVert( plan.items[item].edgeCode1 ), getVert( plan.items[item].edgeCode2 ) };
 }
 
 /// this class allows you to prepare fill plans for several holes with no new memory allocations on

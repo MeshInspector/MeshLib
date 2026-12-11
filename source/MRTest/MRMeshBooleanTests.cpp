@@ -24,6 +24,7 @@
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRUniteManyMeshes.h>
 #include <MRMesh/MRMovementBuildBody.h>
+#include <MRMesh/MRFixSelfIntersections.h>
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -611,17 +612,36 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
 }
 
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
-// without volume; its crossings with the cube are alike for both triangles, so no cut can resolve them: selfBoolean removes the part,
-// which leaves the cube as it was, also turned inside out or flattened
+// without volume, a copy of that part away from the cube, and a doubled hexagon through the cube: two fans of four triangles from
+// its first vertex glued along its sides, whose fins appear one after another as those before them are eliminated; the crossings
+// with the cube are alike for both sheets of a part, so no cut can resolve them: selfBoolean removes all these parts, which leaves
+// the cube as it was, also turned inside out or flattened
 TEST( MRMesh, SelfBooleanTwinTriangles )
 {
+    VertCoords points;
+    Triangulation fan;
+    for ( int i = 0; i < 6; ++i )
+    {
+        points.emplace_back( 1 + 0.5f * std::cos( float( i ) * PI_F / 3 ), 0.3f, 0.5f * std::sin( float( i ) * PI_F / 3 ) );
+        if ( i >= 2 )
+            fan.push_back( { 0_v, VertId( i - 1 ), VertId( i ) } );
+    }
+    Mesh hexagon = Mesh::fromTriangles( std::move( points ), fan );
+    const Mesh sheet = hexagon;
+    const auto border = trackRightBoundaryLoop( hexagon.topology, hexagon.topology.findHoleRepresentiveEdges()[0] );
+    hexagon.addMeshPart( sheet, true, { border }, { border } );
+
     for ( bool flip : { false, true } )
     {
         for ( float zScale : { 1.f, 1e-3f } )
         {
             Mesh mesh = makeCube( Vector3f::diagonal( 2.f ), Vector3f::diagonal( -1.f ) );
-            mesh.addMesh( Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
-                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } ) );
+            Mesh pillow = Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
+                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+            mesh.addMesh( pillow );
+            pillow.transform( AffineXf3f::translation( Vector3f( 10.f, 0.f, 0.f ) ) );
+            mesh.addMesh( pillow );
+            mesh.addMesh( hexagon );
             if ( flip )
                 mesh.topology.flipOrientation();
             mesh.transform( AffineXf3f::linear( Matrix3f::scale( 1.f, 1.f, zScale ) ) );
@@ -742,7 +762,8 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
 // edges 0_v-1_v and 0_v-2_v, which both triangles share, cross it at two points, on a closed lone contour of two points; it has zero area
-// and is dropped, so the boolean and selfBoolean give valid closed meshes
+// and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes; selfBoolean of the lens
+// alone, where they cross nothing, eliminates them too
 TEST( MRMesh, BooleanTwoPointLoneContour )
 {
     const Mesh lens = makeMeshWithMultipleEdge();
@@ -762,10 +783,56 @@ TEST( MRMesh, BooleanTwoPointLoneContour )
 
     Mesh both = cube;
     both.addMesh( lens );
-    const auto res = selfBoolean( both );
-    ASSERT_TRUE( res.has_value() ) << res.error();
-    EXPECT_TRUE( res->topology.checkValidity() );
-    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    for ( const Mesh& mesh : { both, lens } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        EXPECT_EQ( res->topology.numValidFaces(), mesh.topology.numValidFaces() - 2 ); // the lens alone: 10 -> 8
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
+}
+
+// the lens (see makeMeshWithMultipleEdge) without the faces beyond its multiple edge, or without all faces but the two triangles of the same
+// vertices, which then hang from the rest at 1_v and 2_v or are alone, with no faces beyond their third edges, next to two crossing cubes:
+// selfBoolean deletes both triangles rather than merge their third edges into an edge without faces, and so does the fix of the
+// self-intersections by selfBoolean, which needs a face on a side of every edge of the result; without the face beyond one third edge only
+// (with 3_v), the third edges are merged into a boundary edge of the hole that this face leaves
+TEST( MRMesh, SelfBooleanOpenFin )
+{
+    for ( int open : { 1, 2, 3 } ) // deleted: the face beyond one third edge, the faces beyond both, all faces but the two triangles
+    {
+        Mesh mesh = makeMeshWithMultipleEdge();
+        FaceBitSet fin( mesh.topology.faceSize() ), del( mesh.topology.faceSize() );
+        for ( auto f : mesh.topology.getValidFaces() )
+        {
+            if ( mesh.topology.isTriVert( f, 0_v ) )
+                fin.set( f );
+            else if ( open == 3 || ( mesh.topology.isTriVert( f, 1_v ) && mesh.topology.isTriVert( f, 2_v ) && ( open == 2 || mesh.topology.isTriVert( f, 3_v ) ) ) )
+                del.set( f );
+        }
+        mesh.deleteFaces( del );
+        Mesh cube = makeCube( Vector3f::diagonal( 2.f ), Vector3f( 2.f, -1.f, -1.f ) );
+        mesh.addMesh( cube );
+        cube.transform( AffineXf3f::translation( Vector3f( 0.7f, 0.4f, 0.3f ) ) );
+        mesh.addMesh( cube );
+
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+        for ( auto f : fin )
+            EXPECT_FALSE( new2Old[f] ); // and no parts, see expectSelfBooleanFaceMap
+        for ( auto e : undirectedEdges( res->topology ) )
+            EXPECT_TRUE( res->topology.left( e ) || res->topology.right( e ) );
+        EXPECT_EQ( res->topology.findNumHoles(), open == 3 ? 0 : 1 );
+
+        EXPECT_TRUE( SelfIntersections::fix( mesh, { .method = SelfIntersections::Settings::Method::SelfBoolean } ).has_value() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+    }
 }
 
 // a corner of a small cube, or the lowest vertex of a small sphere, lies exactly on a big triangle of a cube, the rest of it outside;

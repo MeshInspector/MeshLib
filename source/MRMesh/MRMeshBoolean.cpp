@@ -18,7 +18,6 @@
 #include "MRBox.h"
 #include "MRContoursStitch.h"
 #include "MREdgePaths.h"
-#include "MRRingIterator.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
@@ -174,55 +173,6 @@ BooleanResult boolean( Mesh&& meshA, const Mesh& meshB, BooleanOperation operati
     return booleanImpl( std::move( meshA ), {}, operation, params, { .originalMeshB = &meshB } );
 }
 
-namespace detail
-{
-struct JoinedSelfLoops
-{
-    int first{ 0 };
-    int second{ 0 };
-    int secondRot{ 0 };
-};
-Vector<JoinedSelfLoops> findSelfContoursMapping( const ContinuousContours& contours )
-{
-    assert( contours.size() % 2 == 0 );
-    Vector<JoinedSelfLoops> holePairs( contours.size() / 2 );
-    BitSet visitedConts( contours.size(), true );
-    int i = 0;
-    while ( visitedConts.any() )
-    {
-        size_t first = visitedConts.find_first();
-        visitedConts.reset( first );
-        auto fInter = contours[first][0];
-        tbb::task_group_context ctx;
-        ParallelFor( visitedConts.beginId(), visitedConts.endId(), [&] ( size_t next )
-        {
-            if ( ctx.is_group_execution_cancelled() || !visitedConts.test( next ) )
-                return;
-            int rot = 0;
-            for ( const auto& nInter : contours[next] )
-            {
-                if ( ctx.is_group_execution_cancelled() )
-                    return;
-                ++rot;
-                if ( fInter.isEdgeATriB() == nInter.isEdgeATriB() )
-                    continue;
-                if ( fInter.tri() != nInter.tri() )
-                    continue;
-                if ( fInter.edge != nInter.edge.sym() )
-                    continue;
-                if ( ctx.cancel_group_execution() )
-                {
-                    visitedConts.reset( next );
-                    holePairs[i++] = { int( first ),int( next ),rot - 1 };
-                }
-                return;
-            }
-        } );
-    }
-    return holePairs;
-}
-}
-
 BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation, const BooleanParameters& inParams /*= {} */ )
 {
     auto params = inParams;
@@ -241,25 +191,44 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
     Mesh mesh = inMesh;
 
+    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
+    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
+    // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
+    const auto numFaces = mesh.topology.numValidFaces();
+    for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
+        while ( mesh.topology.hasVert( v ) ) // then at once the end of the merged edge that became a tip, if any (both only in a pillow)
+        {
+            const auto e = mesh.topology.edgeWithOrg( v ).sym();
+            v = {};
+            if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) )
+                for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
+                    mesh.topology.deleteFace( f ); // no faces beyond both third edges: merged, they would make an edge without faces
+            else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
+                for ( auto x : { ep, ep.sym() } )
+                    if ( mesh.topology.isOrgInnerAndHasDegree( x, 2 ) )
+                        v = mesh.topology.org( x );
+        }
+    if ( mesh.topology.numValidFaces() != numFaces )
+        mesh.invalidateCaches(); // the search tree of the input
+
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
-    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
-    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: such parts are eliminated
-    // with their intersections, in one pass (where eliminating a pair makes its neighbours a pair, as in a stack of fins, and their
-    // intersections came earlier, the new pair stays)
-    for ( const auto& x : intersections )
-        for ( auto f : { x.tri, mesh.topology.left( x.edge ) } )
-            if ( f && mesh.topology.hasFace( f ) )
-                for ( auto e : leftRing( mesh.topology, f ) )
-                    if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
-                        break;
-    std::erase_if( intersections, [&] ( const EdgeTri& x ) { return !mesh.topology.hasFace( x.tri ) || mesh.topology.isLoneEdge( x.edge ); } );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
-    removeTwoPointLoops( contours ); // both contours of a pair together, as they have the same points
+    // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
+    assert( contours.size() % 2 == 0 );
+#ifndef NDEBUG
+    for ( size_t f = 0; f < contours.size(); f += 2 )
+    {
+        const auto& x = contours[f].front();
+        const auto& y = isClosed( contours[f] ) ? contours[f + 1].front() : contours[f + 1].back();
+        assert( x.edge == y.edge.sym() && x.tri() == y.tri() && x.isEdgeATriB() != y.isEdgeATriB() );
+        // a closed contour of two points runs along two faces that share both crossed edges, which only the eliminated pairs do
+        assert( contours[f].size() != 3 || !isClosed( contours[f] ) );
+    }
+#endif
 
-    auto holePairs = detail::findSelfContoursMapping( contours );
     auto intContours = getOneMeshSelfIntersectionContours( mesh, contours, converters );
     // what the pairs below do with the contours: the first contour of a pair is closed through the vertices sv and fv and followed by
     // the second one, which is dropped then; or both contours of a pair are dropped
@@ -272,9 +241,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     Vector<PairChange> changes( contours.size() );
 
     // update non-closed
-    ParallelFor( holePairs, [&] ( size_t hpId )
+    ParallelFor( 0, int( contours.size() / 2 ), [&] ( int pair )
     {
-        auto [f, s, r] = holePairs[hpId];
+        const int f = 2 * pair, s = f + 1;
         auto& cf = contours[f];
         if ( isClosed( cf ) )
             return;
@@ -320,16 +289,16 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         cf.insert( cf.end(), std::make_move_iterator( cs.begin() ), std::make_move_iterator( cs.end() ) );
         cf.insert( cf.end(), prevVET );
         cs.clear();
-        changes[f] = { .second = int( s ), .sv = svId, .fv = fvId };
+        changes[f] = { .second = s, .sv = svId, .fv = fvId };
         changes[s].dropped = true;
     } );
 
-    if ( !holePairs.empty() )
+    if ( !contours.empty() )
     {
         // the intersections of the changed contours in a new array; the contours keep their indices
         OneMeshContours changed;
         auto& out = changed.intersections;
-        out.reserve( intContours.intersections.size() + 3 * holePairs.size() );
+        out.reserve( intContours.intersections.size() + 3 * contours.size() / 2 );
         auto append = [&] ( const OneMeshContourView& c ) { out.insert( out.end(), c.intersections.begin(), c.intersections.end() ); };
         Vector<int> offsets( contours.size() + 1 ); // not grown in place: GCC sees push_back() to the default { 0 } as out of its bounds
         for ( int j = 0; j < contours.size(); ++j )
@@ -378,11 +347,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     convertIntFloatAllVerts( mesh, converters );
 
     // before any stitch changes the vertices: the second path of every closed pair goes along the first one from the same point
-    // (r counts the points of the contour, while the path passes its crossings too), and a loop closed through fold vertices
+    // (where both contours start, while the path may pass crossings before it), and a loop closed through fold vertices
     // goes from sv to fv on one sheet and back on the other one; the crossings must come at the same edges on both sheets,
     // so that the stitches join crossings with crossings and the points of the contour with their own pairs
     auto isCrossing = [&] ( EdgeId e ) { return crossings.test( mesh.topology.org( e ) ); };
-    for ( auto [f, s, r] : holePairs )
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;
@@ -400,9 +369,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         {
             auto& leftLoopS = cutRes.resultCut[s];
             int j = 0;
-            for ( int k = 0; k < r || isCrossing( leftLoopS[j] ); ++j )
-                if ( !isCrossing( leftLoopS[j] ) )
-                    ++k;
+            while ( isCrossing( leftLoopS[j] ) )
+                ++j;
             std::rotate( leftLoopS.begin(), leftLoopS.begin() + j, leftLoopS.end() );
             reverse( leftLoopS );
             aligned = leftLoopS.size() == n;
@@ -413,8 +381,14 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    EdgeBitSet holes; // of the cuts below, until the stitches close them
-    for ( auto [f, s, r] : holePairs )
+    size_t cutEdges = 0; // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    for ( const auto& path : cutRes.resultCut ) // empty for the dropped contours
+        cutEdges += path.size();
+    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
+    mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
+    EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;

@@ -31,11 +31,12 @@ runners are being retired).
   first, and `CMAKE_MAKE_PROGRAM` pins that ninja: CMake's `find_program` would otherwise pick an
   x86_64 ninja from `/usr/local/bin`, which spawns clang under Rosetta and silently loses the
   speed. A translated parent makes every child translated.
-- **The compiler is our LLVM build**: the arm64 llvm-pgo keg of the native Homebrew
-  ([MeshInspector/toolchains](https://github.com/MeshInspector/toolchains/releases)), the one
-  the arm64 Debug leg uses. MeshLib and the bindings are thus compiled by the same compiler on
-  every runner, whatever Command Line Tools or Xcode it has; those still provide the SDK and the
-  AppleClang that builds the vcpkg ports.
+- **The x64 vcpkg job uses our LLVM build** from
+  [MeshInspector/toolchains](https://github.com/MeshInspector/toolchains/releases), the same
+  arm64 llvm-pgo keg as the arm64 Debug job. This keeps the MeshLib compiler consistent
+  across runners. AppleClang 14.0.3 on one of the self-hosted Macs cannot compile lambdas
+  that capture structured bindings. Xcode or the Command Line Tools still provide the SDK
+  and the AppleClang that builds the vcpkg ports.
 - **The Homebrew is the runner's own**, the one its other legs use, and it has to be a native
   one. With the x86_64 Homebrew of `/usr/local` first on PATH the setup step fails: the keg of
   that one would compile under Rosetta.
@@ -65,7 +66,10 @@ runners are being retired).
 
 ## Provisioning a self-hosted runner
 
-To move the build to a self-hosted arm64 Mac, give the matrix entry that runner's labels. Run [`provision-runner.sh`](provision-runner.sh) as the CI service account (no sudo). It checks
+The x64 vcpkg job currently runs on GitHub's `macos-15`. We plan to prefer self-hosted
+Apple Silicon Macs and keep `macos-15` as a fallback. Runner selection is a separate change.
+
+Run [`provision-runner.sh`](provision-runner.sh) as the CI service account (no sudo). It checks
 the Command Line Tools and Rosetta 2, printing the one-time command for an administrator where
 root is needed, and installs the arm64 `cmake` and `ninja` into the native Homebrew. No x86_64
 Homebrew is needed. The first CI run fetches the llvm-pgo keg into a Homebrew at `/opt/homebrew`;

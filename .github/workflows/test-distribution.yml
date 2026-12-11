@@ -280,19 +280,16 @@ jobs:
         run: |
           if [ "${{ runner.environment }}" = "github-hosted" ]; then
             sudo installer -pkg meshlib_*.pkg -target /
-            MESHLIB_FW_DIR=/Library/Frameworks
+            MESHLIB_FW=/Library/Frameworks/MeshLib.framework/Versions/Current
           else
             installer -pkg meshlib_*.pkg -target CurrentUserHomeDirectory
-            MESHLIB_FW_DIR="${HOME}/Library/Frameworks"
+            MESHLIB_FW="${HOME}/Library/Frameworks/MeshLib.framework/Versions/Current"
           fi
-          MESHLIB_FW="${MESHLIB_FW_DIR}/MeshLib.framework/Versions/Current"
           # aws/tap ships untrusted in GH images and warns on every brew command
           brew untap aws/tap 2>/dev/null || true
           if [ -f "${MESHLIB_FW}/requirements/macos.txt" ]; then
             xargs brew install --quiet --overwrite < "${MESHLIB_FW}/requirements/macos.txt"
           fi
-          # MESHLIB_FW_DIR lets CMake find the framework also in the home directory
-          echo "MESHLIB_FW_DIR=${MESHLIB_FW_DIR}" >> "${GITHUB_ENV}"
           echo "MESHLIB_FW=${MESHLIB_FW}" >> "${GITHUB_ENV}"
           echo "${MESHLIB_FW}/bin" >> "${GITHUB_PATH}"
 
@@ -325,9 +322,7 @@ jobs:
           fi
           mkdir build && \
           cd build && \
-          cmake .. \
-            -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_FRAMEWORK_PATH="$MESHLIB_FW_DIR" && \
+          cmake .. -DCMAKE_CXX_COMPILER=/usr/bin/clang++ && \
           cmake --build . && \
           ./MeshModification
 
@@ -337,9 +332,7 @@ jobs:
           if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 13 ]; then
             export MACOSX_DEPLOYMENT_TARGET=12.7
           fi
-          cmake -S . -B build \
-            -DCMAKE_C_COMPILER=/usr/bin/clang \
-            -DCMAKE_FRAMEWORK_PATH="$MESHLIB_FW_DIR" && \
+          cmake -S . -B build -DCMAKE_C_COMPILER=/usr/bin/clang && \
           cmake --build build
           ./build/MeshModification
 

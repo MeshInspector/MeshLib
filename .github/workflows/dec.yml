@@ -1,0 +1,59 @@
+# TEMPORARY: decimateMesh time of master vs PR 7757 on GitHub-hosted runners: Linux x64 GCC and WebAssembly (node).
+# Lives only on the orphan branch ab/dec-7757; delete the branch afterwards.
+name: TMP decimate 7757 Linux GCC + WASM
+
+on:
+  push:
+    branches: [ ab/dec-7757 ]
+
+env:
+  SHA_MASTER: b006bfa68f398c72892e183eb24384738cdb9772
+  SHA_PR: c788c4c385429f5d40fad82c1b4de87d7b8a8930
+
+jobs:
+  dec:
+    name: dec ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64-gcc
+            runs-on: ubuntu-24.04
+            image: ghcr.io/meshinspector/meshlib-ubuntu24:latest
+            ml: gcc
+            cases: '--case "sphere:8 1600000 2 1:p:1" --case "sphere:8 1600000 3 64:p:1"'
+          - name: wasm-arm64-host
+            runs-on: ubuntu-24.04-arm
+            image: ghcr.io/meshinspector/meshlib-emscripten-arm64:latest
+            ml: wasm
+            cases: '--case "sphere:4 800000 2 1:p:1" --case "sphere:4 800000 3 64:p:1"'
+    runs-on: ${{ matrix.runs-on }}
+    container:
+      image: ${{ matrix.image }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Machine state
+        run: |
+          nproc; free -g; grep -m1 "model name" /proc/cpuinfo || true; lscpu | head -20 || true
+          for t in python3 git cmake ninja; do printf '%s: ' $t; command -v $t || echo missing; done
+          if [ -n "$EMSDK" ]; then echo "EMSDK=$EMSDK"; ls $EMSDK/node || true; fi
+
+      - name: Tools
+        run: |
+          command -v ninja >/dev/null || { apt-get update -qq && apt-get install -y -qq ninja-build; }
+
+      - name: Benchmark
+        run: >
+          python3 harness/run.py --build M=$SHA_MASTER --build PR=$SHA_PR --ml ${{ matrix.ml }} --out results --rounds 3
+          ${{ matrix.cases }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dec-${{ matrix.name }}
+          path: results/

@@ -52,7 +52,7 @@ jobs:
       actions: read   # This is required for wait-for-job
     env:
       DEVELOPER_DIR: ${{ matrix.xcode-version && format('/Applications/Xcode_{0}.app/Contents/Developer', matrix.xcode-version) || '' }}
-      VCPKG_TRIPLET: ${{ matrix.arch }}-osx-meshlib
+      VCPKG_TRIPLET: ${{ matrix.vcpkg-triplet || format('{0}-osx-meshlib', matrix.arch) }}
     steps:
       # GitHub-hosted runners enable Spotlight by default
       # https://github.com/actions/runner-images/discussions/5032
@@ -67,6 +67,10 @@ jobs:
 
       - name: macOS Diagnostics
         uses: ./.github/actions/macos-diagnostics
+
+      - name: Configure native x86_64 cross-build environment
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        run: ./macos/crossplatform-builds/setup-ci-environment.sh
 
       - name: Set up compilers
         id: compilers
@@ -182,6 +186,11 @@ jobs:
             -DMESHLIB_BUILD_GENERATED_C_BINDINGS=OFF
             -DMR_PCH_USE_EXTRA_HEADERS=ON
             -DMRVOXELS_UNITY_BUILD=ON
+            ${{ matrix.cross-osx-arch == 'x86_64' && '-DMR_PLATFORM=APPLE_x86_64' || '' }}
+
+      - name: Verify x86_64 output
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        run: lipo -archs build/${{ matrix.config }}/bin/libMRMesh.dylib | grep -qx x86_64
 
       - name: Get and build C bindings
         if: ${{ inputs.mrbind_c }}
@@ -215,6 +224,9 @@ jobs:
           else
             DEPS_BASE_DIR=.
           fi
+          # The cross leg names its target: the keg's clang defaults to the architecture
+          # it runs as, which is the host's.
+          ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"
           # No distribution carries these; only this job's own tests use them.
           make -f scripts/mrbind/generate.mk \
             -B --trace \
@@ -222,7 +234,9 @@ jobs:
             PYTHON_SOURCES_DIR=source/MeshLibC2/temp/python \
             PYTHON_PKGCONF_NAME=python-$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')-embed \
             MESHLIB_SHLIB_DIR=build/${{matrix.config}}/bin \
-            DEPS_BASE_DIR=${DEPS_BASE_DIR}
+            DEPS_BASE_DIR=${DEPS_BASE_DIR} \
+            EXTRA_CFLAGS="$ARCH_FLAGS" \
+            EXTRA_LDFLAGS="$ARCH_FLAGS"
 
       - name: Run Start-and-Exit Tests
         timeout-minutes: 3
@@ -234,6 +248,7 @@ jobs:
         uses: ./.github/actions/verify-meshlib-python-import
         with:
           build-bin-dir: ./build/${{ matrix.config }}/bin
+          arch: ${{ matrix.cross-osx-arch }}
 
       - name: Unit Tests
         env:
@@ -276,6 +291,7 @@ jobs:
           python3 scripts/sbom/generate_sbom.py \
             --installed vcpkg_installed \
             --triplet "$VCPKG_TRIPLET" \
+            --platform "${{ matrix.arch }}-osx-meshlib" \
             --manifest thirdparty/vcpkg/vcpkg.json \
             --version "${APP_VERSION#v}" \
             --output build/Release/MeshLib.spdx.json
@@ -311,17 +327,22 @@ jobs:
             --build cpp-examples-build \
             --parallel $(sysctl -n hw.physicalcpu)
 
+      # On the cross leg cargo targets x86_64-apple-darwin to link the x86_64
+      # libraries; the examples and tests then run under Rosetta like MRTestC2.
       - name: Build and test Rust bindings
         if: ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
         uses: ./.github/actions/build-rust-bindings
         with:
           lib-dir: ${{ github.workspace }}/build/${{ matrix.config }}/bin
+          target: ${{ matrix.cross-osx-arch == 'x86_64' && 'x86_64-apple-darwin' || '' }}
 
+      # On the cross build an x64 JDK runs under Rosetta: the arm64 JVM loads arm64 libraries only.
       - name: Build and test Java bindings
         if: ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
         uses: ./.github/actions/build-java-bindings
         with:
           lib-dir: ${{ github.workspace }}/build/${{ matrix.config }}/bin
+          jdk-arch: ${{ matrix.cross-osx-arch == 'x86_64' && 'x64' || '' }}
 
       - name: Build C examples
         if: ${{ matrix.config == 'Release' }}

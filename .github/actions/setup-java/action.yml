@@ -10,15 +10,22 @@ inputs:
   version:
     description: The JDK feature version to download when the runner has none.
     default: '25'
+  arch:
+    description: >
+      The JDK architecture (x64 or aarch64) when it differs from the runner's: an x64 JDK
+      runs under Rosetta on an arm64 Mac. Always downloaded.
+    default: ''
 
 runs:
   using: composite
   steps:
     - name: Install Java
       shell: bash
+      env:
+        JDK_ARCH: ${{ inputs.arch }}
       run: |
         set -eu
-        if command -v javac >/dev/null; then
+        if [ -z "$JDK_ARCH" ] && command -v javac >/dev/null; then
           # On macOS without a JDK, `/usr/bin/javac` is a stub that fails.
           version=$(javac -version 2>&1 | sed -nE 's/^javac ([0-9]+).*/\1/p' || true)
           if [ -n "$version" ] && [ "$version" -ge 22 ]; then
@@ -36,6 +43,7 @@ runs:
           ARM64) arch=aarch64 ;;
           *) arch=x64 ;;
         esac
+        arch="${JDK_ARCH:-$arch}"
         dir="$RUNNER_TEMP/jdk"
         rm -rf "$dir"
         mkdir -p "$dir"

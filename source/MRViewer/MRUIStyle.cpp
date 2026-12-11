@@ -43,14 +43,8 @@ float scale()
 
 void detail::setScale( float newScale )
 {
-    // the default point size of new point clouds is kept in SceneSettings in screen pixels for the current scale
-    const float oldScale = detail::sScale > 0 ? detail::sScale : 1.0f;
-    if ( newScale > 0 && newScale != oldScale )
-    {
-        const auto pointSize = SceneSettings::FloatType::PointCloudPointSize;
-        SceneSettings::set( pointSize, SceneSettings::get( pointSize ) * newScale / oldScale );
-    }
     detail::sScale = newScale;
+    SceneSettings::setUIScale( newScale );
 }
 
 bool isItemActive( const char* name )

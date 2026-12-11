@@ -38,6 +38,18 @@ void SceneSettings::set( StringType type, std::string value )
     instance_().stringSettings_[int( type )] = std::move( value );
 }
 
+static float sUIScale = 1;
+
+float SceneSettings::getUIScale()
+{
+    return sUIScale;
+}
+
+void SceneSettings::setUIScale( float scale )
+{
+    sUIScale = scale;
+}
+
 SceneSettings::ShadingMode SceneSettings::getDefaultShadingMode()
 {
     return instance_().defaultShadingMode_;

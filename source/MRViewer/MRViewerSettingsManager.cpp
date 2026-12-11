@@ -106,12 +106,6 @@ const MR::Viewport::Parameters::GlobalBasisScaleMode globalBasisScaleMode = MR::
 namespace MR
 {
 
-/// UI scale, which is only set when the viewer has a menu
-static float uiScale( const Viewer& viewer )
-{
-    return viewer.getMenuPlugin() ? UI::scale() : 1.0f;
-}
-
 ViewerSettingsManager::ViewerSettingsManager()
 {
     lastExtentions_.resize( int( ObjType::Count ) );
@@ -502,9 +496,8 @@ void ViewerSettingsManager::loadSettings( Viewer& viewer )
     if ( cfg.hasJsonValue( cPointCloudPointSize ) )
     {
         const auto& pointSize = cfg.getJsonValue( cPointCloudPointSize );
-        // the config keeps the size for UI scale 1
         if ( pointSize.isNumeric() && pointSize.asFloat() >= 1 )
-            SceneSettings::set( SceneSettings::FloatType::PointCloudPointSize, pointSize.asFloat() * uiScale( viewer ) );
+            SceneSettings::set( SceneSettings::FloatType::PointCloudPointSize, pointSize.asFloat() );
     }
 
     { // Measurement units.
@@ -728,7 +721,7 @@ void ViewerSettingsManager::saveSettings( const Viewer& viewer )
     Json::Value ambientCoefSelectedObj = SceneSettings::get( SceneSettings::FloatType::AmbientCoefSelectedObj );
     cfg.setJsonValue( cAmbientCoefSelectedObj, ambientCoefSelectedObj);
 
-    cfg.setJsonValue( cPointCloudPointSize, SceneSettings::get( SceneSettings::FloatType::PointCloudPointSize ) / uiScale( viewer ) );
+    cfg.setJsonValue( cPointCloudPointSize, SceneSettings::get( SceneSettings::FloatType::PointCloudPointSize ) );
 
     { // Measurement units.
         saveBool( cUnitsLeadingZero, UnitSettings::getShowLeadingZero() );

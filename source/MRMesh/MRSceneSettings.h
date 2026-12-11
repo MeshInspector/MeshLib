@@ -41,7 +41,7 @@ public:
         FeatureSubPointSize,
         // Ambient multiplication coefficient for ambientStrength for selected objects
         AmbientCoefSelectedObj,
-        // Size of points in new point cloud objects, in pixels
+        // Size of points in new point cloud objects, in pixels for UI scale 1 (multiplied by getUIScale())
         PointCloudPointSize,
 
         Count,
@@ -80,6 +80,11 @@ public:
     /// `AutoDetect`: choose depending of file format and mesh shape, fallback to smooth
     MRMESH_API static ShadingMode getDefaultShadingMode();
     MRMESH_API static void setDefaultShadingMode( ShadingMode mode );
+
+    /// scale of the user interface; pixel sizes of new objects (like PointCloudPointSize) are multiplied by it;
+    /// it is set by the viewer and is not changed by reset()
+    MRMESH_API static float getUIScale();
+    MRMESH_API static void setUIScale( float scale );
 
     MRMESH_API static const CNCMachineSettings& getCNCMachineSettings();
     MRMESH_API static void setCNCMachineSettings( const CNCMachineSettings& settings );

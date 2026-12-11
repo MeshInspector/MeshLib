@@ -654,11 +654,10 @@ void ViewerSettingsPlugin::drawViewportTab_( float menuWidth )
     drawShadingModeCombo_( true, 170.0f * UI::scale() );
 
     ImGui::SetNextItemWidth( 170.0f * UI::scale() );
-    // the setting is kept in screen pixels for the current UI scale, the field shows it for UI scale 1
-    float pointSize = SceneSettings::get( SceneSettings::FloatType::PointCloudPointSize ) / UI::scale();
+    float pointSize = SceneSettings::get( SceneSettings::FloatType::PointCloudPointSize );
     ImGui::PushStyleVar( ImGuiStyleVar_FramePadding, { style.FramePadding.x, cButtonPadding * UI::scale() } );
     if ( UI::drag<PixelSizeUnit>( _tr( "Point Size" ), pointSize, 0.1f, 1.0f, 30.0f ) )
-        SceneSettings::set( SceneSettings::FloatType::PointCloudPointSize, pointSize * UI::scale() );
+        SceneSettings::set( SceneSettings::FloatType::PointCloudPointSize, pointSize );
     ImGui::PopStyleVar();
     UI::setTooltipIfHovered( _tr( "Size of points in new point clouds: opened from files or created by tools. "
         "Point size of existing objects is changed in their context menu." ) );

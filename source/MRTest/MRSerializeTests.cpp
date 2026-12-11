@@ -78,6 +78,12 @@ TEST( MRMesh, PointCloudDefaultPointSize )
     auto op = std::make_shared<ObjectPoints>();
     EXPECT_EQ( op->getPointSize(), 9.0f );
 
+    // the default size is given for UI scale 1
+    const float savedScale = SceneSettings::getUIScale();
+    SceneSettings::setUIScale( 2.0f );
+    EXPECT_EQ( ObjectPoints().getPointSize(), 18.0f );
+    SceneSettings::setUIScale( savedScale );
+
     // the size saved with the object has priority over the default one
     op->setPointSize( 7.0f );
     op->setPointCloud( std::make_shared<PointCloud>( meshToPointCloud( makeCube() ) ) );

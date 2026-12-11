@@ -2546,35 +2546,40 @@ TEST( MRMesh, CutTrianglePredicatesLateCrossing )
 // of ao and aw), as the cut of a mesh gives every crossing of an edge of two triangles: XP and Y are on the line of the cut by P with R at every stage
 // of the perturbation, so only the shifts tell the triangle of the three, by the side of the shift of R from that of XP, the second-order term,
 // also with P and Q in one plane, where Y has no exact shift, and with the shift of R on the line of the cut through that of XP, where the perturbation
-// of the shifts decides; the same for XQ, Y and RQ; ccw must be consistent (see checkCcw), the same for Y with its cuts swapped or rotated,
-// and with all coordinates scaled to near 2^30
+// of the shifts decides; the same for XQ, Y and RQ; also with the segment of R reversed, with o below f, so that the cut by P ends at R on bo
+// with the wedge a, e, and with the shift of R reversed by another crossing R2 of its edge with the wedge turned from e toward the plane of P;
+// ccw must be consistent (see checkCcw), the same for Y with its cuts swapped or rotated, and with all coordinates scaled to near 2^30
 TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
 {
     struct Case
     {
         Vector3i o2, w, w2;
         std::array<Vector3i, 2> tie; // e and eQ with the shifts of R and RQ on the lines of their cuts through those of XP and XQ
-        std::array<int, 2> tieSides; // the sides of their cuts that the perturbed shifts of R and RQ are on then (see the model below)
+        // the sides of their cuts that the perturbed shifts of R on ao, RQ and R on bo are on then (see the model below), as found
+        // by expanding the perturbation apart from the predicates
+        std::array<int, 3> tieSides;
         bool nested = false; // whether the triangles of XQ are in the angle of those of XP, which reverses the shift of XP
     };
     const Case cases[] =
     {
-        { { -11, 8, 2 }, { 1, 9, 1 }, { 7, -10, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 7, 6, 2 ) }, { 1, -1 } }, // interleaved
-        { { -11, 8, 2 }, { 1, 9, 1 }, { 6, 8, -2 }, { Vector3i( 5, -6, 2 ), Vector3i( 6, 6, 2 ) }, { 1, -1 }, true }, // nested
-        { { -11, 8, 2 }, { -7, 1, 1 }, { 7, -10, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 3, -10, 2 ) }, { 1, -1 } }, // in one plane
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 7, -10, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 7, 6, 2 ) }, { 1, -1, 1 } }, // interleaved
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 6, 8, -2 }, { Vector3i( 5, -6, 2 ), Vector3i( 6, 6, 2 ) }, { 1, -1, -1 }, true }, // nested
+        { { -11, 8, 2 }, { -7, 1, 1 }, { 7, -10, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 3, -10, 2 ) }, { 1, -1, 1 } }, // in one plane
         // in one plane, overlapping, as in selfBoolean of a mesh with these wedges
-        { { -11, 8, 2 }, { 7, 1, 2 }, { 5, -8, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 3, -8, 2 ) }, { 1, 1 } },
+        { { -11, 8, 2 }, { 7, 1, 2 }, { 5, -8, -2 }, { Vector3i( 5, 8, 2 ), Vector3i( 3, -8, 2 ) }, { 1, 1, 1 } },
     };
     // e and eQ, none of them with the shift of R or RQ on the line of its cut through the shift of XP or XQ, and on both sides of it in every case
     const std::array<Vector3i, 2> ends[] = { { Vector3i( 5, 10, 2 ), Vector3i( 9, 4, 2 ) }, { Vector3i( 4, 2, 2 ), Vector3i( -6, -12, 2 ) },
         { Vector3i( 3, -9, 2 ), Vector3i( 3, 6, 1 ) } };
     // for the model: bit 0 if the shift of R (k = 0) or RQ (k = 1) is on the left of its cut through the shift of XP or XQ, bit 1 if on the right
     std::array<int, 2> sides{};
-    auto table = [&] ( const Case& c, const std::array<Vector3i, 2>& es, bool tie, int m, int mz, int variant, CcwStats& ccwStats )
+    // R is on ao, oa, or with o below f on bo, ob for rSeg 0, 1, 2, 3, and R2 after RQ if away
+    auto table = [&] ( const Case& c, const std::array<Vector3i, 2>& es, bool tie, int rSeg, bool away, int m, int mz, int variant, CcwStats& ccwStats )
     {
         auto v = [&] ( int id, const Vector3i& p ) { return vert( id, p.x * m, p.y * m, p.z * mz ); };
         const Tri f = { v( 0, { -16, -16, 0 } ), v( 1, { 32, -16, 0 } ), v( 2, { -16, 32, 0 } ) };
-        const auto a = v( 3, { 1, 1, -1 } ), b = v( 4, { 1, 1, 1 } ), o = v( 5, { 9, 1, 1 } ), o2 = v( 6, c.o2 );
+        const bool onB = rSeg >= 2;
+        const auto a = v( 3, { 1, 1, -1 } ), b = v( 4, { 1, 1, 1 } ), o = v( 5, { 9, 1, onB ? -1 : 1 } ), o2 = v( 6, c.o2 );
         const auto w = v( 7, c.w ), w2 = v( 8, c.w2 ), e = v( 9, es[0] ), eQ = v( 10, es[1] );
         const Tri p = { a, b, o }, q = { a, b, w };
         auto pts = cutPoints( f, {} );
@@ -2583,8 +2588,14 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
         pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
         const PreciseCutPoint ys[] = { { .tri = p, .tri2 = q }, { .tri = q, .tri2 = p }, { .tri = { b, o, a }, .tri2 = { w, a, b } } };
         pts.add( ys[variant], 0 );
-        pts.add( { .seg = { a, o }, .tri = f, .wedge = { b, e } }, cutBit( 0 ) );
+        const std::array<PreciseVertCoords, 2> rEnds{ onB ? b : a, o };
+        const PreciseCutPoint r{ .seg = { rEnds[rSeg % 2], rEnds[1 - rSeg % 2] }, .tri = f, .wedge = { onB ? a : b, e } };
+        pts.add( r, cutBit( 0 ) );
         pts.add( { .seg = { a, w }, .tri = f, .wedge = { b, eQ } }, cutBit( 1 ) );
+        // the wedge of R2 is turned from e toward the plane of P by b - o, or a - o on bo (both ( -8, 0, 0 )), so it is in the angle of that of R;
+        // R2 is marked on no cut, since no known line has R and R2, two crossings of one segment
+        if ( away )
+            pts.add( { .seg = r.seg, .tri = f, .wedge = { r.wedge[0], v( 11, es[0] - Vector3i( 8, 0, 0 ) ) } }, 0 );
         const int n = int( pts.defs.size() );
         std::vector<std::optional<Fraction<FastInt256>>> pos;
         for ( const auto& def : pts.defs )
@@ -2614,20 +2625,22 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
                 return nd < 0 ? -nd : nd;
             };
             auto forward = [] ( const Vector2i64& d ) { return d.x != 0 ? d.x > 0 : d.y > 0; };
-            for ( int k = 0; k < 2; ++k )
+            for ( int i = 6; i < n; ++i )
             {
+                const int k = i == 7; // RQ on the cut by Q, R and R2 on the cut by P
                 const auto& x = pts.defs[3 + k];
-                const auto& r = pts.defs[6 + k];
+                const auto& z = pts.defs[i];
                 const auto t = shiftOf( f, { .seg = { a, b }, .wedge = { k == 0 ? o : w, k == 0 ? o : w } }, kx, ky );
-                const auto s = shiftOf( f, x, kx, ky ), sx = k == 0 && c.nested ? -s : s, sr = shiftOf( f, r, kx, ky );
-                const auto exactSide = cross2( t, sr * scale( x ) - sx * scale( r ) );
+                const auto s = shiftOf( f, x, kx, ky ), sx = k == 0 && c.nested ? -s : s;
+                const auto u = shiftOf( f, z, kx, ky ), sz = i == 6 && away ? -u : u; // R moves away from its wedge, with that of R2 in its angle
+                const auto exactSide = cross2( t, sz * scale( x ) - sx * scale( z ) );
                 EXPECT_EQ( exactSide == 0, tie );
-                const auto side = tie ? c.tieSides[k] : exactSide;
+                const auto side = tie ? c.tieSides[k == 0 && onB ? 2 : k] : exactSide;
                 if ( !tie )
                     sides[k] |= side > 0 ? 1 : 2;
                 const bool ahead = preds.less( VertId( 3 + k ), 5_v ) == forward( t );
-                EXPECT_EQ( preds.ccw( VertId( 3 + k ), 5_v, VertId( 6 + k ) ), ahead == ( side > 0 ) );
-                EXPECT_EQ( preds.ccw( 5_v, VertId( 6 + k ), VertId( 3 + k ) ), ahead == ( side > 0 ) );
+                EXPECT_EQ( preds.ccw( VertId( 3 + k ), 5_v, VertId( i ) ), ahead == ( side > 0 ) );
+                EXPECT_EQ( preds.ccw( 5_v, VertId( i ), VertId( 3 + k ) ), ahead == ( side > 0 ) );
             }
         }
         std::vector<char> res;
@@ -2639,23 +2652,23 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
         return res;
     };
     CcwStats ccwStats;
-    for ( const auto& c : cases )
+    // the tables with Y by its cuts in every order and with the coordinates scaled must agree
+    auto tables = [&] ( const Case& c, const std::array<Vector3i, 2>& es, bool tie, int rSeg, bool away )
     {
+        const auto base = table( c, es, tie, rSeg, away, 1, 1, 0, ccwStats );
+        for ( int variant = 1; variant < 3; ++variant )
+            EXPECT_EQ( table( c, es, tie, rSeg, away, 1, 1, variant, ccwStats ), base );
+        EXPECT_EQ( table( c, es, tie, rSeg, away, ( 1 << 25 ) - 1, ( 1 << 29 ) - 1, 0, ccwStats ), base );
+    };
+    for ( int ci = 0; ci < std::ssize( cases ); ++ci )
+    {
+        const auto& c = cases[ci];
         sides = {};
-        for ( int i = 0; i <= std::ssize( ends ); ++i )
-        {
-            const bool tie = i == std::ssize( ends );
-            const auto& es = tie ? c.tie : ends[i];
-            // Debug takes the ties of the nested and the overlapping P and Q only as they are, since the expansion of the shifts is slow there
-            if ( tie && cTrialDivisor > 1 && &c != &cases[1] && &c != &cases[3] )
-                continue;
-            const auto base = table( c, es, tie, 1, 1, 0, ccwStats );
-            if ( tie && cTrialDivisor > 1 )
-                continue;
-            for ( int variant = 1; variant < 3; ++variant )
-                EXPECT_EQ( table( c, es, tie, 1, 1, variant, ccwStats ), base );
-            EXPECT_EQ( table( c, es, tie, ( 1 << 25 ) - 1, ( 1 << 29 ) - 1, 0, ccwStats ), base );
-        }
+        // R on the four segments in turn, with R2 on each of them once over the cases, and at the tie on ao and on bo, in either direction in turn
+        for ( int i = 0; i < std::ssize( ends ); ++i )
+            tables( c, ends[i], false, ( i + 4 - ci ) % 4, ( i + ci ) % 3 == 1 );
+        tables( c, c.tie, true, ci % 2, false );
+        tables( c, c.tie, true, 3 - ci % 2, false );
         // the shifts of R and RQ decide both ways
         EXPECT_EQ( sides[0], 3 );
         EXPECT_EQ( sides[1], 3 );

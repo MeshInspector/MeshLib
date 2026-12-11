@@ -202,7 +202,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             if ( !mesh.topology.hasVert( v ) )
                 continue;
             const auto e = mesh.topology.edgeWithOrg( v ).sym();
-            if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) && isEdgeBetweenDoubleTris( mesh.topology, e ) )
+            if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) )
                 for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
                     mesh.topology.deleteFace( f ); // no faces beyond both third edges: merged, they would make an edge without faces
             else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )

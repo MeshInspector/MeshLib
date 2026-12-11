@@ -8,7 +8,7 @@ on:
 
 env:
   SHA_MASTER: b006bfa68f398c72892e183eb24384738cdb9772
-  SHA_PR: c788c4c385429f5d40fad82c1b4de87d7b8a8930
+  SHA_PR: fefd9dc4d16c5bfbbcbf8f8e86cf189284174e0a
 
 jobs:
   dec:

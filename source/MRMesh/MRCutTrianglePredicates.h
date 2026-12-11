@@ -80,7 +80,7 @@ public:
     /// a segment in the plane of its triangle crosses it after the perturbation, at a point that tends to an end of the segment
     /// or to a point inside it, and two cuts parallel before the perturbation cross after it, at a point that tends to a point of both;
     /// setting a point again forgets the orders found for its old definition, but not a failure, and so does setting one with a wedge
-    /// after points defined alike were compared, since it may change their shifts;
+    /// after points defined alike were compared, since it may change their shifts, or a crossing of two cuts, since it may make a cut bulge;
     /// a vertex point that is not a corner of the triangle, repeated ids, a segment with an end on a vertex of its own triangle,
     /// a segment off the sides with a triangle other than this one (as one with a single end at a corner), a segment that does not
     /// cross the plane of its triangle, two cuts by the same triangle (with three common vertex ids, while distinct triangles in one plane

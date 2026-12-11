@@ -1167,9 +1167,10 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
     return res;
 }
 
-/// the side of the shift of the crossing r of an edge of plane P from that of the crossing x of another one, along the line of P (see
-/// CutTrianglePredicates::shift_): with the segments in P, n.d drops out, and it is the sign of the perturbed volumes of P with the wedge vertices
-/// of r minus those of x, flipped where away; 0 if that is zero at every stage
+/// 1 or -1 as the shift of the crossing r of an edge of plane P goes from that of the crossing x of another one toward the side of P where orient3d
+/// is true or false (see sideOfPlane_ and CutTrianglePredicates::shift_): with the segments in P, n.d drops out, and it is the sign of the perturbed
+/// volumes of P with the wedge vertices of r minus those of x, flipped where away; 0 if that is zero at every stage, as with the same wedge vertex
+/// off P in both, at a vertex of valence 3
 int shiftSideOnPlane( const std::array<PreciseVertCoords, 3> & plane, const ShiftDef & x, const ShiftDef & r )
 {
     // a vertex of the plane has the weight at most 9 in a term of a volume, and the fourth one 13

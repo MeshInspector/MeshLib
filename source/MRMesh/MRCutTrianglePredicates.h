@@ -147,8 +147,9 @@ public:
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
     /// the perturbation, unless it is a cut of a crossing at their common edge among them (see ccw), a third point with a shift that is not
     /// defined alike with two points defined alike on a known line, where its shift does not tell the triangle (off the line of a cut
-    /// of a crossing at a common edge, with a zero or unknown exact second-order term, or with that point a crossing of two cuts at a common
-    /// edge itself), three points off the sides on one line
+    /// of a crossing at a common edge, with a zero or unknown exact second-order term, on it with the difference of the shifts along the line
+    /// also after the perturbation, as at a vertex of valence 3, or with that point a crossing of two cuts at a common edge itself), three points
+    /// off the sides on one line
     /// also after the perturbation and without a crossing of two cuts among them (as three crossings of one cut by edges, while valid input
     /// has two at most, apart from points defined alike), or points whose expansion of the perturbation, also of the shifts of points
     /// defined alike, reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation);

@@ -23,6 +23,7 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
+#include <atomic>
 #include <limits>
 #include <optional>
 
@@ -184,40 +185,39 @@ struct JoinedSelfLoops
 };
 Vector<JoinedSelfLoops> findSelfContoursMapping( const ContinuousContours& contours )
 {
+    MR_TIMER;
     assert( contours.size() % 2 == 0 );
-    Vector<JoinedSelfLoops> holePairs( contours.size() / 2 );
-    BitSet visitedConts( contours.size(), true );
-    int i = 0;
-    while ( visitedConts.any() )
+    // the twin of an intersection is the same one seen from the other sheet: the same triangle, the reversed edge and the other flag
+    auto twinKey = [] ( const VarEdgeTri& x, bool twin )
     {
-        size_t first = visitedConts.find_first();
-        visitedConts.reset( first );
-        auto fInter = contours[first][0];
-        tbb::task_group_context ctx;
-        ParallelFor( visitedConts.beginId(), visitedConts.endId(), [&] ( size_t next )
-        {
-            if ( ctx.is_group_execution_cancelled() || !visitedConts.test( next ) )
-                return;
-            int rot = 0;
-            for ( const auto& nInter : contours[next] )
-            {
-                if ( ctx.is_group_execution_cancelled() )
-                    return;
-                ++rot;
-                if ( fInter.isEdgeATriB() == nInter.isEdgeATriB() )
-                    continue;
-                if ( fInter.tri() != nInter.tri() )
-                    continue;
-                if ( fInter.edge != nInter.edge.sym() )
-                    continue;
-                if ( ctx.cancel_group_execution() )
-                {
-                    visitedConts.reset( next );
-                    holePairs[i++] = { int( first ),int( next ),rot - 1 };
-                }
-                return;
-            }
-        } );
+        const EdgeId e = twin ? x.edge.sym() : x.edge;
+        const bool edgeATriB = x.isEdgeATriB() != twin;
+        return std::uint64_t( std::uint32_t( x.tri() ) ) << 32 | std::uint64_t( edgeATriB ) << 31 | std::uint32_t( e ); // e < 2^31
+    };
+    // the contour of every twin of the first intersection of a contour
+    HashMap<std::uint64_t, int> firstTwins;
+    firstTwins.reserve( contours.size() );
+    for ( int c = 0; c < contours.size(); ++c )
+        firstTwins.emplace( twinKey( contours[c][0], true ), c );
+    // the contour with the twin of the first intersection of every contour and the first index of the twin there
+    Vector<JoinedSelfLoops> twins( contours.size(), { -1, -1, -1 } );
+    ParallelFor( contours, [&] ( size_t c )
+    {
+        for ( int i = 0; i < contours[c].size(); ++i )
+            if ( auto it = firstTwins.find( twinKey( contours[c][i], false ) ); it != firstTwins.end() && twins[it->second].second < 0 )
+                twins[it->second] = { it->second, int( c ), i };
+    } );
+    // every contour, if not taken yet, with the contour of its twin, if not taken yet
+    Vector<JoinedSelfLoops> holePairs( contours.size() / 2 );
+    BitSet taken( contours.size() );
+    int i = 0;
+    for ( int first = 0; first < contours.size(); ++first )
+    {
+        if ( taken.test_set( first ) )
+            continue;
+        const auto next = twins[first].second;
+        if ( next >= 0 && !taken.test_set( next ) )
+            holePairs[i++] = twins[first];
     }
     return holePairs;
 }
@@ -246,9 +246,23 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: such parts are eliminated
     // with their intersections, in one pass (where eliminating a pair makes its neighbours a pair, as in a stack of fins, and their
-    // intersections came earlier, the new pair stays)
-    for ( const auto& x : intersections )
+    // intersections came earlier, the new pair stays); such a pair has a vertex with at most two edges, so the pass changes nothing
+    // before the first intersection with that vertex in a face
+    std::atomic<size_t> firstDouble{ intersections.size() };
+    ParallelFor( intersections, [&] ( size_t i )
+    {
+        const auto& x = intersections[i];
         for ( auto f : { x.tri, mesh.topology.left( x.edge ) } )
+            if ( f )
+                for ( auto e : leftRing( mesh.topology, f ) )
+                    if ( mesh.topology.next( mesh.topology.next( e ) ) == e )
+                    {
+                        for ( auto j = firstDouble.load(); i < j && !firstDouble.compare_exchange_weak( j, i ); ) {}
+                        return;
+                    }
+    } );
+    for ( auto i = firstDouble.load(); i < intersections.size(); ++i )
+        for ( auto f : { intersections[i].tri, mesh.topology.left( intersections[i].edge ) } )
             if ( f && mesh.topology.hasFace( f ) )
                 for ( auto e : leftRing( mesh.topology, f ) )
                     if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
@@ -413,7 +427,15 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    EdgeBitSet holes; // of the cuts below, until the stitches close them
+    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    size_t cutEdges = 0;
+    for ( auto [f, s, r] : holePairs )
+        if ( !changes[f].dropped )
+            cutEdges += cutRes.resultCut[f].size() + ( contours[s].empty() ? 0 : cutRes.resultCut[s].size() );
+    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
+    mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
+    EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
     for ( auto [f, s, r] : holePairs )
     {
         if ( changes[f].dropped )

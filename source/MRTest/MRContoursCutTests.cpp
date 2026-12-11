@@ -1678,8 +1678,8 @@ namespace
 // contour closed through the fold vertices at its ends (the third vertices of the faces right of its first intersected edge and left
 // of its last one, which are corners of the intersected triangles too), from the first one along the contour on one sheet and back along
 // its pair on the other sheet, with the edge-triangle intersections of the vertex points repeated to keep both kinds of contours aligned;
-// it asserts what selfBoolean finds or requires: the pair of every contour is the next one in the order of orderSelfIntersectionContours,
-// as findSelfContoursMapping finds it, and the fold vertices are corners of the first and the last intersected triangles; then it calls
+// it asserts what selfBoolean requires: the pair of every contour is the next one in the order of orderSelfIntersectionContours,
+// and the fold vertices are corners of the first and the last intersected triangles; then it calls
 // checkCut if it is given, with these contours and sortData
 void selfCutBadFaces( const Mesh& mesh, std::array<FaceBitSet, 2>& bad,
     const std::function<void( const OneMeshContours&, const SortIntersectionsData& )>& checkCut = {} )

@@ -175,54 +175,6 @@ BooleanResult boolean( Mesh&& meshA, const Mesh& meshB, BooleanOperation operati
     return booleanImpl( std::move( meshA ), {}, operation, params, { .originalMeshB = &meshB } );
 }
 
-namespace detail
-{
-struct JoinedSelfLoops
-{
-    int first{ 0 };
-    int second{ 0 };
-    int secondRot{ 0 };
-};
-Vector<JoinedSelfLoops> findSelfContoursMapping( const ContinuousContours& contours )
-{
-    MR_TIMER;
-    assert( contours.size() % 2 == 0 );
-    // the twin of an intersection is the same one seen from the other sheet: the same triangle, the reversed edge and the other flag
-    auto twinKey = [] ( const VarEdgeTri& x, bool twin )
-    {
-        const EdgeId e = twin ? x.edge.sym() : x.edge;
-        const bool edgeATriB = x.isEdgeATriB() != twin;
-        return std::uint64_t( std::uint32_t( x.tri() ) ) << 32 | std::uint64_t( edgeATriB ) << 31 | std::uint32_t( e ); // e < 2^31
-    };
-    // the contour of every twin of the first intersection of a contour
-    HashMap<std::uint64_t, int> firstTwins;
-    firstTwins.reserve( contours.size() );
-    for ( int c = 0; c < contours.size(); ++c )
-        firstTwins.emplace( twinKey( contours[c][0], true ), c );
-    // the contour with the twin of the first intersection of every contour and the first index of the twin there
-    Vector<JoinedSelfLoops> twins( contours.size(), { -1, -1, -1 } );
-    ParallelFor( contours, [&] ( size_t c )
-    {
-        for ( int i = 0; i < contours[c].size(); ++i )
-            if ( auto it = firstTwins.find( twinKey( contours[c][i], false ) ); it != firstTwins.end() && twins[it->second].second < 0 )
-                twins[it->second] = { it->second, int( c ), i };
-    } );
-    // every contour, if not taken yet, with the contour of its twin, if not taken yet
-    Vector<JoinedSelfLoops> holePairs( contours.size() / 2 );
-    BitSet taken( contours.size() );
-    int i = 0;
-    for ( int first = 0; first < contours.size(); ++first )
-    {
-        if ( taken.test_set( first ) )
-            continue;
-        const auto next = twins[first].second;
-        if ( next >= 0 && !taken.test_set( next ) )
-            holePairs[i++] = twins[first];
-    }
-    return holePairs;
-}
-}
-
 BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation, const BooleanParameters& inParams /*= {} */ )
 {
     auto params = inParams;
@@ -272,8 +224,17 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
     removeTwoPointLoops( contours ); // both contours of a pair together, as they have the same points
+    // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
+    assert( contours.size() % 2 == 0 );
+#ifndef NDEBUG
+    for ( size_t f = 0; f < contours.size(); f += 2 )
+    {
+        const auto& x = contours[f].front();
+        const auto& y = isClosed( contours[f] ) ? contours[f + 1].front() : contours[f + 1].back();
+        assert( x.edge == y.edge.sym() && x.tri() == y.tri() && x.isEdgeATriB() != y.isEdgeATriB() );
+    }
+#endif
 
-    auto holePairs = detail::findSelfContoursMapping( contours );
     auto intContours = getOneMeshSelfIntersectionContours( mesh, contours, converters );
     // what the pairs below do with the contours: the first contour of a pair is closed through the vertices sv and fv and followed by
     // the second one, which is dropped then; or both contours of a pair are dropped
@@ -286,9 +247,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     Vector<PairChange> changes( contours.size() );
 
     // update non-closed
-    ParallelFor( holePairs, [&] ( size_t hpId )
+    ParallelFor( 0, int( contours.size() / 2 ), [&] ( int pair )
     {
-        auto [f, s, r] = holePairs[hpId];
+        const int f = 2 * pair, s = f + 1;
         auto& cf = contours[f];
         if ( isClosed( cf ) )
             return;
@@ -338,12 +299,12 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         changes[s].dropped = true;
     } );
 
-    if ( !holePairs.empty() )
+    if ( !contours.empty() )
     {
         // the intersections of the changed contours in a new array; the contours keep their indices
         OneMeshContours changed;
         auto& out = changed.intersections;
-        out.reserve( intContours.intersections.size() + 3 * holePairs.size() );
+        out.reserve( intContours.intersections.size() + 3 * contours.size() / 2 );
         auto append = [&] ( const OneMeshContourView& c ) { out.insert( out.end(), c.intersections.begin(), c.intersections.end() ); };
         Vector<int> offsets( contours.size() + 1 ); // not grown in place: GCC sees push_back() to the default { 0 } as out of its bounds
         for ( int j = 0; j < contours.size(); ++j )
@@ -392,11 +353,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     convertIntFloatAllVerts( mesh, converters );
 
     // before any stitch changes the vertices: the second path of every closed pair goes along the first one from the same point
-    // (r counts the points of the contour, while the path passes its crossings too), and a loop closed through fold vertices
+    // (where both contours start, while the path may pass crossings before it), and a loop closed through fold vertices
     // goes from sv to fv on one sheet and back on the other one; the crossings must come at the same edges on both sheets,
     // so that the stitches join crossings with crossings and the points of the contour with their own pairs
     auto isCrossing = [&] ( EdgeId e ) { return crossings.test( mesh.topology.org( e ) ); };
-    for ( auto [f, s, r] : holePairs )
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;
@@ -414,9 +375,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         {
             auto& leftLoopS = cutRes.resultCut[s];
             int j = 0;
-            for ( int k = 0; k < r || isCrossing( leftLoopS[j] ); ++j )
-                if ( !isCrossing( leftLoopS[j] ) )
-                    ++k;
+            while ( isCrossing( leftLoopS[j] ) )
+                ++j;
             std::rotate( leftLoopS.begin(), leftLoopS.begin() + j, leftLoopS.end() );
             reverse( leftLoopS );
             aligned = leftLoopS.size() == n;
@@ -429,14 +389,14 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 
     // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
     size_t cutEdges = 0;
-    for ( auto [f, s, r] : holePairs )
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
         if ( !changes[f].dropped )
             cutEdges += cutRes.resultCut[f].size() + ( contours[s].empty() ? 0 : cutRes.resultCut[s].size() );
     mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
     mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
     mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
     EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
-    for ( auto [f, s, r] : holePairs )
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;

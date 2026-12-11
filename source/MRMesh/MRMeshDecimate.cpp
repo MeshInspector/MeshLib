@@ -409,7 +409,8 @@ auto MeshDecimator::makeQueueElements_() -> Vector<QueueElement>
         queueSize += v.size();
 
     Vector<QueueElement> elms;
-    elms.reserve( queueSize );
+    // the queue takes elms without reallocation
+    elms.reserve( queueSize + CacheLinePriorityQueue<QueueElement>::cPad );
     for ( auto & v : threadData )
     {
         elms.insert( elms.end(), v.begin(), v.end() );

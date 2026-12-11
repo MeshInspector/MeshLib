@@ -1,7 +1,10 @@
 #include <MRMesh/MRCacheLinePriorityQueue.h>
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <queue>
+#include <vector>
 
 namespace MR
 {
@@ -62,6 +65,70 @@ TEST( MRMesh, CacheLinePriorityQueue )
     for ( ; !ref2.empty(); ref2.pop(), q.pop() )
         ASSERT_EQ( q.top().v, ref2.top().v );
     EXPECT_TRUE( q.empty() );
+}
+
+TEST( MRMesh, CacheLinePriorityQueueSmall )
+{
+    // sizes around the boundaries of the first cache lines
+    const std::uint64_t sizes[] = { 0, 1, 2, 7, 8, 9, 10, 16, 17, 72, 73 };
+    for ( auto n : sizes )
+    {
+        Vector<Elem> v;
+        for ( std::uint64_t i = 0; i < n; ++i )
+            v.push_back( { ( i * 37 ) % 101 } );
+        std::vector<std::uint64_t> sorted;
+        for ( const auto & e : v )
+            sorted.push_back( e.v );
+        std::sort( sorted.begin(), sorted.end(), std::greater{} );
+
+        CacheLinePriorityQueue<Elem> q( {}, std::move( v ) );
+        ASSERT_EQ( q.size(), n );
+        for ( auto x : sorted )
+        {
+            ASSERT_EQ( q.top().v, x );
+            q.pop();
+        }
+        EXPECT_TRUE( q.empty() );
+
+        // restoreHeap after reversing the order of all elements
+        for ( std::uint64_t i = 0; i < n; ++i )
+            q.push( { i } );
+        for ( auto & e : q.elements() )
+            e.v = 1000 - e.v;
+        q.restoreHeap();
+        for ( std::uint64_t i = 0; i < n; ++i, q.pop() )
+            ASSERT_EQ( q.top().v, 1000 - i );
+        EXPECT_TRUE( q.empty() );
+    }
+}
+
+TEST( MRMesh, CacheLinePriorityQueueStorage )
+{
+    // the vector's storage is taken if it has room for the unused elements
+    Vector<Elem> v;
+    v.reserve( 100 + CacheLinePriorityQueue<Elem>::cPad );
+    for ( std::uint64_t i = 0; i < 100; ++i )
+        v.push_back( { i } );
+    const auto * data = v.data();
+    CacheLinePriorityQueue<Elem> q( {}, std::move( v ) );
+    EXPECT_EQ( &q[0], data + CacheLinePriorityQueue<Elem>::cPad );
+    EXPECT_EQ( q.top().v, 99 );
+
+    // pushing an element of the queue itself, with reallocation
+    for ( int i = 0; i < 1000; ++i )
+        q.push( q.top() );
+    EXPECT_EQ( q.size(), 1100 );
+    EXPECT_EQ( q.top().v, 99 );
+
+    // a moved-from queue is empty and usable
+    CacheLinePriorityQueue<Elem> q2 = std::move( q );
+    EXPECT_EQ( q2.size(), 1100 );
+    EXPECT_TRUE( q.empty() );
+    EXPECT_EQ( q.size(), 0 );
+    EXPECT_TRUE( q.elements().empty() );
+    q.push( { 5 } );
+    EXPECT_EQ( q.size(), 1 );
+    EXPECT_EQ( q.top().v, 5 );
 }
 
 } // namespace MR

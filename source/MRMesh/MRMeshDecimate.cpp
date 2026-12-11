@@ -21,6 +21,7 @@
 #include "MRMapEdge.h"
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
+#include "MRPrefetch.h"
 
 namespace MR
 {
@@ -148,7 +149,54 @@ private:
     /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
+
+    /// hints the processor to load the data that the next iterations of the main loop read first; to be called after the queue's pop
+    void prefetchNextTops_() const;
+
+    /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
+    void prefetchRings_( EdgeId e ) const;
 };
+
+void MeshDecimator::prefetchNextTops_() const
+{
+    const auto & c = queue_.c;
+    if ( c.empty() )
+        return;
+    const auto & topology = mesh_.topology;
+    // the top after the next one is one of two children of the heap's root
+    for ( size_t i = 1; i <= 2 && i < c.size(); ++i )
+        topology.prefetchEdge( c[i].uedgeId() );
+
+    // the record of the next top was requested one iteration ago, so now what it refers to can be requested
+    const auto ue = c[0].uedgeId();
+    if ( !validInQueue_.test( ue ) )
+        return;
+    for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
+    {
+        topology.prefetchEdge( topology.next( e ).undirected() );
+        topology.prefetchEdge( topology.prev( e ).undirected() );
+        const auto v = topology.org( e );
+        MR_PREFETCH( &mesh_.points[v] );
+        MR_PREFETCH( &(*pVertForms_)[v] );
+    }
+}
+
+void MeshDecimator::prefetchRings_( EdgeId e ) const
+{
+    // canCollapse_ passes each ring edge by edge, where every step waits for the record of the previous edge;
+    // here both rings are passed in both directions at once, so that the cache misses of four walks overlap
+    const auto & topology = mesh_.topology;
+    EdgeId n0 = e, p0 = e, n1 = e.sym(), p1 = e.sym();
+    for ( int i = 0; i < 3; ++i ) // enough for the rings of 6 edges
+    {
+        n0 = topology.next( n0 );
+        p0 = topology.prev( p0 );
+        n1 = topology.next( n1 );
+        p1 = topology.prev( p1 );
+        for ( EdgeId x : { n0, p0, n1, p1 } )
+            MR_PREFETCH( &mesh_.points[topology.dest( x )] );
+    }
+}
 
 MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges )
     : mesh_( mesh )
@@ -525,6 +573,10 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
 
+    // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
+    if ( res->c == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
+        res->c = -1 / std::max( ( po - pd ).lengthSq(), FLT_MIN );
+
     if ( outCollapseForm )
         *outCollapseForm = qf;
     if ( outCollapsePos )
@@ -581,6 +633,7 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
 auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos ) -> CanCollapseRes
 {
     const auto & topology = mesh_.topology;
+    prefetchRings_( edgeToCollapse );
     auto vl = topology.left( edgeToCollapse ).valid()  ? topology.dest( topology.next( edgeToCollapse ) ) : VertId{};
     auto vr = topology.right( edgeToCollapse ).valid() ? topology.dest( topology.prev( edgeToCollapse ) ) : VertId{};
 
@@ -1010,9 +1063,10 @@ DecimateResult MeshDecimator::run()
         const auto topQE = queue_.top();
         auto ue = topQE.uedgeId();
         queue_.pop();
+        prefetchNextTops_();
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
-            res_.errorIntroduced = std::sqrt( topQE.c );
+            res_.errorIntroduced = std::sqrt( std::max( topQE.c, 0.f ) );
             break;
         }
 
@@ -1068,7 +1122,8 @@ DecimateResult MeshDecimator::run()
             }
             if ( canCollapseRes.status != CollapseStatus::Ok )
             {
-                if ( topQE.x.edgeOp != EdgeOp::CollapseOtherEnd && geomFail_( canCollapseRes.status ) )
+                // a flip element that became a failed collapse is not retried: the retry can become the same flip again, endlessly
+                if ( ( topQE.x.edgeOp == EdgeOp::CollapseOptPos || topQE.x.edgeOp == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
                 {
                     // after the optimal position try the end with smaller error, then the other end
                     addInQueue_( ue, topQE.x.edgeOp == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );

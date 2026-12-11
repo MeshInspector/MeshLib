@@ -3,7 +3,6 @@
 #include "MRPolylineEdgeIterator.h"
 #include "MRBitSet.h"
 #include "MRTimer.h"
-#include "MRWriter.h"
 #include "MRVector2.h"
 #include <queue>
 
@@ -88,7 +87,7 @@ int subdividePolylineT( Polyline<V> & polyline, const PolylineSubdivideSettings 
     if ( settings.progressCallback && !settings.progressCallback( 0.25f ) )
         return 0;
 
-    MR_WRITER( polyline );
+    polyline.invalidateCaches();
 
     int splitsDone = 0;
     int lastProgressSplitsDone = 0;

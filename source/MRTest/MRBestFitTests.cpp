@@ -2,8 +2,10 @@
 #include <MRMesh/MRConstants.h>
 #include <MRMesh/MRLine3.h>
 #include <MRMesh/MRPlane3.h>
+#include <MRMesh/MRSphere.h>
 #include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
+#include <cfloat>
 #include <cstdint>
 #include <random>
 
@@ -17,6 +19,14 @@ namespace
 double noise( std::mt19937& gen, double amp )
 {
     return amp * ( double( gen() ) / 2147483648.0 - 1 );
+}
+
+/// signed distance from the point to the cone surface, measured to the line of the surface passing via the apex
+double coneDistance( const Cone3d& x, const Vector3d& p )
+{
+    const Vector3d d = p - x.apex();
+    const double h = dot( d, x.direction() );
+    return ( d - h * x.direction() ).length() * std::cos( x.angle ) - h * std::sin( x.angle );
 }
 
 } // anonymous namespace
@@ -187,6 +197,71 @@ TEST( MRMesh, FindBestSphereCap )
     EXPECT_LT( rt.majorRadius, 1e-3 );
     EXPECT_NEAR( rt.minorRadius, 7, 1e-3 );
     EXPECT_NEAR( ( rt.center - c ).length(), 0, 1e-3 );
+}
+
+TEST( MRMesh, RefineSphere )
+{
+    std::mt19937 gen( 0 );
+    const Vector3d c( 3, -2, 5 ), dir = Vector3d( 1, 2, 3 ).normalized();
+    const auto [u, v] = dir.perpendicular();
+    const double radius = 7;
+    const Sphere3d truth( c, radius );
+    const auto cost = [&]( const Sphere3d& x, const Vector<Vector3d>& ps )
+    {
+        double sum = 0;
+        for ( const auto& p : ps )
+            sum += sqr( x.distance( p ) );
+        return sum;
+    };
+    // the points of a cap of 0.5 radians with given number of rings and points in a ring, shifted along the normals by noise
+    const auto noisyCap = [&]( int rings, int ringPts, double amp )
+    {
+        Vector<Vector3d> pts;
+        for ( int i = 0; i < rings; ++i )
+            for ( int j = 0; j < ringPts; ++j )
+            {
+                const double theta = 0.5 * i / rings, phi = 2 * PI * j / ringPts;
+                const Vector3d n = std::cos( theta ) * dir + std::sin( theta ) * ( std::cos( phi ) * u + std::sin( phi ) * v );
+                pts.push_back( c + ( radius + noise( gen, amp ) ) * n );
+            }
+        return pts;
+    };
+
+    // exact points: the refinement keeps the sphere, and finds it from a shifted one
+    const auto exact = noisyCap( 10, 10, 0 );
+    const auto same = refineSphere( exact, truth );
+    EXPECT_NEAR( ( same.center - c ).length(), 0, 1e-9 );
+    EXPECT_NEAR( same.radius, radius, 1e-9 );
+    const Sphere3d shifted( c + Vector3d( 0.3, -0.2, 0.1 ), 6.5 );
+    const auto found = refineSphere( exact, shifted );
+    EXPECT_NEAR( ( found.center - c ).length(), 0, 1e-7 );
+    EXPECT_NEAR( found.radius, radius, 1e-7 );
+
+    // noisy points: the refined sphere is closer to them than the algebraic one of findBestSphere and than the true one
+    const auto noisy = noisyCap( 10, 10, 0.2 );
+    const auto algebraic = findBestSphere( noisy );
+    ASSERT_TRUE( algebraic );
+    const auto refined = refineSphere( noisy, *algebraic );
+    EXPECT_LE( cost( refined, noisy ), cost( *algebraic, noisy ) );
+    EXPECT_LT( cost( refined, noisy ), cost( truth, noisy ) );
+    EXPECT_LE( cost( refineSphere( noisy, shifted ), noisy ), cost( shifted, noisy ) );
+
+    // more points than the minimization uses: with all the points the sum of squared distances is the smallest, and with 100 points it is the largest
+    const auto many = noisyCap( 100, 300, 0.05 );
+    const auto def = refineSphere( many, shifted );
+    const auto all = refineSphere( many, shifted, SIZE_MAX );
+    const auto few = refineSphere( many, shifted, 100 );
+    EXPECT_LE( cost( all, many ), cost( def, many ) );
+    EXPECT_LT( cost( def, many ), cost( few, many ) );
+    EXPECT_LT( cost( few, many ), cost( shifted, many ) );
+    EXPECT_NEAR( def.radius, radius, 1e-2 );
+    EXPECT_NEAR( few.radius, radius, 0.2 );
+
+    // too few points
+    const Vector<Vector3d> four( exact.begin(), exact.begin() + 4 );
+    const auto kept = refineSphere( four, shifted );
+    EXPECT_EQ( kept.center, shifted.center );
+    EXPECT_EQ( kept.radius, shifted.radius );
 }
 
 TEST( MRMesh, FindBestCircleShortArc )
@@ -496,17 +571,11 @@ TEST( MRMesh, RefineCone )
                     pts.push_back( apex + h * ( a + std::tan( angle ) * er ) );
                     normals.push_back( std::cos( angle ) * er - std::sin( angle ) * a );
                 }
-            const auto distance = [&]( const Cone3d& x, const Vector3d& p )
-            {
-                const Vector3d d = p - x.apex();
-                const double h = dot( d, x.direction() );
-                return ( d - h * x.direction() ).length() * std::cos( x.angle ) - h * std::sin( x.angle );
-            };
             const auto cost = [&]( const Cone3d& x, const Vector<Vector3d>& ps )
             {
                 double sum = 0;
                 for ( const auto& p : ps )
-                    sum += sqr( distance( x, p ) );
+                    sum += sqr( coneDistance( x, p ) );
                 return sum;
             };
 
@@ -585,6 +654,52 @@ TEST( MRMesh, RefineCone )
             EXPECT_EQ( same.angle, initial.angle );
             EXPECT_EQ( same.height, initial.height );
         }
+}
+
+// on the points of a cylinder, the best cone tends to it as its apex goes away: the refinement still converges, to an almost zero angle,
+// with the apex sqrt( halfLength * radius / roundingEps ) away; with axes in various directions and cylinders of various proportions
+TEST( MRMesh, RefineConeOnCylinder )
+{
+    std::mt19937 gen( 0 );
+    struct Shape
+    {
+        double radius, length;
+    };
+    // as long as wide, a short band of a wide cylinder, a long thin cylinder
+    for ( const Shape& shape : { Shape{ 1, 1.8 }, Shape{ 100, 2 }, Shape{ 1, 100 } } )
+    {
+        const double halfLength = shape.length / 2;
+        for ( int k = 0; k < 10; ++k )
+        {
+            // the braces call noise in the order of the coordinates
+            const Vector3d a = Vector3d{ noise( gen, 1 ), noise( gen, 1 ), noise( gen, 1 ) }.normalized();
+            const Vector3d c{ noise( gen, 5 ), noise( gen, 5 ), noise( gen, 5 ) };
+            const auto [u, v] = a.perpendicular();
+            Vector<Vector3d> pts;
+            for ( int i = 0; i < 20; ++i )
+                for ( int j = 0; j < 10; ++j )
+                    pts.push_back( c + shape.radius * ( std::cos( 0.3 * i ) * u + std::sin( 0.3 * i ) * v ) + ( j / 9.0 - 0.5 ) * shape.length * a );
+            const Vector3d tilted = ( a + 0.05 * u ).normalized();
+            const Cone3d start( Line3d( c - ( halfLength + 3 * shape.radius ) * tilted, tilted ), 0.3, 1 );
+            for ( double eps : { DBL_EPSILON, double( FLT_EPSILON ) } )
+            {
+                const auto res = refineCone( pts, start, 10000, eps );
+                EXPECT_NEAR( std::abs( dot( res.direction(), a ) ), 1, 1e-6 );
+                // the axis point is about c, so the apex is at the limit from it (1.1 of it on the wide band),
+                // and the angle is about radius / limit
+                const double apexDist = ( res.apex() - c ).length(), limit = std::sqrt( halfLength * shape.radius / eps );
+                EXPECT_GT( apexDist, 0.9 * limit ) << "radius " << shape.radius << " length " << shape.length;
+                EXPECT_LT( apexDist, 1.25 * limit ) << "radius " << shape.radius << " length " << shape.length;
+                EXPECT_LT( res.angle, 1.2 * shape.radius / limit ) << "radius " << shape.radius << " length " << shape.length;
+                double maxDist = 0;
+                for ( const auto& p : pts )
+                    maxDist = std::max( maxDist, std::abs( coneDistance( res, p ) ) );
+                // the cone differs from the cylinder by about halfLength * radius / distance = sqrt( halfLength * radius * eps ),
+                // and the rounding of this check adds about as much
+                EXPECT_LT( maxDist, 5 * std::sqrt( halfLength * shape.radius * eps ) ) << "radius " << shape.radius << " length " << shape.length;
+            }
+        }
+    }
 }
 
 } // namespace MR

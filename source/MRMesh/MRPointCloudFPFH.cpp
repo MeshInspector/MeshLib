@@ -1,4 +1,5 @@
 #include "MRPointCloudFPFH.h"
+#include "MRAtan2.h"
 #include "MRPointCloud.h"
 #include "MRVector3.h"
 #include "MRPointsInBall.h"
@@ -52,7 +53,7 @@ void addPair( FPFHDescriptor & h, const Vector3f & p, const Vector3f & n, const 
     const auto w = cross( u, v );
 
     const auto alpha = dot( v, n2 );
-    const auto theta = std::atan2( dot( w, n2 ), dot( u, n2 ) );
+    const auto theta = MR::atan2( dot( w, n2 ), dot( u, n2 ) );
     h[binIndex( theta, -PI_F, PI_F )] += 1;
     h[FPFHBins + binIndex( alpha, -1.0f, 1.0f )] += 1;
     h[2 * FPFHBins + binIndex( phi, -1.0f, 1.0f )] += 1;

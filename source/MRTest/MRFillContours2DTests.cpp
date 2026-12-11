@@ -2,6 +2,7 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRVector3.h>
 #include <MRMesh/MRMakeSphereMesh.h>
+#include <MRMesh/MRTorus.h>
 #include <MRMesh/MRMeshTrimWithPlane.h>
 #include <MRMesh/MRPlane3.h>
 #include <MRMesh/MRRegionBoundary.h>
@@ -10,6 +11,9 @@
 #include <MRMesh/MR2DContoursTriangulation.h>
 #include <MRMesh/MRContoursCut.h>
 #include <MRMesh/MRMeshBuilder.h>
+#include <MRMesh/MRMeshDivideWithPlane.h>
+#include <MRMesh/MRCube.h>
+#include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
 #include <limits>
 
@@ -33,6 +37,19 @@ TEST( MRMesh, fillContours2D )
     for ( FaceId f = firstNewFace; f <= sphereBig.topology.lastValidFace(); ++f )
     {
         EXPECT_TRUE( std::abs( dot( sphereBig.dirDblArea( f ).normalized(), Vector3f::minusZ() ) - 1.0f ) < std::numeric_limits<float>::epsilon() );
+    }
+}
+
+// the plane x=0 passes within float noise of a ring of torus vertices
+TEST( MRMesh, fillContours2DAfterTrimThroughVertices )
+{
+    const Mesh torus = makeTorus( 2.0f, 0.5f, 64, 32 );
+    for ( const auto& n : { Vector3f::plusX(), Vector3f::minusX() } )
+    {
+        Mesh mesh = torus;
+        trimWithPlane( mesh, TrimWithPlaneParams{ .plane = Plane3f::fromDirAndPt( n, Vector3f() ) } );
+        EXPECT_TRUE( fillContours2D( mesh, mesh.topology.findHoleRepresentiveEdges() ).has_value() );
+        EXPECT_TRUE( mesh.topology.findHoleRepresentiveEdges().empty() );
     }
 }
 
@@ -350,6 +367,101 @@ TEST( MRMesh, cutMeshAlongBoundaryFillsSpikedHoles )
     cutMesh( mesh, { *contour }, { .forceFillMode = CutMeshParameters::ForceFill::All } );
     EXPECT_TRUE( mesh.topology.checkValidity() );
     EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
+}
+
+// the cut contours cross each other: the filled part is valid, has no multiple edges and no holes but the given number,
+// and for two closed meshes put together, the volume of the two parts filled one by one
+TEST( MRMesh, divideMeshWithPlaneCrossingContours )
+{
+    auto divide = [] ( const Mesh& mesh, const Plane3f& plane, const DivideMeshWithPlaneParams& params )
+    {
+        ObjectMeshData data;
+        data.mesh = std::make_shared<Mesh>( mesh );
+        divideMeshWithPlane( data, plane, params );
+        return data.mesh;
+    };
+    auto filled = [&] ( const Mesh& mesh, const Plane3f& plane, int numHoles = 0, bool subdivideFilling = false )
+    {
+        std::vector<std::string> errors;
+        const auto res = divide( mesh, plane, { .subdivideFilling = subdivideFilling, .errors = &errors, .fillCrossingContours = true } );
+        EXPECT_TRUE( errors.empty() );
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_FALSE( hasMultipleEdges( res->topology ) );
+        EXPECT_EQ( res->topology.findNumHoles(), numHoles );
+        return res->volume();
+    };
+    const auto plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f( 0, 0, 0.05f ) );
+    auto check = [&] ( const Mesh& a, const Mesh& b )
+    {
+        Mesh ab = a;
+        ab.addMesh( b );
+        // the part on either side (for the cubes, a moved chord lands along an edge on one side and is dropped)
+        for ( const auto& p : { plane, -plane } )
+            EXPECT_NEAR( filled( ab, p ), filled( a, p ) + filled( b, p ), 1e-5 );
+        filled( ab, -plane, 0, true ); // the fill subdivided too
+        // without the flag, the error of the planar fill
+        std::vector<std::string> errors;
+        divide( ab, plane, { .errors = &errors } );
+        EXPECT_EQ( errors.size(), 1 );
+    };
+
+    // the second cube is turned around z by the rotation with cosine 0.8 and sine 0.6, written out to be the same on every platform
+    Mesh cube = makeCube();
+    cube.transform( AffineXf3f( Matrix3f( { 0.8f, -0.6f, 0 }, { 0.6f, 0.8f, 0 }, { 0, 0, 1 } ), Vector3f( 0.55f, 0.3f, 0.13f ) ) );
+    check( makeCube(), cube );
+    // the normal decides where the chords go: around the outer normal of the cut on the positive side (-plane.n) they split it,
+    // around the reversed one no region has a positive winding number and none are added
+    Mesh cubes = makeCube();
+    cubes.addMesh( cube );
+    const auto cut = divide( cubes, plane, { .fillCut = false } );
+    auto numChordEdges = [&] ( const Vector3f& normal )
+    {
+        Mesh m = *cut;
+        EdgeLoops loops;
+        for ( EdgeId e : m.topology.findHoleRepresentiveEdges() )
+            loops.push_back( trackRightBoundaryLoop( m.topology, e ) );
+        const int numEdges = int( m.topology.edgeSize() );
+        PlanarTriangulation::addMonotoneChordsWithCrossings( m, loops, normal );
+        return int( m.topology.edgeSize() ) - numEdges;
+    };
+    EXPECT_GT( numChordEdges( -plane.n ), 0 );
+    EXPECT_EQ( numChordEdges( plane.n ), 0 );
+
+    // a hollow sphere with the inner wall poking out: the inner contour is an island crossing the outer one
+    Mesh inner = makeUVSphere( 0.7f, 16, 16 );
+    inner.topology.flipOrientation();
+    inner.transform( AffineXf3f::translation( Vector3f( 0.5f, 0.1f, 0 ) ) );
+    check( makeUVSphere( 1.0f, 32, 32 ), inner );
+
+    // a closed inner shell of the same orientation (the inner disc has winding number 2): no chords fit, and every contour is filled alone
+    check( makeUVSphere( 1.0f, 16, 16 ), makeUVSphere( 0.5f, 8, 8 ) );
+
+    // a prism over the polygon (0,0), (3,1), (3,0), (0,2), which crosses itself: one contour crossing itself
+    const VertCoords pts{ { 0, 0, 0 }, { 3, 1, 0 }, { 3, 0, 0 }, { 0, 2, 0 }, { 0, 0, 1 }, { 3, 1, 1 }, { 3, 0, 1 }, { 0, 2, 1 } };
+    const Triangulation t
+    {
+        { 0_v, 1_v, 5_v }, { 0_v, 5_v, 4_v }, { 1_v, 2_v, 6_v }, { 1_v, 6_v, 5_v },
+        { 2_v, 3_v, 7_v }, { 2_v, 7_v, 6_v }, { 3_v, 0_v, 4_v }, { 3_v, 4_v, 7_v },
+        { 0_v, 2_v, 1_v }, { 0_v, 3_v, 2_v }, { 4_v, 5_v, 6_v }, { 4_v, 6_v, 7_v },
+    };
+    const auto tilted = Plane3f::fromDirAndPt( Vector3f( 0.1f, 0.05f, 1 ).normalized(), Vector3f( 0, 0, 0.5f ) );
+    Mesh prism = Mesh::fromTriangles( pts, t );
+    for ( const auto& p : { tilted, -tilted } )
+        filled( prism, p );
+    // the prism inside out, whose inverted lobe (of area 2, the other one 0.5) is the larger one, is filled as well
+    prism.topology.flipOrientation();
+    for ( const auto& p : { tilted, -tilted } )
+        filled( prism, p );
+
+    // two hemispheres open at the rims, cut through both rims: a bridge edge closes each contour, and the rims stay two holes
+    Mesh hemi = makeUVSphere( 1.0f, 16, 16 );
+    trimWithPlane( hemi, TrimWithPlaneParams{ .plane = Plane3f::fromDirAndPt( Vector3f::plusZ(), Vector3f() ) } );
+    Mesh hemis = hemi;
+    hemi.transform( AffineXf3f::translation( Vector3f( 0, 0.5f, -0.2f ) ) );
+    hemis.addMesh( hemi );
+    const auto vertical = Plane3f::fromDirAndPt( Vector3f( 1, 0.05f, 0.03f ).normalized(), Vector3f() );
+    for ( const auto& p : { vertical, -vertical } )
+        filled( hemis, p, 2 );
 }
 
 }

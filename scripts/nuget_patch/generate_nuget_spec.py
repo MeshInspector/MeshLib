@@ -64,3 +64,29 @@ with open(Path(__file__).parent / "template.nuspec", 'r') as template_file:
 	)
 with open(SPEC_FILE, 'w') as f:
 	f.write(updated_nuspec)
+
+# the Wasm package for .NET: the directory of the Unity Wasm archive with native/emsdk-*/*/*.a,
+# the directory with emsdk-*/*/MeshLibC2.c (see wasm_longjmp_shim.py), and the directory with MRDotNet2Wasm.dll
+# the Emscripten version of the libraries in the package: the closest to the ones of .NET (see MeshLib.Wasm.targets)
+WASM_EMSDK = "emsdk-3.1.38"
+WASM_DIR = WORK_DIR / sys.argv[9]
+WASM_SRC_DIR = WORK_DIR / sys.argv[10]
+FILES = ""
+add_files( WORK_DIR / sys.argv[11], "lib/netstandard2.0/" )
+# not in runtimes/browser-wasm/native/: there are builds without and with threads, and only one of them may be linked
+libs = sorted((WASM_DIR / "native" / WASM_EMSDK).rglob("*.a"))
+srcs = sorted((WASM_SRC_DIR / WASM_EMSDK).rglob("MeshLibC2.c"))
+if not libs or not srcs:
+	sys.exit(f"no libraries or no MeshLibC2.c of {WASM_EMSDK}")
+for lib in libs:
+	FILES += f'\t\t<file src="{str(lib)}" target="{lib.parent.relative_to(WASM_DIR).as_posix()}/"></file>\n'
+for src in srcs:
+	FILES += f'\t\t<file src="{str(src)}" target="build/{src.parent.relative_to(WASM_SRC_DIR).as_posix()}/"></file>\n'
+with open(Path(__file__).parent / "template_wasm.nuspec", 'r') as template_file:
+	wasm_nuspec = Template(template_file.read()).substitute(
+		VERSION=VERSION,
+		COPYRIGHT=COPYRIGHT,
+		FILES=FILES
+	)
+with open(WORK_DIR / "PackageWasm.nuspec", 'w') as f:
+	f.write(wasm_nuspec)

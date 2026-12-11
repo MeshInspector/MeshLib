@@ -198,7 +198,7 @@ cmake --build example_plugin_build --config Release
 ## After install — quick sanity check
 
 Restart the host app and look at the log:
-- Windows: `%TEMP%\MeshInspector\Logs\MRLog_*.txt`
+- Windows: `%%TEMP%\MeshInspector\Logs\MRLog_*.txt`
 - Linux: `/tmp/MeshInspector/Logs/MRLog_*.txt`
 - macOS: `$TMPDIR/MeshInspector/Logs/MRLog_*.txt`
 

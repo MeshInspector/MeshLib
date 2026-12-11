@@ -40,6 +40,8 @@ DrawViewportWidgetsItem::DrawViewportWidgetsItem()
 {
     preDrawConnection_ = getViewerInstance().signals().preDrawSignal.connect( [this]
     {
+        if ( !ImGui::GetCurrentContext() )
+            return; // the viewer runs without a menu plugin
         for ( Viewport& viewport : getViewerInstance().viewport_list )
             handleViewport( viewport );
     } );

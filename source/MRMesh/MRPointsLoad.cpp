@@ -32,12 +32,10 @@ Expected<PointCloud> fromText( std::istream& in, const PointsLoadSettings& setti
 {
     MR_TIMER;
 
-    auto buf = readCharBuffer( in );
-    if ( !buf )
-        return unexpected( std::move( buf.error() ) );
+    MR_TRY_ASSIGN( buf, readCharBuffer( in ) );
 
-    auto bufData = buf->data();
-    auto bufSize = buf->size();
+    auto bufData = buf.data();
+    auto bufSize = buf.size();
     if ( hasBom( { bufData, bufSize } ) )
     {
         bufData += 3;
@@ -282,6 +280,7 @@ Expected<PointCloud> fromPly( std::istream& in, const PointsLoadSettings& settin
     {
         .colors = settings.colors,
         .normals = &res.normals,
+        .xf = settings.outXf,
         .callback = settings.callback,
         .telemetrySignal = settings.telemetrySignal
     };

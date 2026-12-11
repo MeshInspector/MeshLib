@@ -46,7 +46,7 @@ runs:
         fi
         if [ "$RUNNER_OS" = Windows ]; then
           curl -sSfL -o "$RUNNER_TEMP/jdk.zip" "$url"
-          unzip -q "$RUNNER_TEMP/jdk.zip" -d "$dir"
+          scripts/unzip.sh "$RUNNER_TEMP/jdk.zip" "$dir"
         else
           curl -sSfL "$url" | tar -xzf - -C "$dir"
         fi

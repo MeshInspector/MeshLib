@@ -75,15 +75,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "*.nupkg" --repo ${{ github.repository }} --clobber
+          scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "MeshLib_*.nupkg" --repo ${{ github.repository }} --clobber
 
       - name: Put package into local NuGet feed
         id: feed
         shell: bash
         run: |
-          pkg=$(ls MeshLib*.nupkg 2>/dev/null | head -n 1)
+          pkg=$(ls MeshLib_*.nupkg 2>/dev/null | head -n 1)
           if [ -z "$pkg" ]; then
-            echo "::error::No MeshLib*.nupkg file found"
+            echo "::error::No MeshLib_*.nupkg file found"
             exit 1
           fi
           pkgVersion=$(echo "$pkg" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
@@ -115,3 +115,70 @@ jobs:
             fi
           done
           exit $exitCode
+
+  # A .NET application for browser-wasm with the MeshLib.Wasm package, run in Node.js
+  nuget-wasm-consumer-test:
+    name: NuGet consumer test (browser-wasm, net10.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PROJECT_DIR: test_nuget/WasmTestProj
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # the project and scripts/retry.sh
+          sparse-checkout: |
+            test_nuget/WasmTestProj
+            scripts
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Install wasm-tools workload
+        # in the project directory: its global.json selects the SDK of the target framework,
+        # and wasm-tools of a newer SDK does not build for an older framework
+        working-directory: test_nuget/WasmTestProj
+        run: |
+          dotnet --version
+          ../../scripts/retry.sh -- dotnet workload install wasm-tools
+
+      - name: Download nuget package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "MeshLib.Wasm_*.nupkg" --repo ${{ github.repository }} --clobber
+
+      - name: Put package into local NuGet feed
+        id: feed
+        run: |
+          pkg=$(ls MeshLib.Wasm_*.nupkg | head -n 1)
+          pkgVersion=$(echo "$pkg" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+          if [ -z "$pkgVersion" ]; then
+            echo "::error::Cannot extract version from $pkg"
+            exit 1
+          fi
+          mkdir -p "$PROJECT_DIR/nuget_repo"
+          mv "$pkg" "$PROJECT_DIR/nuget_repo/MeshLib.Wasm.$pkgVersion.nupkg"
+          echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget-packages" >> "$GITHUB_ENV"
+          echo "package_version=$pkgVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Build consumer
+        # in the project directory, for its global.json
+        working-directory: test_nuget/WasmTestProj
+        run: |
+          set -o pipefail
+          dotnet --version
+          dotnet publish -c Release -p:MeshLibVersion=${{ steps.feed.outputs.package_version }} | tee publish.log
+          # a function without a P/Invoke wrapper fails only when it is called
+          if grep -q "warning WASM0001" publish.log; then
+            echo "::error::P/Invoke wrappers were not generated for some functions (WASM0001)"
+            exit 1
+          fi
+
+      - name: Run consumer
+        working-directory: test_nuget/WasmTestProj/bin/Release/net10.0/publish/wwwroot
+        run: node main.mjs

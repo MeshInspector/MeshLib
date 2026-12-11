@@ -72,6 +72,7 @@ TEST( MRMesh, GlobalRegistration )
 
     GlobalRegistrationParams params;
     params.samplingVoxelSize = 0.3f;
+    params.pairAttempts = 2; // RANSAC takes most of the time, and two attempts are enough to keep the best one
     auto res = globalRegistration( objs, params );
     ASSERT_TRUE( res.has_value() );
     checkParts( objs, *res, parts );
@@ -98,6 +99,7 @@ TEST( MRMesh, GlobalRegistrationPoints )
 
     GlobalRegistrationParams params;
     params.samplingVoxelSize = 0.3f;
+    params.pairAttempts = 1;
     auto res = globalRegistration( objs, params );
     ASSERT_TRUE( res.has_value() );
     checkParts( objs, *res, parts );

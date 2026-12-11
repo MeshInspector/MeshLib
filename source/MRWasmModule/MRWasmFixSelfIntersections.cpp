@@ -33,6 +33,7 @@ EMSCRIPTEN_BINDINGS( meshlib_fix_self_intersections )
         .property( "maxExpand", &SelfIntersections::Settings::maxExpand )
         .property( "subdivideEdgeLen", &SelfIntersections::Settings::subdivideEdgeLen )
         .property( "mimicPatch", &SelfIntersections::Settings::mimicPatch )
+        .property( "perComponent", &SelfIntersections::Settings::perComponent )
         .property( "callback",
             +[]( const SelfIntersections::Settings& ) -> SelfIntersectionsCallbackVal { return SelfIntersectionsCallbackVal( emscripten::val::undefined() ); },
             +[]( SelfIntersections::Settings& s, SelfIntersectionsCallbackVal cb ) { s.callback = Wasm::jsToCppCallback( cb ); } );

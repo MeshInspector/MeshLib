@@ -1,4 +1,5 @@
 #include "MRPointCloudTriangulationHelpers.h"
+#include "MRAtan2.h"
 #include "MRMeshDelone.h"
 #include "MRVector3.h"
 #include "MRPointCloud.h"
@@ -465,7 +466,7 @@ void FanOptimizer::init_()
         double sign = 1.0;
         if ( dot( crossProd, plane_.n ) < 0 )
             sign = -1.0;
-        fanData_.cacheAngleOrder[i] = { std::atan2( sign * crossProd.length() ,dot( vec,baseVec ) ),i };
+        fanData_.cacheAngleOrder[i] = { MR::atan2( sign * crossProd.length() ,dot( vec,baseVec ) ),i };
     }
 
     // sort candidates

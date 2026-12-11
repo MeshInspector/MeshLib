@@ -49,7 +49,8 @@ struct MR_BIND_IGNORE PreciseCutPoint
 /// or away from them if the triangles of another edge defined alike are in the angle between its own ones, so that the contours of two edges
 /// whose sheets touch along the segment without crossing do not cross either, while those of crossing sheets do;
 /// a crossing of two cuts is the point where the perturbed planes of the triangle and of the two cuts meet, so it is on the side
-/// of every other plane that the perturbation puts it on, as a vertex is;
+/// of every other plane that the perturbation puts it on, as a vertex is, unless the cuts are by triangles with a common edge:
+/// then it is the crossing of that edge moved by the shifts of the edges of the cuts along them, defined alike with the crossings of those edges;
 /// the sweep goes over the projection of the perturbed triangle on the plane of the two axes least aligned with its normal
 /// (dropping the axis of the largest component of the normal, the first one of equal components, or the axis of the leading
 /// term of the perturbed normal if the exact one is zero), meeting the points in the order of one linear functional,
@@ -85,8 +86,9 @@ public:
     /// cross the plane of its triangle, two cuts by the same triangle (with three common vertex ids, while distinct triangles in one plane
     /// give two parallel cuts, which cross as said above), a cut along a side or by this triangle (by a triangle with two or three corners
     /// of this triangle), two cuts whose crossing is another point also after the perturbation (by triangles with a common corner of this
-    /// triangle, or with two common vertices, whose edge they cross where it crosses this triangle), and two cuts that stay parallel
-    /// after the perturbation or whose crossing goes to infinity as it vanishes are failures (see failed)
+    /// triangle, which they cross at), and two cuts that stay parallel after the perturbation or whose crossing goes to infinity as it vanishes
+    /// are failures (see failed); two cuts by triangles with a common edge cross where that edge crosses this triangle, moved by the shifts
+    /// of the edges along the cuts (see CutTrianglePredicates)
     MRMESH_API void addPoint( VertId v, const PreciseCutPoint & p );
 
     /// whether point p comes before point q along the sweep: a strict total order, unless reset or addPoint failed (see failed)
@@ -101,7 +103,10 @@ public:
     /// whether triangle abc of distinct points is counterclockwise in the projection, for any three points: the first rule that applies
     /// decides, of the rounded coordinates (if their errors cannot change the sign), a side through two of the points, and, with the answers
     /// kept till reset since the sweep asks about the same triangles often, a plane line through two of them (the lines of ccwByLines),
-    /// the exact positions, and the expansion of the perturbation; where several rules apply, they agree
+    /// the exact positions, and the expansion of the perturbation; where several rules apply, they agree; the shifts of the edges of two points
+    /// defined alike decide their triangles with a third point (see ccwByLines), and a crossing of two cuts by triangles with a common edge
+    /// is on the line of each cut at every stage, with the crossing of the edge of that cut and the other such crossings of it, so the side
+    /// of the third point of the plane of the cut decides the triangle of two of them, and the bulge that of three
     [[nodiscard]] MRMESH_API bool ccw( VertId a, VertId b, VertId c ) const;
 
     /// the same as ccw, decided by a line through two of the points known from their definitions, as the ends of every edge
@@ -112,13 +117,17 @@ public:
     /// a crossing of two cuts is on both of them;
     /// the points on one side stay on one line after the perturbation, and they are taken
     /// as bulging inward a little, so three of them make a counterclockwise triangle if they come in the order
-    /// from vertex i+1 to vertex i of side i, up to a cyclic shift; so are the points on a cut with a crossing of two cuts among them,
-    /// as the pieces of a cut split at its crossings are, bulging to the left of the cut in the direction that the sweep goes along it;
+    /// from vertex i+1 to vertex i of side i, up to a cyclic shift; so are the points on a cut with a crossing of two cuts among them
+    /// (not counting one by triangles with a common edge), as the pieces of a cut split at its crossings are, bulging to the left of the cut
+    /// in the direction that the sweep goes along it;
     /// where the line has the third point too otherwise, two of the points are defined alike in valid input, and the shifts of their edges decide;
     /// with a crossing of two cuts among the points, the first-order term of the shifts decides before the bulge, since only the shifts
     /// move those two apart (a failure if that term is zero, as with the difference of the shifts along the cut also after the perturbation,
-    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line);
-    /// nullopt if no two of the points are on a known line
+    /// and so for a third point that is not a crossing of two cuts too, if a crossing of two cuts is on the line, but not for two points
+    /// on a cut of a crossing at their common edge among them, where the bulge decides, or the second-order term without a crossing of two
+    /// cuts on the line); the rule of ccw for a crossing of two cuts by triangles with a common edge applies here only where a line goes
+    /// through two of the points;
+    /// nullopt if no two of the points are on a known line, as two crossings of one segment are not
     [[nodiscard]] MRMESH_API std::optional<bool> ccwByLines( VertId a, VertId b, VertId c ) const;
 
     /// the same as ccw found by expanding the perturbation alone, which is slow, while ccw decides most triangles by faster rules;
@@ -132,16 +141,19 @@ public:
 
     /// whether the input broke a precondition that reset or addPoint checks, or a predicate met points it cannot tell apart: two points
     /// defined alike that the shifts of their edges do not tell apart (a vertex twice, crossings of a side, crossings without wedges or
-    /// with the same one, or with the segment parallel to the triangle before the perturbation, as with a zero normal, or crossings of
-    /// the same two cuts), three points defined alike with their shifts on one line, two points defined alike on a known line (see ccwByLines)
+    /// with the same one, crossings of the same two cuts, or a crossing of two cuts by triangles with a common edge without exactly one
+    /// crossing of the edge of each of them, with the third vertex of that triangle in its wedge), three points defined alike with their shifts
+    /// on one line but not on the line of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
-    /// the perturbation, three points off the sides on one line also after the perturbation and without a crossing of two cuts among them
-    /// (as three crossings of one cut by edges, while valid input has two at most, apart from points defined alike), or points whose expansion
-    /// of the perturbation reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation); it stays set till reset; the caller checks
-    /// it after the addPoint calls and calls no predicate on the point of a failed addPoint, since they take the points as valid (less may be
-    /// cyclic then, and Debug asserts may fire), while predicates on the other points stay callable; a failure that a predicate finds leaves
-    /// the predicates callable, with arbitrary answers that the caller discards, and less a strict total order (points defined alike compare
-    /// alike with every other point, and by their ids with one another if their shifts do not tell them apart)
+    /// the perturbation, unless it is a cut of a crossing at their common edge among them (see ccw), three points off the sides on one line
+    /// also after the perturbation and without a crossing of two cuts among them (as three crossings of one cut by edges, while valid input
+    /// has two at most, apart from points defined alike), or points whose expansion of the perturbation, also of the shifts of points
+    /// defined alike, reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation);
+    /// it stays set till reset; the caller checks it after the addPoint calls and calls no predicate on the point of a failed addPoint, since
+    /// they take the points as valid (less may be cyclic then, and Debug asserts may fire), while predicates on the other points stay callable;
+    /// a failure that a predicate finds leaves the predicates callable, with arbitrary answers that the caller discards, and less a strict total
+    /// order (points defined alike compare alike with every other point, and with one another by their shifts, or where those do not tell them
+    /// apart, those with a shift first and then by their ids)
     [[nodiscard]] MRMESH_API bool failed() const;
 
 private:
@@ -174,6 +186,7 @@ private:
     std::optional<Vector2i> perturbedDirection_( VertId p, VertId q, bool alike ) const;
     std::optional<Vector2i> shiftDirection_( VertId p, VertId q ) const;
     std::optional<Shift> shift_( VertId p ) const;
+    Vector3i64 shiftNormal_() const;
     std::optional<Line> commonLine_( VertId p, VertId q, bool withVertex ) const;
     Vector2i lineDirection_( const Line & l ) const;
     bool along_( const Vector2i & dir, VertId p, VertId q ) const;

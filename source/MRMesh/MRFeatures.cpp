@@ -1,5 +1,6 @@
 #include "MRFeatures.h"
 
+#include "MRMesh/MRAtan2.h"
 #include "MRMesh/MRCircleObject.h"
 #include "MRMesh/MRConeObject.h"
 #include "MRMesh/MRCylinderObject.h"
@@ -1204,7 +1205,7 @@ AffineXf3d align( const AlignPair& primary, const AlignParams& params )
     else
         for ( const auto& l : locators )
             addSpin( alignCenter( l.moving ) - om, alignCenter( l.fixed ) - of );
-    rot = Matrix3d::rotation( df, std::atan2( s, c ) ) * rot;
+    rot = Matrix3d::rotation( df, MR::atan2( s, c ) ) * rot;
     if ( params.freeDofs ) // free spin, and translation along planes without locators
         *params.freeDofs = ( spinSet ? 0 : 1 ) + ( planes && locators.empty() ? 2 : 0 );
 

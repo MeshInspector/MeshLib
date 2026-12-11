@@ -38,6 +38,9 @@ on:
       windows_x64_config_matrix:
         description: "Config matrix for Windows builds"
         value: ${{ jobs.prepare-config.outputs.windows_x64_config_matrix }}
+      macos_config_matrix:
+        description: "Config matrix for macOS builds"
+        value: ${{ jobs.prepare-config.outputs.macos_config_matrix }}
       update_doc:
         description:
         value: ${{ jobs.prepare-config.outputs.tag-update-doc == 'true' || jobs.prepare-config.outputs.tag-update-doc-only == 'true' }}
@@ -89,6 +92,7 @@ jobs:
       need-linux-vcpkg-rebuild: ${{ steps.select-vcpkg-docker-image-tag.outputs.need_rebuild }}
       ubuntu_config_matrix: ${{ steps.set-ubuntu-matrix.outputs.matrix }}
       windows_x64_config_matrix: ${{ steps.set-windows-x64-matrix.outputs.matrix }}
+      macos_config_matrix:      ${{ steps.set-macos-matrix.outputs.matrix }}
       vcpkg-docker-image-tag:   ${{ steps.select-vcpkg-docker-image-tag.outputs.image_tag }}
       windows-changes:          ${{ steps.windows-changes.outputs.src }}
       # Read PR labels live; github.event.pull_request.labels is a
@@ -199,7 +203,7 @@ jobs:
 
       # install helper utility for Python version management
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Check for errors
         run: uvx --python 3.12 pre-commit run --all-files --hook-stage manual
@@ -240,11 +244,16 @@ jobs:
           fi
           echo "image_tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
 
-          if [ "${CAN_PUSH_DOCKER_TAGS}" != "true" ] || scripts/devops/sync_docker_image_tags.sh linux "${IMAGE_TAG}"; then
-            echo "need_rebuild=false" >> $GITHUB_OUTPUT
-          else
-            echo "need_rebuild=true" >> $GITHUB_OUTPUT
+          # exit code 1: some image must be built; any other failure (the registry does not answer) fails the job
+          rc=0
+          if [ "${CAN_PUSH_DOCKER_TAGS}" = "true" ]; then
+            scripts/devops/sync_docker_image_tags.sh linux "${IMAGE_TAG}" || rc=$?
           fi
+          case "${rc}" in
+            0) echo "need_rebuild=false" >> $GITHUB_OUTPUT ;;
+            1) echo "need_rebuild=true" >> $GITHUB_OUTPUT ;;
+            *) exit "${rc}" ;;
+          esac
 
       - name: Select vcpkg Docker image tag
         id: select-vcpkg-docker-image-tag
@@ -256,11 +265,16 @@ jobs:
           fi
           echo "image_tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
 
-          if [ "${CAN_PUSH_DOCKER_TAGS}" != "true" ] || scripts/devops/sync_docker_image_tags.sh linux-vcpkg "${IMAGE_TAG}"; then
-            echo "need_rebuild=false" >> $GITHUB_OUTPUT
-          else
-            echo "need_rebuild=true" >> $GITHUB_OUTPUT
+          # exit code 1: some image must be built; any other failure (the registry does not answer) fails the job
+          rc=0
+          if [ "${CAN_PUSH_DOCKER_TAGS}" = "true" ]; then
+            scripts/devops/sync_docker_image_tags.sh linux-vcpkg "${IMAGE_TAG}" || rc=$?
           fi
+          case "${rc}" in
+            0) echo "need_rebuild=false" >> $GITHUB_OUTPUT ;;
+            1) echo "need_rebuild=true" >> $GITHUB_OUTPUT ;;
+            *) exit "${rc}" ;;
+          esac
 
       - name: Checkout full history
         if: ${{ env.upload_artifacts == 'true' }}
@@ -401,3 +415,7 @@ jobs:
             "$MATRIX_FILE" > tmp.json
 
           echo "matrix=$(jq -c . tmp.json)" >> $GITHUB_OUTPUT
+
+      - name: Set matrix for macos builds
+        id: set-macos-matrix
+        run: echo "matrix=$(jq -c . .github/workflows/matrix/macos-config.json)" >> $GITHUB_OUTPUT

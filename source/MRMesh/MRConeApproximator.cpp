@@ -1,4 +1,5 @@
 #include "MRConeApproximator.h"
+#include "MRAtan2.h"
 #include "MRBestFit.h"
 #include "MRConstants.h"
 #include "MRParallelFor.h"
@@ -8,6 +9,7 @@
 #include <Eigen/SVD>
 
 #include <algorithm>
+#include <limits>
 
 // The initial cone is found as in https://www.geometrictools.com/Documentation/LeastSquaresFitting.pdf pages 45-51,
 // and then it is refined by refineCone, which minimizes the distances from the points to the cone.
@@ -22,7 +24,9 @@ namespace
 template <typename T>
 void refine( const Vector<Vector3d>& points, Cone3<T>& cone, size_t maxPoints )
 {
-    const auto res = refineCone( points, Cone3d( Line3d( Vector3d( cone.apex() ), Vector3d( cone.direction() ) ), cone.angle, cone.height ), maxPoints );
+    // the result is rounded to T, which limits the distance to the apex (see refineCone)
+    const auto res = refineCone( points, Cone3d( Line3d( Vector3d( cone.apex() ), Vector3d( cone.direction() ) ), cone.angle, cone.height ),
+        maxPoints, std::numeric_limits<T>::epsilon() );
     cone.apex() = Vector3<T>( res.apex() );
     cone.direction() = Vector3<T>( res.direction() ).normalized();
     cone.angle = T( res.angle );
@@ -258,7 +262,7 @@ Cone3<T> Cone3Approximation<T>::computeInitialCone_( const std::vector<MR::Vecto
 
     // Using trigonometry and right triangles, compute the tangent function of the cone angle.
     T tanAngle = rRange / hRange;
-    coneAngle = std::atan2( rRange, hRange );
+    coneAngle = MR::atan2( rRange, hRange );
 
     // Compute the cone vertex.
     T offset = rMax / tanAngle - hMax;

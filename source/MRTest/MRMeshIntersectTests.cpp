@@ -130,11 +130,17 @@ TEST( MRMesh, MeshIntersectAsBruteForce )
         if ( int( f ) % 3 != 0 )
             region.set( f );
 
+    // Debug, where the brute force is slow, casts a quarter of the rays
+#ifdef NDEBUG
+    constexpr int cNumRays = 2000;
+#else
+    constexpr int cNumRays = 500;
+#endif
     const FaceBitSet * regions[] = { nullptr, &region };
     for ( const FaceBitSet * reg : regions )
     {
         int numHits = 0;
-        for ( int i = 0; i < 2000; ++i )
+        for ( int i = 0; i < cNumRays; ++i )
         {
             // origins inside and outside of the sphere, some directions along the axes
             const Vector3f org( std::sin( i * 0.37f ) * 1.5f, std::cos( i * 0.53f ) * 1.5f, std::sin( i * 0.71f + 1 ) * 1.5f );
@@ -167,7 +173,7 @@ TEST( MRMesh, MeshIntersectAsBruteForce )
             const auto anyHit = rayMeshIntersect( { mesh, reg }, line, 0.0f, FLT_MAX, nullptr, false );
             EXPECT_TRUE( anyHit );
         }
-        EXPECT_GT( numHits, 200 );
+        EXPECT_GT( numHits, cNumRays / 10 );
     }
 }
 

@@ -26,12 +26,16 @@ jobs:
   unity-nuget-test:
     name: Unity test (${{ matrix.os }})
     # Safety net; the editor steps below carry their own tighter timeouts.
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.webgl && 120 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         os: [ windows-latest, ubuntu-24.04, macos-latest, macos-15-intel ]
+        include:
+          # After the test, this job also builds a WebGL player with the Unity Wasm archive.
+          - os: ubuntu-24.04
+            webgl: true
     runs-on: ${{ matrix.os }}
     env:
       UNITY_PROJECT: test_unity/NugetTestProj
@@ -47,20 +51,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{ inputs.release_tag }} --pattern "*.nupkg" --repo ${{ github.repository }} --clobber
+          gh release download ${{ inputs.release_tag }} --pattern "MeshLib_*.nupkg" --repo ${{ github.repository }} --clobber
 
       - name: Put package into local NuGet feed
         shell: pwsh
         run: |
-          $pkg = Get-ChildItem -Filter "MeshLib*.nupkg" | Select-Object -First 1
+          $pkg = Get-ChildItem -Filter "MeshLib_*.nupkg" | Select-Object -First 1
           if (!$pkg) {
-            Write-Error "No MeshLib*.nupkg file found"
+            Write-Error "No MeshLib_*.nupkg file found"
             exit 1
           }
           $matches = $null
           $foundVersion = $pkg.Name -match '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
           if (!$foundVersion) {
-            Write-Error "Cannot extract version from MeshLib*.nupkg"
+            Write-Error "Cannot extract version from MeshLib_*.nupkg"
             exit 1
           }
           $pkgVersion = $matches[0]
@@ -103,9 +107,10 @@ jobs:
         # The one step with a live external dependency (Unity CDN); a hung
         # download should fail fast, not eat the job budget.
         timeout-minutes: 25
-        uses: buildalon/unity-setup@18c7d51d061b76c0a24598b6d422e7e9b770d9bb # v3.0.4
+        uses: buildalon/unity-setup@f8b5cb66673eea106a96e46e41d7eb52b1716366 # v3.0.7
         with:
           version-file: ${{ env.UNITY_PROJECT }}/ProjectSettings/ProjectVersion.txt
+          build-targets: ${{ matrix.webgl && 'WebGL' || '' }}
 
       - name: Activate Unity license
         # The manual .ulf flow no longer offers personal licenses, so drive
@@ -216,6 +221,66 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content unity-test.log -ErrorAction SilentlyContinue
+
+      # The WebGL player with the Unity Wasm archive: its static libraries must link into the player.
+      # The archive comes after the test, because its assembly has the same types as the one of the package.
+      - name: Add the Wasm archive
+        if: ${{ matrix.webgl }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_unity-wasm.zip" --repo ${{ github.repository }} --clobber
+          $dir = Join-Path $env:UNITY_PROJECT "Assets/MeshLibWasm"
+          Expand-Archive -Path (Get-ChildItem meshlib_*_unity-wasm.zip) -DestinationPath $dir
+          Get-ChildItem $dir -Depth 3 | ForEach-Object { $_.FullName }
+
+      - name: Select Wasm plugins for WebGL
+        if: ${{ matrix.webgl }}
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $unityArgs = @(
+            "-batchmode", "-nographics", "-quit",
+            "-projectPath", (Join-Path $env:GITHUB_WORKSPACE $env:UNITY_PROJECT),
+            "-executeMethod", "MeshLibWebGLBuild.ConfigurePlugins",
+            "-logfile", (Join-Path $env:GITHUB_WORKSPACE "unity-webgl-plugins.log")
+          )
+          $proc = Start-Process -FilePath $env:UNITY_EDITOR_PATH -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+          Select-String -Path unity-webgl-plugins.log -Pattern "MeshLibWebGLBuild|error CS|Exception" | ForEach-Object { $_.Line }
+          Write-Output "Unity exit code: $($proc.ExitCode)"
+          exit $proc.ExitCode
+
+      - name: Build WebGL player
+        if: ${{ matrix.webgl }}
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          # with the default limit of 1024 open files the editor aborts in ToFileDescriptor() while compiling scripts for WebGL
+          $openFiles = bash -c 'ulimit -Hn'
+          prlimit --pid $PID --nofile="${openFiles}:${openFiles}"
+          $unityArgs = @(
+            "-batchmode", "-nographics", "-quit",
+            "-projectPath", (Join-Path $env:GITHUB_WORKSPACE $env:UNITY_PROJECT),
+            "-buildTarget", "WebGL",
+            "-executeMethod", "MeshLibWebGLBuild.Build",
+            "-logfile", (Join-Path $env:GITHUB_WORKSPACE "unity-webgl-build.log")
+          )
+          $proc = Start-Process -FilePath $env:UNITY_EDITOR_PATH -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+          Write-Output "Unity exit code: $($proc.ExitCode)"
+          Get-ChildItem (Join-Path $env:UNITY_PROJECT "Builds/WebGL") -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Length) $($_.FullName)" }
+          if ($proc.ExitCode -eq 0 -and -not (Get-ChildItem (Join-Path $env:UNITY_PROJECT "Builds/WebGL/Build") -Filter "*.wasm" -ErrorAction SilentlyContinue)) {
+            Write-Error "No .wasm file in the WebGL build"
+            exit 1
+          }
+          exit $proc.ExitCode
+
+      - name: Print WebGL editor logs
+        if: ${{ always() && matrix.webgl }}
+        shell: pwsh
+        run: |
+          Get-Content unity-webgl-plugins.log -ErrorAction SilentlyContinue
+          Get-Content unity-webgl-build.log -ErrorAction SilentlyContinue
 
       - name: Return Unity license
         if: always()

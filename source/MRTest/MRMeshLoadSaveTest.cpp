@@ -23,6 +23,7 @@
 #include <MRMesh/MRPointsLoad.h>
 #include <MRMesh/MRObjectLoad.h>
 #include <MRMesh/MRObjectSave.h>
+#include <MRMesh/MRObjectsAccess.h>
 #include <MRMesh/MRStringConvert.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <MRMesh/MRphmap.h>
@@ -259,6 +260,78 @@ TEST(MRMesh, TriMeshSaveAllFormats)
     EXPECT_GT( std::filesystem::file_size( dir / "region.3mf" ), 0 );
 }
 
+TEST(MRMesh, SaveScene3mf)
+{
+    const auto mesh = Mesh::fromTriangles(
+        VertCoords{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } },
+        Triangulation{ { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v } } );
+
+    Object root;
+    EXPECT_FALSE( serializeObjectTreeTo3mf( root, "empty.3mf" ).has_value() );
+
+    auto a = std::make_shared<ObjectMesh>();
+    a->setName( "A <&> \"a\"" );
+    a->setMesh( std::make_shared<Mesh>( mesh ) );
+    a->setFrontColor( Color( 10, 20, 30 ), false );
+    // rotation with non-uniform scaling, which does not commute with the translation of the child
+    a->setXf( AffineXf3f( Matrix3f( { 0, -2, 0 }, { 1, 0, 0 }, { 0, 0, 3 } ), { 1, 2, 3 } ) );
+    root.addChild( a );
+
+    auto b = std::make_shared<ObjectMesh>();
+    b->setName( "B" );
+    b->setMesh( std::make_shared<Mesh>( mesh ) );
+    b->setFacesColorMap( FaceColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ) } );
+    b->setColoringType( ColoringType::FacesColorMap );
+    b->setXf( AffineXf3f::translation( { 4, 0, 5 } ) );
+    a->addChild( b );
+
+    auto c = std::make_shared<ObjectMesh>();
+    c->setName( "C" );
+    c->setMesh( std::make_shared<Mesh>( mesh ) );
+    c->setVertsColorMap( VertColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ), Color( 0, 0, 255 ), Color( 255, 255, 0 ) } );
+    c->setColoringType( ColoringType::VertsColorMap );
+    root.addChild( c );
+
+    // the object without triangles is not saved
+    auto empty = std::make_shared<ObjectMesh>();
+    empty->setName( "Empty" );
+    empty->setMesh( std::make_shared<Mesh>() );
+    root.addChild( empty );
+
+    UniqueTemporaryFolder dir;
+    ASSERT_TRUE( dir );
+    const auto file = dir / "scene.3mf";
+    ASSERT_TRUE( SceneSave::getSceneSaver( "*.3mf" ) );
+    const auto saved = ObjectSave::toAnySupportedSceneFormat( root, file, { { .lengthUnit = LengthUnit::inches } } );
+    ASSERT_TRUE( saved.has_value() ) << saved.error();
+
+    const auto loader = SceneLoad::getSceneLoader( "*.3mf" );
+    if ( !loader )
+        return; // built without XML support
+    const auto loaded = loader( file, {} );
+    ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+    EXPECT_EQ( loaded->lengthUnit, LengthUnit::inches );
+    const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
+    ASSERT_EQ( objs.size(), 3 );
+
+    EXPECT_EQ( objs[0]->name(), a->name() );
+    EXPECT_EQ( objs[0]->xf(), a->worldXf() );
+    EXPECT_EQ( objs[0]->getFrontColor( false ), a->getFrontColor( false ) );
+    EXPECT_EQ( objs[0]->meshPtr()->points, mesh.points );
+    EXPECT_EQ( objs[0]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[1]->name(), b->name() );
+    EXPECT_EQ( objs[1]->xf(), b->worldXf() );
+    EXPECT_EQ( objs[1]->getColoringType(), ColoringType::FacesColorMap );
+    EXPECT_EQ( objs[1]->getFacesColorMap(), b->getFacesColorMap() );
+    EXPECT_EQ( objs[1]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[2]->name(), c->name() );
+    EXPECT_EQ( objs[2]->xf(), c->worldXf() );
+    EXPECT_EQ( objs[2]->getColoringType(), ColoringType::VertsColorMap );
+    EXPECT_EQ( objs[2]->getVertsColorMap(), c->getVertsColorMap() );
+}
+
 TEST(MRMesh, LoadPlyDuplicatingNonManifoldVertices)
 {
     // two closed triangle fans sharing only the central vertex #0
@@ -321,6 +394,38 @@ TEST(MRMesh, LoadPlyPointCloud)
     ASSERT_TRUE( loadRes.has_value() );
     EXPECT_EQ( loadRes->points.size(), 2 );
     EXPECT_EQ( loadRes->topology.numValidFaces(), 0 );
+}
+
+TEST(MRMesh, LoadPlyDoubleCoordsWithXf)
+{
+    // a square with side 10.01 far from the origin, stored as doubles
+    const Vector3d ps[4] = { { 1000000, 2000000, 0 }, { 1000010.01, 2000000, 0 }, { 1000010.01, 2000010.01, 0 }, { 1000000, 2000010.01, 0 } };
+    std::string file = "ply\nformat ascii 1.0\nelement vertex 4\nproperty double x\nproperty double y\nproperty double z\n"
+        "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
+    for ( const auto & p : ps )
+        file += fmt::format( "{} {} {}\n", p.x, p.y, p.z );
+    file += "4 0 1 2 3\n";
+
+    auto checkPoints = [&] ( const VertCoords & points, const AffineXf3f & xf )
+    {
+        ASSERT_EQ( points.size(), 4 );
+        EXPECT_NE( xf, AffineXf3f{} );
+        for ( VertId v( 0 ); v < 4; ++v )
+            EXPECT_LT( ( Vector3d( xf.b ) + Vector3d( points[v] ) - ps[v] ).length(), 1e-5 );
+    };
+
+    AffineXf3f xf;
+    std::istringstream meshIn( file );
+    auto mesh = MeshLoad::fromPly( meshIn, { .xf = &xf } );
+    ASSERT_TRUE( mesh.has_value() );
+    EXPECT_NEAR( mesh->area(), 10.01 * 10.01, 1e-4 );
+    checkPoints( mesh->points, xf );
+
+    AffineXf3f pointsXf;
+    std::istringstream pointsIn( file );
+    auto cloud = PointsLoad::fromPly( pointsIn, { .outXf = &pointsXf } );
+    ASSERT_TRUE( cloud.has_value() );
+    checkPoints( cloud->points, pointsXf );
 }
 
 TEST(MRMesh, LoadAsTriMeshAllFormats)
@@ -943,6 +1048,65 @@ TEST(MRMesh, SaveObjSolidColor)
     ASSERT_TRUE( res.has_value() );
     ASSERT_EQ( res->objs.size(), 1 );
     EXPECT_EQ( frontColor( res->objs[0] ), solid );
+}
+
+// libpng reports an error in the data by longjmp, and aborts the program if it is not ready for that
+TEST(MRMesh, LoadSaveBadPng)
+{
+    if ( !ImageSave::getImageSaver( "*.png" ) || !ImageLoad::getImageLoader( "*.png" ) )
+    {
+        GTEST_SKIP() << "PNG format is not supported in this build";
+    }
+
+    UniqueTemporaryFolder dir;
+    const Image image{ .pixels = { Color::red(), Color::green(), Color::blue(), Color::white() }, .resolution = { 2, 2 } };
+    ASSERT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good.png" ).has_value() );
+    std::string good;
+    {
+        std::ifstream in( dir / "good.png", std::ios::binary );
+        good.assign( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
+    }
+    ASSERT_GT( good.size(), size_t( 8 + 25 + 12 + 12 ) ); // signature, IHDR, IDAT, IEND
+
+    auto load = [&]( const std::string& data )
+    {
+        {
+            std::ofstream out( dir / "test.png", std::ios::binary );
+            out << data;
+        }
+        return ImageLoad::fromAnySupportedFormat( dir / "test.png" );
+    };
+
+    auto res = load( good );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_EQ( res->resolution, image.resolution );
+    EXPECT_EQ( res->pixels, image.pixels );
+
+    // several times each: a failed loading must leave nothing behind
+
+    // cut inside the header chunk, and inside the pixel data
+    for ( size_t size : { size_t( 20 ), good.size() - 20, size_t( 20 ) } )
+    {
+        EXPECT_FALSE( load( good.substr( 0, size ) ).has_value() ) << size;
+    }
+
+    // wrong checksum of the header chunk, and wrong compressed pixels
+    for ( size_t pos : { size_t( 30 ), good.size() - 20, size_t( 30 ) } )
+    {
+        auto bad = good;
+        bad[pos] = char( bad[pos] ^ 0x55 );
+        EXPECT_FALSE( load( bad ).has_value() ) << pos;
+    }
+
+    res = load( good );
+    EXPECT_TRUE( res.has_value() );
+
+    // libpng does not write images with zero size
+    for ( int i = 0; i < 2; ++i )
+    {
+        EXPECT_FALSE( ImageSave::toAnySupportedFormat( Image{}, dir / "empty.png" ).has_value() );
+    }
+    EXPECT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good2.png" ).has_value() );
 }
 
 TEST(MRMesh, LoadObjWithTexture)

@@ -3,17 +3,21 @@ var mouseState = [0, 0, 0];
 var touchId = [-1, -1];
 var reinterpretEvent = false;
 var pointerSize = 0;
+// the text last copied in the app or pasted with Ctrl/Cmd+V, read by GetClipboardText
+var clipboardText = "";
 
 var overrideKeyDown = function (event) {
     GLFW.onKeydown(event);
-    // suppress some browser hotkeys
-    if (event.key == "F1" || event.key == "F2" || event.key == "F3" || event.key == "F4" || event.ctrlKey || event.metaKey)
+    // suppress some browser hotkeys, but not Ctrl/Cmd+V (key code 86, as GLFW reads it), which fires the paste event
+    if (event.key == "F1" || event.key == "F2" || event.key == "F3" || event.key == "F4" || ((event.ctrlKey || event.metaKey) && event.keyCode != 86))
         event.preventDefault();
 }
 
 var updateKeyEvents = function () {
     window.removeEventListener("keydown", GLFW.onKeydown, true);
     window.addEventListener("keydown", overrideKeyDown, true);
+    // the only way to read the browser clipboard without a permission prompt; the app reads the text on its next frame
+    window.addEventListener("paste", (event) => { clipboardText = event.clipboardData.getData('text/plain'); });
 }
 
 var keyboardEventsArePresent = true;

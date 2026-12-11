@@ -25,8 +25,7 @@ The NuGet package ships prebuilt native libraries, so your OS and CPU architectu
 |---|---|---|
 | Windows | x64, Arm64 | Windows 10 |
 | Linux | x64, Arm64 | glibc 2.28+ — e.g. Ubuntu 20.04+, Debian 10+, RHEL/Rocky/AlmaLinux 8+, Fedora 29+ |
-| macOS | Arm64 (Apple silicon) | macOS 14 |
-| macOS | x64 (Intel) | macOS 15 |
+| macOS | x64 (Intel), Arm64 (Apple silicon) | macOS 12 |
 
 > [!NOTE]
 > On Windows on Arm, .NET 5 and newer resolve `win-arm64` by themselves. A **.NET Framework**
@@ -37,10 +36,6 @@ The NuGet package ships prebuilt native libraries, so your OS and CPU architectu
 On **Linux** no extra system packages are required: beyond the C and C++ runtimes the libraries need only
 `libexpat1` and `zlib1g`, which a standard desktop or server install already provides. Every other dependency
 is bundled in the package.
-
-On **macOS** the floor differs by architecture: part of the file-format libraries in the x64 runtime are built
-against a newer SDK, so on an Intel Mac running macOS 14 the core API loads but the extra formats (E57, LAZ,
-CTM) fail.
 
 ### .NET SDK
  - Install the latest version of the [.NET SDK](https://dotnet.microsoft.com/download) from the .NET website.
@@ -207,14 +202,14 @@ and a `cube.stl` of about 700 bytes appears in the working directory.
 
 ## Package Size and Native Runtimes {#MeshLibCSharpPackageSize}
 
-The NuGet package carries prebuilt native libraries for **all six** supported platforms, so it is large: 200+ MB Nuget download, 700+ MB copied to the build directory by default.
+The NuGet package carries prebuilt native libraries for **all six** supported platforms, so it is large: about 170 MB NuGet download, about 530 MB copied to the build directory by default (measured with MeshLib 3.2.0.75).
 
 For deployment, you might wish to publish for a single RID (single platform), which omits the unnecessary libraries for other platforms, e.g.:
 ```cmd
 dotnet publish -r linux-x64 --self-contained false
 ```
 
-This copies only about 180 MB of libraries to the output directory, as opposed to 700+ MB.
+This copies only about 125 MB to the output directory (about 80 MB for `win-x64`), as opposed to about 530 MB.
 
 Supported platform IDs are: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`.
 
@@ -264,7 +259,7 @@ When installing from a local directory, NuGet extracts the package into its glob
 ```sh
 rm -rf ~/.nuget/packages/meshlib
 ```
-On Windows, delete `%USERPROFILE%\.nuget\packages\meshlib`.
+On Windows, delete `%%USERPROFILE%\.nuget\packages\meshlib`.
 
 
 ## Try MeshLib with C# Examples

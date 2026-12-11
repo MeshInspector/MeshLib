@@ -11,6 +11,7 @@
 #include <MRMesh/MRObjectMeshData.h>
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRBox.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRQuadraticForm.h>
 #include <map>
@@ -428,6 +429,20 @@ TEST( MRMesh, MeshDecimateOtherEnd )
     EXPECT_EQ( mesh.points[3_v], points[3_v] );
 }
 
+TEST( MRMesh, MeshDecimateFlipRetry )
+{
+    // on this noisy torus a flip element becomes a collapse in the cheaper end, which fails,
+    // and the retry in the other end becomes the same flip again; decimation used to repeat it forever
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3 } );
+    EXPECT_GT( res.facesDeleted, 0 );
+}
+
 TEST( MRMesh, DecimateFixedBoundary )
 {
     // half of a torus, whose two boundary circles shall stay unchanged
@@ -661,6 +676,31 @@ TEST( MRMesh, MeshDecimateNoFold )
     decimateMesh( mesh, settings );
     for ( auto ue : undirectedEdges( mesh.topology ) )
         EXPECT_GT( dot( mesh.normal( mesh.topology.left( ue ) ), mesh.normal( mesh.topology.right( ue ) ) ), -0.5f );
+}
+
+// without stabilizer all collapses on a plane have zero error
+TEST( MRMesh, MeshDecimatePlaneNoStabilizer )
+{
+    constexpr int n = 60;
+    VertCoords points;
+    Triangulation t;
+    for ( int j = 0; j <= n; ++j )
+        for ( int i = 0; i <= n; ++i )
+            points.push_back( { float( i ), float( j ), 0 } );
+    auto id = []( int i, int j ) { return VertId( j * ( n + 1 ) + i ); };
+    for ( int j = 0; j < n; ++j )
+        for ( int i = 0; i < n; ++i )
+        {
+            t.push_back( { id( i, j ), id( i + 1, j ), id( i + 1, j + 1 ) } );
+            t.push_back( { id( i, j ), id( i + 1, j + 1 ), id( i, j + 1 ) } );
+        }
+    Mesh mesh = Mesh::fromTriangles( std::move( points ), t );
+    const int numVerts = mesh.topology.numValidVerts();
+    const auto res = decimateMesh( mesh, { .maxError = 0, .stabilizer = 0, .maxDeletedVertices = numVerts * 9 / 10 } );
+    EXPECT_EQ( res.vertsDeleted, numVerts * 9 / 10 );
+    EXPECT_EQ( res.errorIntroduced, 0 );
+    for ( auto v : mesh.topology.getValidVerts() )
+        EXPECT_EQ( mesh.points[v].z, 0 );
 }
 
 } //namespace MR

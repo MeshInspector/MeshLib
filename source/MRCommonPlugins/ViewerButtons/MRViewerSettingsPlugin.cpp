@@ -537,7 +537,7 @@ void ViewerSettingsPlugin::drawViewportTab_( float menuWidth )
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, style.ItemSpacing.y * 1.5f } );
 
     ImGui::PushStyleVar( ImGuiStyleVar_FramePadding, { style.FramePadding.x, cButtonPadding * UI::scale() } );
-    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ) } );
+    UI::combo( _tr( "Rotation Mode" ), ( int* )&rotMode, { _tr( "Scene Center" ), _tr( "Pick / Scene Center" ), _tr( "Pick" ), _tr( "Pick / Nearest Visible" ) } );
     viewport.rotationCenterMode( rotMode );
     ImGui::PopStyleVar();
 
@@ -1282,7 +1282,7 @@ void ViewerSettingsPlugin::drawMouseSceneControlsSettings_( float menuWidth )
         }
 
         ImGui::SetCursorPosX( menuWidth - 120.0f * UI::scale() );
-		ImGui::SetCursorPosY( posY - cRibbonButtonWindowPaddingY * UI::scale() / 2.f );
+        ImGui::SetCursorPosY( posY - cRibbonButtonWindowPaddingY * UI::scale() / 2.f );
         UI::buttonCommonSize( fmt::format( "{}##{}", _tr( "Set other" ), i ).c_str(), Vector2f( 80 * UI::scale(), 0 ) );
         if ( ImGui::IsItemHovered() )
         {

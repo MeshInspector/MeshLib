@@ -22,7 +22,8 @@
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
-#include "MRPch/MRTBB.h"
+
+#include <bit>
 
 namespace MR
 {
@@ -77,6 +78,7 @@ private:
     PriorityQueue<QueueElement> queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
+    UndirectedEdgeBitSet outdatedOp0_, outdatedOp1_; // the bits of EdgeOp of outdated edges, valid only inside updateQueue_
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
     DecimateResult res_;
@@ -433,6 +435,8 @@ void MeshDecimator::initializeQueue_()
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
+    outdatedOp0_.resize( mesh_.topology.undirectedEdgeSize(), false );
+    outdatedOp1_.resize( mesh_.topology.undirectedEdgeSize(), false );
     numOutdated_ = 0;
 }
 
@@ -442,19 +446,46 @@ void MeshDecimator::updateQueue_()
 
     Timer t( "partition" );
     auto & vec = queue_.c;
-    // drop invalid elements, move outdated ones to the tail
-    auto keepEnd = std::partition( vec.begin(), vec.end(), [&]( const QueueElement & qe )
+    // keep valid not-outdated elements, remember the operations of outdated ones, drop the rest
+    size_t keep = 0;
+    UndirectedEdgeId lo( (int)outdated_.size() ), hi( 0 );
+    for ( size_t i = 0; i < vec.size(); ++i )
     {
+        const auto qe = vec[i];
         const auto ue = qe.uedgeId();
-        return validInQueue_.test( ue ) && !outdated_.test( ue );
-    } );
-    auto outEnd = std::partition( keepEnd, vec.end(), [&]( const QueueElement & qe ) { return validInQueue_.test( qe.uedgeId() ); } );
-    vec.erase( outEnd, vec.end() );
+        if ( !validInQueue_.test( ue ) )
+            continue;
+        if ( !outdated_.test( ue ) )
+        {
+            vec[keep++] = qe;
+            continue;
+        }
+        outdatedOp0_.set( ue, ( (unsigned)qe.x.edgeOp & 1 ) != 0 );
+        outdatedOp1_.set( ue, ( (unsigned)qe.x.edgeOp & 2 ) != 0 );
+        lo = std::min( lo, ue );
+        hi = std::max( hi, ue );
+    }
+    vec.resize( keep );
 
-    t.restart( "sort" );
-    // recompute outdated edges in the order of their ids: neighboring edges are close in memory, unlike in heap order
-    const size_t keep = keepEnd - vec.begin();
-    tbb::parallel_sort( vec.begin() + keep, vec.end(), []( const QueueElement & a, const QueueElement & b ) { return a.x.uedgeId < b.x.uedgeId; } );
+    t.restart( "collect" );
+    // put outdated edges in the order of their ids: neighboring edges are close in memory, unlike in heap order
+    if ( lo <= hi )
+    {
+        // an edge can stay in outdated_ after it left the queue
+        const auto & outBlocks = outdated_.bits();
+        const auto & validBlocks = validInQueue_.bits();
+        for ( size_t b = lo / BitSet::bits_per_block; b <= hi / BitSet::bits_per_block; ++b )
+        {
+            for ( auto w = outBlocks[b] & validBlocks[b]; w; w &= w - 1 )
+            {
+                const UndirectedEdgeId ue( int( b * BitSet::bits_per_block + std::countr_zero( w ) ) );
+                QueueElement qe;
+                qe.x.uedgeId = (unsigned)(int)ue;
+                qe.x.edgeOp = EdgeOp( ( outdatedOp0_.test( ue ) ? 1 : 0 ) | ( outdatedOp1_.test( ue ) ? 2 : 0 ) );
+                vec.push_back( qe );
+            }
+        }
+    }
 
     t.restart( "compute" );
     BitSet del( vec.size() - keep, false );

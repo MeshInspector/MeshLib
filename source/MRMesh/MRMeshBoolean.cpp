@@ -291,7 +291,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         cf.insert( cf.end(), std::make_move_iterator( cs.begin() ), std::make_move_iterator( cs.end() ) );
         cf.insert( cf.end(), prevVET );
         cs.clear();
-        changes[f] = { .second = int( s ), .sv = svId, .fv = fvId };
+        changes[f] = { .second = s, .sv = svId, .fv = fvId };
         changes[s].dropped = true;
     } );
 
@@ -383,11 +383,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
-    size_t cutEdges = 0;
-    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
-        if ( !changes[f].dropped )
-            cutEdges += cutRes.resultCut[f].size() + ( contours[s].empty() ? 0 : cutRes.resultCut[s].size() );
+    size_t cutEdges = 0; // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    for ( const auto& path : cutRes.resultCut ) // empty for the dropped contours
+        cutEdges += path.size();
     mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
     mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
     mesh.points.reserve( mesh.topology.vertSize() + cutEdges );

@@ -11,6 +11,7 @@
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRImGuiVectorOperators.h"
 #include "MRRibbonFontHolder.h"
+#include "MRMesh/MRSceneSettings.h"
 #include "MRMesh/MRVector4.h"
 #include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
@@ -43,6 +44,7 @@ float scale()
 void detail::setScale( float newScale )
 {
     detail::sScale = newScale;
+    SceneSettings::setUIScale( newScale );
 }
 
 bool isItemActive( const char* name )

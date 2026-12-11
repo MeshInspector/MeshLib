@@ -18,16 +18,12 @@ CommandLoop::~CommandLoop()
 
 void CommandLoop::setMainThreadId( const std::thread::id& id )
 {
-    auto& inst = instance_();
-    std::unique_lock<std::mutex> lock( inst.mutex_ );
-    inst.mainThreadId_ = id;
+    instance_().mainThreadId_ = id;
 }
 
 std::thread::id CommandLoop::getMainThreadId()
 {
-    auto& inst = instance_();
-    std::unique_lock<std::mutex> lock( inst.mutex_ ); // `setMainThreadId` runs on the launch thread
-    return inst.mainThreadId_;
+    return instance_().mainThreadId_;
 }
 
 void CommandLoop::setState( StartPosition state )
@@ -140,12 +136,17 @@ bool CommandLoop::empty()
     return inst.commands_.empty();
 }
 
-void CommandLoop::removeCommands( bool closeLoop )
+void CommandLoop::removeCommands( bool closeLoop, std::string closeReason )
 {
     auto& inst = instance_();
     std::vector<std::shared_ptr<Command>> droppedCommands;
     {
         std::unique_lock<std::mutex> lock( inst.mutex_ );
+        // a given reason stays until the loop is reopened: the shutdown that follows the cause gives none
+        if ( !closeLoop )
+            inst.closeReason_.clear();
+        else if ( inst.closeReason_.empty() )
+            inst.closeReason_ = std::move( closeReason );
         inst.queueClosed_ = closeLoop;
         while ( !inst.commands_.empty() )
         {
@@ -168,6 +169,13 @@ CommandLoop& CommandLoop::instance_()
     return commadLoop_;
 }
 
+std::string CommandLoop::withCloseReason_( std::string error ) const
+{
+    if ( !closeReason_.empty() )
+        error += ": " + closeReason_;
+    return error;
+}
+
 Expected<bool> CommandLoop::addCommand_( CommandFunc func, bool blockThread, StartPosition state,
     std::optional<std::chrono::milliseconds> startTimeout )
 {
@@ -182,7 +190,7 @@ Expected<bool> CommandLoop::addCommand_( CommandFunc func, bool blockThread, Sta
         spdlog::debug( "CommandLoop::addCommand_: cannot accept new command because it is closed" );
         // a non-blocking command is dropped as before; a blocking caller must not be told it ran
         if ( blockThread )
-            return unexpected( std::string( "Viewer command loop is stopped, cannot run the command" ) );
+            return unexpected( inst.withCloseReason_( "Viewer command loop is stopped, cannot run the command" ) );
         return true;
     }
     // no `setMainThreadId` yet: nobody will ever call `processCommands`, so the wait below cannot end
@@ -193,9 +201,13 @@ Expected<bool> CommandLoop::addCommand_( CommandFunc func, bool blockThread, Sta
     }
     inst.commands_.push( cmd );
 
+    // post with the mutex released: on Emscripten `postEmptyEvent` locks the viewer event queue,
+    // which runs its callbacks under that lock, and a callback may call into CommandLoop
+    lock.unlock();
     getViewerInstance().postEmptyEvent();
     if ( blockThread )
     {
+        lock.lock();
         // wait on `done`, not on a bare notification: a spurious wakeup would otherwise return while
         // `exception` above - a local of this frame - is still captured by the not yet executed command
         // wait with a timeout: the event posted above can be lost or never woken on, and an untimed wait
@@ -269,7 +281,7 @@ Expected<bool> CommandLoop::addCommand_( CommandFunc func, bool blockThread, Sta
         // `done` covers both outcomes, so tell them apart: a caller woken by `removeCommands`
         // must not return as if its command had run
         if ( cmd->dropped )
-            return unexpected( std::string( "Viewer command loop stopped before the command was executed" ) );
+            return unexpected( inst.withCloseReason_( "Viewer command loop stopped before the command was executed" ) );
     }
     return true;
 }

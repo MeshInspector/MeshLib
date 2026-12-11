@@ -7,9 +7,12 @@
 #include <MRMesh/MRFastInt.h>
 #include <MRMesh/MRVarBigInt.h>
 #include <MRMesh/MRBox.h>
+#include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <climits>
+#include <cmath>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <random>
@@ -199,6 +202,375 @@ TEST( MRMesh, segmentIntersectionOrder2FullDegen )
         }
     }
     while ( std::next_permutation( vs.begin(), vs.end(), []( const auto & l, const auto & r ) { return l.id < r.id; } ) );
+}
+
+TEST( MRMesh, smallerX )
+{
+    // segments between points of a 4x4 grid, so that many points coincide, lie on one line or at a crossing
+    std::mt19937 rng( 1 );
+    std::uniform_int_distribution<int> coord( 0, 3 ), pick( 0, 7 );
+    auto xOf = [] ( const PreciseSweepPoint2& p )
+    {
+        if ( !p.isCrossing() )
+            return double( p.vs[0].pt.x );
+        const auto area = [] ( const Vector2i& a, const Vector2i& b, const Vector2i& c ) { return double( cross( Vector2i64( a - c ), Vector2i64( b - c ) ) ); };
+        const double abc = area( p.vs[0].pt, p.vs[1].pt, p.vs[2].pt ), abd = area( p.vs[0].pt, p.vs[1].pt, p.vs[3].pt );
+        return ( abd * p.vs[2].pt.x - abc * p.vs[3].pt.x ) / ( abd - abc );
+    };
+    auto collinear = [] ( const PreciseSweepPoint2& p ) // a crossing of two segments on one line
+    {
+        const Vector2i64 a( p.vs[0].pt ), b( p.vs[1].pt ), c( p.vs[2].pt ), d( p.vs[3].pt );
+        return cross( b - a, c - a ) == 0 && cross( b - a, d - a ) == 0;
+    };
+    int numCollinear = 0, numCollinearApart = 0; // collinear crossings, and those with a crossing 2 or more columns apart
+    for ( int n = 0; n < 500; ++n )
+    {
+        std::array<PreciseVertCoords2, 8> vs;
+        for ( int i = 0; i < 8; ++i )
+            vs[i] = { VertId( i ), { coord( rng ), coord( rng ) } };
+        Vector<std::pair<int, int>> segs;
+        while ( segs.size() < 6 )
+        {
+            const int a = pick( rng ), b = pick( rng );
+            const std::pair s( std::min( a, b ), std::max( a, b ) );
+            if ( a != b && std::find( segs.begin(), segs.end(), s ) == segs.end() )
+                segs.push_back( s );
+        }
+        Vector<PreciseSweepPoint2> points;
+        for ( const auto& v : vs )
+            points.push_back( { v } );
+        Vector<std::pair<int, int>> crossingSegs; // the segments of points[8 + i]
+        for ( int i = 0; i < int( segs.size() ); ++i )
+            for ( int j = i + 1; j < int( segs.size() ); ++j )
+            {
+                const PreciseSweepPoint2 p{ { vs[segs[i].first], vs[segs[i].second], vs[segs[j].first], vs[segs[j].second] } };
+                if ( segs[i].first != segs[j].first && segs[i].first != segs[j].second && segs[i].second != segs[j].first && segs[i].second != segs[j].second
+                    && doSegmentSegmentIntersect( p.vs ) )
+                {
+                    points.push_back( p );
+                    crossingSegs.emplace_back( i, j );
+                }
+            }
+
+        const auto num = points.size();
+        Vector<char> less( num * num );
+        for ( size_t i = 0; i < num; ++i )
+            for ( size_t j = 0; j < num; ++j )
+                if ( i != j )
+                    less[i * num + j] = smallerX( points[i], points[j] );
+        for ( size_t i = 0; i < num; ++i )
+            for ( size_t j = 0; j < num; ++j )
+            {
+                if ( i == j )
+                    continue;
+                // a strict total order, the order of exact x where it differs, and the order of smaller on two vertices
+                EXPECT_NE( less[i * num + j], less[j * num + i] );
+                for ( size_t k = 0; k < num; ++k )
+                {
+                    if ( less[i * num + j] && less[j * num + k] )
+                    {
+                        EXPECT_TRUE( k == i || less[i * num + k] );
+                    }
+                }
+                if ( const double dx = xOf( points[i] ) - xOf( points[j] ); std::abs( dx ) > 1e-9 )
+                {
+                    EXPECT_EQ( bool( less[i * num + j] ), dx < 0 );
+                }
+                if ( i < 8 && j < 8 )
+                {
+                    EXPECT_EQ( bool( less[i * num + j] ), smaller( { vs[i].id, vs[i].pt.x }, { vs[j].id, vs[j].pt.x } ) );
+                }
+            }
+
+        for ( size_t c = 0; c < crossingSegs.size(); ++c )
+        {
+            // the crossing rounded to the grid, even of four points on one line (where it is an end of a segment), orders it with every vertex of other x
+            const auto& p = points[8 + c];
+            const int rx = findSegmentSegmentIntersectionPrecise( p.vs ).x;
+            numCollinear += collinear( p );
+            for ( int v = 0; v < 8; ++v )
+            {
+                if ( vs[v].pt.x != rx )
+                {
+                    EXPECT_EQ( bool( less[v * num + 8 + c] ), vs[v].pt.x < rx );
+                }
+            }
+            // and with every crossing whose rounded x differs by 2 or more
+            for ( size_t d = 0; d < crossingSegs.size(); ++d )
+            {
+                const auto& q = points[8 + d];
+                if ( rx + 1 < findSegmentSegmentIntersectionPrecise( q.vs ).x )
+                {
+                    numCollinearApart += collinear( p ) || collinear( q );
+                    EXPECT_TRUE( less[( 8 + c ) * num + 8 + d] );
+                }
+            }
+
+            // a crossing is strictly inside both of its segments, also if one of them is vertical
+            for ( int s : { crossingSegs[c].first, crossingSegs[c].second } )
+            {
+                const auto [a, b] = segs[s];
+                const bool aFirst = less[a * num + b] != 0;
+                EXPECT_TRUE( less[( aFirst ? a : b ) * num + 8 + c] );
+                EXPECT_TRUE( less[( 8 + c ) * num + ( aFirst ? b : a )] );
+            }
+            // two crossings of one segment come in the order along it, which segmentIntersectionOrder finds
+            for ( size_t d = 0; d < crossingSegs.size(); ++d )
+            {
+                const auto [ci, cj] = crossingSegs[c];
+                const auto [di, dj] = crossingSegs[d];
+                const int s = ci == di || ci == dj ? ci : cj == di || cj == dj ? cj : -1;
+                if ( c == d || s < 0 )
+                    continue;
+                const int sa = ci == s ? cj : ci, sb = di == s ? dj : di;
+                const bool cFirst = segmentIntersectionOrder( { vs[segs[s].first], vs[segs[s].second],
+                    vs[segs[sa].first], vs[segs[sa].second], vs[segs[sb].first], vs[segs[sb].second] } );
+                EXPECT_EQ( bool( less[( 8 + c ) * num + 8 + d] ), cFirst == bool( less[segs[s].first * num + segs[s].second] ) );
+            }
+        }
+    }
+    EXPECT_GT( numCollinear, 0 );
+    EXPECT_GT( numCollinearApart, 0 );
+}
+
+TEST( MRMesh, smallerXLargeCoordinates )
+{
+    // crossings rounded to the grid are within 1/2 of the exact ones, which tells the order of points one grid unit away
+    // and of crossings two grid units apart; coordinates up to 0.99 * 2^30, as getToIntConverter makes them, make the largest values
+    std::mt19937 rng( 2 );
+    const int m = int( 0.99 * ( 1 << 30 ) );
+    std::uniform_int_distribution<int> coord( -m, m );
+    auto randomCrossing = [&] ( int firstId )
+    {
+        for ( ;; )
+        {
+            PreciseSweepPoint2 p;
+            for ( int i = 0; i < 4; ++i )
+                p.vs[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
+            if ( doSegmentSegmentIntersect( p.vs ) )
+                return p;
+        }
+    };
+    for ( int n = 0; n < 1000; ++n )
+    {
+        const auto p = randomCrossing( 0 ), q = randomCrossing( 4 );
+        const auto px = findSegmentSegmentIntersectionPrecise( p.vs ).x, qx = findSegmentSegmentIntersectionPrecise( q.vs ).x;
+        const PreciseSweepPoint2 before{ { PreciseVertCoords2{ 8_v, { px - 1, 0 } } } }, after{ { PreciseVertCoords2{ 9_v, { px + 1, 0 } } } };
+        EXPECT_TRUE( smallerX( before, p ) );
+        EXPECT_FALSE( smallerX( p, before ) );
+        EXPECT_TRUE( smallerX( p, after ) );
+        EXPECT_FALSE( smallerX( after, p ) );
+        if ( const auto d = std::int64_t( px ) - qx; d >= 2 || d <= -2 )
+        {
+            EXPECT_EQ( smallerX( p, q ), px < qx );
+            EXPECT_EQ( smallerX( q, p ), qx < px );
+        }
+    }
+}
+
+namespace
+{
+
+// the crossings of every two given segments with no common end that cross
+void addCrossings( Vector<PreciseSweepPoint2>& points, const Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>>& segs )
+{
+    for ( size_t i = 0; i < segs.size(); ++i )
+        for ( size_t j = i + 1; j < segs.size(); ++j )
+        {
+            const PreciseSweepPoint2 p{ { segs[i].first, segs[i].second, segs[j].first, segs[j].second } };
+            if ( p.vs[0].id != p.vs[2].id && p.vs[0].id != p.vs[3].id && p.vs[1].id != p.vs[2].id && p.vs[1].id != p.vs[3].id && doSegmentSegmentIntersect( p.vs ) )
+                points.push_back( p );
+        }
+}
+
+// the orientations of all the points must be those of one configuration (Knuth's axioms of counterclockwise systems),
+// and agree with ccw on vertices, with the exact orientation where it is not zero, and with the rounded points beyond their error;
+// returns the number of triangles with a crossing of two segments on one line that the rounded points decide
+int checkCcwWithCrossings( const Vector<PreciseSweepPoint2>& points )
+{
+    auto homogeneous = [] ( const PreciseSweepPoint2& p )
+    {
+        if ( !p.isCrossing() )
+            return Vector3d( p.vs[0].pt.x, p.vs[0].pt.y, 1 );
+        const auto area = [] ( const Vector2i& a, const Vector2i& b, const Vector2i& c ) { return double( cross( Vector2i64( a - c ), Vector2i64( b - c ) ) ); };
+        const double abc = area( p.vs[0].pt, p.vs[1].pt, p.vs[2].pt ), abd = area( p.vs[0].pt, p.vs[1].pt, p.vs[3].pt );
+        return Vector3d( abd * p.vs[2].pt.x - abc * p.vs[3].pt.x, abd * p.vs[2].pt.y - abc * p.vs[3].pt.y, abd - abc );
+    };
+    auto rounded = [] ( const PreciseSweepPoint2& p ) { return Vector2i64( p.isCrossing() ? findSegmentSegmentIntersectionPrecise( p.vs ) : p.vs[0].pt ); };
+    auto collinear = [&] ( size_t i ) { return points[i].isCrossing() && homogeneous( points[i] ).z == 0; };
+    int numCollinearDecided = 0;
+    const auto num = points.size();
+    Vector<char> ccwTable( num * num * num );
+    auto at = [&] ( size_t i, size_t j, size_t k ) { return ccwTable[( i * num + j ) * num + k] != 0; };
+    for ( size_t i = 0; i < num; ++i )
+        for ( size_t j = 0; j < num; ++j )
+            for ( size_t k = 0; k < num; ++k )
+                if ( i != j && j != k && k != i )
+                    ccwTable[( i * num + j ) * num + k] = ccwWithCrossings( points[i], points[j], points[k] );
+    for ( size_t i = 0; i < num; ++i )
+        for ( size_t j = 0; j < num; ++j )
+            for ( size_t k = 0; k < num; ++k )
+            {
+                if ( i == j || j == k || k == i )
+                    continue;
+                EXPECT_EQ( at( i, j, k ), at( j, k, i ) );
+                EXPECT_NE( at( i, j, k ), at( j, i, k ) );
+                if ( !points[i].isCrossing() && !points[j].isCrossing() && !points[k].isCrossing() )
+                {
+                    EXPECT_EQ( at( i, j, k ), ccw( { points[i].vs[0], points[j].vs[0], points[k].vs[0] } ) );
+                }
+                const auto hi = homogeneous( points[i] ), hj = homogeneous( points[j] ), hk = homogeneous( points[k] );
+                if ( const double det = dot( hi, cross( hj, hk ) ) * hi.z * hj.z * hk.z; std::abs( det ) > 1e-6 )
+                {
+                    EXPECT_EQ( at( i, j, k ), det > 0 );
+                }
+                // the area filter of the sweep: rounding moves a crossing by at most 1/2 along each axis
+                const auto u = rounded( points[j] ) - rounded( points[i] ), v = rounded( points[k] ) - rounded( points[i] );
+                if ( const auto ar = cross( u, v ); std::abs( ar ) > std::abs( u.x ) + std::abs( u.y ) + std::abs( v.x ) + std::abs( v.y ) + 2 )
+                {
+                    numCollinearDecided += collinear( i ) || collinear( j ) || collinear( k );
+                    EXPECT_EQ( at( i, j, k ), ar > 0 );
+                }
+            }
+    // interiority: t inside pqr; transitivity: p, q, r on one side of ts in the order around t
+    for ( size_t p = 0; p < num; ++p )
+        for ( size_t q = 0; q < num; ++q )
+            for ( size_t r = 0; r < num; ++r )
+            {
+                if ( p == q || q == r || r == p )
+                    continue;
+                for ( size_t t = 0; t < num; ++t )
+                {
+                    if ( t == p || t == q || t == r )
+                        continue;
+                    if ( at( t, q, r ) && at( p, t, r ) && at( p, q, t ) )
+                    {
+                        EXPECT_TRUE( at( p, q, r ) );
+                    }
+                    for ( size_t s = 0; s < num; ++s )
+                    {
+                        if ( s == p || s == q || s == r || s == t )
+                            continue;
+                        if ( at( t, s, p ) && at( t, s, q ) && at( t, s, r ) && at( t, p, q ) && at( t, q, r ) )
+                        {
+                            EXPECT_TRUE( at( t, p, r ) );
+                        }
+                    }
+                }
+            }
+    return numCollinearDecided;
+}
+
+} // anonymous namespace
+
+TEST( MRMesh, ccwWithCrossings )
+{
+    // segments between points of a 4x4 grid, so that many points coincide, lie on one line or at a crossing
+    std::mt19937 rng( 3 );
+    std::uniform_int_distribution<int> coord( 0, 3 ), pick( 0, 5 );
+    for ( int n = 0; n < 100; ++n )
+    {
+        Vector<PreciseSweepPoint2> points;
+        for ( int i = 0; i < 6; ++i )
+            points.push_back( { { PreciseVertCoords2{ VertId( i ), { coord( rng ), coord( rng ) } } } } );
+        Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>> segs;
+        while ( segs.size() < 4 )
+        {
+            const int a = pick( rng ), b = pick( rng );
+            if ( a != b && std::none_of( segs.begin(), segs.end(), [&] ( const auto& s ) { return s.first.id == std::min( a, b ) && s.second.id == std::max( a, b ); } ) )
+                segs.emplace_back( points[std::min( a, b )].vs[0], points[std::max( a, b )].vs[0] );
+        }
+        addCrossings( points, segs );
+        checkCcwWithCrossings( points );
+    }
+}
+
+TEST( MRMesh, ccwWithCrossingsDegenerate )
+{
+    // three crossings on the line y = 1 of segments with no common point, a vertex at each of them, and a segment along the line through them;
+    // the perturbation decides the triangles of the crossings and the vertices, the bulge those of the points of the last segment
+    Vector<PreciseSweepPoint2> points;
+    Vector<std::pair<PreciseVertCoords2, PreciseVertCoords2>> segs;
+    int id = 0;
+    auto vert = [&] ( int x, int y ) { return PreciseVertCoords2{ VertId( id++ ), { x, y } }; };
+    for ( int x : { 1, 5, 9 } )
+    {
+        segs.emplace_back( vert( x - 1, 0 ), vert( x + 1, 2 ) );
+        segs.emplace_back( vert( x - 1, 2 ), vert( x + 1, 0 ) );
+        points.push_back( { { vert( x, 1 ) } } );
+    }
+    segs.emplace_back( vert( 0, 1 ), vert( 10, 1 ) );
+    addCrossings( points, segs );
+    ASSERT_EQ( points.size(), size_t( 3 + 3 + 6 ) );
+    checkCcwWithCrossings( points );
+
+    // three collinear crossings on segments from one point P, which enters their orientation in degree 3
+    for ( bool pFirst : { true, false } )
+    {
+        points.clear();
+        segs.clear();
+        id = pFirst ? 1 : 0;
+        auto pointVert = [&] ( int x, int y ) { points.push_back( { { vert( x, y ) } } ); return points.back().vs[0]; };
+        const auto p = PreciseVertCoords2{ VertId( pFirst ? 0 : 11 ), { 0, 0 } };
+        points.push_back( { { p } } );
+        for ( int x : { -8, 0, 8 } )
+            segs.emplace_back( p, pointVert( x, 8 ) );
+        segs.emplace_back( pointVert( -4, 3 ), pointVert( -4, 5 ) );
+        segs.emplace_back( pointVert( -1, 3 ), pointVert( 1, 5 ) );
+        segs.emplace_back( pointVert( 4, 3 ), pointVert( 4, 5 ) );
+        pointVert( -2, 4 );
+        pointVert( 2, 4 );
+        addCrossings( points, segs );
+        ASSERT_EQ( points.size(), size_t( 12 + 3 ) );
+        checkCcwWithCrossings( points );
+    }
+
+    // two overlapping segments on one line, which cross at an end of one of them after the perturbation, and points off the line
+    points.clear();
+    segs.clear();
+    id = 0;
+    const auto a0 = vert( 0, 0 ), b0 = vert( 2, 0 ), b1 = vert( 6, 0 ), a1 = vert( 4, 0 );
+    for ( const auto& v : { a0, b0, b1, a1, vert( 0, 5 ), vert( 6, 5 ), vert( 3, -5 ) } )
+        points.push_back( { { v } } );
+    segs.emplace_back( a0, a1 );
+    segs.emplace_back( b0, b1 );
+    addCrossings( points, segs );
+    ASSERT_EQ( points.size(), size_t( 7 + 1 ) );
+    EXPECT_GT( checkCcwWithCrossings( points ), 0 );
+}
+
+TEST( MRMesh, ccwWithCrossingsLargeCoordinates )
+{
+    // crossings rounded to the grid move by at most 1/2 along each axis, which changes the doubled area cross( u, v ) of three points
+    // by at most |u.x| + |u.y| + |v.x| + |v.y| + 2; beyond that the rounded points tell the orientation, at coordinates up to 0.99 * 2^30
+    std::mt19937 rng( 4 );
+    const int m = int( 0.99 * ( 1 << 30 ) );
+    std::uniform_int_distribution<int> coord( -m, m );
+    auto randomPoint = [&] ( int firstId, bool crossing )
+    {
+        for ( ;; )
+        {
+            PreciseSweepPoint2 p;
+            for ( int i = 0; i < ( crossing ? 4 : 1 ); ++i )
+                p.vs[i] = { VertId( firstId + i ), { coord( rng ), coord( rng ) } };
+            if ( !crossing || doSegmentSegmentIntersect( p.vs ) )
+                return p;
+        }
+    };
+    auto rounded = [] ( const PreciseSweepPoint2& p ) { return Vector2i64( p.isCrossing() ? findSegmentSegmentIntersectionPrecise( p.vs ) : p.vs[0].pt ); };
+    int numDecided = 0;
+    for ( int n = 0; n < 1000; ++n )
+    {
+        const auto a = randomPoint( 0, n % 4 != 0 ), b = randomPoint( 4, true ), c = randomPoint( 8, n % 2 == 0 );
+        const auto u = rounded( b ) - rounded( a ), v = rounded( c ) - rounded( a );
+        if ( const auto ar = cross( u, v ); std::abs( ar ) > std::abs( u.x ) + std::abs( u.y ) + std::abs( v.x ) + std::abs( v.y ) + 2 )
+        {
+            ++numDecided;
+            EXPECT_EQ( ccwWithCrossings( a, b, c ), ar > 0 );
+            EXPECT_EQ( ccwWithCrossings( b, a, c ), ar < 0 );
+        }
+    }
+    EXPECT_GT( numDecided, 900 );
 }
 
 TEST( MRMesh, doSegmentSegmentIntersectPartialDegen )
@@ -609,6 +981,13 @@ TEST( MRMesh, sosInSphere )
     // the query point coincides with a triangle point (distinct ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 4,0,3 ), vc( 2_v, 0,3,4 ), vc( 3_v, 3,4,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, 3,4,0 ), vc( 2_v, 4,0,3 ), vc( 1_v, 0,3,4 ), vc( 0_v, 3,4,0 ) }, 25 ), Out );
+    // a triangle point whose perturbation alone keeps the query on the sphere comes first, and the query is level with
+    // the center in z: the products of its perturbation and the next one decide
+    EXPECT_EQ( inSphere( { vc( 1_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 2_v, -1,-1,1 ), vc( 3_v, 0,0,0 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 2_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 3_v, -1,-1,1 ), vc( 1_v, 0,0,0 ) }, 2 ), In );
+    // the same, not level with the center in z: the first-order term of the next point decides
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, -1,-1,-1 ), vc( 2_v, -1,-1,0 ), vc( 3_v, -1,-1,-1 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 2_v, -1,-1,-1 ), vc( 3_v, -1,-1,0 ), vc( 1_v, -1,-1,-1 ) }, 2 ), In );
 
     // the first derivative vanishes for the smallest-id point: query coplanar with the center and two others
     EXPECT_EQ( inSphere( { vc( 0_v, -5,0,0 ), vc( 1_v, -4,-3,0 ), vc( 2_v, -4,0,-3 ), vc( 3_v, 4,0,3 ) }, 25 ), Out );
@@ -621,8 +1000,8 @@ TEST( MRMesh, sosInSphere )
     EXPECT_EQ( inSphere( { vc( 0_v, -2,1,1 ), vc( 1_v, 2,-1,-1 ), vc( 2_v, 1,1,-2 ), vc( 3_v, -1,-1,2 ) }, 9 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, -2,1,1 ), vc( 2_v, 2,-1,-1 ), vc( 1_v, 1,1,-2 ), vc( 0_v, -1,-1,2 ) }, 9 ), Out );
 
-    // rSq exactly equal to the squared circumradius in the plane z = 0: any perturbation
-    // enlarges the circumradius, so the perturbed sphere does not exist
+    // rSq exactly equal to the squared circumradius in the plane z = 0: the leading perturbation lifts (3,4,0), the triangle point of
+    // the smallest id, out of the plane and enlarges the circumradius, so the perturbed sphere does not exist (lifting (5,0,0) shrinks it)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), InSphereResult::NoSphere );
 
     // no tie: same answers as the plain overload (rSq = 4 > squared circumradius 2)
@@ -697,8 +1076,8 @@ TEST( MRMesh, sosInSphereDegenerate )
     EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 0_v, 4,0,0 ), vc( 1_v, 0,3,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, 0,0,0 ), vc( 2_v, 0,0,5 ), vc( 3_v, 0,3,0 ) }, 25 ), NoS ); // V along z: 4*rSq*(Vx^2+Vy^2) = 0 < |V|^4
 
-    // rSq exactly equal to the squared circumradius: the perturbation decides the existence;
-    // in the plane z = 0 any perturbation lifts a vertex and enlarges the circumradius
+    // rSq exactly equal to the squared circumradius: the perturbation decides the existence; in the plane z = 0 its leading
+    // part lifts the triangle point of the smallest id, which here enlarges the circumradius (in the right triangle for any ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 5,0,0 ), vc( 1_v, 0,5,0 ), vc( 2_v, -5,0,0 ), vc( 3_v, 0,0,0 ) }, 25 ), NoS ); // even for the center point
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), NoS );
 
@@ -729,6 +1108,19 @@ TEST( MRMesh, sosInSphereDegenerate )
     EXPECT_EQ( tester( vc( 0_v, -1,2,-1 ) ), In );
 }
 
+TEST( MRMesh, sosInSphereHighDegree )
+{
+    // the inputs needing the highest degrees of the perturbation in an exhaustive search over all points with coordinates in [-1,1]
+    // relative to the first one, all orders of ids and rSq in [0,13]; the answers change if the polynomials are truncated below these degrees
+    auto vc = []( VertId id, int x, int y, int z ) { return PreciseVertCoords{ id, Vector3i{ x, y, z } }; };
+
+    // the leading term of A^2 W - E t^2 has degree 98308 = 6 * 128^2 + 4
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 3_v, -1,-1,0 ), vc( 2_v, -1,-1,0 ), vc( 1_v, -1,0,-1 ) }, 1 ), InSphereResult::Outside );
+
+    // the leading term of E has degree 65664 = 4 * 128^2 + 128
+    EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 1_v, -1,0,-1 ), vc( 0_v, -1,-1,0 ) }, 1 ), InSphereResult::Outside );
+}
+
 TEST( MRMesh, segmentIntersectionOrder2Scale )
 {
     // two segments crossing the third one at the same point (the origin): sa is the line x=0, sb is the line y=x;
@@ -756,6 +1148,42 @@ TEST( MRMesh, segmentIntersectionOrder2Scale )
     }
     while ( std::next_permutation( ids.begin(), ids.end() ) );
     EXPECT_EQ( mismatches, 0 );
+}
+
+TEST( MRMesh, segmentIntersectionOrder2HighDegree )
+{
+    // the end of s=01 is at the same place as an end of sa=23 and an end of sb=45, and only the term of degree 972 = 3*81+729 decides the order;
+    // swapping sa and sb or reversing s must change it
+    const std::array<PreciseVertCoords2, 6> vs =
+    {
+        PreciseVertCoords2{ 1_v, Vector2i( 2, 0 ) },
+        PreciseVertCoords2{ 4_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 0_v, Vector2i( 2, 2 ) },
+        PreciseVertCoords2{ 5_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 3_v, Vector2i( 1, 2 ) },
+        PreciseVertCoords2{ 2_v, Vector2i( 1, 1 ) }
+    };
+    const bool order = segmentIntersectionOrder( vs );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[0], vs[1], vs[4], vs[5], vs[2], vs[3] } ) );
+    EXPECT_NE( order, segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5] } ) );
+}
+
+TEST( MRMesh, segmentIntersectionOrder2MaxDegree )
+{
+    // the order is decided only by the term of degree 984 = (3*1+9) + (3*81+729),
+    // the highest degree needed by any input with the points on 3x3 grid and any order of ids
+    const std::array<PreciseVertCoords2, 6> vs =
+    {
+        PreciseVertCoords2{ 0_v, Vector2i( 0, 0 ) },
+        PreciseVertCoords2{ 4_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 2_v, Vector2i( 0, 0 ) },
+        PreciseVertCoords2{ 3_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 1_v, Vector2i( 0, 1 ) },
+        PreciseVertCoords2{ 5_v, Vector2i( 0, 1 ) }
+    };
+    EXPECT_TRUE( segmentIntersectionOrder( vs ) );
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[0], vs[1], vs[4], vs[5], vs[2], vs[3] } ) ); // sa and sb swapped
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5] } ) ); // s reversed
 }
 
 TEST( MRMesh, segmentIntersectionOrder2b )
@@ -813,6 +1241,18 @@ TEST( MRMesh, findTwoSegmentsIntersection )
     v = findTwoSegmentsIntersection( a, b, { 0, 100, 0 }, { 0, 300, 0 } );
     EXPECT_FALSE( v.has_value() );
 
+    // AB of zero length: its point if it is on CD
+    v = findTwoSegmentsIntersection( Vector3i{}, Vector3i{}, { 0, -100, 0 }, { 0, 300, 0 } );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, Vector3i{} );
+
+    v = findTwoSegmentsIntersection( Vector3i{ 0, 400, 0 }, Vector3i{ 0, 400, 0 }, { 0, -100, 0 }, { 0, 300, 0 } );
+    EXPECT_FALSE( v.has_value() );
+
+    // off the line of CD, between C and D in its direction
+    v = findTwoSegmentsIntersection( Vector3i{}, Vector3i{}, { -100, 1, 0 }, { 100, 1, 0 } );
+    EXPECT_FALSE( v.has_value() );
+
     // test with largest possible values
     constexpr int h = INT_MAX / 2 - 3;
     const Vector3i d( 1, 2, 3 );
@@ -846,6 +1286,16 @@ TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
     // the segment lies in the plane of the triangle without crossing its sides
     v = findTriangleSegmentIntersectionPreciseInt( a, b, c, { 0, 0, 0 }, { 10, 10, 0 } );
     EXPECT_FALSE( v.has_value() );
+
+    // a degenerate triangle ABA, and the segment ends at A
+    v = findTriangleSegmentIntersectionPreciseInt( a, b, a, { -100, 200, 0 }, a );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, a );
+
+    // a degenerate triangle AAC, and the segment goes along AC: the point where it meets the side AA
+    v = findTriangleSegmentIntersectionPreciseInt( a, a, c, c, a );
+    EXPECT_TRUE( v.has_value() );
+    EXPECT_EQ( *v, a );
 }
 
 TEST( MRMesh, orientParaboloid3d )
@@ -1145,7 +1595,7 @@ TEST( MRMesh, segmentIntersectionOrder3c )
 TEST( MRMesh, signOfProductsDiff )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P onePlusX( 1, 1, 1 );
     const P oneMinusX( 1, 1, -1 );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
@@ -1166,7 +1616,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
     using S = SignedProduct<P, P>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
     const P b( 1, 1, 2, 2, 3 ); // 1 + 2x + 3x^2 = the first three terms of a*a
     const P c( 0, 3, 2 ); // 2x^3, the next term of a*a
@@ -1193,7 +1643,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // factors with different coefficient types, multiplied in different types: the other branches of the multiplication
     using Q = SparsePolynomial<FastInt128, int, 1000>;
-    const Q qOne( std::vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
+    const Q qOne( Vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
     const Q qa( FastInt128( 1 ), 1, FastInt128( 1 ), 2, FastInt128( 1 ) );
     const Q qb( FastInt128( 1 ), 1, FastInt128( 2 ), 2, FastInt128( 3 ) );
     const Q qc( FastInt128( 0 ), 3, FastInt128( 2 ) );
@@ -1207,10 +1657,27 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // `from` takes no part in deducing the type of degrees, so an int works with int64 degrees
     using P64 = SparsePolynomial<std::int64_t, std::int64_t, 1000>;
-    const P64 one64( std::vector<P64::Term>{ { 0, 1 } } );
+    const P64 one64( Vector<P64::Term>{ { 0, 1 } } );
     const P64 a64( 1, 1, 1, 2, 1 );
     const P64 d64( 1, 1, 1, 2, 2 );
     EXPECT_EQ( lowestTermOfProductsDiff<std::int64_t>( a64, one64, one64, d64, 2 ), ( std::pair<std::int64_t, int>( 2, -1 ) ) );
+}
+
+// mulAs with a degree cap at run time keeps the terms of the full product up to the cap: none for a cap below the lowest degree,
+// and for a cap between two degrees the same as for the lower one
+TEST( MRMesh, mulAsMaxDeg )
+{
+    using P = SparsePolynomial<std::int64_t, int, 1000>;
+    const P a( 1, 2, 1, 4, 1 ); // 1 + x^2 + x^4
+    const P b( 0, 3, 2, 5, 1 ); // 2x^3 + x^5
+    const auto full = mulAs<std::int64_t>( a, b ); // 2x^3 + 3x^5 + 3x^7 + x^9, with the products of equal degrees summed
+    EXPECT_EQ( full.get().size(), 4 );
+    for ( int maxDeg = 0; maxDeg <= 10; ++maxDeg )
+    {
+        auto terms = full.get();
+        erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
+        EXPECT_EQ( mulAs<std::int64_t>( a, b, maxDeg ).get(), terms );
+    }
 }
 
 TEST( MRMesh, PerturbationStages )

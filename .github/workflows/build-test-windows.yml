@@ -3,6 +3,9 @@ name: Build and test Windows
 on:
   workflow_call:
     inputs:
+      app_version:
+        required: true
+        type: string
       config_matrix:
         required: true
         type: string
@@ -231,13 +234,15 @@ jobs:
         #   command, so without these a generate_win.bat failure would be masked
         #   by the following dotnet build (see the Build step's note above).
         # `CSHARP_STATIC_DLLIMPORT=1` is used to build the version of the bindings that's suitable for use in Wasm in Unity.
+        # `CSHARP_WASM=1` is the same for .NET built for Wasm; only on the leg that uploads it (see "Upload NuGet library DLL and XML to Artifacts").
         run: |
           call "${{env.VC_PATH}}\Common7\Tools\VsDevCmd.bat" %VS_DEV_ARGS% -vcvars_ver=${{ env.VCVARS_VER }} || exit /b 1
           call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} || exit /b 1
           call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} CSHARP_STATIC_DLLIMPORT=1 CSHARP_INPUT_JSON=MeshLib/CbindingsTmp/MeshLibC2Wasm/temp/interop_desc.json || exit /b 1
+          if ${{ fromJSON('["1==0", "1==1"]')[inputs.nuget_build && matrix.config == 'Release' && matrix.arch != 'arm64'] }} call ./scripts/mrbind/generate_win.bat -B --trace TARGET=csharp PREGENERATED=1 CSHARP_MODE=${{matrix.config}} CSHARP_WASM=1 CSHARP_INPUT_JSON=MeshLib/CbindingsTmp/MeshLibC2Wasm/temp/interop_desc.json || exit /b 1
           dotnet build examples/c-sharp-examples -c ${{matrix.config}} -p:Platform=%MSBUILD_PLATFORM% -p:MeshLibArch=%MR_ARCH% || exit /b 1
 
-      - name: Build C bindings
+      - name: Get and build C bindings
         if: ${{ inputs.mrbind_c }}
         shell: cmd
         env:
@@ -368,6 +373,20 @@ jobs:
           py -3 scripts/junit_to_csv.py unit_tests_report.csv (get-item unit_tests_report_*.xml)
           cat unit_tests_report.csv
 
+      - name: Generate SBOM
+        if: ${{ matrix.config == 'Release' }}
+        shell: bash
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          py -3 scripts/sbom/generate_sbom.py \
+            --installed C:/vcpkg/installed \
+            --triplet "$VCPKG_DEFAULT_TRIPLET" \
+            --requirements requirements/windows.txt \
+            --version "${APP_VERSION#v}" \
+            ${CUDA_VERSION:+--cuda-version "$CUDA_VERSION"} \
+            --output "source/$MR_ARCH/Release/MeshLib.spdx.json"
+
       # clang-cl ships the `cmake --install` prefix (with the vcpkg dependencies) as its distributive,
       # so it carries the CMake package config; the MeshLib .pdb files go next to their binaries.
       - name: Install to a CMake prefix
@@ -375,6 +394,7 @@ jobs:
         run: |
           cmake --install source\TempOutput --prefix install
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "source\$env:MR_ARCH\Release\MeshLib.spdx.json" install\share\MeshLib\
           Get-ChildItem install\bin\*.dll, install\bin\*.exe | ForEach-Object {
             $pdb = "source\TempOutput\bin\$($_.BaseName).pdb"
             if (Test-Path $pdb) { Copy-Item $pdb install\bin\ }
@@ -526,6 +546,8 @@ jobs:
           path: |
             ./source/x64/Release/MRDotNet2.dll
             ./source/x64/Release/MRDotNet2Static.dll
+            ./source/x64/Release/MRDotNet2Wasm.dll
+            ./source/x64/Release/MRDotNet2Wasm.xml
             ./source/x64/Release/MRDotNet2.xml
           retention-days: 1
           overwrite: true

@@ -243,6 +243,11 @@ ImGuiKey getImGuiModPrimaryCtrl()
         return ImGuiMod_Super;
 }
 
+ImGuiKey getImGuiModPrimarySuper()
+{
+    return getImGuiModPrimaryCtrl() == ImGuiMod_Ctrl ? ImGuiMod_Super : ImGuiMod_Ctrl;
+}
+
 const char* getImGuiPrimaryCtrlName()
 {
     if ( ImGui::GetIO().ConfigMacOSXBehaviors )
@@ -636,7 +641,7 @@ bool buttonIconEx(
     if ( !params.baseParams.forceImguiTextColor )
         sh.addColor( ImGuiCol_Text, ColorTheme::getRibbonColor( ColorTheme::RibbonColorsType::GradBtnText ) );
 
-    ImVec4 multColor = ImGui::GetStyleColorVec4( ImGuiCol_Text );
+    const ImVec4 multColor = params.iconColor ? *params.iconColor : ImGui::GetStyleColorVec4( ImGuiCol_Text );
 
     if ( icon )
         ImGui::Image( *icon, { iconSize.x , iconSize.y }, multColor );
@@ -1912,6 +1917,47 @@ bool inputTextIntoArrayMultiline( const char* label, char* buf, size_t buf_size,
     return basicTextInputIntoArray( label, buf, buf_size, flags, [&]{ return ImGui::InputTextMultiline( label, buf, buf_size, size, flags, callback, user_data ); } );
 }
 
+// ImGui::InputTextWithHint() does not accept the multiline flag, and ImGui::InputTextMultiline() does not accept a hint,
+// so these two call ImGui::InputTextEx() as ImGui::InputTextMultiline() does
+bool inputTextMultilineWithHint( const char* label, const char* hint, std::string& str, const ImVec2& size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void* user_data )
+{
+    assert( !( flags & ImGuiInputTextFlags_CallbackResize ) );
+    struct ResizeData
+    {
+        std::string* str = nullptr;
+        ImGuiInputTextCallback chain = nullptr;
+        void* chainData = nullptr;
+    } resizeData{ &str, callback, user_data };
+    // the same resizing callback as in imgui_stdlib.cpp, which does not expose it
+    ImGuiInputTextCallback resizeCallback = []( ImGuiInputTextCallbackData* data ) -> int
+    {
+        auto& d = *static_cast<ResizeData*>( data->UserData );
+        if ( data->EventFlag == ImGuiInputTextFlags_CallbackResize )
+        {
+            d.str->resize( size_t( data->BufTextLen ) );
+            data->Buf = d.str->data();
+            return 0;
+        }
+        if ( !d.chain )
+            return 0;
+        data->UserData = d.chainData;
+        return d.chain( data );
+    };
+    return basicTextInput( label, str, flags, [&]
+    {
+        return ImGui::InputTextEx( label, hint, str.data(), int( str.capacity() + 1 ), size,
+            flags | ImGuiInputTextFlags_Multiline | ImGuiInputTextFlags_CallbackResize, resizeCallback, &resizeData );
+    } );
+}
+
+bool inputTextIntoArrayMultilineWithHint( const char* label, const char* hint, char* buf, size_t buf_size, const ImVec2& size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void* user_data )
+{
+    return basicTextInputIntoArray( label, buf, buf_size, flags, [&]
+    {
+        return ImGui::InputTextEx( label, hint, buf, int( buf_size ), size, flags | ImGuiInputTextFlags_Multiline, callback, user_data );
+    } );
+}
+
 static bool basicTextInputMultilineFullyScrollable( CachedTextSize& cache, const char *label, const char* buf, ImVec2 size, auto &&func )
 {
     auto calcSize = [&]
@@ -1974,7 +2020,7 @@ bool inputTextCentered( const char* label, std::string& str, float width /*= 0.0
     return inputText( label, str, flags, callback, user_data );
 }
 
-void inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/ )
+bool inputTextCenteredReadOnly( const char* label, const std::string& str, float width /*= 0.0f*/, const std::optional<ImVec4>& textColor /*= {} */, const std::optional<ImVec4>& labelColor /*= {}*/, bool selectable /*= true*/, const std::string& tooltip /*= {}*/ )
 {
     const auto& style = ImGui::GetStyle();
     const auto estimatedSize = ImGui::CalcTextSize( str.c_str() );
@@ -2002,6 +2048,7 @@ void inputTextCenteredReadOnly( const char* label, const std::string& str, float
         // non-selectable variant: LabelText draws its value at pos + FramePadding, so the centering trick above carries over
         ImGui::LabelText( ( std::string( "##" ) + label ).c_str(), "%s", str.c_str() );
     ImGui::PopStyleColor();
+    const bool tooltipShown = !tooltip.empty() && setTooltipIfHovered( tooltip );
 
     std::size_t endOfLabel = std::string_view( label ).find( "##" );
 
@@ -2014,6 +2061,7 @@ void inputTextCenteredReadOnly( const char* label, const std::string& str, float
         if ( labelColor )
             ImGui::PopStyleColor();
     }
+    return tooltipShown;
 }
 
 const std::pair<const char*, ImU32>& notificationChar( NotificationType type )
@@ -2116,10 +2164,28 @@ void notificationFrame( NotificationType type, const std::string& str )
     ImGui::Dummy( ImVec2( width, textSize.y + 2 * StyleConsts::Notification::cTextFramePadding.y * UI::scale() ) );
 }
 
-void setTooltipIfHovered( const std::string& text )
+namespace detail
+{
+
+bool textFits( const std::string& text, float width )
+{
+    return ImGui::CalcTextSize( text.c_str() ).x < width;
+}
+
+bool rightAlignedText( const std::string& text, const std::string& tooltip )
+{
+    const float textWidth = ImGui::CalcTextSize( text.c_str() ).x;
+    ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, ImGui::GetContentRegionAvail().x - textWidth ) );
+    ImGui::TextUnformatted( text.c_str() );
+    return !tooltip.empty() && setTooltipIfHovered( tooltip );
+}
+
+}
+
+bool setTooltipIfHovered( const std::string& text )
 {
     if ( !ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) || ImGui::IsItemActive() )
-        return;
+        return false;
 
     // default ImGui values
     StyleParamHolder sh;
@@ -2134,6 +2200,7 @@ void setTooltipIfHovered( const std::string& text )
     ImGui::BeginTooltip();
     ImGui::TextWrapped( "%s", text.c_str() );
     ImGui::EndTooltip();
+    return true;
 }
 
 void separator( const std::string& text /*= ""*/, int issueCount /*= -1 */ )

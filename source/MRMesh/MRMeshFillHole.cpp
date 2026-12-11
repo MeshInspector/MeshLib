@@ -375,7 +375,6 @@ void processCandidate( const Mesh& mesh, const WeightedConn& current,
 void stitchHoles( Mesh & mesh, EdgeId a0, EdgeId b0, const StitchHolesParams& params )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
 
     auto newFace = [&] ()
     {
@@ -471,6 +470,7 @@ void stitchHoles( Mesh & mesh, EdgeId a0, EdgeId b0, const StitchHolesParams& pa
     } while ( !queue.empty() );
 
     current = newEdgesMap.back().back();
+    mesh.invalidateCaches();
     // connect two boundaries with the first edge
     EdgeId e1 = mesh.topology.makeEdge();
     mesh.topology.splice( ac, e1 );
@@ -948,7 +948,6 @@ bool isHoleBd( const MeshTopology & topology, const EdgeLoop & loop )
 void fillHole( Mesh& mesh, EdgeId a0, const FillHoleParams& params )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
     assert( !mesh.topology.left( a0 ) );
     if ( mesh.topology.left( a0 ) )
         return;
@@ -977,6 +976,7 @@ void fillHole( Mesh& mesh, EdgeId a0, const FillHoleParams& params )
 
     if ( loopEdgesCounter == 2 )
     {
+        mesh.invalidateCaches();
         EdgeId a1 = mesh.topology.next( a0 );
         EdgeId a2 = mesh.topology.prev( a1.sym() );
         mesh.topology.splice( a0, a1 );
@@ -989,6 +989,7 @@ void fillHole( Mesh& mesh, EdgeId a0, const FillHoleParams& params )
     if ( params.stopBeforeBadTriangulation && *params.stopBeforeBadTriangulation )
         return;
 
+    mesh.invalidateCaches();
     executeHoleFillPlan( mesh, a0, plan, params.outNewFaces );
 }
 
@@ -1004,7 +1005,7 @@ void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const FillHoleParams
 
 VertId fillHoleTrivially( Mesh& mesh, EdgeId a, FaceBitSet * outNewFaces /*= nullptr */ )
 {
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const FaceId f0 = mesh.topology.left( a );
     if ( f0 )
         mesh.topology.setLeft( a, {} );
@@ -1056,7 +1057,7 @@ VertId fillHoleTrivially( Mesh& mesh, EdgeId a, FaceBitSet * outNewFaces /*= nul
 EdgeId extendHole( Mesh& mesh, EdgeId a, std::function<Vector3f(const Vector3f &)> getVertPos, FaceBitSet * outNewFaces /*= nullptr */ )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     assert( !mesh.topology.left( a ) );
 
     auto addFaceId = [&]()

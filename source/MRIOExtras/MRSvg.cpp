@@ -1,16 +1,41 @@
 #include "MRSvg.h"
 #ifndef MRIOEXTRAS_NO_XML
 
+#include "MRMesh/MRAtan2.h"
 #include "MRMesh/MRBezier.h"
+#include "MRMesh/MRBitCast.h"
+#include "MRMesh/MRBox.h"
+#include "MRMesh/MRContour.h"
+#include "MRMesh/MRFinally.h"
 #include "MRMesh/MRIOFormatsRegistry.h"
 #include "MRMesh/MRIOParsing.h"
+#include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMatrix2.h"
+#include "MRMesh/MRphmap.h"
+#include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
 
 #include <boost/fusion/include/adapt_struct.hpp>
 #include <boost/spirit/home/x3.hpp>
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+#include FT_STROKER_H
+#endif
+
 #include <tinyxml2.h>
+
+#include <bit>
+#include <cfloat>
+#include <charconv>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <numeric>
+#include <span>
 
 #include <variant>
 
@@ -33,15 +58,26 @@ struct EllipseParams
     float ry = 1.f;
     float a0 = 0.f;
     float a1 = 2.f * PI_F;
-    int resolution = 32;
+    // the maximal distance from the ellipse to its segments; 0 gives 32 segments
+    float tolerance = 0.f;
 };
+
+// the number of segments of a curve: n for the tolerance but at least minimum, which is below 32; 32 without tolerance or for n of 32 or more or NaN
+int numSegments( float tolerance, float n, float minimum )
+{
+    return tolerance > 0.f && n < 32.f ? std::max( 1, int( std::ceil( std::max( n, minimum ) ) ) ) : 32;
+}
 
 Contour2f getEllipsePoints( const EllipseParams& params = {} )
 {
     Contour2f results;
-    for ( auto i = 0; i <= params.resolution; ++i )
+    // the angle of a segment whose sagitta is the tolerance; at least 16 segments per turn keep the area of small ellipses
+    const auto sweep = std::abs( params.a1 - params.a0 );
+    const auto resolution = numSegments( params.tolerance,
+        sweep / ( 2.f * std::acos( std::max( -1.f, 1.f - params.tolerance / std::max( params.rx, params.ry ) ) ) ), 16.f * sweep / ( 2.f * PI_F ) );
+    for ( auto i = 0; i <= resolution; ++i )
     {
-        const auto a = params.a0 + ( params.a1 - params.a0 ) * (float)i / (float)params.resolution;
+        const auto a = params.a0 + ( params.a1 - params.a0 ) * (float)i / (float)resolution;
         const auto x = std::cos( a ), y = std::sin( a );
         results.push_back( {
             x * params.rx + params.cx,
@@ -86,7 +122,7 @@ struct CubicBezier
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const CubicBezier& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const CubicBezier& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -99,10 +135,12 @@ std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, c
     smoothControlPoint = curve.p[3] + ( curve.p[3] - curve.p[2] );
 
     std::vector<Vector2f> results;
-    constexpr auto cResolution = 32;
-    for ( auto i = 1; i <= cResolution; ++i )
+    // Wang's formula; at least 4 segments keep the area of small curves
+    const auto m = std::max( ( curve.p[0] - 2.f * curve.p[1] + curve.p[2] ).length(), ( curve.p[1] - 2.f * curve.p[2] + curve.p[3] ).length() );
+    const auto resolution = numSegments( tolerance, std::sqrt( 0.75f * m / tolerance ), 4.f );
+    for ( auto i = 1; i <= resolution; ++i )
     {
-        const auto t = (float)i / (float)cResolution;
+        const auto t = (float)i / (float)resolution;
         results.emplace_back( curve.getPoint( t ) );
     }
     return results;
@@ -116,7 +154,7 @@ struct QuadraticBezier
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const QuadraticBezier& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, const QuadraticBezier& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -128,10 +166,10 @@ std::vector<Vector2f> getPoints( Vector2f start, Vector2f& smoothControlPoint, c
     smoothControlPoint = p[2] + ( p[2] - p[1] );
 
     std::vector<Vector2f> results;
-    constexpr auto cResolution = 32;
-    for ( auto i = 1; i <= cResolution; ++i )
+    const auto resolution = numSegments( tolerance, std::sqrt( 0.25f * ( p[0] - 2.f * p[1] + p[2] ).length() / tolerance ), 4.f );
+    for ( auto i = 1; i <= resolution; ++i )
     {
-        const auto t = (float)i / (float)cResolution;
+        const auto t = (float)i / (float)resolution;
         const auto q0 = lerp( p[0], p[1], t );
         const auto q1 = lerp( p[1], p[2], t );
         const auto r = lerp( q0, q1, t );
@@ -150,7 +188,7 @@ struct EllipticalArc
     Vector2f end;
 };
 
-std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
+std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd, float tolerance )
 {
     const auto shift = cmd.relative ? start : Vector2f{};
 
@@ -163,33 +201,44 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcCorrectionOutOfRangeRadii
     auto r = cmd.radii;
-    if ( r == Vector2f{} )
+    // an arc with identical endpoints is omitted, and an arc with a zero radius is a straight line
+    if ( p1 == p2 )
+        return {};
+    if ( r.x == 0.f || r.y == 0.f )
         return { p2 };
     if ( r.x < 0.f )
         r.x *= -1.f;
     if ( r.y < 0.f )
         r.y *= -1.f;
     const auto lam = div( p0_, r ).lengthSq();
+    // not std::sqrt( lam ): lam overflows for tiny radii, e.g. 1e-20
     if ( lam > 1.f )
-        r = r * std::sqrt( lam );
+        r = r * std::hypot( p0_.x / r.x, p0_.y / r.y );
 
     // https://www.w3.org/TR/SVG/implnote.html#ArcConversionEndpointToCenter
     const auto rp_ = Vector2f { r.x * p0_.y, r.y * p0_.x };
-    assert( rp_.lengthSq() != 0.f );
-    const auto k1Sq = sqr( r.x * r.y ) / rp_.lengthSq() - 1;
-    assert( k1Sq >= 0.f );
+    // slightly negative from rounding errors if the radius is half of the chord; NaN goes first, so std::max keeps it for the check below
+    const auto k1Sq = std::max( sqr( r.x * r.y ) / rp_.lengthSq() - 1, 0.f );
     const auto k1 = std::sqrt( k1Sq ) * ( cmd.largeArc != cmd.sweep ? +1.f : -1.f );
-    assert( std::isfinite( k1 ) );
+    // the endpoints are too close for float, e.g. 1e-20 apart, or the radii are huge, e.g. 1e20 (inf / inf); non-finite radii or rotation give NaN, which the rasterizer rejects
+    if ( !std::isfinite( k1 ) )
+        return { cmd.radii.isFinite() && std::isfinite( cmd.xAxisRot ) ? p2 : Vector2f::diagonal( cQuietNan ) };
     const auto c_ = k1 * Vector2f { rp_.x / r.y, -rp_.y / r.x };
     const auto c = rot * c_ + ( p1 + p2 ) / 2.f;
+    // a small arc is its chord if it deviates from it (by at most max radius * lam) less than its points are rounded, e.g. with a radius 1e8 times the chord
+    if ( !cmd.largeArc && std::max( r.x, r.y ) * lam < std::numeric_limits<float>::epsilon() * ( c.length() + std::max( r.x, r.y ) ) )
+        return { p2 };
 
-    constexpr auto angle2 = [] ( auto v ) { return std::atan2( v.y, v.x ); };
-    auto th1 = angle2( div( +p0_ - c_, r ) );
-    auto th2 = angle2( div( -p0_ - c_, r ) );
-    if ( cmd.sweep && th2 < th1 )
-        th2 += 2.f * PI_F;
-    if ( !cmd.sweep && th1 < th2 )
-        th2 -= 2.f * PI_F;
+    const auto u = div( +p0_ - c_, r );
+    const auto v = div( -p0_ - c_, r );
+    const auto th1 = MR::atan2( u.y, u.x );
+    // the flags that chose the center give the size and direction of the arc, so only the unsigned angle is computed:
+    // two atan2 calls, or the sign of a tiny cross product, may make a very flat arc a full circle
+    auto dth = angle( u, v );
+    if ( cmd.largeArc )
+        dth = 2.f * PI_F - dth;
+    if ( !cmd.sweep )
+        dth = -dth;
 
     auto results = getEllipsePoints( {
         .cx = c.x,
@@ -197,7 +246,8 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         .rx = r.x,
         .ry = r.y,
         .a0 = th1,
-        .a1 = th2,
+        .a1 = th1 + dth,
+        .tolerance = tolerance,
     } );
     if ( phi != 0.f )
     {
@@ -205,8 +255,11 @@ std::vector<Vector2f> getPoints( Vector2f start, const EllipticalArc& cmd )
         for ( auto& p : results )
             p = ellXfInv( p );
     }
-    assert( ( p1 - results.front() ).lengthSq() < 1e-6f );
-    assert( ( p2 - results.back() ).lengthSq() < 1e-6f );
+    // rounding errors grow with the magnitude of the center and the radii; NaN input gives NaN points, which the rasterizer rejects
+    assert( !( ( p1 - results.front() ).lengthSq() >= 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) ) );
+    assert( !( ( p2 - results.back() ).lengthSq() >= 1e-6f + sqr( 1e-5f * ( c.length() + std::max( r.x, r.y ) ) ) ) );
+    // the following commands start from the exact end
+    results.back() = p2;
     results.erase( results.begin() );
     return results;
 }
@@ -292,6 +345,37 @@ Expected<AffineXf2f> parseTransform( std::string_view str )
     return result;
 }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
+// parses a finite number with an optional px unit; other units would be ignored, which gives wrong values, and float_ also reads nan and inf
+Expected<float> parseNumber( std::string_view str )
+{
+    float result = 0.f;
+    auto it = str.begin();
+    if ( !phrase_parse( it, str.end(), float_ >> -lit( "px" ), space, result ) || it != str.end() || !std::isfinite( result ) )
+        return unexpected( "Failed to parse number " + std::string( str ) );
+    return result;
+}
+
+Expected<std::vector<float>> parseNumbers( std::string_view str )
+{
+    std::vector<float> results;
+    auto it = str.begin();
+    if ( !phrase_parse( it, str.end(), ( float_ >> -lit( "px" ) ) % -lit( ',' ), space, results ) || it != str.end()
+        || !std::all_of( results.begin(), results.end(), [] ( float v ) { return std::isfinite( v ); } ) )
+        return unexpected( "Failed to parse numbers " + std::string( str ) );
+    return results;
+}
+
+// parses rgb(r, g, b)
+Expected<std::vector<unsigned>> parseRgb( std::string_view str )
+{
+    std::vector<unsigned> results;
+    if ( !phrase_parse( str.begin(), str.end(), lit( "rgb" ) >> '(' >> ( uint_ % ',' ) >> ')', space, results ) || results.size() != 3 )
+        return unexpected( "Failed to parse color " + std::string( str ) );
+    return results;
+}
+#endif
+
 Expected<std::vector<Path::Command>> parsePath( std::string_view str )
 {
 #define _( ... ) ( [] ( auto& ctx ) { auto& cmd = _val( ctx ); [[maybe_unused]] auto& val = _attr( ctx ); __VA_ARGS__; } )
@@ -323,8 +407,9 @@ Expected<std::vector<Path::Command>> parsePath( std::string_view str )
     constexpr auto qscurveto = rule<class qscurveto, Path::QuadraticBezier>{ "qscurveto" }
                              = eps[_( cmd.shorthand = true )] >> point[_( cmd.end = val )];
 
+    // a flag is a single character, so "11" is two flags
     constexpr auto arc = rule<class arc, Path::EllipticalArc>{ "arc" }
-                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> int_[_( cmd.largeArc = (bool)val )] >> int_[_( cmd.sweep = (bool)val )] >> point[_( cmd.end = val )];
+                       = point[_( cmd.radii = val )] >> float_[_( cmd.xAxisRot = val )] >> char_( '0', '1' )[_( cmd.largeArc = val == '1' )] >> char_( '0', '1' )[_( cmd.sweep = val == '1' )] >> point[_( cmd.end = val )];
 
 #undef _
 
@@ -370,29 +455,459 @@ void close( Contour2f& contour )
         contour.emplace_back( contour.front() );
 }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
+// returns nullopt for none
+Expected<std::optional<Color>> parseColor( std::string_view str )
+{
+    if ( str == "none" )
+        return std::optional<Color>{};
+    if ( str == "black" )
+        return Color::black();
+    if ( str == "white" )
+        return Color::white();
+    // #rgb or #rrggbb, whose at most 6 hex digits cannot overflow
+    unsigned v = 0;
+    const auto end = str.data() + str.size();
+    if ( str.starts_with( '#' ) && ( str.size() == 4 || str.size() == 7 ) && std::from_chars( str.data() + 1, end, v, 16 ).ptr == end )
+        return str.size() == 4 ? Color( int( v >> 8 ) * 17, int( ( v >> 4 ) & 0xF ) * 17, int( v & 0xF ) * 17 )
+            : Color( int( v >> 16 ), int( ( v >> 8 ) & 0xFF ), int( v & 0xFF ) );
+    if ( const auto rgb = parser::parseRgb( str ) )
+        return Color( int( std::min( ( *rgb )[0], 255u ) ), int( std::min( ( *rgb )[1], 255u ) ), int( std::min( ( *rgb )[2], 255u ) ) );
+    return unexpected( "Unsupported paint " + std::string( str ) );
+}
+
+// inherited presentation properties
+struct Style
+{
+    std::optional<Color> fill = Color::black();
+    float fillOpacity = 1.f;
+    bool evenOdd = false;
+    std::optional<Color> stroke;
+    float strokeOpacity = 1.f;
+    float strokeWidth = 1.f;
+    FT_Stroker_LineCap lineCap = FT_STROKER_LINECAP_BUTT;
+    FT_Stroker_LineJoin lineJoin = FT_STROKER_LINEJOIN_MITER_FIXED;
+    float miterLimit = 4.f;
+    // lengths of dashes and gaps, empty for a solid line
+    std::vector<float> dashes;
+    float dashOffset = 0.f;
+    // the color property, and whether fill and stroke are currentColor, which is resolved with the color of the drawn element
+    Color color = Color::black();
+    bool currentFill = false, currentStroke = false;
+    // display none, which is not inherited, but children of a hidden element are not drawn either
+    bool hidden = false;
+};
+
+// applies a presentation attribute or a style declaration of an element with or without a transform; opacity is not inherited so it is returned separately
+Expected<void> applyProperty( Style& style, float& opacity, bool transformed, std::string_view name, std::string_view value )
+{
+    value = trim( value );
+    // the style passed down from the parent keeps the inherited value; display of a drawn parent is not none, and opacity and transform-origin of the parent are unknown here
+    if ( value == "inherit" && name != "display" && name != "opacity" && name != "transform-origin" )
+        return {};
+    // an empty value leaves no trailing space
+    const auto invalid = [name, value] { return unexpected( "Invalid " + std::string( name ) + ( value.empty() ? "" : " " ) + std::string( value ) ); };
+    const auto color = [value] ( std::optional<Color>& target, bool& current )
+    {
+        current = value == "currentColor";
+        return current ? Expected<void>{} : parseColor( value ).transform( [&target] ( std::optional<Color> c ) { target = c; } );
+    };
+    // ignoring them would give a wrong image
+    if ( ( ( name == "mask" || name == "filter" || name == "marker" || name.starts_with( "marker-" ) || name == "vector-effect" ) && value != "none" )
+        || ( name == "mix-blend-mode" && value != "normal" ) || ( name == "paint-order" && value != "normal" && !value.starts_with( "fill" ) ) )
+        return unexpected( "Unsupported SVG attribute " + std::string( name ) );
+    // only an origin of zeros keeps the transform, and a single value is followed by center
+    if ( name == "transform-origin" && transformed )
+        if ( const auto origin = parser::parseNumbers( value ); !origin || origin->size() < 2 || std::any_of( origin->begin(), origin->end(), [] ( float v ) { return v != 0.f; } ) )
+            return unexpected( "Unsupported SVG attribute transform-origin" );
+    if ( value.empty() && ( name == "fill" || name == "stroke" || name == "color" ) )
+        return invalid();
+    if ( name == "fill" )
+        return color( style.fill, style.currentFill );
+    if ( name == "stroke" )
+        return color( style.stroke, style.currentStroke );
+    // currentColor keeps the inherited color
+    if ( name == "color" && value != "currentColor" )
+        return parseColor( value ).transform( [&style] ( std::optional<Color> c ) { style.color = c.value_or( style.color ); } );
+    const std::pair<std::string_view, float*> numbers[] = { { "opacity", &opacity }, { "fill-opacity", &style.fillOpacity }, { "stroke-opacity", &style.strokeOpacity },
+        { "stroke-width", &style.strokeWidth }, { "stroke-miterlimit", &style.miterLimit }, { "stroke-dashoffset", &style.dashOffset } };
+    for ( const auto& number : numbers )
+        if ( name == number.first )
+        {
+            const auto v = parser::parseNumber( value );
+            // negative widths and miter limits below 1 are invalid in SVG, and browsers ignore them
+            if ( !v || ( name == "stroke-width" && *v < 0.f ) || ( name == "stroke-miterlimit" && *v < 1.f ) )
+                return invalid();
+            *number.second = *v;
+            return {};
+        }
+    if ( name == "stroke-dasharray" )
+    {
+        style.dashes.clear();
+        if ( value == "none" )
+            return {};
+        const auto dashes = parser::parseNumbers( value );
+        if ( !dashes || std::any_of( dashes->begin(), dashes->end(), [] ( float d ) { return !( d >= 0.f ); } ) )
+            return invalid();
+        // all zeros give a solid line, and a list of odd length is repeated
+        if ( std::accumulate( dashes->begin(), dashes->end(), 0.f ) > 0.f )
+        {
+            style.dashes = *dashes;
+            if ( dashes->size() % 2 == 1 )
+                style.dashes.insert( style.dashes.end(), dashes->begin(), dashes->end() );
+        }
+        return {};
+    }
+    if ( name == "fill-rule" && ( value == "nonzero" || value == "evenodd" ) )
+        style.evenOdd = value == "evenodd";
+    else if ( name == "stroke-linecap" && ( value == "butt" || value == "round" || value == "square" ) )
+        style.lineCap = value == "round" ? FT_STROKER_LINECAP_ROUND : value == "square" ? FT_STROKER_LINECAP_SQUARE : FT_STROKER_LINECAP_BUTT;
+    else if ( name == "stroke-linejoin" && ( value == "miter" || value == "round" || value == "bevel" ) )
+        style.lineJoin = value == "round" ? FT_STROKER_LINEJOIN_ROUND : value == "bevel" ? FT_STROKER_LINEJOIN_BEVEL : FT_STROKER_LINEJOIN_MITER_FIXED;
+    else if ( name == "fill-rule" || name == "stroke-linecap" || name == "stroke-linejoin" )
+        return invalid();
+    // any other value of the many valid ones shows the element
+    else if ( name == "display" )
+        style.hidden = value == "none";
+    return {};
+}
+
+// the names and values of the declarations in the style attribute; those with empty values are invalid, and browsers ignore them
+using Declarations = Vector<std::pair<std::string_view, std::string_view>>;
+Declarations styleDeclarations( const tinyxml2::XMLElement* elem )
+{
+    Declarations res;
+    if ( const char* style = elem->Attribute( "style" ) )
+        split( style, ";", [&res] ( std::string_view decl )
+        {
+            const auto colon = decl.find( ':' );
+            if ( const auto value = colon != decl.npos ? trim( decl.substr( colon + 1 ) ) : std::string_view{}; !value.empty() )
+                res.emplace_back( trim( decl.substr( 0, colon ) ), value );
+            return false;
+        } );
+    return res;
+}
+
+// the geometry attributes that an element reads, of which the first numSizes can give an empty shape a size; all but those of line are SVG 2 geometry properties,
+// and use reads only x and y, as its width and height apply only to symbol and svg
+struct Geometry
+{
+    std::string_view element;
+    std::span<const std::string_view> attributes;
+    size_t numSizes;
+};
+constexpr std::string_view cRectGeometry[] = { "width", "height", "x", "y", "rx", "ry" }, cEllipseGeometry[] = { "rx", "ry", "cx", "cy" }, cCircleGeometry[] = { "r", "cx", "cy" },
+    cLineGeometry[] = { "x1", "y1", "x2", "y2" }, cPathGeometry[] = { "d" };
+constexpr Geometry cGeometry[] = { { "rect", cRectGeometry, 2 }, { "use", { cRectGeometry + 2, 2 }, 0 }, { "ellipse", cEllipseGeometry, 2 },
+    { "circle", cCircleGeometry, 1 }, { "path", cPathGeometry, 1 }, { "line", cLineGeometry, 0 } };
+
+// returns the first error unless the element is hidden, which is known only after all properties
+Expected<void> applyStyle( const tinyxml2::XMLElement* elem, const Declarations& declarations, bool transformed, Style& style, float& opacity )
+{
+    Expected<void> res;
+    const auto apply = [&] ( std::string_view name, std::string_view value )
+    {
+        if ( auto r = applyProperty( style, opacity, transformed, name, value ); !r && res )
+            res = std::move( r );
+    };
+    // style declarations take precedence over presentation attributes, so the overridden attributes give no errors and no values that inherit would keep;
+    // the sorted names find them in logarithmic time
+    Vector<std::string_view> declared( declarations.size() );
+    std::transform( declarations.begin(), declarations.end(), declared.begin(), [] ( const auto& d ) { return d.first; } );
+    std::sort( declared.begin(), declared.end() );
+    for ( auto* attr = elem->FirstAttribute(); attr; attr = attr->Next() )
+        if ( !std::binary_search( declared.begin(), declared.end(), std::string_view( attr->Name() ) ) )
+            apply( attr->Name(), attr->Value() );
+    for ( const auto& [name, value] : declarations )
+        apply( name, value );
+    return style.hidden ? Expected<void>{} : res;
+}
+
+static_assert( std::endian::native == std::endian::little, "packed colors have alpha in the high byte" );
+
+// multiplies all four 8-bit channels of a packed color by a / 255, rounded to nearest
+std::uint32_t byteMul( std::uint32_t x, std::uint32_t a )
+{
+    auto t = ( x & 0xff00ff ) * a + 0x800080;
+    t = ( ( t + ( ( t >> 8 ) & 0xff00ff ) ) >> 8 ) & 0xff00ff;
+    x = ( ( x >> 8 ) & 0xff00ff ) * a + 0x800080;
+    x = ( x + ( ( x >> 8 ) & 0xff00ff ) ) & 0xff00ff00;
+    return x | t;
+}
+
+// premultiplied color over premultiplied color, both packed with alpha in the high byte
+std::uint32_t over( std::uint32_t src, std::uint32_t dst )
+{
+    return src + byteMul( dst, 255 - ( src >> 24 ) );
+}
+
+// a transparent image to draw premultiplied colors in, rows go from bottom to top
+Image transparentImage( const Vector2i& resolution )
+{
+    return { std::vector<Color>( size_t( resolution.x ) * resolution.y, Color::transparent() ), resolution };
+}
+
+void blendLayer( Image& image, const Image& layer, float opacity )
+{
+    const auto o = std::uint32_t( std::lround( opacity * 255.f ) );
+    for ( size_t i = 0; i < image.pixels.size(); ++i )
+        if ( const auto s = bit_cast<std::uint32_t>( layer.pixels[i] ) )
+            image.pixels[i] = bit_cast<Color>( over( byteMul( s, o ), bit_cast<std::uint32_t>( image.pixels[i] ) ) );
+}
+
+// the color with its alpha multiplied by the opacity of the paint, clamped as in SVG, and by the opacity of a shape drawn without a layer
+std::uint32_t premultiplied( const Color& color, float opacity, float shapeOpacity )
+{
+    const auto a = std::uint32_t( std::lround( color.a * std::clamp( opacity, 0.f, 1.f ) * shapeOpacity ) );
+    return byteMul( bit_cast<std::uint32_t>( Color( color.r, color.g, color.b, 255 ) ), a );
+}
+
+// converts premultiplied colors to straight ones
+void unpremultiply( Image& image )
+{
+    for ( auto& p : image.pixels )
+        if ( p.isTranslucent() )
+            p = Color( ( p.r * 255 + p.a / 2 ) / p.a, ( p.g * 255 + p.a / 2 ) / p.a, ( p.b * 255 + p.a / 2 ) / p.a, int( p.a ) );
+}
+
+// FreeType library and stroker of the calling thread, made at its first rasterization
+struct FreeType
+{
+    FT_Library library = nullptr;
+    FT_Stroker stroker = nullptr;
+
+    FreeType()
+    {
+        if ( !FT_Init_FreeType( &library ) )
+            FT_Stroker_New( library, &stroker );
+    }
+    ~FreeType()
+    {
+        if ( stroker )
+            FT_Stroker_Done( stroker );
+        if ( library )
+            FT_Done_FreeType( library );
+    }
+    // frees the arrays that the stroker keeps at their peak size; the stroker stays null if a new one cannot be made
+    void resetStroker()
+    {
+        FT_Stroker_Done( stroker );
+        stroker = nullptr;
+        FT_Stroker_New( library, &stroker );
+    }
+};
+
+FreeType& freeType()
+{
+    thread_local FreeType ft;
+    return ft;
+}
+
+// FreeType's limit of coordinates in pixels, 0x1000000 in 26.6 fixed-point format
+constexpr float cMaxPixelCoord = 262144.f;
+
+// point in 26.6 fixed-point format
+FT_Vector toFt( const Vector2f& p )
+{
+    return { FT_Pos( std::lround( p.x * 64.f ) ), FT_Pos( std::lround( p.y * 64.f ) ) };
+}
+
+bool same( const FT_Vector& a, const FT_Vector& b )
+{
+    return a.x == b.x && a.y == b.y;
+}
+
+struct SpanPaint
+{
+    Image& image;
+    // premultiplied
+    std::uint32_t color;
+};
+
+void blendSpans( int y, int count, const FT_Span* spans, void* user )
+{
+    const auto& paint = *static_cast<const SpanPaint*>( user );
+    auto* row = paint.image.pixels.data() + size_t( y ) * paint.image.resolution.x;
+    for ( int i = 0; i < count; ++i )
+    {
+        const auto s = spans[i].coverage == 255 ? paint.color : byteMul( paint.color, spans[i].coverage );
+        if ( ( s >> 24 ) == 255 )
+            std::fill_n( row + spans[i].x, spans[i].len, bit_cast<Color>( s ) );
+        else
+            for ( int x = spans[i].x; x < spans[i].x + spans[i].len; ++x )
+                row[x] = bit_cast<Color>( over( s, bit_cast<std::uint32_t>( row[x] ) ) );
+    }
+}
+
+Expected<void> render( FT_Outline& outline, std::uint32_t color, Image& image )
+{
+    SpanPaint paint{ image, color };
+    FT_Raster_Params params{ .flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP, .gray_spans = blendSpans, .user = &paint,
+        .clip_box = { 0, 0, image.resolution.x, image.resolution.y } };
+    // FreeType's rasterizer overflows 32-bit long on an edge of 32768 pixels or longer and never ends
+    FT_BBox box;
+    FT_Outline_Get_CBox( &outline, &box );
+    if ( std::max( std::int64_t( box.xMax ) - box.xMin, std::int64_t( box.yMax ) - box.yMin ) >= 32768 * 64 )
+        return unexpected( "SVG coordinates out of range" );
+    if ( const auto error = FT_Outline_Render( freeType().library, &outline, &params ) )
+        return unexpected( "FreeType rendering error " + std::to_string( error ) );
+    return {};
+}
+
+Expected<void> fill( const Contours2f& contours, bool evenOdd, std::uint32_t color, Image& image )
+{
+    FT_Library library = freeType().library;
+    const auto numPoints = std::accumulate( contours.begin(), contours.end(), size_t( 0 ), [] ( size_t s, const Contour2f& c ) { return s + c.size(); } );
+    // FreeType checks the limits of point and contour counts, whose types differ between its versions
+    FT_Outline outline;
+    if ( FT_Outline_New( library, FT_UInt( numPoints ), FT_Int( contours.size() ), &outline ) )
+        return unexpected( "Too many points or contours in SVG shape" );
+    MR_FINALLY { FT_Outline_Done( library, &outline ); };
+    // zero tags of a new outline are off-curve points
+    std::memset( outline.tags, FT_CURVE_TAG_ON, numPoints );
+    size_t n = 0;
+    for ( size_t i = 0; i < contours.size(); ++i )
+    {
+        for ( const auto& p : contours[i] )
+            outline.points[n++] = toFt( p );
+        outline.contours[i] = std::remove_pointer_t<decltype( outline.contours )>( n - 1 );
+    }
+    outline.flags |= evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
+    return render( outline, color, image );
+}
+
+// splits the contours into dashes by the pattern of dash and gap lengths, multiplied by scale; each contour starts the pattern at the offset
+Contours2f dash( const Contours2f& contours, const std::vector<float>& pattern, float offset, float scale )
+{
+    // in double, so that adding short dashes to long distances makes progress
+    const auto length = [&] ( size_t i ) { return double( pattern[i] ) * scale; };
+    const auto period = std::accumulate( pattern.begin(), pattern.end(), 0. ) * scale;
+    Contours2f res;
+    for ( const auto& contour : contours )
+    {
+        size_t i = 0;
+        auto pos = std::fmod( double( offset ) * scale, period );
+        if ( pos < 0 )
+            pos += period;
+        // a zero-length dash at the offset is not skipped
+        for ( ; pos > length( i ) || ( pos == length( i ) && pos > 0 ); i = ( i + 1 ) % pattern.size() )
+            pos -= length( i );
+        // where the current dash or gap ends from the start of the current segment, dashes have even indices
+        auto end = length( i ) - pos;
+        const auto first = res.size();
+        const bool startsWithDash = i % 2 == 0;
+        if ( startsWithDash )
+            res.push_back( { contour.front() } );
+        for ( size_t j = 1; j < contour.size(); ++j )
+        {
+            const auto a = contour[j - 1], b = contour[j];
+            const double segment = ( b - a ).length();
+            // what ends at b is cut at the start of the next segment, so no dash starts at the end of the contour
+            for ( ; end < segment; end += length( i ) )
+            {
+                const auto p = a + ( b - a ) * float( end / segment );
+                if ( i % 2 == 0 )
+                    res.back().push_back( p );
+                i = ( i + 1 ) % pattern.size();
+                if ( i % 2 == 0 )
+                    res.push_back( { p } );
+            }
+            end -= segment;
+            if ( i % 2 == 0 )
+                res.back().push_back( b );
+        }
+        // a dash through the start of a closed contour is one dash with a join there
+        if ( startsWithDash && i % 2 == 0 && res.size() > first + 1 && same( toFt( contour.front() ), toFt( contour.back() ) ) )
+        {
+            res.back().insert( res.back().end(), res[first].begin() + 1, res[first].end() );
+            res.erase( res.begin() + first );
+        }
+    }
+    return res;
+}
+
+// scale converts the stroke width and dash lengths to pixels
+Expected<void> stroke( const Contours2f& contours, const Style& style, float scale, std::uint32_t color, Image& image )
+{
+    FT_Library library = freeType().library;
+    const auto width = style.strokeWidth * scale;
+    if ( !( std::abs( width ) <= cMaxPixelCoord ) )
+        return unexpected( "SVG coordinates out of range" );
+    if ( !style.dashes.empty() )
+    {
+        const auto length = std::accumulate( contours.begin(), contours.end(), 0., [] ( double s, const Contour2f& c ) { return s + calcLength<Vector2f, double>( c ); } );
+        // fails early if the dashes would exceed 65535 outline points, estimating 4 points for each of length / period * size / 2 dashes
+        if ( !( length / ( std::accumulate( style.dashes.begin(), style.dashes.end(), 0. ) * scale ) * double( style.dashes.size() / 2 * 4 ) <= 65535 ) )
+            return unexpected( "Too many points or contours in SVG shape" );
+    }
+    // setting the stroker rewinds it
+    FT_Stroker stroker = freeType().stroker;
+    // the radius is in 26.6 and the miter limit is in 16.16 fixed-point format of 32 bits
+    FT_Stroker_Set( stroker, FT_Fixed( std::lround( width * 32.f ) ), style.lineCap, style.lineJoin, FT_Fixed( std::lround( std::min( style.miterLimit, 32767.f ) * 65536.f ) ) );
+    // a failed stroke would leave the stroker's arrays at their peak size until the thread exits
+    bool stroked = false;
+    MR_FINALLY { if ( !stroked ) freeType().resetStroker(); };
+    std::vector<FT_Vector> points;
+    const auto dashed = style.dashes.empty() ? Contours2f{} : dash( contours, style.dashes, style.dashOffset, scale );
+    for ( const auto& contour : style.dashes.empty() ? contours : dashed )
+    {
+        // a single point, as in a polyline or polygon of one point, draws nothing like a lone moveto in a path
+        if ( contour.size() < 2 )
+            continue;
+        // FreeType stroker crashes on a subpath without a segment of nonzero length
+        points.clear();
+        for ( const auto& p : contour )
+            if ( const auto q = toFt( p ); points.empty() || !same( q, points.back() ) )
+                points.push_back( q );
+        // a closed contour repeats its first point in the end
+        const bool closed = points.size() > 2 && same( points.front(), points.back() );
+        if ( closed )
+            points.pop_back();
+        if ( points.size() < 2 )
+        {
+            // a zero-length subpath draws only its caps, nothing for butt caps
+            if ( style.lineCap == FT_STROKER_LINECAP_BUTT )
+                continue;
+            points.push_back( { points[0].x + 1, points[0].y } );
+        }
+        auto error = FT_Stroker_BeginSubPath( stroker, &points[0], !closed );
+        for ( size_t i = 1; !error && i < points.size(); ++i )
+            error = FT_Stroker_LineTo( stroker, &points[i] );
+        if ( error || FT_Stroker_EndSubPath( stroker ) )
+            return unexpected( "FreeType stroking error" );
+    }
+    FT_UInt numPoints = 0, numContours = 0;
+    if ( FT_Stroker_GetCounts( stroker, &numPoints, &numContours ) )
+        return unexpected( "FreeType stroking error" );
+    FT_Outline outline;
+    if ( FT_Outline_New( library, numPoints, FT_Int( numContours ), &outline ) )
+        return unexpected( "Too many points or contours in SVG shape" );
+    MR_FINALLY { FT_Outline_Done( library, &outline ); };
+    // export appends to the outline
+    outline.n_points = 0;
+    outline.n_contours = 0;
+    FT_Stroker_Export( stroker, &outline );
+    auto res = render( outline, color, image );
+    stroked = res.has_value();
+    return res;
+}
+#endif
+
 class SvgLoader
 {
 public:
-    explicit SvgLoader( const std::filesystem::path& path )
-    {
-        const auto pathStr = utf8string( path );
-        doc_.LoadFile( pathStr.c_str() );
-    }
     explicit SvgLoader( const char* data, size_t size )
     {
-        doc_.Parse( data, size );
+        if ( doc_.Parse( data, size ) == XML_SUCCESS && doc_.RootElement() && doc_.RootElement()->Name() == std::string_view{ "svg" } )
+            svg_ = doc_.RootElement();
     }
 
-    explicit operator bool () const { return !doc_.Error(); }
-    std::string error() const { return doc_.ErrorStr(); }
+    explicit operator bool () const { return svg_ != nullptr; }
+    std::string error() const { return doc_.Error() ? doc_.ErrorStr() : "Not an SVG document"; }
 
     Expected<Polyline2> parse()
     {
-        auto* svg = doc_.RootElement();
-        if ( !svg || svg->Name() != std::string_view{ "svg" } )
-            return unexpected( "Not an SVG document" );
-
-        if ( auto contours = parseChildren_( svg ) )
+        if ( auto contours = parseChildren_( svg_ ) )
         {
             Polyline2 result{ *contours };
             // flip Y axis
@@ -406,13 +921,216 @@ public:
         }
     }
 
+#ifndef MRIOEXTRAS_NO_FREETYPE
+    Expected<Image> rasterize( const Vector2i& resolution )
+    {
+        if ( !( resolution.x > 0 && resolution.y > 0 ) )
+            return unexpected( "Invalid image resolution" );
+        // FT_Span.x is short in older FreeType versions
+        if ( resolution.x > 32767 || resolution.y > 32767 )
+            return unexpected( "Image resolution above 32767" );
+        // collects the elements that use can draw; style sheets restyle the drawn elements, so ignoring them would give a wrong image
+        bool styleSheet = false;
+        const auto collect = [&] ( const auto& self, XMLElement* elem ) -> void
+        {
+            for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
+            {
+                styleSheet = styleSheet || child->Name() == std::string_view{ "style" };
+                if ( const char* id = child->Attribute( "id" ) )
+                    ids_.emplace( id, child );
+                self( self, child );
+            }
+        };
+        collect( collect, svg_ );
+        if ( styleSheet )
+            return unexpected( "Unsupported SVG element style" );
+        // the view box is always fitted uniformly in the center
+        if ( const char* aspect = svg_->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
+            return unexpected( "Unsupported SVG attribute preserveAspectRatio" );
+
+        Box2f viewBox;
+        if ( const char* attr = svg_->Attribute( "viewBox" ) )
+        {
+            // min and size
+            const auto points = parser::parsePoints( attr );
+            if ( !points || points->size() != 2 )
+                return unexpected( "Invalid viewBox " + std::string( attr ) );
+            viewBox = Box2f::fromMinAndSize( ( *points )[0], ( *points )[1] );
+        }
+        else
+        {
+            const char* width = svg_->Attribute( "width" );
+            const char* height = svg_->Attribute( "height" );
+            if ( !width || !height )
+                return unexpected( "SVG has neither viewBox nor width and height" );
+            const auto w = parser::parseNumber( width );
+            const auto h = parser::parseNumber( height );
+            if ( !w || !h )
+                return unexpected( !w ? w.error() : h.error() );
+            viewBox = { Vector2f{}, Vector2f{ *w, *h } };
+        }
+        const auto size = viewBox.valid() ? viewBox.size() : Vector2f{};
+        if ( !( size.x > 0.f && size.y > 0.f ) )
+            return unexpected( "Empty SVG view box" );
+
+        // fit the view box in the center keeping its aspect ratio; flip Y axis since image rows go from bottom to top
+        const auto scale = std::min( float( resolution.x ) / size.x, float( resolution.y ) / size.y );
+        const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
+            * AffineXf2f::translation( -viewBox.center() );
+
+        if ( !freeType().stroker )
+            return unexpected( "Cannot initialize FreeType" );
+
+        auto image = transparentImage( resolution );
+        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
+            return unexpected( std::move( res.error() ) );
+        unpremultiply( image );
+        return image;
+    }
+
+private:
+    // draws the element with its children over the image of premultiplied colors
+    Expected<void> render_( XMLElement* elem, AffineXf2f xf, Style style, Image& image, int depth )
+    {
+        // use nests elements deeper than XML does, which would overflow the stack, and can multiply them without bound
+        if ( depth >= 128 )
+            return unexpected( "SVG nesting is too deep" );
+        if ( ++numDrawn_ > 100000 )
+            return unexpected( "SVG has too many elements to draw" );
+        const std::string_view name = elem->Name();
+        // use draws the element it references as its only child
+        const bool use = name == "use";
+        const bool group = elem == svg_ || name == "g" || name == "a" || use;
+        // drawing them is not supported, and omitting them would give a wrong image; text without content draws nothing
+        const bool unsupported = !group && ( name == "image" || ( name == "text" && elem->FirstChild() ) || name == "svg" || name == "switch" || name == "foreignObject" );
+        const bool shape = !group && !unsupported;
+        // a transform in style replaces the attribute
+        const auto declarations = styleDeclarations( elem );
+        const char* t = std::none_of( declarations.begin(), declarations.end(), [] ( const auto& d ) { return d.first == "transform"; } ) ? elem->Attribute( "transform" ) : nullptr;
+        const auto elemXf = t ? parser::parseTransform( t ) : AffineXf2f{};
+        if ( elemXf )
+            xf = xf * *elemXf;
+        // curves get fewer than 32 segments where that keeps them within 0.05 pixels, since the Frobenius norm bounds the scale from above
+        auto contours = shape ? parseElement_( elem, 0.05f / xf.A.norm() ) : Expected<Contours2f>{};
+        if ( !contours )
+            return unexpected( std::move( contours.error() ) );
+        const auto geometryIt = std::find_if( std::begin( cGeometry ), std::end( cGeometry ), [name] ( const Geometry& g ) { return g.element == name; } );
+        const auto geometry = geometryIt != std::end( cGeometry ) ? *geometryIt : Geometry{};
+        // omitting unknown elements and empty shapes, unless style can give them a size
+        const auto sizes = geometry.attributes.first( geometry.numSizes );
+        if ( shape && contours->empty() && std::none_of( declarations.begin(), declarations.end(), [sizes] ( const auto& d ) { return std::find( sizes.begin(), sizes.end(), d.first ) != sizes.end(); } ) )
+            return {};
+
+        if ( !elemXf )
+            return unexpected( std::move( elemXf.error() ) );
+        if ( use )
+            xf = xf * AffineXf2f::translation( { elem->FloatAttribute( "x" ), elem->FloatAttribute( "y" ) } );
+        float opacity = 1.f;
+        if ( auto res = applyStyle( elem, declarations, t != nullptr, style, opacity ); !res || style.hidden )
+            return res;
+        if ( unsupported )
+            return unexpected( "Unsupported SVG element " + std::string( name ) );
+        // SVG 2 geometry properties, which line has none of, and transform other than none in style would replace the attributes, which are read instead
+        const auto styleGeometry = std::find_if( declarations.begin(), declarations.end(), [&] ( const auto& d )
+        {
+            return d.first == "transform" ? d.second != "none"
+                : name != "line" && std::find( geometry.attributes.begin(), geometry.attributes.end(), d.first ) != geometry.attributes.end();
+        } );
+        if ( styleGeometry != declarations.end() )
+            return unexpected( "Unsupported SVG style property " + std::string( styleGeometry->first ) );
+        // the shared readers of geometry attributes ignore units, which would give a wrong size, and accept negative sizes and radii, which are errors in SVG; path data has its own parser
+        if ( name != "path" )
+            for ( auto attr : geometry.attributes )
+                if ( const char* value = elem->Attribute( attr.data() ) )
+                {
+                    auto number = parser::parseNumber( value );
+                    if ( !number )
+                        return unexpected( std::move( number.error() ) );
+                    // the sizes and radii are the only attributes here starting with w, h or r
+                    if ( ( attr[0] == 'w' || attr[0] == 'h' || attr[0] == 'r' ) && *number < 0.f )
+                        return unexpected( "Invalid " + std::string( attr ) + " " + value );
+                }
+
+        // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke, as a line whose fill draws nothing, gets the same image faster by taking the opacity into its paint
+        opacity = std::clamp( opacity, 0.f, 1.f );
+        float shapeOpacity = 1.f;
+        if ( shape && !( name != "line" && ( style.currentFill || style.fill ) && ( style.currentStroke || style.stroke ) ) )
+            std::swap( opacity, shapeOpacity );
+        std::optional<Image> layer;
+        Image& target = opacity < 1.f ? layer.emplace( transparentImage( image.resolution ) ) : image;
+        if ( use )
+        {
+            const char* href = elem->Attribute( "href" ) ? elem->Attribute( "href" ) : elem->Attribute( "xlink:href" );
+            if ( href && *href != '#' )
+                return unexpected( "Unsupported SVG use reference " + std::string( href ) );
+            // a reference to a missing element draws nothing, as in browsers
+            if ( const auto it = href ? ids_.find( href + 1 ) : ids_.end(); it != ids_.end() )
+            {
+                // a symbol is drawn only by use, which is not supported for it
+                if ( it->second->Name() == std::string_view{ "symbol" } )
+                    return unexpected( "Unsupported SVG element symbol" );
+                if ( std::find( useTargets_.begin(), useTargets_.end(), it->second ) != useTargets_.end() )
+                    return unexpected( "SVG use references form a cycle" );
+                useTargets_.push_back( it->second );
+                MR_FINALLY { useTargets_.pop_back(); };
+                if ( auto res = render_( it->second, xf, style, target, depth + 1 ); !res )
+                    return res;
+            }
+        }
+        else if ( group )
+        {
+            for ( auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement() )
+                if ( auto res = render_( child, xf, style, target, depth + 1 ); !res )
+                    return res;
+        }
+        else
+        {
+            for ( auto& contour : *contours )
+                for ( auto& p : contour )
+                {
+                    p = xf( p );
+                    // NaN fails the check too
+                    if ( !( std::abs( p.x ) <= cMaxPixelCoord && std::abs( p.y ) <= cMaxPixelCoord ) )
+                        return unexpected( "SVG coordinates out of range" );
+                }
+            if ( const auto color = style.currentFill ? style.color : style.fill )
+            {
+                if ( auto res = fill( *contours, style.evenOdd, premultiplied( *color, style.fillOpacity, shapeOpacity ), target ); !res )
+                    return res;
+            }
+            if ( const auto color = style.currentStroke ? style.color : style.stroke )
+            {
+                // pathLength rescales the dashes
+                if ( !style.dashes.empty() && elem->Attribute( "pathLength" ) )
+                    return unexpected( "Unsupported SVG attribute pathLength" );
+                // the stroke is drawn with a round pen in pixels, which is right only if the transform keeps circles
+                const auto n = xf.A.x.lengthSq() + xf.A.y.lengthSq();
+                if ( std::abs( xf.A.x.lengthSq() - xf.A.y.lengthSq() ) > 1e-4f * n || std::abs( dot( xf.A.x, xf.A.y ) ) > 1e-4f * n )
+                    return unexpected( "Unsupported SVG stroke under non-uniform scale or skew" );
+                // FreeType can leave holes in strokes reaching the center of a circle or an ellipse, and in rect strokes wider than the smaller size within about 0.1 pixels of the larger one, which 2% covers for rects of at least 5 pixels
+                const auto width = elem->FloatAttribute( "width" ), height = elem->FloatAttribute( "height" );
+                const auto size = name == "rect" ? std::max( std::min( width, height ), 0.98f * std::max( width, height ) )
+                    : name == "ellipse" ? 2.f * std::min( elem->FloatAttribute( "rx" ), elem->FloatAttribute( "ry" ) ) : name == "circle" ? 2.f * elem->FloatAttribute( "r" ) : FLT_MAX;
+                if ( style.strokeWidth > size )
+                    return unexpected( "Unsupported SVG stroke wider than its shape" );
+                const auto pixelScale = std::sqrt( std::abs( xf.A.det() ) );
+                if ( auto res = stroke( *contours, style, pixelScale, premultiplied( *color, style.strokeOpacity, shapeOpacity ), target ); !res )
+                    return res;
+            }
+        }
+        if ( layer )
+            blendLayer( image, *layer, opacity );
+        return {};
+    }
+#endif
+
 private:
     Expected<Contours2f> parseChildren_( XMLElement* group ) const
     {
         Contours2f results;
         for ( auto* child = group->FirstChildElement(); child != nullptr; child = child->NextSiblingElement() )
         {
-            auto contours = parseElement_( child );
+            auto contours = parseElement_( child, 0.f );
             if ( !contours )
                 return contours;
 
@@ -434,7 +1152,8 @@ private:
         return results;
     }
 
-    Expected<Contours2f> parseElement_( XMLElement* elem ) const
+    // tolerance is the maximal distance from curves to their segments, 0 gives 32 segments for each curve
+    Expected<Contours2f> parseElement_( XMLElement* elem, float tolerance ) const
     {
         const std::string_view name = elem->Name();
 
@@ -443,12 +1162,12 @@ private:
             return parseChildren_( elem );
         // path
         if ( name == "path" )
-            return parsePath_( elem );
+            return parsePath_( elem, tolerance );
         // basic shapes
         if ( name == "circle" )
-            return parseCircle_( elem );
+            return parseCircle_( elem, tolerance );
         if ( name == "ellipse" )
-            return parseEllipse_( elem );
+            return parseEllipse_( elem, tolerance );
         if ( name == "line" )
             return parseLine_( elem );
         if ( name == "polygon" )
@@ -456,22 +1175,27 @@ private:
         if ( name == "polyline" )
             return parsePolyline_( elem );
         if ( name == "rect" )
-            return parseRect_( elem );
+            return parseRect_( elem, tolerance );
 
         // omitting unknown element
         return {};
     }
 
-    Expected<Contours2f> parsePath_( XMLElement* elem ) const
+    Expected<Contours2f> parsePath_( XMLElement* elem, float tolerance ) const
     {
-        const std::string_view d = elem->Attribute( "d" );
+        // an empty path is valid and draws nothing
+        const char* d = elem->Attribute( "d" );
+        if ( !d || trim( d ).empty() )
+            return {};
         const auto commands = parser::parsePath( d );
         if ( !commands )
             return unexpected( std::move( commands.error() ) );
 
         Contours2f results;
         Vector2f pos{};
+        // a smooth curve reflects the control point of the previous curve only if it is of the same kind
         std::optional<Vector2f> nextCurveControlPoint{};
+        bool cubicControlPoint = false;
         results.emplace_back();
         for ( const auto& command : *commands )
         {
@@ -526,9 +1250,10 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || !cubicControlPoint )
                         nextCurveControlPoint = pos;
-                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
+                    cubicControlPoint = true;
+                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -538,9 +1263,10 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    if ( !nextCurveControlPoint )
+                    if ( !nextCurveControlPoint || cubicControlPoint )
                         nextCurveControlPoint = pos;
-                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd ) )
+                    cubicControlPoint = false;
+                    for ( auto p : Path::getPoints( pos, *nextCurveControlPoint, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -550,7 +1276,7 @@ private:
                     if ( results.back().empty() )
                         results.back().emplace_back( pos );
 
-                    for ( auto p : Path::getPoints( pos, cmd ) )
+                    for ( auto p : Path::getPoints( pos, cmd, tolerance ) )
                         results.back().emplace_back( p );
 
                     pos = results.back().back();
@@ -566,7 +1292,7 @@ private:
         return results;
     }
 
-    Expected<Contours2f> parseCircle_( XMLElement* elem ) const
+    Expected<Contours2f> parseCircle_( XMLElement* elem, float tolerance ) const
     {
         const auto cx = elem->FloatAttribute( "cx", 0.f );
         const auto cy = elem->FloatAttribute( "cy", 0.f );
@@ -578,11 +1304,12 @@ private:
             .cy = cy,
             .rx = r,
             .ry = r,
+            .tolerance = tolerance,
         } );
         return { { std::move( points ) } };
     }
 
-    Expected<Contours2f> parseEllipse_( XMLElement* elem ) const
+    Expected<Contours2f> parseEllipse_( XMLElement* elem, float tolerance ) const
     {
         const auto cx = elem->FloatAttribute( "cx", 0.f );
         const auto cy = elem->FloatAttribute( "cy", 0.f );
@@ -595,6 +1322,7 @@ private:
             .cy = cy,
             .rx = rx,
             .ry = ry,
+            .tolerance = tolerance,
         } );
         return { { std::move( points ) } };
     }
@@ -614,24 +1342,24 @@ private:
 
     Expected<Contours2f> parsePolygon_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
-        auto points = parser::parsePoints( pointsStr );
-        if ( !points )
-            return unexpected( std::move( points.error() ) );
-        close( *points );
-        return { { std::move( *points ) } };
+        auto res = parsePolyline_( elem );
+        if ( res && !res->empty() )
+            close( res->front() );
+        return res;
     }
 
     Expected<Contours2f> parsePolyline_( XMLElement* elem ) const
     {
-        const std::string pointsStr = elem->Attribute( "points" );
+        const char* pointsStr = elem->Attribute( "points" );
+        if ( !pointsStr || trim( pointsStr ).empty() )
+            return {};
         auto points = parser::parsePoints( pointsStr );
         if ( !points )
             return unexpected( std::move( points.error() ) );
         return { { std::move( *points ) } };
     }
 
-    Expected<Contours2f> parseRect_( XMLElement* elem ) const
+    Expected<Contours2f> parseRect_( XMLElement* elem, float tolerance ) const
     {
         const auto x = elem->FloatAttribute( "x", 0.f );
         const auto y = elem->FloatAttribute( "y", 0.f );
@@ -641,13 +1369,14 @@ private:
         auto ry = elem->FloatAttribute( "ry", 0.f );
         if ( width == 0.f || height == 0.f )
             return {};
+        // like its equivalent path in SVG, which sets the dash pattern, the rect starts at ( x + rx, y ) and goes in +x direction
         if ( rx == 0.f && ry == 0.f )
         {
             Contour2f rect {
                 { x, y },
-                { x, y + height },
-                { x + width, y + height },
                 { x + width, y },
+                { x + width, y + height },
+                { x, y + height },
                 { x, y },
             };
             return { { std::move( rect ) } };
@@ -664,7 +1393,7 @@ private:
             if ( height / 2.f < ry )
                 ry = height / 2.f;
 
-            Contour2f points;
+            Contour2f points{ Vector2f{ x + rx, y } };
             for ( auto p : getEllipsePoints( {
                 .cx = x + width - rx,
                 .cy = y + ry,
@@ -672,6 +1401,7 @@ private:
                 .ry = ry,
                 .a0 = -PI2_F,
                 .a1 = 0.f,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -681,6 +1411,7 @@ private:
                 .ry = ry,
                 .a0 = 0.f,
                 .a1 = PI2_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -690,6 +1421,7 @@ private:
                 .ry = ry,
                 .a0 = PI2_F,
                 .a1 = PI_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
             for ( auto p : getEllipsePoints( {
@@ -699,29 +1431,37 @@ private:
                 .ry = ry,
                 .a0 = -PI_F,
                 .a1 = -PI2_F,
+                .tolerance = tolerance,
             } ) )
                 points.emplace_back( p );
-            close( points );
+            // the last arc ends at the start up to rounding errors
+            points.back() = points.front();
             return { { std::move( points ) } };
         }
     }
 
 private:
     tinyxml2::XMLDocument doc_;
+    // the root element if it is svg
+    XMLElement* svg_ = nullptr;
+#ifndef MRIOEXTRAS_NO_FREETYPE
+    // elements by their ids, the elements being drawn by use to detect cycles, and the number of drawn elements
+    HashMap<std::string_view, XMLElement*> ids_;
+    std::vector<const XMLElement*> useTargets_;
+    size_t numDrawn_ = 0;
+#endif
 };
 
 } // namespace
 
-Expected<Polyline3> fromSvg( const std::filesystem::path& file, const LinesLoadSettings& )
+Expected<Polyline3> fromSvg( const std::filesystem::path& file, const LinesLoadSettings& settings )
 {
-    SvgLoader loader( file );
-    if ( !loader )
-        return unexpected( loader.error() );
+    // tinyxml2 opens a file by narrow name, which does not support Unicode names on Windows
+    std::ifstream in( file, std::ifstream::binary );
+    if ( !in )
+        return unexpected( std::string( "Cannot open file for reading " ) + utf8string( file ) );
 
-    return loader.parse().transform( [] ( Polyline2&& polyline2 )
-    {
-        return polyline2.toPolyline<Vector3f>();
-    } );
+    return addFileNameInError( fromSvg( in, settings ), file );
 }
 
 Expected<Polyline3> fromSvg( std::istream& in, const LinesLoadSettings& settings )
@@ -747,4 +1487,31 @@ Expected<Polyline3> fromSvg( const char* data, size_t size, const LinesLoadSetti
 MR_ADD_LINES_LOADER(IOFilter( "SVG (.svg)", "*.svg" ), fromSvg)
 
 } // namespace MR::LinesLoad
+
+#ifndef MRIOEXTRAS_NO_FREETYPE
+namespace MR::ImageLoad
+{
+
+Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& resolution )
+{
+    std::ifstream in( file, std::ifstream::binary );
+    if ( !in )
+        return unexpected( std::string( "Cannot open file for reading " ) + utf8string( file ) );
+
+    return addFileNameInError( readCharBuffer( in ).and_then( [&] ( Buffer<char>&& buf )
+    {
+        return fromSvg( buf.data(), buf.size(), resolution );
+    } ), file );
+}
+
+Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resolution )
+{
+    LinesLoad::SvgLoader loader( data, size );
+    if ( !loader )
+        return unexpected( loader.error() );
+    return loader.rasterize( resolution );
+}
+
+} // namespace MR::ImageLoad
+#endif
 #endif

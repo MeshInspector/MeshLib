@@ -1,0 +1,47 @@
+# MCP tooling
+
+Adding new MCP tools to MeshLib + the convention for what their outputs should look like.
+
+## Handler shape
+
+Copy the handler shape from a current tool in `MRSceneMcp.cpp` or `MRToolsMcp.cpp`. [docs/testing_mcp.md](../docs/testing_mcp.md) covers testing a tool with MCP Inspector.
+
+## Rules
+
+- Tool ids are `<area>_<lowerCamelCase>`: `scene_addObject`, `tools_action`, `viewer_shutdown`.
+- Namespace `MR::Mcp` (not bare `MR`). Pulls in `Schema` / `Server` unqualified.
+- Run the handler body through `runOnMainThread` (`MRViewer/MRMcpCommon.h`); do not call `CommandLoop::runCommandFromGUIThread` directly.
+- Errors are thrown as `std::runtime_error` — that's how MCP reports failure (per `MRMcp.h`). Don't return `Expected<json>`.
+- A tool that sends input returns `inputResult( waitFramesAfterInput() )`, or passes the state it reads afterwards as `waitFramesAfterInput( after )`. A scene mutation that cannot start a long action discards the result: `(void)waitFramesAfterInput()`. Do not call `skipFramesAfterInput` directly.
+- Domain-object IDs = raw `Object*` cast to `uint64_t`. Same integer appears as the `##<id>` suffix in ImGui labels, so it works across `scene_*` and `ui_*`. Resolve and print them with `resolveId` and `idOf` from `MRMcpCommon.h`; do not write a file-local copy.
+- Mutations push `AppendHistory<T>(_t("desc"), obj, ...)` *before* the mutation. Multi-field calls wrap in `SCOPED_HISTORY(_t("outer desc"))` for atomic Ctrl+Z. **History descriptions always use `_t(...)`** — see [i18n](i18n.md). Action types: `ChangeNameAction`, `ChangeObjectVisibilityAction`, `ChangeObjectSelectedAction`, `ChangeXfAction`, `ChangeSceneAction(Type::AddObject | Type::RemoveObject)`.
+- Listings filter to `ObjectSelectivityType::Selectable`, not `Any` (`Any` includes ancillary labels/gizmos).
+- Schema field names use `lowerCamelCase` (`parentId`, `rootId`, `filePath`, `bytes`).
+- Place new `*Mcp.cpp` under the `MCP` filter in `MRViewer.vcxproj.filters` — see [hand-maintained vcxproj rule](meshlib-conventions.md#build-files).
+- A tool that fires a plugin action outside `UI::TestEngine::createButton` calls `UI::TestEngine::markFrameTriggered()` first (as `tools_action` does). Without it, test-engine hooks such as staged file-dialog paths don't fire.
+- Output schemas: fastmcpp wraps a non-object schema as `{"result": …}`, so such a tool returns `{"result": data}`. An `Object` schema passes through unchanged, so return the bare object; a manual wrap breaks strict clients.
+- Tools registered from a DLL that can be unloaded (`-unloadPluginsAtEnd` in CI smoke tests) need `Server::shutdown()` before the unload; otherwise the server's destructor calls into unmapped code.
+- Input and screenshot tools need a window with OpenGL and throw under `-noWindow`; check with `requireOpenGL` like the existing ones.
+
+## Server
+
+- HTTP+SSE on loopback, no auth. Settings `mcp.enableByDefault` and `mcp.port` (default 7887, `source/MRViewer/MRMcpSettings.cpp`); `-mcpPort <N>` forces a start on port N.
+- `MRMCPGateway` is a stdio MCP entry that proxies to a running viewer (launching one with `-mcpPort` when needed) and primes a tool-schema cache.
+
+## LLM-facing output
+
+Collapse structured state into one human-readable status string when the consumer is an LLM/agent. Prefer
+
+```json
+{ "name": "...", "type": "button", "status": "available" }
+{ "name": "...", "type": "button", "status": "disabled: Select exactly one Object" }
+{ "name": "...", "type": "button", "status": "disabled: blocked by modal 'New scene'" }
+```
+
+over `{ disabled: bool, blocked: bool, disabledReason: "...", blockingModal: "..." }`. Internal C++ types stay rich; collapse happens at the MCP boundary. Same shape for typed errors: `"pressButton <path>: <status>"`.
+
+## See also
+
+- [i18n](i18n.md) — `_t(...)` history-description rule and the full set of localization conventions
+- [meshlib-conventions](meshlib-conventions.md) — hand-maintained `.vcxproj` filter
+- [cpp-style](cpp-style.md) — the cleaner-route / fold-into-existing-channel preference that this output convention applies

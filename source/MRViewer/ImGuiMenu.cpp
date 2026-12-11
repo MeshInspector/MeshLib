@@ -10,6 +10,8 @@
 #include "MRMesh/MRVisualObject.h"
 #include "MRMesh/MRObjectMesh.h"
 #include <MRMesh/MRSceneRoot.h>
+#include "MRClipboard.h"
+#include "MRGladGlfw.h"
 #include "MRColorTheme.h"
 #include "MRCommandLoop.h"
 #include "MRViewport.h"
@@ -219,6 +221,19 @@ void ImGuiMenu::initBackend()
     // may duplicate an existing resize callback (resizeEmsCanvas in MRViewer.cpp)
 #ifdef __EMSCRIPTEN__
     ImGui_ImplGlfw_InstallEmscriptenCallbacks( viewer->window, "#canvas" );
+
+    // GLFW has no clipboard in the browser
+    auto& platformIO = ImGui::GetPlatformIO();
+    platformIO.Platform_SetClipboardTextFn = [] ( ImGuiContext*, const char* text ) { ( void )SetClipboardText( text ); };
+    platformIO.Platform_GetClipboardTextFn = [] ( ImGuiContext* )
+    {
+        static std::string text;
+        text = *GetClipboardText();
+        return text.c_str();
+    };
+
+    // ImGui enables Mac shortcuts (Cmd+C/V, Option+arrows) only for __APPLE__ builds
+    ImGui::GetIO().ConfigMacOSXBehaviors = bool( EM_ASM_INT( return is_mac() ) );
 #endif
 }
 
@@ -232,6 +247,13 @@ bool isKeyEventReserved( ImGuiKey key )
 {
     assert( key < getOrderedKeys().size() );
     return getOrderedKeys()[key];
+}
+
+// ImGui's GLFW backend is initialized only with OpenGL (see ImGuiMenu::initBackend), not in -noWindow mode,
+// and its event callbacks crash without it
+static bool hasGlfwBackend()
+{
+    return ImGui::GetIO().BackendPlatformUserData != nullptr;
 }
 
 // makes ImGui see `mods` (GLFW_MOD_* bits) held in this frame, in addition to the real keyboard; call right after ImGui::NewFrame()
@@ -249,10 +271,12 @@ static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>&
         io.KeyMods |= key;
         ioKey = true;
     };
-    force( GLFW_MOD_CONTROL, ImGuiMod_Ctrl, io.KeyCtrl );
+    const auto primaryCtrl = UI::getImGuiModPrimaryCtrl();
+    const auto primarySuper = UI::getImGuiModPrimarySuper();
+    force( getGlfwModPrimaryCtrl(), primaryCtrl, primaryCtrl == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
     force( GLFW_MOD_SHIFT, ImGuiMod_Shift, io.KeyShift );
     force( GLFW_MOD_ALT, ImGuiMod_Alt, io.KeyAlt );
-    force( GLFW_MOD_SUPER, ImGuiMod_Super, io.KeySuper );
+    force( getGlfwModPrimarySuper(), primarySuper, primarySuper == ImGuiMod_Ctrl ? io.KeyCtrl : io.KeySuper );
 }
 
 // returns the keys forced by forceKeyModifiers() to their real state, which must be done before the next ImGui::NewFrame(),
@@ -588,7 +612,8 @@ bool ImGuiMenu::touchpadSwipeGestureUpdate_( float, float deltaY, bool )
     if ( ImGui::GetIO().WantCaptureMouse )
     {
         // allow ImGui to process the touchpad swipe gesture as a scroll exclusively
-        ImGui_ImplGlfw_ScrollCallback( viewer->window, 0.f, deltaY * cTouchpadScrollCoef );
+        if ( hasGlfwBackend() )
+            ImGui_ImplGlfw_ScrollCallback( viewer->window, 0.f, deltaY * cTouchpadScrollCoef );
         // do extra frames to prevent imgui calculations ping
         viewer->incrementForceRedrawFrames( viewer->forceRedrawMinimumIncrementAfterEvents, viewer->swapOnLastPostEventsRedraw );
         return true;
@@ -657,10 +682,10 @@ void ImGuiMenu::rescaleStyle_()
 // Mouse IO
 bool ImGuiMenu::onMouseDown_( Viewer::MouseButton button, int modifier)
 {
-    capturedMouse_ = ImGui::GetIO().WantCaptureMouse
-        || bool( uiRenderManager_->consumedInteractions & BasicUiRenderTask::InteractionMask::mouseHover );
+    capturedMouse_ = ImGui::GetIO().WantCaptureMouse || anyUiObjectIsHovered();
 
-    ImGui_ImplGlfw_MouseButtonCallback( viewer->window, int( button ), GLFW_PRESS, modifier );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_MouseButtonCallback( viewer->window, int( button ), GLFW_PRESS, modifier );
 
     if ( !capturedMouse_ )
     {
@@ -674,25 +699,29 @@ bool ImGuiMenu::onMouseDown_( Viewer::MouseButton button, int modifier)
 
 bool ImGuiMenu::onMouseUp_( Viewer::MouseButton button, int modifier )
 {
-    ImGui_ImplGlfw_MouseButtonCallback( viewer->window, int( button ), GLFW_RELEASE, modifier );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_MouseButtonCallback( viewer->window, int( button ), GLFW_RELEASE, modifier );
     return capturedMouse_;
 }
 
 bool ImGuiMenu::onMouseMove_( int mouse_x, int mouse_y )
 {
-    ImGui_ImplGlfw_CursorPosCallback( viewer->window, double( mouse_x ), double( mouse_y ) );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_CursorPosCallback( viewer->window, double( mouse_x ), double( mouse_y ) );
     return false;
 }
 
 bool ImGuiMenu::onMouseScroll_( float delta_y )
 {
-    if ( ImGui::GetIO().WantCaptureMouse || bool( uiRenderManager_->consumedInteractions & BasicUiRenderTask::InteractionMask::mouseScroll ) )
+    // the manager is null without OpenGL, see anyUiObjectIsHovered()
+    if ( ImGui::GetIO().WantCaptureMouse || ( uiRenderManager_ && bool( uiRenderManager_->consumedInteractions & BasicUiRenderTask::InteractionMask::mouseScroll ) ) )
     {
         // allow ImGui to process the scroll exclusively
-        ImGui_ImplGlfw_ScrollCallback( viewer->window, 0.f, delta_y );
+        if ( hasGlfwBackend() )
+            ImGui_ImplGlfw_ScrollCallback( viewer->window, 0.f, delta_y );
         // do extra frames to prevent imgui calculations ping
         viewer->incrementForceRedrawFrames( viewer->forceRedrawMinimumIncrementAfterEvents, viewer->swapOnLastPostEventsRedraw );
-        return uiRenderManager_->canConsumeEvent( BasicUiRenderTask::InteractionMask::mouseScroll );
+        return !uiRenderManager_ || uiRenderManager_->canConsumeEvent( BasicUiRenderTask::InteractionMask::mouseScroll );
     }
 
     return false;
@@ -729,25 +758,29 @@ void ImGuiMenu::cursorEntrance_( [[maybe_unused]] bool entered )
 // Keyboard IO
 bool ImGuiMenu::onCharPressed_( unsigned  key, int /*modifiers*/ )
 {
-    ImGui_ImplGlfw_CharCallback( viewer->window, key );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_CharCallback( viewer->window, key );
     return ImGui::GetIO().WantCaptureKeyboard;
 }
 
 bool ImGuiMenu::onKeyDown_( int key, int modifiers )
 {
-    ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_PRESS, modifiers );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_PRESS, modifiers );
     return ImGui::GetIO().WantCaptureKeyboard || getOrderedKeys()[GlfwToImGuiKey_Duplicate( key )];
 }
 
 bool ImGuiMenu::onKeyUp_( int key, int modifiers )
 {
-    ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_RELEASE, modifiers );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_RELEASE, modifiers );
     return ImGui::GetIO().WantCaptureKeyboard;
 }
 
 bool ImGuiMenu::onKeyRepeat_( int key, int modifiers )
 {
-    ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_REPEAT, modifiers );
+    if ( hasGlfwBackend() )
+        ImGui_ImplGlfw_KeyCallback( viewer->window, key, 0, GLFW_REPEAT, modifiers );
     return ImGui::GetIO().WantCaptureKeyboard;
 }
 
@@ -863,7 +896,7 @@ void ImGuiMenu::updateScaling()
 #elif defined __APPLE__
     newScaling *= pixelRatio_;
 #else
-    newScaling *= hidpiScale_ / pixelRatio_;
+    newScaling *= viewer->hasScaledFramebuffer() ? hidpiScale_ : hidpiScale_ / pixelRatio_;
 #endif
 
     UI::detail::setScale( newScaling ); // Send the menu scale to the UI.
@@ -882,7 +915,7 @@ float ImGuiMenu::menu_scaling() const
 #elif defined __APPLE__
     newScaling *= pixelRatio_;
 #else
-    newScaling *= hidpiScale_ / pixelRatio_;
+    newScaling *= viewer->hasScaledFramebuffer() ? hidpiScale_ : hidpiScale_ / pixelRatio_;
 #endif
 
     return newScaling;
@@ -1658,9 +1691,9 @@ float ImGuiMenu::drawSelectionInformation_()
     textColor.w *= 0.5f;
     const ImVec4 selectedTextColor { 0.886f, 0.267f, 0.267f, 1.0f };
 
-    auto drawPrimitivesInfo = [&] ( const char* label, size_t value, size_t selected = 0 )
+    auto drawPrimitivesInfo = [&] ( const char* label, size_t value, size_t selected = 0, bool showZero = false )
     {
-        if ( value )
+        if ( value || showZero )
         {
             std::string valueStr;
             if ( selected )
@@ -1676,18 +1709,18 @@ float ImGuiMenu::drawSelectionInformation_()
     auto drawUnitInfo = [&] <class Units> ( const char* label, auto&& value, Units )
     {
         ImGui::SetNextItemWidth( itemWidth );
-        UI::readOnlyValue<Units>( label, value, textColor, {}, labelColor );
+        return UI::readOnlyValue<Units>( label, value, textColor, {}, labelColor );
     };
 
     auto drawDimensionsVec3 = [&] <class Units> ( const char* label, auto&& value, Units, std::optional<ImVec4> valueColor = {} )
     {
         ImGui::SetNextItemWidth( getSceneInfoItemWidth_() );
-        UI::readOnlyValue<Units>( label, value, valueColor ? *valueColor : textColor, {}, labelColor );
+        return UI::readOnlyValue<Units>( label, value, valueColor ? *valueColor : textColor, {}, labelColor );
     };
 
     if ( selectedObjs.size() == 1 )
     {
-        UI::inputTextCenteredReadOnly( _tr( "Object Type" ), selectedObjs.front()->className(), itemWidth, textColor, labelColor );
+        UI::inputTextCenteredReadOnly( _tr( "Object Type" ), _tr( selectedObjs.front()->className() ), itemWidth, textColor, labelColor );
     }
     else if ( selectedObjs.size() > 1 )
     {
@@ -1708,31 +1741,35 @@ float ImGuiMenu::drawSelectionInformation_()
             if ( showLocalBox )
             {
                 boldFont.pushFont();
-                drawDimensionsVec3( _tr( "Local Box Size" ), selectionLocalBox_.size(), LengthUnit{}, labelColor );
+                const bool valueTooltip = drawDimensionsVec3( _tr( "Local Box Size" ), selectionLocalBox_.size(), LengthUnit{}, labelColor );
                 boldFont.popFont();
-                UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !valueTooltip )
+                    UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the local object space." ) );
 
-                drawDimensionsVec3( _tr( "Local Box Min" ), selectionLocalBox_.min, LengthUnit{} );
-                UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !drawDimensionsVec3( _tr( "Local Box Min" ), selectionLocalBox_.min, LengthUnit{} ) )
+                    UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the local object space." ) );
 
-                drawDimensionsVec3( _tr( "Local Box Max" ), selectionLocalBox_.max, LengthUnit{} );
-                UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the local object space." ) );
+                if ( !drawDimensionsVec3( _tr( "Local Box Max" ), selectionLocalBox_.max, LengthUnit{} ) )
+                    UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the local object space." ) );
             }
             break;
 
         case CoordType::World:
+        {
             boldFont.pushFont();
-            drawDimensionsVec3( _tr( "World Box Size" ), selectionWorldBox_.size(), LengthUnit{}, labelColor );
+            const bool valueTooltip = drawDimensionsVec3( _tr( "World Box Size" ), selectionWorldBox_.size(), LengthUnit{}, labelColor );
             boldFont.popFont();
-            UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the world space." ) );
+            if ( !valueTooltip )
+                UI::setTooltipIfHovered( _tr( "The edges of the tight axis-aligned bounding box in the world space." ) );
 
-            drawDimensionsVec3( _tr( "World Box Min" ), selectionWorldBox_.min, LengthUnit{} );
-            UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the world space." ) );
+            if ( !drawDimensionsVec3( _tr( "World Box Min" ), selectionWorldBox_.min, LengthUnit{} ) )
+                UI::setTooltipIfHovered( _tr( "Lower left corner of the tight axis-aligned bounding box in the world space." ) );
 
-            drawDimensionsVec3( _tr( "World Box Max" ), selectionWorldBox_.max, LengthUnit{} );
-            UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the world space." ) );
+            if ( !drawDimensionsVec3( _tr( "World Box Max" ), selectionWorldBox_.max, LengthUnit{} ) )
+                UI::setTooltipIfHovered( _tr( "Upper right corner of the tight axis-aligned bounding box in the world space." ) );
 
             break;
+        }
         }
     }
 
@@ -1759,7 +1796,7 @@ float ImGuiMenu::drawSelectionInformation_()
         if ( totalSelectedArea > 0 )
         {
             UI::readOnlyValue<AreaUnit>( _tr( "Area" ), totalArea, selectedTextColor,
-                { .decorationFormatString = valueToString<AreaUnit>( totalSelectedArea ) + " / {}" }, labelColor );
+                { .decorationFormatString = valueToString<AreaUnit>( totalSelectedArea ) + " / {}" }, labelColor, false );
             UI::setTooltipIfHovered( _tr( "Selected / Total surface area in the world space." ) );
         }
         else
@@ -1781,7 +1818,7 @@ float ImGuiMenu::drawSelectionInformation_()
         UI::setTooltipIfHovered( _tr( "Average edge length of the object(s) in the world space." ) );
     }
 
-    drawPrimitivesInfo( _tr( "Holes" ), holes );
+    drawPrimitivesInfo( _tr( "Holes" ), holes, 0, totalFaces > 0 ); // zero holes of a mesh means it is closed
     drawPrimitivesInfo( _tr( "Components" ), components );
 
 #ifndef MRVIEWER_NO_VOXELS
@@ -2577,7 +2614,7 @@ void ImGuiMenu::drawTagInformation_( const std::vector<std::shared_ptr<Object>>&
         }
 
         auto* window = ImGui::FindWindowByName( name );
-        const auto [initialWindowPos, haveSavedWindowPos] = ImGui::LoadSavedWindowPos( name, window, size.y, pos );
+        const auto [initialWindowPos, haveSavedWindowPos] = ImGui::LoadSavedWindowPos( name, window, size.x, pos );
         UI::getDefaultWindowRectAllocator().setFreeNextWindowPos( name, initialWindowPos, haveSavedWindowPos ? ImGuiCond_FirstUseEver : ImGuiCond_Appearing, ImVec2( 0, 0 ) );
         MR_FINALLY {
             ImGui::SaveWindowPosition( name, window );

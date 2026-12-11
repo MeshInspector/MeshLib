@@ -21,6 +21,7 @@
 #include "MRMapEdge.h"
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
+#include "MRPrefetch.h"
 
 namespace MR
 {
@@ -148,7 +149,54 @@ private:
     /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
+
+    /// hints the processor to load the data that the next iterations of the main loop read first; to be called after the queue's pop
+    void prefetchNextTops_() const;
+
+    /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
+    void prefetchRings_( EdgeId e ) const;
 };
+
+void MeshDecimator::prefetchNextTops_() const
+{
+    const auto & c = queue_.c;
+    if ( c.empty() )
+        return;
+    const auto & topology = mesh_.topology;
+    // the top after the next one is one of two children of the heap's root
+    for ( size_t i = 1; i <= 2 && i < c.size(); ++i )
+        topology.prefetchEdge( c[i].uedgeId() );
+
+    // the record of the next top was requested one iteration ago, so now what it refers to can be requested
+    const auto ue = c[0].uedgeId();
+    if ( !validInQueue_.test( ue ) )
+        return;
+    for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
+    {
+        topology.prefetchEdge( topology.next( e ).undirected() );
+        topology.prefetchEdge( topology.prev( e ).undirected() );
+        const auto v = topology.org( e );
+        MR_PREFETCH( &mesh_.points[v] );
+        MR_PREFETCH( &(*pVertForms_)[v] );
+    }
+}
+
+void MeshDecimator::prefetchRings_( EdgeId e ) const
+{
+    // canCollapse_ passes each ring edge by edge, where every step waits for the record of the previous edge;
+    // here both rings are passed in both directions at once, so that the cache misses of four walks overlap
+    const auto & topology = mesh_.topology;
+    EdgeId n0 = e, p0 = e, n1 = e.sym(), p1 = e.sym();
+    for ( int i = 0; i < 3; ++i ) // enough for the rings of 6 edges
+    {
+        n0 = topology.next( n0 );
+        p0 = topology.prev( p0 );
+        n1 = topology.next( n1 );
+        p1 = topology.prev( p1 );
+        for ( EdgeId x : { n0, p0, n1, p1 } )
+            MR_PREFETCH( &mesh_.points[topology.dest( x )] );
+    }
+}
 
 MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges )
     : mesh_( mesh )
@@ -480,6 +528,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     QuadraticForm3f qf;
     Vector3f pos;
+    bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
@@ -487,17 +536,14 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     }
     else
     {
-        const bool bdO = pBdVerts_->test( o );
-        const bool bdD = pBdVerts_->test( d );
+        bdO = pBdVerts_->test( o );
+        bdD = pBdVerts_->test( d );
         if ( ( bdO || bdD ) && op == EdgeOp::CollapseOtherEnd )
             return {}; // only one end can be kept, and the collapse in it failed
-        if ( bdO )
-        {
-            if ( bdD )
-                qf.c = FLT_MAX;
-            else
-                qf = sumAt( vo, po, vd, pd, pos = po );
-        }
+        if ( bdO && bdD )
+            qf.c = FLT_MAX;
+        else if ( bdO )
+            qf = sumAt( vo, po, vd, pd, pos = po );
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
@@ -511,17 +557,25 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         if ( earlyReturn( qf.c ) )
             return res;
     }
+    if ( bdO && bdD )
+        return {}; // both ends are fixed, so the edge can only be flipped
 
     assert( res && res->x.edgeOp != EdgeOp::Flip );
     if ( settings_.adjustCollapse )
     {
         const auto pos0 = pos;
         settings_.adjustCollapse( ue, res->c, pos );
+        if ( bdO || bdD )
+            pos = pos0; // a fixed end keeps its position
         if ( res->c > maxErrorSq_ )
             return {};
         if ( outCollapseForm && pos != pos0 )
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
+
+    // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
+    if ( res->c == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
+        res->c = -1 / std::max( ( po - pd ).lengthSq(), FLT_MIN );
 
     if ( outCollapseForm )
         *outCollapseForm = qf;
@@ -579,6 +633,7 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
 auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos ) -> CanCollapseRes
 {
     const auto & topology = mesh_.topology;
+    prefetchRings_( edgeToCollapse );
     auto vl = topology.left( edgeToCollapse ).valid()  ? topology.dest( topology.next( edgeToCollapse ) ) : VertId{};
     auto vr = topology.right( edgeToCollapse ).valid() ? topology.dest( topology.prev( edgeToCollapse ) ) : VertId{};
 
@@ -606,9 +661,9 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     auto vd = topology.dest( edgeToCollapse );
     auto po = mesh_.points[vo];
     auto pd = mesh_.points[vd];
-    if ( collapsePos == pd )
+    if ( collapsePos == pd && ( po != pd || !pBdVerts_->test( vo ) ) )
     {
-        // reverse the edge to have its origin in remaining fixed vertex
+        // reverse the edge to have its origin in remaining fixed vertex (a zero-length edge is not reversed if its origin is fixed)
         edgeToCollapse = edgeToCollapse.sym();
         std::swap( vo, vd );
         std::swap( vl, vr );
@@ -985,7 +1040,7 @@ DecimateResult MeshDecimator::run()
     else
     {
         pBdVerts_ = &myBdVerts_;
-        if ( !settings_.touchNearBdEdges )
+        if ( !( settings_.touchNearBdEdges && settings_.touchBdVerts ) )
             myBdVerts_ = getBoundaryVerts( mesh_.topology, settings_.region );
     }
 
@@ -1008,9 +1063,10 @@ DecimateResult MeshDecimator::run()
         const auto topQE = queue_.top();
         auto ue = topQE.uedgeId();
         queue_.pop();
+        prefetchNextTops_();
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
-            res_.errorIntroduced = std::sqrt( topQE.c );
+            res_.errorIntroduced = std::sqrt( std::max( topQE.c, 0.f ) );
             break;
         }
 
@@ -1066,7 +1122,8 @@ DecimateResult MeshDecimator::run()
             }
             if ( canCollapseRes.status != CollapseStatus::Ok )
             {
-                if ( topQE.x.edgeOp != EdgeOp::CollapseOtherEnd && geomFail_( canCollapseRes.status ) )
+                // a flip element that became a failed collapse is not retried: the retry can become the same flip again, endlessly
+                if ( ( topQE.x.edgeOp == EdgeOp::CollapseOptPos || topQE.x.edgeOp == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
                 {
                     // after the optimal position try the end with smaller error, then the other end
                     addInQueue_( ue, topQE.x.edgeOp == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );
@@ -1084,9 +1141,15 @@ DecimateResult MeshDecimator::run()
                 // test whether left or right triangle contains single 3-degree vertex inside, then collapse it instead
                 const auto en = mesh_.topology.next( ue );
                 const auto ep = mesh_.topology.prev( ue );
-                // the check that left/right triangle exists is done by isOrgInnerAndHasDegree
+                // the check that left/right triangle exists is done by isOrgInnerAndHasDegree;
+                // the vertex is not deleted if it is fixed (e.g. on the seam with another part) or the edge cannot be collapsed
+                auto deletable = [&]( EdgeId x )
+                {
+                    return !pBdVerts_->test( mesh_.topology.dest( x ) ) && ( regionEdges_.empty() || regionEdges_.test( x.undirected() ) )
+                        && mesh_.topology.isOrgInnerAndHasDegree( x.sym(), 3 );
+                };
                 ue = {};
-                if ( !ue && mesh_.topology.isOrgInnerAndHasDegree( en.sym(), 3 ) )
+                if ( !ue && deletable( en ) )
                 {
                     auto vo = mesh_.topology.org( en );
                     collapsePos = mesh_.points[vo];
@@ -1094,7 +1157,7 @@ DecimateResult MeshDecimator::run()
                     canCollapseRes = CanCollapseRes{ en };
                     ue = en;
                 }
-                if ( !ue && mesh_.topology.isOrgInnerAndHasDegree( ep.sym(), 3 ) )
+                if ( !ue && deletable( ep ) )
                 {
                     auto vo = mesh_.topology.org( ep );
                     collapsePos = mesh_.points[vo];
@@ -1176,7 +1239,7 @@ static Vector<FaceBitSet> getTreeParts( const Mesh & mesh, const DecimateSetting
     Vector<FaceBitSet> res( roots.size() );
     ParallelFor( res, [&]( size_t i )
     {
-        res[i] = tree->getSubtreeLeaves( roots[i] );
+        res[i] = tree->getSubtreeFaces( roots[i] );
         res[i].resize( mesh.topology.faceSize() );
     } );
     return res;
@@ -1340,7 +1403,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     } );
 
     // the range of parts of the faces around a vertex or a face:
-    // lo = -1 if it has a face outside of all parts (or a hole or a face outside of region if !touchNearBdEdges), so it is fixed till the final decimation,
+    // lo = -1 if it has a face outside of all parts (or a hole or a face outside of region, or it is in bdVerts, if boundary vertices are fixed), so it is fixed till the final decimation,
     // hi = INT_MAX if it has no region faces around, so it cannot be deleted
     struct PartRange
     {
@@ -1352,19 +1415,20 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     // vertices on the boundaries of parts
     tbb::enumerable_thread_specific<Vector<VertId>> threadBdVerts;
 
-    // bdVerts: vertices with incident (region) faces from several parts, and if !touchNearBdEdges also on hole or region boundaries;
+    // bdVerts: vertices with incident (region) faces from several parts, and if boundary vertices are fixed also on hole or region boundaries and settings.bdVerts;
     // one pass for all parts instead of a whole-mesh pass per part; writing different VertBitSets by v is race-free
+    const bool fixBd = !( settings.touchNearBdEdges && settings.touchBdVerts );
     BitSetParallelFor( mesh.topology.getValidVerts(), [&]( VertId v )
     {
         PartRange r;
-        bool outside = false, inRegion = false;
+        bool outside = fixBd && settings.bdVerts && settings.bdVerts->test( v ), inRegion = false;
         for ( auto e : orgRing( mesh.topology, v ) )
         {
             const auto f = mesh.topology.left( e );
             const bool fInRegion = f && ( !settings.region || settings.region->test( f ) );
             if ( fInRegion )
                 inRegion = true;
-            else if ( !settings.touchNearBdEdges )
+            else if ( fixBd )
                 outside = true;
             if ( !f )
                 continue;
@@ -1924,6 +1988,14 @@ bool remesh( MR::Mesh& mesh, const RemeshSettings & settings )
         decs.maxBdShift = settings.maxBdShift;
         decs.region = settings.region;
         decs.notFlippable = settings.notFlippable;
+        UndirectedEdgeBitSet edgesToCollapse;
+        if ( settings.frozenBoundary && settings.notFlippable )
+        {
+            // a not-flippable edge collapses even with fixed ends, so such edges near the boundary are not collapsed
+            edgesToCollapse = getIncidentEdges( mesh.topology, mesh.topology.getFaceIds( settings.region ) );
+            edgesToCollapse -= *settings.notFlippable & getIncidentEdges( mesh.topology, getBoundaryVerts( mesh.topology, settings.region ) );
+            decs.edgesToCollapse = &edgesToCollapse;
+        }
         decs.packMesh = settings.packMesh;
         decs.progressCallback = subprogress( settings.progressCallback, 0.5f, 0.95f );
         decs.preCollapse = settings.preCollapse;

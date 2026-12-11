@@ -31,52 +31,21 @@ on:
         default: false
         required: false
         type: boolean
+      config_matrix:
+        required: true
+        type: string
       vcpkg_version:
         required: true
         type: string
 
 jobs:
   macos-build-test:
+    name: macos-build-test (${{ matrix.arch }}, ${{ matrix.config }}, ${{ matrix.lib-source }})
     timeout-minutes: 100
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        arch: [ x64, arm64 ]
-        config: [ Debug, Release ]
-        lib-source: [ Homebrew, vcpkg ]
-        exclude:
-          - arch: x64
-            config: Debug
-          - arch: arm64
-            config: Debug
-            lib-source: Homebrew
-        include:
-          - arch: x64
-            config: Release
-            compiler: AppleClang
-            llvm-keg-version: 22.1.8_2
-            # https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners
-            runner: macos-15-intel # github hosted
-            instance: macos-15-intel
-            # set Xcode version explicitly to mitigate possible vcpkg cache invalidation
-            xcode-version: '16.4'
-          - arch: arm64
-            config: Release
-            compiler: AppleClang
-            llvm-keg-version: 22.1.8_2
-            runner: macos-15
-            instance: macos-15
-            # set Xcode version explicitly to mitigate possible vcpkg cache invalidation
-            xcode-version: '16.4'
-          - arch: arm64
-            config: Debug
-            compiler: brew-llvm22
-            llvm-keg-version: 22.1.8_2
-            cxx-compiler-template: LLVM_PREFIX/bin/clang++
-            c-compiler-template: LLVM_PREFIX/bin/clang
-            runner: [ self-hosted, macos, arm64, build ] #  any macos version
-            instance: self-hosted-arm
+      matrix: ${{ fromJSON(inputs.config_matrix) }}
     permissions:
       id-token: write # This is required for requesting the JWT
       contents: read  # This is required for actions/checkout
@@ -298,6 +267,18 @@ jobs:
         run: |
           scripts/junit_to_csv.py unit_tests_report.csv unit_tests_report_*.xml
           cat unit_tests_report.csv
+
+      - name: Generate SBOM
+        if: ${{ matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          python3 scripts/sbom/generate_sbom.py \
+            --installed vcpkg_installed \
+            --triplet "$VCPKG_TRIPLET" \
+            --manifest thirdparty/vcpkg/vcpkg.json \
+            --version "${APP_VERSION#v}" \
+            --output build/Release/MeshLib.spdx.json
 
       - name: Create Pkg
         if: ${{ matrix.config == 'Release' }}

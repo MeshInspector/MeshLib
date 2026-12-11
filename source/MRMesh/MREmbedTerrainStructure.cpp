@@ -1,4 +1,5 @@
 #include "MREmbedTerrainStructure.h"
+#include "MRAtan2.h"
 #include "MRTimer.h"
 #include "MRBox.h"
 #include "MR2to3.h"
@@ -239,7 +240,7 @@ Expected<TerrainEmbedder::MappedMeshContours> TerrainEmbedder::prepareTerrainCut
         const auto& startPoint = mc.contour[index];
         if ( mc.intBitSet.test( VertId( index ) ) )
         {
-            mtps[i] = findProjection( startPoint, result_ ).mtp;
+            mtps[i] = findProjection( startPoint, result_ ).mtp( result_.topology );
             return;
         }
         auto line =
@@ -253,7 +254,7 @@ Expected<TerrainEmbedder::MappedMeshContours> TerrainEmbedder::prepareTerrainCut
                 canceled = true;
             return;
         }
-        mtps[i] = interRes.mtp;
+        mtps[i] = interRes.mtp( result_.topology );
     } );
 
     if ( canceled )
@@ -286,7 +287,7 @@ Expected<TerrainEmbedder::MappedMeshContours> TerrainEmbedder::prepareTerrainCut
                 auto interRes = rayMeshIntersect( result_, line, -FLT_MAX, FLT_MAX );
                 if ( !interRes )
                     return unexpected( "Cannot resolve bow ties on embedded structure wall" );
-                noBowtiesMtp[j] = interRes.mtp;
+                noBowtiesMtp[j] = interRes.mtp( result_.topology );
             }
         }
     }
@@ -545,7 +546,7 @@ TerrainEmbedder::OffsetBlock TerrainEmbedder::offsetContour_( const MarkedContou
         if ( crossRes == 0.0f )
             ang = dotRes >= 0.0f ? 0.0f : PI_F;
         else
-            ang = std::atan2( crossRes, dotRes );
+            ang = MR::atan2( crossRes, dotRes );
 
         sameAsPrev = std::abs( ang ) < PI_F / 360.0f;
         if ( !sameAsPrev )

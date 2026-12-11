@@ -234,6 +234,14 @@ void Object::applyScale( float )
 {
 }
 
+void Object::changeLengthUnits( float scaleFactor )
+{
+    auto xf = this->xf();
+    xf.A *= scaleFactor;
+    xf.b *= scaleFactor;
+    setXf( xf );
+}
+
 ViewportMask Object::globalVisibilityMask() const
 {
     auto res = visibilityMask();

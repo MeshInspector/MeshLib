@@ -1,6 +1,7 @@
 #pragma once
 #include "exports.h"
 #include "MRMesh/MRExpected.h"
+#include <atomic>
 #include <chrono>
 #include <queue>
 #include <functional>
@@ -8,6 +9,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace MR
@@ -69,8 +71,10 @@ public:
     MRVIEWER_API static bool empty();
 
     // Clears the queue without executing the commands
-    // if closeLoop is true, does not accept any new commands
-    MRVIEWER_API static void removeCommands( bool closeLoop );
+    // if closeLoop is true, does not accept any new commands;
+    // closeReason, if given, is added to the error that the blocked and the later callers of runCommandFromGUIThread get,
+    // until the loop is reopened with closeLoop = false
+    MRVIEWER_API static void removeCommands( bool closeLoop, std::string closeReason = {} );
 
 private:
     CommandLoop() = default;
@@ -83,6 +87,9 @@ private:
     // returns false if the command did not start within `startTimeout` and was dropped, otherwise true
     static Expected<bool> addCommand_( CommandFunc func, bool blockThread, StartPosition state,
         std::optional<std::chrono::milliseconds> startTimeout = {} );
+
+    // appends `closeReason_`, if any, to the error; call it with `mutex_` locked
+    std::string withCloseReason_( std::string error ) const;
 
     struct Command
     {
@@ -104,7 +111,8 @@ private:
 
     // if set then cannot accept new commands
     bool queueClosed_{ false }; // marked true in `removeCommands`
-    std::thread::id mainThreadId_;
+    std::string closeReason_; // why the queue was closed, if known
+    std::atomic<std::thread::id> mainThreadId_; // not guarded by `mutex_`: read inside viewer event callbacks
     std::queue<std::shared_ptr<Command>> commands_;
     std::chrono::steady_clock::time_point lastProcessTime_;
     std::mutex mutex_;

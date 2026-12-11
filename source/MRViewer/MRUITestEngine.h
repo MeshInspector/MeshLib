@@ -27,6 +27,9 @@ struct EntryAttributes
 
     // If true, the entry stays enabled while a modal popup is open, e.g. for a value registered outside of any window
     bool ignoreBlockingModal = false;
+
+    // The text that the widget shows, if it differs from the entry name, e.g. a translated caption. Only read during the call.
+    std::string_view caption;
 };
 
 namespace detail
@@ -135,6 +138,9 @@ struct ButtonEntry
     // with a human-readable reason. Empty means the button accepts input.
     std::string disabledReason;
 
+    // The text shown on the button on the last frame, if it differs from the entry name.
+    std::string caption;
+
     static constexpr std::string_view kindName = "button";
 };
 
@@ -175,6 +181,9 @@ struct ValueEntry
     // Non-empty if the widget was drawn disabled (greyed out / read-only) on the last frame,
     // with a human-readable reason. Empty means the widget accepts input.
     std::string disabledReason;
+
+    // The text shown by the widget on the last frame, if it differs from the entry name.
+    std::string caption;
 
     static constexpr std::string_view kindName = "value";
 };

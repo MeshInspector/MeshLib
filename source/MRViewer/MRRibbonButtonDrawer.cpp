@@ -16,6 +16,21 @@
 namespace MR
 {
 
+namespace
+{
+
+// draws the icon at whole pixels, so that the linear texture filter keeps it sharp; the layout keeps the unrounded position
+void drawIconImage( const ImGuiImage& icon, const ImVec2& size, const ImVec4& multColor )
+{
+    const auto pos = ImGui::GetCursorScreenPos();
+    const ImVec2 min( std::round( pos.x ), std::round( pos.y ) );
+    ImGui::GetWindowDrawList()->AddImage( icon.getImTextureId(), min, ImVec2( min.x + size.x, min.y + size.y ),
+        ImVec2( 0, 1 ), ImVec2( 1, 0 ), ImGui::GetColorU32( multColor ) );
+    ImGui::Dummy( size );
+}
+
+} // anonymous namespace
+
 std::vector<std::unique_ptr<MR::ImGuiImage>> RibbonButtonDrawer::textures_ = std::vector<std::unique_ptr<MR::ImGuiImage>>( int( RibbonButtonDrawer::TextureType::Count ) );
 
 void DrawCustomArrow( ImDrawList* drawList, const ImVec2& startPoint, const ImVec2& midPoint, const ImVec2& endPoint, ImU32 col, float thickness )
@@ -282,9 +297,10 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
         pushRibbonButtonColors( requirements.empty(), item.item->isActive(), params.forceHovered, params.rootType );
     ImGui::SetNextItemAllowOverlap();
     bool pressed = ImGui::ButtonEx( ( "##wholeChildBtn" + item.item->name() ).c_str(), itemSize, ImGuiButtonFlags_AllowOverlap );
+    const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
     pressed = UI::TestEngine::createButton(
         item.item->name(),
-        { .disabledReason = requirements } ) || pressed; // Must not short-circuit.
+        { .disabledReason = requirements, .caption = caption == item.item->name() ? std::string_view{} : caption } ) || pressed; // Must not short-circuit.
     pressed = pressed || params.forcePressed;
 
     float fontScale = 1.f;
@@ -344,7 +360,7 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
                 ImVec4( Vector4f( *monochrome_ ) ) :
                 ImGui::GetStyleColorVec4( ImGuiCol_Text );
         }
-        ImGui::Image( *imageIcon, iconRealSize, multColor );
+        drawIconImage( *imageIcon, iconRealSize, multColor );
     }
 
     iconsFont.popFont();
@@ -360,7 +376,6 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
         else
             ImGui::SetCursorPosY( ImGui::GetCursorPosY() + ( availableHeight - textHeight ) * 0.5f - ImGui::GetStyle().WindowPadding.y + 3 * UI::scale() );
 
-        const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
         size_t pos = 0;
         for ( const auto& i : item.captionSize.splitInfo )
         {
@@ -373,7 +388,6 @@ void RibbonButtonDrawer::drawCustomButtonItem( const MenuItemInfo& item, const C
     {
         ImGui::SameLine();
         ImGui::SetCursorPosY( ( params.itemSize.y - ImGui::GetTextLineHeight() ) * 0.5f );
-        const auto caption = Locale::translate( item.getCaption().c_str(), item.localeDomainId );
         ImGui::Text( "%s", caption.c_str() );
     }
 
@@ -444,7 +458,7 @@ void RibbonButtonDrawer::drawButtonIcon( const MenuItemInfo& item, const DrawBut
                 ImVec4( Vector4f( *monochrome_ ) ) :
                 ImGui::GetStyleColorVec4( ImGuiCol_Text );
         }
-        ImGui::Image( *imageIcon, iconRealSize, multColor );
+        drawIconImage( *imageIcon, iconRealSize, multColor );
     }
 
     iconsFont.popFont();

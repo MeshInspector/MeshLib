@@ -3,7 +3,11 @@
 #include <MRMesh/MRMeshLoad.h>
 #include <MRMesh/MRMeshLoadObj.h>
 #include <MRMesh/MRMeshSave.h>
+#include <MRMesh/MRFaceSoup.h>
+#include <MRMesh/MRConstants.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRAffineXf3.h>
+#include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRTriMesh.h>
 #include <MRMesh/MRBitCast.h>
 #include <MRMesh/MRBox.h>
@@ -17,11 +21,15 @@
 #include <MRMesh/MRObjectPoints.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRPointsLoad.h>
+#include <MRMesh/MRObjectLoad.h>
 #include <MRMesh/MRObjectSave.h>
+#include <MRMesh/MRObjectsAccess.h>
 #include <MRMesh/MRStringConvert.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
 #include <MRMesh/MRphmap.h>
+#include <MRPch/MRFmt.h>
 #include <gtest/gtest.h>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -66,6 +74,17 @@ TEST( MRMesh, LoadBinaryOff )
 
     std::istringstream truncated( file.substr( 0, file.size() - 4 ) );
     EXPECT_FALSE( MeshLoad::fromOff( truncated ).has_value() );
+
+    // the last vertex id of the last triangle is out of range
+    for ( int badId : { -1, 5 } )
+    {
+        auto bad = file;
+        const auto u = bit_cast<std::uint32_t>( badId );
+        for ( int i = 0; i < 4; ++i )
+            bad[bad.size() - 8 + i] = char( ( u >> ( 24 - 8 * i ) ) & 0xFF );
+        std::istringstream badIn( bad );
+        EXPECT_FALSE( MeshLoad::fromOffAsFaceSoup( badIn ).has_value() ) << badId;
+    }
 }
 
 TEST(MRMesh, LoadSave) 
@@ -171,6 +190,148 @@ TEST(MRMesh, TriMeshSavePly)
     EXPECT_EQ( loadRes->topology.numValidFaces(), 6 );
 }
 
+TEST(MRMesh, TriMeshSaveAllFormats)
+{
+    TriMesh triMesh;
+    triMesh.tris = Triangulation{
+        { 0_v, 1_v, 2_v },
+        { 0_v, 2_v, 3_v },
+        { 0_v, 3_v, 4_v },
+        { 0_v, 4_v, 1_v },
+        { 1_v, 3_v, 2_v },
+        { 1_v, 4_v, 3_v }
+    };
+    triMesh.points.emplace_back( 0.f, 0.f, 1.f );
+    triMesh.points.emplace_back( 1.f, 0.f, 0.f );
+    triMesh.points.emplace_back( 0.f, 1.f, 0.f );
+    triMesh.points.emplace_back( -1.f, 0.f, 0.f );
+    triMesh.points.emplace_back( 0.f, -1.f, 0.f );
+    const auto mesh = Mesh::fromTriMesh( TriMesh( triMesh ) );
+
+    VertColors colors;
+    for ( int i = 0; i < 5; ++i )
+        colors.push_back( Color( 50 * i, 0, 0 ) );
+    const AffineXf3d xf( Matrix3d::scale( 2.0 ), Vector3d( 1, 2, 3 ) );
+    const SaveSettings settings{ .colors = &colors, .xf = &xf };
+
+    // TriMesh region and the Mesh with all other triangles deleted, which also deletes vertex #4
+    const FaceBitSet region = FaceBitSet( 6 ).set( 0_f ).set( 1_f ).set( 4_f );
+    auto meshPart = mesh;
+    meshPart.deleteFaces( FaceBitSet( 6, true ) - region );
+    ASSERT_EQ( meshPart.topology.numValidVerts(), 4 );
+
+    // the same bytes must be saved for TriMesh and for equivalent Mesh
+    auto check = [&]( auto saver, const char * name )
+    {
+        SCOPED_TRACE( name );
+        for ( bool onlyValidPoints : { true, false } )
+        {
+            for ( bool packPrimitives : { true, false } )
+            {
+                auto s = settings;
+                s.onlyValidPoints = onlyValidPoints;
+                s.packPrimitives = packPrimitives;
+                std::ostringstream outTriMesh, outMesh, outTriMeshRegion, outMeshPart;
+                EXPECT_TRUE( saver( triMesh, outTriMesh, s ).has_value() );
+                EXPECT_TRUE( saver( mesh, outMesh, s ).has_value() );
+                EXPECT_FALSE( outTriMesh.str().empty() );
+                EXPECT_EQ( outTriMesh.str(), outMesh.str() );
+
+                EXPECT_TRUE( saver( triMesh, outTriMeshRegion, s, &region ).has_value() );
+                EXPECT_TRUE( saver( meshPart, outMeshPart, s ).has_value() );
+                EXPECT_EQ( outTriMeshRegion.str(), outMeshPart.str() );
+                EXPECT_NE( outTriMeshRegion.str(), outTriMesh.str() );
+            }
+        }
+    };
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toOff( m, out, s, r... ); }, "off" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toObj( m, out, s, r... ); }, "obj" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toObj( m, out, s, 10, r... ); }, "obj firstVertId" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toBinaryStl( m, out, s, r... ); }, "binary stl" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toAsciiStl( m, out, s, r... ); }, "ascii stl" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toPly( m, out, s, r... ); }, "ply" );
+    check( []( const auto & m, std::ostream & out, const SaveSettings & s, auto... r ) { return MeshSave::toModel3mf( m, out, s, r... ); }, "model" );
+
+    UniqueTemporaryFolder dir;
+    ASSERT_TRUE( dir );
+    EXPECT_TRUE( MeshSave::to3mf( triMesh, dir / "tri.3mf" ).has_value() );
+    EXPECT_GT( std::filesystem::file_size( dir / "tri.3mf" ), 0 );
+    EXPECT_TRUE( MeshSave::to3mf( triMesh, dir / "region.3mf", {}, &region ).has_value() );
+    EXPECT_GT( std::filesystem::file_size( dir / "region.3mf" ), 0 );
+}
+
+TEST(MRMesh, SaveScene3mf)
+{
+    const auto mesh = Mesh::fromTriangles(
+        VertCoords{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } },
+        Triangulation{ { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v } } );
+
+    Object root;
+    EXPECT_FALSE( serializeObjectTreeTo3mf( root, "empty.3mf" ).has_value() );
+
+    auto a = std::make_shared<ObjectMesh>();
+    a->setName( "A <&> \"a\"" );
+    a->setMesh( std::make_shared<Mesh>( mesh ) );
+    a->setFrontColor( Color( 10, 20, 30 ), false );
+    // rotation with non-uniform scaling, which does not commute with the translation of the child
+    a->setXf( AffineXf3f( Matrix3f( { 0, -2, 0 }, { 1, 0, 0 }, { 0, 0, 3 } ), { 1, 2, 3 } ) );
+    root.addChild( a );
+
+    auto b = std::make_shared<ObjectMesh>();
+    b->setName( "B" );
+    b->setMesh( std::make_shared<Mesh>( mesh ) );
+    b->setFacesColorMap( FaceColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ) } );
+    b->setColoringType( ColoringType::FacesColorMap );
+    b->setXf( AffineXf3f::translation( { 4, 0, 5 } ) );
+    a->addChild( b );
+
+    auto c = std::make_shared<ObjectMesh>();
+    c->setName( "C" );
+    c->setMesh( std::make_shared<Mesh>( mesh ) );
+    c->setVertsColorMap( VertColors{ Color( 255, 0, 0 ), Color( 0, 255, 0 ), Color( 0, 0, 255 ), Color( 255, 255, 0 ) } );
+    c->setColoringType( ColoringType::VertsColorMap );
+    root.addChild( c );
+
+    // the object without triangles is not saved
+    auto empty = std::make_shared<ObjectMesh>();
+    empty->setName( "Empty" );
+    empty->setMesh( std::make_shared<Mesh>() );
+    root.addChild( empty );
+
+    UniqueTemporaryFolder dir;
+    ASSERT_TRUE( dir );
+    const auto file = dir / "scene.3mf";
+    ASSERT_TRUE( SceneSave::getSceneSaver( "*.3mf" ) );
+    const auto saved = ObjectSave::toAnySupportedSceneFormat( root, file, { { .lengthUnit = LengthUnit::inches } } );
+    ASSERT_TRUE( saved.has_value() ) << saved.error();
+
+    const auto loader = SceneLoad::getSceneLoader( "*.3mf" );
+    if ( !loader )
+        return; // built without XML support
+    const auto loaded = loader( file, {} );
+    ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+    EXPECT_EQ( loaded->lengthUnit, LengthUnit::inches );
+    const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
+    ASSERT_EQ( objs.size(), 3 );
+
+    EXPECT_EQ( objs[0]->name(), a->name() );
+    EXPECT_EQ( objs[0]->xf(), a->worldXf() );
+    EXPECT_EQ( objs[0]->getFrontColor( false ), a->getFrontColor( false ) );
+    EXPECT_EQ( objs[0]->meshPtr()->points, mesh.points );
+    EXPECT_EQ( objs[0]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[1]->name(), b->name() );
+    EXPECT_EQ( objs[1]->xf(), b->worldXf() );
+    EXPECT_EQ( objs[1]->getColoringType(), ColoringType::FacesColorMap );
+    EXPECT_EQ( objs[1]->getFacesColorMap(), b->getFacesColorMap() );
+    EXPECT_EQ( objs[1]->meshPtr()->topology.getTriangulation(), mesh.topology.getTriangulation() );
+
+    EXPECT_EQ( objs[2]->name(), c->name() );
+    EXPECT_EQ( objs[2]->xf(), c->worldXf() );
+    EXPECT_EQ( objs[2]->getColoringType(), ColoringType::VertsColorMap );
+    EXPECT_EQ( objs[2]->getVertsColorMap(), c->getVertsColorMap() );
+}
+
 TEST(MRMesh, LoadPlyDuplicatingNonManifoldVertices)
 {
     // two closed triangle fans sharing only the central vertex #0
@@ -235,6 +396,271 @@ TEST(MRMesh, LoadPlyPointCloud)
     EXPECT_EQ( loadRes->topology.numValidFaces(), 0 );
 }
 
+TEST(MRMesh, LoadPlyDoubleCoordsWithXf)
+{
+    // a square with side 10.01 far from the origin, stored as doubles
+    const Vector3d ps[4] = { { 1000000, 2000000, 0 }, { 1000010.01, 2000000, 0 }, { 1000010.01, 2000010.01, 0 }, { 1000000, 2000010.01, 0 } };
+    std::string file = "ply\nformat ascii 1.0\nelement vertex 4\nproperty double x\nproperty double y\nproperty double z\n"
+        "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
+    for ( const auto & p : ps )
+        file += fmt::format( "{} {} {}\n", p.x, p.y, p.z );
+    file += "4 0 1 2 3\n";
+
+    auto checkPoints = [&] ( const VertCoords & points, const AffineXf3f & xf )
+    {
+        ASSERT_EQ( points.size(), 4 );
+        EXPECT_NE( xf, AffineXf3f{} );
+        for ( VertId v( 0 ); v < 4; ++v )
+            EXPECT_LT( ( Vector3d( xf.b ) + Vector3d( points[v] ) - ps[v] ).length(), 1e-5 );
+    };
+
+    AffineXf3f xf;
+    std::istringstream meshIn( file );
+    auto mesh = MeshLoad::fromPly( meshIn, { .xf = &xf } );
+    ASSERT_TRUE( mesh.has_value() );
+    EXPECT_NEAR( mesh->area(), 10.01 * 10.01, 1e-4 );
+    checkPoints( mesh->points, xf );
+
+    AffineXf3f pointsXf;
+    std::istringstream pointsIn( file );
+    auto cloud = PointsLoad::fromPly( pointsIn, { .outXf = &pointsXf } );
+    ASSERT_TRUE( cloud.has_value() );
+    checkPoints( cloud->points, pointsXf );
+}
+
+TEST(MRMesh, LoadAsTriMeshAllFormats)
+{
+    // two closed triangle fans sharing only the central vertex #0
+    TriMesh triMesh;
+    triMesh.tris = Triangulation{
+        { 0_v, 1_v, 2_v },
+        { 0_v, 2_v, 3_v },
+        { 0_v, 3_v, 1_v },
+        { 0_v, 4_v, 5_v },
+        { 0_v, 5_v, 6_v },
+        { 0_v, 6_v, 4_v }
+    };
+    triMesh.points.emplace_back( 0.f, 0.f, 0.f );
+    triMesh.points.emplace_back( 1.f, 0.f, 0.f );
+    triMesh.points.emplace_back( 0.f, 1.f, 0.f );
+    triMesh.points.emplace_back( 0.f, 0.f, 1.f );
+    triMesh.points.emplace_back( -1.f, 0.f, 0.f );
+    triMesh.points.emplace_back( 0.f, -1.f, 0.f );
+    triMesh.points.emplace_back( 0.f, 0.f, -1.f );
+
+    VertColors colors;
+    for ( int i = 0; i < 7; ++i )
+        colors.push_back( Color( 10 * i, 0, 0 ) );
+
+    std::string dxf = "0\nSECTION\n2\nENTITIES\n";
+    for ( const auto & t : triMesh.tris )
+    {
+        dxf += "0\n3DFACE\n8\n0\n";
+        for ( int i = 0; i < 4; ++i )
+            for ( int c = 0; c < 3; ++c )
+                dxf += fmt::format( "{}\n{}\n", 10 * ( c + 1 ) + i, triMesh.points[t[std::min( i, 2 )]][c] );
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+
+    using TriMeshLoader = Expected<TriMesh>( * )( std::istream &, const MeshLoadSettings & );
+    using MeshLoader = Expected<Mesh>( * )( std::istream &, const MeshLoadSettings & );
+    struct Format
+    {
+        std::string ext;
+        std::string data;
+        TriMeshLoader loadTriMesh;
+        MeshLoader loadMesh;
+        bool hasColors = false;
+    };
+    auto save = [&] ( auto saver )
+    {
+        std::ostringstream out;
+        EXPECT_TRUE( saver( out ).has_value() );
+        return out.str();
+    };
+    const std::vector<Format> formats =
+    {
+        { ".obj", save( [&] ( std::ostream & out ) { return MeshSave::toObj( triMesh, out, { .colors = &colors } ); } ), MeshLoad::fromObjAsTriMesh, MeshLoad::fromObj, true },
+        { ".stl", save( [&] ( std::ostream & out ) { return MeshSave::toBinaryStl( triMesh, out ); } ), MeshLoad::fromBinaryStlAsTriMesh, MeshLoad::fromBinaryStl },
+        { ".stl", save( [&] ( std::ostream & out ) { return MeshSave::toBinaryStl( triMesh, out ); } ), MeshLoad::fromAnyStlAsTriMesh, MeshLoad::fromAnyStl },
+        { ".stl", save( [&] ( std::ostream & out ) { return MeshSave::toAsciiStl( triMesh, out ); } ), MeshLoad::fromASCIIStlAsTriMesh, MeshLoad::fromASCIIStl },
+        { ".stl", save( [&] ( std::ostream & out ) { return MeshSave::toAsciiStl( triMesh, out ); } ), MeshLoad::fromAnyStlAsTriMesh, MeshLoad::fromAnyStl },
+        { ".ply", save( [&] ( std::ostream & out ) { return MeshSave::toPly( triMesh, out, { .colors = &colors } ); } ), MeshLoad::fromPlyAsTriMesh, MeshLoad::fromPly, true },
+        { ".dxf", dxf, MeshLoad::fromDxfAsTriMesh, MeshLoad::fromDxf },
+    };
+
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( folder );
+    for ( const auto & format : formats )
+    {
+        SCOPED_TRACE( format.ext );
+        VertColors loadedColors;
+        std::istringstream triIn( format.data );
+        auto loadedTriMesh = format.loadTriMesh( triIn, { .colors = &loadedColors } );
+        ASSERT_TRUE( loadedTriMesh.has_value() ) << loadedTriMesh.error();
+        // no vertex is duplicated
+        EXPECT_EQ( loadedTriMesh->points.size(), 7 );
+        EXPECT_EQ( loadedTriMesh->tris.size(), 6 );
+        if ( format.hasColors )
+        {
+            EXPECT_EQ( loadedColors, colors );
+        }
+
+        VertColors meshColors;
+        int dupCount = 0;
+        std::istringstream meshIn( format.data );
+        auto loadedMesh = format.loadMesh( meshIn, { .colors = &meshColors, .duplicatedVertexCount = &dupCount } );
+        ASSERT_TRUE( loadedMesh.has_value() ) << loadedMesh.error();
+        EXPECT_EQ( dupCount, 1 );
+        EXPECT_EQ( loadedMesh->points.size(), 8 );
+        EXPECT_EQ( loadedMesh->topology.numValidFaces(), 6 );
+        auto expectedMesh = Mesh::fromTriMeshDuplicatingNonManifoldVertices( TriMesh( *loadedTriMesh ) );
+        EXPECT_TRUE( *loadedMesh == expectedMesh );
+        if ( format.hasColors )
+        {
+            ASSERT_EQ( meshColors.size(), 8 );
+            EXPECT_EQ( meshColors[7_v], colors[0_v] );
+        }
+
+        // the same from a file
+        const auto path = folder / fmt::format( "trimesh{}", format.ext );
+        {
+            std::ofstream f( path, std::ios::binary );
+            f << format.data;
+        }
+        std::istringstream again( format.data );
+        auto fromStream = format.loadTriMesh( again, {} );
+        ASSERT_TRUE( fromStream.has_value() );
+        auto fromFile = format.ext == ".obj" ? MeshLoad::fromObjAsTriMesh( path )
+            : format.ext == ".stl" ? MeshLoad::fromAnyStlAsTriMesh( path )
+            : format.ext == ".ply" ? MeshLoad::fromPlyAsTriMesh( path )
+            : MeshLoad::fromDxfAsTriMesh( path );
+        ASSERT_TRUE( fromFile.has_value() ) << fromFile.error();
+        EXPECT_EQ( fromFile->points, fromStream->points );
+        EXPECT_EQ( fromFile->tris, fromStream->tris );
+    }
+
+    EXPECT_FALSE( MeshLoad::fromBinaryStlAsTriMesh( folder / "trimesh.stl" ).has_value() ); // the last .stl file is ASCII
+    EXPECT_TRUE( MeshLoad::fromASCIIStlAsTriMesh( folder / "trimesh.stl" ).has_value() );
+}
+
+TEST(MRMesh, LoadPlyNegativeVertexId)
+{
+    const std::string ply =
+        "ply\nformat ascii 1.0\n"
+        "element vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+        "element face 3\nproperty list uchar int vertex_indices\nend_header\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n"
+        "3 0 1 2\n3 0 2 -5\n3 0 3 1\n";
+
+    std::istringstream triIn( ply );
+    auto triMesh = MeshLoad::fromPlyAsTriMesh( triIn );
+    ASSERT_TRUE( triMesh.has_value() ) << triMesh.error();
+    ASSERT_EQ( triMesh->tris.size(), 3 );
+    EXPECT_EQ( triMesh->tris[1_f], ThreeVertIds{} );
+    EXPECT_EQ( triMesh->tris[2_f], ( ThreeVertIds{ 0_v, 3_v, 1_v } ) );
+
+    int skipped = 0;
+    std::istringstream meshIn( ply );
+    auto mesh = MeshLoad::fromPly( meshIn, { .skippedFaceCount = &skipped } );
+    ASSERT_TRUE( mesh.has_value() ) << mesh.error();
+    EXPECT_EQ( mesh->topology.numValidFaces(), 2 );
+    EXPECT_EQ( skipped, 1 );
+}
+
+TEST(MRMesh, LoadKeepsUnfilledAttributes)
+{
+    // two closed triangle fans sharing only the central vertex #0, so one vertex is duplicated
+    TriMesh triMesh;
+    triMesh.tris = Triangulation{
+        { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v },
+        { 0_v, 4_v, 5_v }, { 0_v, 5_v, 6_v }, { 0_v, 6_v, 4_v } };
+    triMesh.points = VertCoords{ { 0.f, 0.f, 0.f }, { 1.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }, { 0.f, 0.f, 1.f },
+        { -1.f, 0.f, 0.f }, { 0.f, -1.f, 0.f }, { 0.f, 0.f, -1.f } };
+    std::ostringstream out;
+    ASSERT_TRUE( MeshSave::toBinaryStl( triMesh, out ).has_value() );
+
+    // the vectors left from some previous loading must not be touched, because STL has no vertex attributes
+    VertColors colors( 3, Color::red() );
+    std::istringstream in( out.str() );
+    auto mesh = MeshLoad::fromBinaryStl( in, { .colors = &colors } );
+    ASSERT_TRUE( mesh.has_value() ) << mesh.error();
+    EXPECT_EQ( mesh->points.size(), 8 );
+    EXPECT_EQ( colors, VertColors( 3, Color::red() ) );
+}
+
+TEST(MRMesh, LoadOffAsFaceSoup)
+{
+    // a triangle, a quad, a non-convex pentagon and a 20-gon on a plane, then a quad with a repeated vertex
+    VertCoords points;
+    Vector<VertId> verts;
+    Vector<MeshBuilder::VertSpan, FaceId> faces;
+    auto addPolygon = [&] ( std::vector<Vector3f> ps )
+    {
+        const int first = (int)verts.size();
+        for ( const auto & p : ps )
+        {
+            verts.push_back( points.endId() );
+            points.push_back( p );
+        }
+        faces.push_back( { first, (int)verts.size() } );
+    };
+    addPolygon( { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } } );
+    addPolygon( { { 2, 0, 0 }, { 3, 0, 0 }, { 3.2f, 1, 0 }, { 2, 1.1f, 0 } } );
+    addPolygon( { { 4, 0, 0 }, { 6, 0, 0 }, { 6, 2, 0 }, { 5.2f, 0.3f, 0 }, { 4, 2, 0 } } );
+    std::vector<Vector3f> star;
+    for ( int i = 0; i < 20; ++i )
+    {
+        const float a = 2 * PI_F * i / 20, r = i % 2 ? 1.0f : 0.4f;
+        star.push_back( { 10 + r * std::cos( a ), r * std::sin( a ), 0 } );
+    }
+    addPolygon( star );
+    const int firstBad = (int)verts.size();
+    for ( int v : { 0, 1, 0, 2 } )
+        verts.push_back( VertId( v ) );
+    faces.push_back( { firstBad, (int)verts.size() } );
+
+    std::string off = fmt::format( "OFF\n{} {} 0\n", points.size(), faces.size() );
+    for ( const auto & p : points )
+        off += fmt::format( "{} {} {}\n", p.x, p.y, p.z );
+    for ( const auto & f : faces )
+    {
+        off += fmt::format( "{}", f.lastVertex - f.firstVertex );
+        for ( int i = f.firstVertex; i < f.lastVertex; ++i )
+            off += fmt::format( " {}", int( verts[i] ) );
+        off += "\n";
+    }
+
+    auto checkSoup = [&] ( const Expected<FaceSoup> & soup )
+    {
+        ASSERT_TRUE( soup.has_value() ) << soup.error();
+        EXPECT_EQ( soup->points, points );
+        EXPECT_EQ( soup->verts, verts );
+        ASSERT_EQ( soup->faces.size(), faces.size() );
+        for ( auto f = 0_f; f < faces.endId(); ++f )
+        {
+            EXPECT_EQ( soup->faces[f].firstVertex, faces[f].firstVertex );
+            EXPECT_EQ( soup->faces[f].lastVertex, faces[f].lastVertex );
+        }
+    };
+    std::istringstream soupIn( off );
+    checkSoup( MeshLoad::fromOffAsFaceSoup( soupIn ) );
+
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( folder );
+    const auto path = folder / "polygons.off";
+    {
+        std::ofstream f( path, std::ios::binary );
+        f << off;
+    }
+    checkSoup( MeshLoad::fromOffAsFaceSoup( path ) );
+
+    std::istringstream meshIn( off );
+    auto mesh = MeshLoad::fromOff( meshIn );
+    ASSERT_TRUE( mesh.has_value() ) << mesh.error();
+    EXPECT_TRUE( *mesh == Mesh::fromFaceSoup( { points, verts, faces } ) );
+}
+
 TEST(MRMesh, SaveObjectTreeAsPoints)
 {
     // the points of every point cloud object in the tree are saved, in world coordinates
@@ -259,6 +685,33 @@ TEST(MRMesh, SaveObjectTreeAsPoints)
     EXPECT_EQ( loaded->points[1_v], Vector3f( 0, 1, 1 ) );
     EXPECT_EQ( loaded->points[2_v], Vector3f( 1, 0, 2 ) );
     EXPECT_EQ( loaded->points[3_v], Vector3f( 1, 1, 2 ) );
+}
+
+TEST(MRMesh, SaveStlSolidColor)
+{
+    // object color in the header by Materialise Magics convention, and in every triangle by both Magics and VisCAM conventions
+    auto mesh = Mesh::fromTriangles( { Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) }, { { 0_v, 1_v, 2_v } } );
+    std::ostringstream out;
+    ASSERT_TRUE( MeshSave::toBinaryStl( mesh, out, { .solidColor = Color( 10, 20, 30, 40 ) } ).has_value() );
+    const auto s = out.str();
+    ASSERT_EQ( s.size(), 80 + 4 + 50 );
+    EXPECT_EQ( s.substr( 0, 28 ), std::string( "MeshInspector.com COLOR=\x0A\x14\x1E\x28" ) );
+    EXPECT_EQ( s.substr( 132, 2 ), std::string( "\x43\x84" ) ); // 0x8000 | 1 << 10 | 2 << 5 | 3
+
+    std::optional<Color> loadedColor;
+    std::istringstream in( s );
+    ASSERT_TRUE( MeshLoad::fromBinaryStl( in, { .solidColor = &loadedColor } ).has_value() );
+    EXPECT_EQ( loadedColor, Color( 10, 20, 30, 40 ) );
+
+    // the loaded object gets the color both selected and not
+    UniqueTemporaryFolder dir;
+    ASSERT_TRUE( MeshSave::toBinaryStl( mesh, dir / "model.stl", { .solidColor = Color( 10, 20, 30, 40 ) } ).has_value() );
+    auto obj = makeObjectFromMeshFile( dir / "model.stl" );
+    ASSERT_TRUE( obj.has_value() );
+    auto objMesh = std::dynamic_pointer_cast<ObjectMesh>( obj->obj );
+    ASSERT_TRUE( objMesh );
+    EXPECT_EQ( objMesh->getFrontColor( true ), Color( 10, 20, 30, 40 ) );
+    EXPECT_EQ( objMesh->getFrontColor( false ), Color( 10, 20, 30, 40 ) );
 }
 
 TEST(MRMesh, StlLoadAsTriMesh)
@@ -578,6 +1031,82 @@ TEST(MRMesh, LoadObjMtlNameWithSpaces)
     EXPECT_EQ( res->warnings, "" );
     ASSERT_EQ( res->objs.size(), 2 );
     EXPECT_EQ( frontColor( res->objs[0] ), Color::red() );
+}
+
+TEST(MRMesh, SaveObjSolidColor)
+{
+#ifdef __EMSCRIPTEN__
+    GTEST_SKIP() << ".mtl files are not saved in this build";
+#endif
+    // object color is saved in Kd of the material
+    UniqueTemporaryFolder dir;
+    auto mesh = Mesh::fromTriangles( { Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) }, { { 0_v, 1_v, 2_v } } );
+    const Color solid( 255, 51, 0 );
+    ASSERT_TRUE( MeshSave::toObj( mesh, dir / "model.obj", { .materialName = "model", .solidColor = solid } ).has_value() );
+
+    auto res = MeshLoad::loadObjectFromObj( dir / "model.obj" );
+    ASSERT_TRUE( res.has_value() );
+    ASSERT_EQ( res->objs.size(), 1 );
+    EXPECT_EQ( frontColor( res->objs[0] ), solid );
+}
+
+// libpng reports an error in the data by longjmp, and aborts the program if it is not ready for that
+TEST(MRMesh, LoadSaveBadPng)
+{
+    if ( !ImageSave::getImageSaver( "*.png" ) || !ImageLoad::getImageLoader( "*.png" ) )
+    {
+        GTEST_SKIP() << "PNG format is not supported in this build";
+    }
+
+    UniqueTemporaryFolder dir;
+    const Image image{ .pixels = { Color::red(), Color::green(), Color::blue(), Color::white() }, .resolution = { 2, 2 } };
+    ASSERT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good.png" ).has_value() );
+    std::string good;
+    {
+        std::ifstream in( dir / "good.png", std::ios::binary );
+        good.assign( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
+    }
+    ASSERT_GT( good.size(), size_t( 8 + 25 + 12 + 12 ) ); // signature, IHDR, IDAT, IEND
+
+    auto load = [&]( const std::string& data )
+    {
+        {
+            std::ofstream out( dir / "test.png", std::ios::binary );
+            out << data;
+        }
+        return ImageLoad::fromAnySupportedFormat( dir / "test.png" );
+    };
+
+    auto res = load( good );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_EQ( res->resolution, image.resolution );
+    EXPECT_EQ( res->pixels, image.pixels );
+
+    // several times each: a failed loading must leave nothing behind
+
+    // cut inside the header chunk, and inside the pixel data
+    for ( size_t size : { size_t( 20 ), good.size() - 20, size_t( 20 ) } )
+    {
+        EXPECT_FALSE( load( good.substr( 0, size ) ).has_value() ) << size;
+    }
+
+    // wrong checksum of the header chunk, and wrong compressed pixels
+    for ( size_t pos : { size_t( 30 ), good.size() - 20, size_t( 30 ) } )
+    {
+        auto bad = good;
+        bad[pos] = char( bad[pos] ^ 0x55 );
+        EXPECT_FALSE( load( bad ).has_value() ) << pos;
+    }
+
+    res = load( good );
+    EXPECT_TRUE( res.has_value() );
+
+    // libpng does not write images with zero size
+    for ( int i = 0; i < 2; ++i )
+    {
+        EXPECT_FALSE( ImageSave::toAnySupportedFormat( Image{}, dir / "empty.png" ).has_value() );
+    }
+    EXPECT_TRUE( ImageSave::toAnySupportedFormat( image, dir / "good2.png" ).has_value() );
 }
 
 TEST(MRMesh, LoadObjWithTexture)
@@ -1003,5 +1532,113 @@ TEST(MRMesh, GcodeSaveLoad)
         EXPECT_EQ( *res, expected );
     }
 }
+
+#ifndef __EMSCRIPTEN__ // material and texture files are not written there
+TEST(MRMesh, SaveObjManyTextures)
+{
+    if ( !ImageSave::getImageSaver( "*.png" ) || !ImageLoad::getImageLoader( "*.png" ) )
+    {
+        GTEST_SKIP() << "PNG format is not supported in this build";
+    }
+
+    // three triangles, the first and the last with the same texture
+    const auto mesh = Mesh::fromTriangles(
+        { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, { 2, 0, 0 } },
+        { { VertId( 0 ), VertId( 1 ), VertId( 2 ) }, { VertId( 0 ), VertId( 2 ), VertId( 3 ) }, { VertId( 1 ), VertId( 4 ), VertId( 2 ) } } );
+    const VertUVCoords uvCoords{ { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { 0, 0 } };
+    Vector<MeshTexture, TextureId> textures( 2 );
+    textures[TextureId( 0 )].pixels = { Color::red() };
+    textures[TextureId( 0 )].resolution = { 1, 1 };
+    textures[TextureId( 1 )].pixels = { Color::blue(), Color::green() };
+    textures[TextureId( 1 )].resolution = { 2, 1 };
+    const TexturePerFace texturePerFace{ TextureId( 1 ), TextureId( 0 ), TextureId( 1 ) };
+
+    UniqueTemporaryFolder dir;
+    SaveSettings settings;
+    settings.uvMap = &uvCoords;
+    settings.texture = &textures.front();
+    settings.textures = &textures;
+    settings.texturePerFace = &texturePerFace;
+    settings.materialName = "model";
+    ASSERT_TRUE( MeshSave::toObj( mesh, dir / "model.obj", settings ).has_value() );
+
+    const auto countUsemtl = [&]( const std::filesystem::path& path )
+    {
+        std::ifstream obj( path );
+        int numUsemtl = 0;
+        for ( std::string line; std::getline( obj, line ); )
+            if ( line.starts_with( "usemtl " ) )
+                ++numUsemtl;
+        return numUsemtl;
+    };
+    // faces are grouped by texture: one usemtl per material
+    EXPECT_EQ( countUsemtl( dir / "model.obj" ), 2 );
+
+    auto res = MeshLoad::loadObjectFromObj( dir / "model.obj" );
+    ASSERT_TRUE( res.has_value() );
+    ASSERT_EQ( res->objs.size(), 1 );
+    auto objMesh = std::dynamic_pointer_cast<ObjectMesh>( res->objs.front() );
+    ASSERT_TRUE( objMesh );
+    const auto& loadedMesh = *objMesh->meshPtr();
+    ASSERT_EQ( loadedMesh.topology.numValidFaces(), 3 );
+
+    // faces are reordered, so find each original face by its center and compare the pixels of its texture
+    const auto& loadedTextures = objMesh->getTextures();
+    const auto& loadedTexturePerFace = objMesh->getTexturePerFace();
+    ASSERT_EQ( loadedTextures.size(), 2 );
+    ASSERT_EQ( loadedTexturePerFace.size(), 3 );
+    for ( FaceId lf{ 0 }; lf < 3; ++lf )
+    {
+        const auto c = loadedMesh.triCenter( lf );
+        FaceId f{ 0 };
+        while ( f < 3 && ( mesh.triCenter( f ) - c ).lengthSq() > 1e-6f )
+            ++f;
+        ASSERT_LT( f, 3 );
+        EXPECT_EQ( loadedTextures[loadedTexturePerFace[lf]].pixels, textures[texturePerFace[f]].pixels );
+    }
+
+    // without packPrimitives the order of faces is kept, and usemtl is written at each change of texture
+    settings.packPrimitives = false;
+    ASSERT_TRUE( MeshSave::toObj( mesh, dir / "ordered.obj", settings ).has_value() );
+    settings.packPrimitives = true;
+    EXPECT_EQ( countUsemtl( dir / "ordered.obj" ), 3 );
+    {
+        auto ordered = MeshLoad::loadObjectFromObj( dir / "ordered.obj" );
+        ASSERT_TRUE( ordered.has_value() );
+        ASSERT_EQ( ordered->objs.size(), 1 );
+        auto orderedMesh = std::dynamic_pointer_cast<ObjectMesh>( ordered->objs.front() );
+        ASSERT_TRUE( orderedMesh );
+        ASSERT_EQ( orderedMesh->getTexturePerFace().size(), 3 );
+        for ( FaceId f{ 0 }; f < 3; ++f )
+        {
+            EXPECT_EQ( ( orderedMesh->meshPtr()->triCenter( f ) - mesh.triCenter( f ) ).lengthSq(), 0.0f );
+            EXPECT_EQ( orderedMesh->getTextures()[orderedMesh->getTexturePerFace()[f]].pixels, textures[texturePerFace[f]].pixels );
+        }
+    }
+
+    // one texture is saved as before
+    settings.textures = nullptr;
+    settings.texturePerFace = nullptr;
+    ASSERT_TRUE( MeshSave::toObj( mesh, dir / "single.obj", settings ).has_value() );
+    res = MeshLoad::loadObjectFromObj( dir / "single.obj" );
+    ASSERT_TRUE( res.has_value() );
+    ASSERT_EQ( res->objs.size(), 1 );
+    objMesh = std::dynamic_pointer_cast<ObjectMesh>( res->objs.front() );
+    ASSERT_TRUE( objMesh );
+    EXPECT_EQ( objMesh->getTexture().pixels, textures.front().pixels );
+
+    // the solid color is written in every material
+    settings.textures = &textures;
+    settings.texturePerFace = &texturePerFace;
+    settings.solidColor = Color( 255, 51, 0 );
+    ASSERT_TRUE( MeshSave::toObj( mesh, dir / "model.obj", settings ).has_value() );
+    std::ifstream mtl( dir / "model.mtl" );
+    int numKd = 0;
+    for ( std::string line; std::getline( mtl, line ); )
+        if ( line.starts_with( "Kd 1 " ) )
+            ++numKd;
+    EXPECT_EQ( numKd, 2 );
+}
+#endif
 
 } //namespace MR

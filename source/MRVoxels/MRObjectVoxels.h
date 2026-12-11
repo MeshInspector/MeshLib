@@ -24,13 +24,16 @@ public:
     constexpr static const char* StaticTypeName() noexcept { return "ObjectVoxels"; }
     virtual const char* typeName() const override { return StaticTypeName(); }
 
-    constexpr static const char* StaticClassName() noexcept { return "Voxel Volume"; }
+    constexpr static const char* StaticClassName() noexcept { return _t( "Voxel Volume" ); }
     virtual std::string className() const override { return StaticClassName(); }
 
-    constexpr static const char* StaticClassNameInPlural() noexcept { return "Voxel Volumes"; }
+    constexpr static const char* StaticClassNameInPlural() noexcept { return _t( "Voxel Volumes" ); }
     virtual std::string classNameInPlural() const override { return StaticClassNameInPlural(); }
 
     MRVOXELS_API virtual void applyScale( float scaleFactor ) override;
+
+    /// rescales voxel size and translation, so the voxel size is in new units
+    MRVOXELS_API virtual void changeLengthUnits( float scaleFactor ) override;
 
     /// Returns iso surface, empty if iso value is not set
     const std::shared_ptr<Mesh>& surface() const { return data_.mesh; }

@@ -256,6 +256,38 @@ static bool hasGlfwBackend()
     return ImGui::GetIO().BackendPlatformUserData != nullptr;
 }
 
+// X11 window managers can move a viewport window themselves, e.g. to keep it on screen after ImGui enlarged it,
+// but ImGui's GLFW backend ignores position events right after its own glfwSetWindowPos/Size,
+// then ImGui keeps the old position and reads the mouse with an offset;
+// so the OS window position is taken when it differs from ImGui's one in the same way two frames in a row
+void ImGuiMenu::syncMovedViewports_()
+{
+    auto same = [] ( const ImVec2& a, const ImVec2& b ) { return a.x == b.x && a.y == b.y; };
+    std::vector<ViewportPositions> cur;
+    if ( ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable && getWindowSystem() == WindowSystem::X11 )
+    {
+        const auto& viewports = ImGui::GetPlatformIO().Viewports;
+        for ( int i = 1; i < viewports.Size; ++i ) // the main viewport is the application window
+        {
+            auto* vp = viewports[i];
+            auto* window = (GLFWwindow*)vp->PlatformHandle;
+            if ( !window || vp->PlatformRequestMove || glfwGetWindowAttrib( window, GLFW_ICONIFIED ) )
+                continue;
+            int x = 0, y = 0;
+            glfwGetWindowPos( window, &x, &y );
+            const ViewportPositions p{ vp->ID, vp->Pos, ImVec2( float( x ), float( y ) ) };
+            if ( !same( p.os, p.imgui ) )
+            {
+                auto it = std::find_if( prevViewportPositions_.begin(), prevViewportPositions_.end(), [&] ( const auto& q ) { return q.id == p.id; } );
+                if ( it != prevViewportPositions_.end() && same( it->imgui, p.imgui ) && same( it->os, p.os ) )
+                    vp->PlatformRequestMove = true; // ImGui::NewFrame() will read the position from the OS window
+            }
+            cur.push_back( p );
+        }
+    }
+    prevViewportPositions_ = std::move( cur );
+}
+
 // makes ImGui see `mods` (GLFW_MOD_* bits) held in this frame, in addition to the real keyboard; call right after ImGui::NewFrame()
 static void forceKeyModifiers( int mods, std::vector<std::pair<ImGuiKey, bool>>& realKeyModifiers )
 {
@@ -387,6 +419,7 @@ void ImGuiMenu::startFrame()
     }
 
     restoreKeyModifiers( realKeyModifiers_ ); // in case the previous frame was not finished
+    syncMovedViewports_();
     ImGui::NewFrame();
     if ( auto mods = UI::TestEngine::createValue( "##key_modifiers", testKeyModifiers_, 0, 15, true, { .ignoreBlockingModal = true } ) )
         testKeyModifiers_ = *mods;

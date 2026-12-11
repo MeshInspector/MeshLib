@@ -78,7 +78,7 @@ private:
     PriorityQueue<QueueElement> queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
-    UndirectedEdgeBitSet outdatedOp0_, outdatedOp1_; // the bits of EdgeOp of outdated edges, valid only inside updateQueue_
+    UndirectedEdgeBitSet outdatedOp0_, outdatedOp1_; // the bits of EdgeOp of outdated edges, used only inside updateQueue_ and all zeros outside
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
     DecimateResult res_;
@@ -446,24 +446,66 @@ void MeshDecimator::updateQueue_()
 
     Timer t( "partition" );
     auto & vec = queue_.c;
-    // keep valid not-outdated elements, remember the operations of outdated ones, drop the rest
+    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements
+    // in outdatedOp0_ and outdatedOp1_, which are all zeros here
     size_t keep = 0;
     UndirectedEdgeId lo( (int)outdated_.size() ), hi( 0 );
-    for ( size_t i = 0; i < vec.size(); ++i )
+    auto noteOutdated = [&]( const QueueElement & qe )
     {
-        const auto qe = vec[i];
         const auto ue = qe.uedgeId();
-        if ( !validInQueue_.test( ue ) )
-            continue;
-        if ( !outdated_.test( ue ) )
-        {
-            vec[keep++] = qe;
-            continue;
-        }
-        outdatedOp0_.set( ue, ( (unsigned)qe.x.edgeOp & 1 ) != 0 );
-        outdatedOp1_.set( ue, ( (unsigned)qe.x.edgeOp & 2 ) != 0 );
         lo = std::min( lo, ue );
         hi = std::max( hi, ue );
+    };
+    // the tests of validInQueue_ and outdated_ are at random places; in a large queue they pay off in parallel,
+    // but in a small one (e.g. of a part, when parts are decimated in parallel) the overhead dominates
+    constexpr size_t cMinParallelSize = 1 << 22;
+    if ( vec.size() >= cMinParallelSize )
+    {
+        BitSet kept( vec.size(), false ), outdated( vec.size(), false );
+        BitSetParallelForAll( kept, [&]( size_t i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                return;
+            if ( !outdated_.test( ue ) )
+            {
+                kept.set( i );
+                return;
+            }
+            outdated.set( i );
+            if ( (unsigned)qe.x.edgeOp & 1 )
+                (void)outdatedOp0_.atomicTestSet( ue );
+            if ( (unsigned)qe.x.edgeOp & 2 )
+                (void)outdatedOp1_.atomicTestSet( ue );
+        } );
+        for ( size_t i = 0; i < vec.size(); ++i )
+        {
+            if ( kept.test( i ) )
+                vec[keep++] = vec[i];
+            else if ( outdated.test( i ) )
+                noteOutdated( vec[i] );
+        }
+    }
+    else
+    {
+        for ( size_t i = 0; i < vec.size(); ++i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                continue;
+            if ( !outdated_.test( ue ) )
+            {
+                vec[keep++] = qe;
+                continue;
+            }
+            if ( (unsigned)qe.x.edgeOp & 1 )
+                outdatedOp0_.set( ue );
+            if ( (unsigned)qe.x.edgeOp & 2 )
+                outdatedOp1_.set( ue );
+            noteOutdated( qe );
+        }
     }
     vec.resize( keep );
 
@@ -485,6 +527,8 @@ void MeshDecimator::updateQueue_()
                 vec.push_back( qe );
             }
         }
+        outdatedOp0_.reset( lo, hi - lo + 1 );
+        outdatedOp1_.reset( lo, hi - lo + 1 );
     }
 
     t.restart( "compute" );

@@ -1714,7 +1714,7 @@ void selfCutBadFaces( const Mesh& mesh, std::array<FaceBitSet, 2>& bad,
     for ( size_t k = 0; k < contours.size(); k += 2 )
     {
         auto& c = contours[k];
-        ASSERT_TRUE( std::any_of( contours[k + 1].begin(), contours[k + 1].end(), [&] ( const VarEdgeTri& x ) { return mirrors( x, c.front() ); } ) );
+        ASSERT_TRUE( mirrors( isClosed( c ) ? contours[k + 1].front() : contours[k + 1].back(), c.front() ) );
         if ( isClosed( c ) )
         {
             for ( size_t j : { k, k + 1 } )

@@ -798,10 +798,11 @@ TEST( MRMesh, BooleanTwoPointLoneContour )
 // the lens (see makeMeshWithMultipleEdge) without the faces beyond its multiple edge, or without all faces but the two triangles of the same
 // vertices, which then hang from the rest at 1_v and 2_v or are alone, with no faces beyond their third edges, next to two crossing cubes:
 // selfBoolean deletes both triangles rather than merge their third edges into an edge without faces, and so does the fix of the
-// self-intersections by selfBoolean, which needs a face on a side of every edge of the result
+// self-intersections by selfBoolean, which needs a face on a side of every edge of the result; without the face beyond one third edge only
+// (with 3_v), the third edges are merged into a boundary edge of the hole that this face leaves
 TEST( MRMesh, SelfBooleanOpenFin )
 {
-    for ( bool alone : { false, true } )
+    for ( int open : { 1, 2, 3 } ) // deleted: the face beyond one third edge, the faces beyond both, all faces but the two triangles
     {
         Mesh mesh = makeMeshWithMultipleEdge();
         FaceBitSet fin( mesh.topology.faceSize() ), del( mesh.topology.faceSize() );
@@ -809,7 +810,7 @@ TEST( MRMesh, SelfBooleanOpenFin )
         {
             if ( mesh.topology.isTriVert( f, 0_v ) )
                 fin.set( f );
-            else if ( alone || ( mesh.topology.isTriVert( f, 1_v ) && mesh.topology.isTriVert( f, 2_v ) ) )
+            else if ( open == 3 || ( mesh.topology.isTriVert( f, 1_v ) && mesh.topology.isTriVert( f, 2_v ) && ( open == 2 || mesh.topology.isTriVert( f, 3_v ) ) ) )
                 del.set( f );
         }
         mesh.deleteFaces( del );
@@ -827,7 +828,7 @@ TEST( MRMesh, SelfBooleanOpenFin )
             EXPECT_FALSE( new2Old[f] ); // and no parts, see expectSelfBooleanFaceMap
         for ( auto e : undirectedEdges( res->topology ) )
             EXPECT_TRUE( res->topology.left( e ) || res->topology.right( e ) );
-        EXPECT_EQ( res->topology.findNumHoles(), alone ? 0 : 1 );
+        EXPECT_EQ( res->topology.findNumHoles(), open == 3 ? 0 : 1 );
 
         EXPECT_TRUE( SelfIntersections::fix( mesh, { .method = SelfIntersections::Settings::Method::SelfBoolean } ).has_value() );
         EXPECT_TRUE( mesh.topology.checkValidity() );

@@ -678,4 +678,29 @@ TEST( MRMesh, MeshDecimateNoFold )
         EXPECT_GT( dot( mesh.normal( mesh.topology.left( ue ) ), mesh.normal( mesh.topology.right( ue ) ) ), -0.5f );
 }
 
+// without stabilizer all collapses on a plane have zero error
+TEST( MRMesh, MeshDecimatePlaneNoStabilizer )
+{
+    constexpr int n = 60;
+    VertCoords points;
+    Triangulation t;
+    for ( int j = 0; j <= n; ++j )
+        for ( int i = 0; i <= n; ++i )
+            points.push_back( { float( i ), float( j ), 0 } );
+    auto id = []( int i, int j ) { return VertId( j * ( n + 1 ) + i ); };
+    for ( int j = 0; j < n; ++j )
+        for ( int i = 0; i < n; ++i )
+        {
+            t.push_back( { id( i, j ), id( i + 1, j ), id( i + 1, j + 1 ) } );
+            t.push_back( { id( i, j ), id( i + 1, j + 1 ), id( i, j + 1 ) } );
+        }
+    Mesh mesh = Mesh::fromTriangles( std::move( points ), t );
+    const int numVerts = mesh.topology.numValidVerts();
+    const auto res = decimateMesh( mesh, { .maxError = 0, .stabilizer = 0, .maxDeletedVertices = numVerts * 9 / 10 } );
+    EXPECT_EQ( res.vertsDeleted, numVerts * 9 / 10 );
+    EXPECT_EQ( res.errorIntroduced, 0 );
+    for ( auto v : mesh.topology.getValidVerts() )
+        EXPECT_EQ( mesh.points[v].z, 0 );
+}
+
 } //namespace MR

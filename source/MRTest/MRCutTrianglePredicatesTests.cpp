@@ -2482,6 +2482,66 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
     EXPECT_GE( numInOnePlane, 1 );
 }
 
+// The points of DeltaCrossing with nested wedges and with the crossing X of the cut by P with the cut by u added last, as findCrossings
+// adds the crossings it finds, after ccw is asked about XP, Y and R: without a crossing of two cuts on the line of P, the second-order term
+// of the shifts decides that triangle, and with X the bulge, which differ here (see CutTrianglePredicates::ccwByShifts_); also with a wedge
+// on R, as an edge of another mesh with two triangles has (see MRContoursCut.cpp); after X is added, ccw must answer as with X added
+// before any ccw, and be consistent (see checkCcw)
+TEST( MRMesh, CutTrianglePredicatesLateCrossing )
+{
+    CcwStats ccwStats;
+    for ( bool wedgeR : { false, true } )
+    {
+        const Tri f = { vert( 0, -16, -16, 0 ), vert( 1, 32, -16, 0 ), vert( 2, -16, 32, 0 ) };
+        const auto a = vert( 3, 1, 1, -1 ), b = vert( 4, 1, 1, 1 ), o = vert( 5, 9, 1, 1 ), o2 = vert( 6, -11, 8, 2 );
+        const auto w = vert( 7, 1, 9, 1 ), w2 = vert( 8, 6, 8, -2 );
+        const Tri p = { a, b, o }, q = { a, b, w };
+        const Tri u = { vert( 9, 3, -4, -1 ), vert( 10, 3, 6, -1 ), vert( 11, 3, 1, 1 ) };
+        auto pts = cutPoints( f, {} );
+        // XP = 3, XQ = 4, Y = 5, R = 6, the ends of the cut by u, RQ = 9, and X = 10
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        pts.add( { .tri = p, .tri2 = q }, 0 );
+        PreciseCutPoint r{ .seg = { a, o }, .tri = f };
+        if ( wedgeR )
+            r.wedge = { b, vert( 12, 5, 3, 3 ) };
+        pts.add( r, cutBit( 0 ) );
+        pts.add( { .seg = { u[0], u[2] }, .tri = f }, cutBit( 2 ) );
+        pts.add( { .seg = { u[1], u[2] }, .tri = f }, cutBit( 2 ) );
+        pts.add( { .seg = { a, w }, .tri = f }, cutBit( 1 ) );
+        pts.add( { .tri = p, .tri2 = u }, cutBit( 0 ) | cutBit( 2 ) );
+        const int n = int( pts.defs.size() );
+        const VertId x( n - 1 );
+        std::vector<std::optional<Fraction<FastInt256>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<FastInt256>( def ) );
+        pos[5] = pos[3]; // Y is at ( 1, 1 ) before the shifts
+        pos[x] = Fraction<FastInt256>{ { FastInt256( 3 ), FastInt256( 1 ), FastInt256( 0 ) }, FastInt256( 1 ) };
+        // the exact orientations of the triangles with at most one of XP, XQ and Y, at ( 1, 1 )
+        auto orient = [&] ( int i, int j, int k )
+        {
+            const int numAlike = ( i >= 3 && i <= 5 ) + ( j >= 3 && j <= 5 ) + ( k >= 3 && k <= 5 );
+            return numAlike < 2 ? orientFractions( *pos[i], *pos[j], *pos[k], 0, 1 ) : 0;
+        };
+        CutTrianglePredicates fresh, late;
+        fresh.reset( f );
+        late.reset( f );
+        for ( int i = 0; i < n; ++i )
+            fresh.addPoint( VertId( i ), pts.defs[i] );
+        for ( int i = 0; i + 1 < n; ++i )
+            late.addPoint( VertId( i ), pts.defs[i] );
+        const bool before = late.ccw( 3_v, 5_v, 6_v );
+        EXPECT_FALSE( late.failed() );
+        late.addPoint( x, pts.defs[x] );
+        EXPECT_NE( before, fresh.ccw( 3_v, 5_v, 6_v ) ); // the second-order term and the bulge differ, or this test checks nothing
+        const std::array<VertId, 3> tris[] = { { 3_v, 5_v, 6_v }, { 3_v, 5_v, x }, { 5_v, 6_v, x }, { 3_v, 6_v, x } };
+        for ( const auto& [i, j, k] : tris )
+            EXPECT_EQ( late.ccw( i, j, k ), fresh.ccw( i, j, k ) );
+        checkCcw( fresh, pts, orient, 0, ccwStats );
+        checkCcw( late, pts, orient, 0, ccwStats );
+    }
+}
+
 // The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
 // and XS of its edges with distinct wedges (see CutTrianglePredicates::shift_): Y1 of P and Q and Y2 of P and S, which are on the line
 // of the cut by P with XP at every stage, and Y3 of Q and S, with the ends R, RQ and RS of the cuts, and with the crossing X of the cut by P

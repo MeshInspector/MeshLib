@@ -20,12 +20,14 @@
 #include "MREdgePaths.h"
 #include "MRRingIterator.h"
 #include "MRPch/MRSpdlog.h"
+#include "MRPch/MRTBB.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
 #include <atomic>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace MR
 {
@@ -87,23 +89,33 @@ void removeTwoPointLoops( ContinuousContours& contours )
     erase_if( contours, [] ( const ContinuousContour& c ) { return c.size() == 3 && isClosed( c ); } );
 }
 
+// the next new edge and vertex of cuts done in parallel, made in advance in the order of the cuts, with their holes marked in advance too
+struct NewIds
+{
+    EdgeId edge;
+    VertId vert;
+};
+
 // cuts the surface along the given edges as cutAlongEdgeLoop does along a loop: every edge loses its left face to a new edge next to it,
 // returned at the same index; then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
 // one vertex per part: also where several loops cross, or where earlier stitches have separated the edges of a loop at a crossing
-EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
+EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes, NewIds* ids = nullptr )
 {
     auto& tp = mesh.topology;
     EdgePath res;
     res.reserve( edges.size() );
     for ( auto e : edges )
     {
-        const auto t = tp.makeEdge();
+        const auto t = ids ? std::exchange( ids->edge, ids->edge + 2 ) : tp.makeEdge();
         tp.splice( e, t );
         tp.splice( tp.prev( e.sym() ), t.sym() );
         res.push_back( t );
-        // the holes start from e and t.sym() counterclockwise
-        holes.autoResizeSet( e );
-        holes.autoResizeSet( t.sym() );
+        if ( !ids )
+        {
+            // the holes start from e and t.sym() counterclockwise
+            holes.autoResizeSet( e );
+            holes.autoResizeSet( t.sym() );
+        }
     }
     // splits the ring of the origin of h, which starts a hole: every other start of a hole there takes the part from the end of the previous hole
     // to a new vertex, and h keeps the rest
@@ -116,7 +128,7 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
             {
                 const auto first = tp.next( h );
                 tp.splice( h, x );
-                tp.setOrg( first, tp.addVertId() );
+                tp.setOrg( first, ids ? ids->vert++ : tp.addVertId() );
                 mesh.points.autoResizeSet( tp.org( first ), mesh.orgPnt( h ) );
             }
             x = next;
@@ -436,23 +448,22 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
     mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
     EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
-    for ( auto [f, s, r] : holePairs )
+    auto cutAndStitch = [&] ( const detail::JoinedSelfLoops& pair, NewIds* ids )
     {
-        if ( changes[f].dropped )
-            continue;
+        const auto [f, s, r] = pair;
         if ( !contours[s].empty() ) // isClosed( contours[f] )
         {
             const auto& leftLoopF = cutRes.resultCut[f];
-            auto rightLoopF = cutAlongEdges( mesh, leftLoopF, holes );
+            auto rightLoopF = cutAlongEdges( mesh, leftLoopF, holes, ids );
             const auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
-            auto rightLoopS = cutAlongEdges( mesh, leftLoopS, holes );
+            auto rightLoopS = cutAlongEdges( mesh, leftLoopS, holes, ids );
             stitchContours( mesh.topology, leftLoopF, rightLoopS );
             stitchContours( mesh.topology, leftLoopS, rightLoopF );
         }
         else
         {
             auto& leftFirstLoop = cutRes.resultCut[f];
-            auto rightFirstLoop = cutAlongEdges( mesh, leftFirstLoop, holes );
+            auto rightFirstLoop = cutAlongEdges( mesh, leftFirstLoop, holes, ids );
             EdgePath leftSecondPart( leftFirstLoop.begin() + leftFirstLoop.size() / 2, leftFirstLoop.end() );
             leftFirstLoop.resize( leftSecondPart.size() );
             reverse( leftSecondPart );
@@ -464,6 +475,78 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             stitchContours( mesh.topology, leftFirstLoop, leftSecondPart );
             stitchContours( mesh.topology, rightSecondPart, rightFirstLoop );
         }
+    };
+
+    // the pairs to cut, and the number of their new edges (one for every edge of their paths) before every pair
+    Vector<detail::JoinedSelfLoops> todo;
+    Vector<int> firstNew( 1 );
+    for ( const auto& pair : holePairs )
+    {
+        if ( changes[pair.first].dropped )
+            continue;
+        todo.push_back( pair );
+        firstNew.push_back( firstNew.back() + int( cutRes.resultCut[pair.first].size() )
+            + ( contours[pair.second].empty() ? 0 : int( cutRes.resultCut[pair.second].size() ) ) );
+    }
+    auto forPaths = [&] ( size_t p, auto&& fn )
+    {
+        fn( cutRes.resultCut[todo[p].first] );
+        if ( !contours[todo[p].second].empty() )
+            fn( cutRes.resultCut[todo[p].second] );
+    };
+    // the pairs are cut in parallel if every vertex of their paths is only once on them: then each gets one new vertex at its edge
+    // of a path, so the new edges and vertices are known in advance as the pairs make them one after another; a pair changes only
+    // the rings of its vertices and the faces at the edges of its paths, and reads the rings of their other vertices only at these faces;
+    // that takes passes over all vertices and faces, worth it only for many edges of the paths and several threads
+    VertBitSet onPath; // the vertices met on the paths
+    std::atomic<bool> once{ todo.size() > 1 && 64 * size_t( firstNew.back() ) > mesh.topology.vertSize()
+        && tbb::this_task_arena::max_concurrency() > 1 && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1 };
+    if ( once )
+    {
+        onPath.resize( mesh.topology.vertSize() );
+        ParallelFor( todo, [&] ( size_t p )
+        {
+            forPaths( p, [&] ( const EdgePath& path )
+            {
+                for ( auto e : path )
+                    if ( onPath.atomicTestSet( mesh.topology.org( e ) ) )
+                        once = false;
+            } );
+        } );
+    }
+    if ( !once )
+    {
+        for ( const auto& pair : todo )
+            cutAndStitch( pair, nullptr );
+    }
+    else
+    {
+        const auto firstEdge = mesh.topology.makeEdges( firstNew.back() );
+        const VertId firstVert( mesh.topology.vertSize() );
+        mesh.topology.vertResize( mesh.topology.vertSize() + firstNew.back() );
+        mesh.points.resize( mesh.topology.vertSize() );
+        for ( size_t p = 0; p < todo.size(); ++p )
+        {
+            auto t = firstEdge + 2 * firstNew[p];
+            forPaths( p, [&] ( const EdgePath& path )
+            {
+                for ( auto e : path )
+                {
+                    // the holes start from e and t.sym() counterclockwise
+                    holes.set( e );
+                    holes.set( t.sym() );
+                    t += 2;
+                }
+            } );
+        }
+        mesh.topology.stopUpdatingValids(); // the vertices are set in parallel
+        ParallelFor( todo, [&] ( size_t p )
+        {
+            NewIds ids{ firstEdge + 2 * firstNew[p], firstVert + firstNew[p] };
+            cutAndStitch( todo[p], &ids );
+            assert( ids.edge == firstEdge + 2 * firstNew[p + 1] && ids.vert == firstVert + firstNew[p + 1] );
+        } );
+        mesh.topology.computeValidsFromEdges();
     }
 
     if ( outNew2Old )

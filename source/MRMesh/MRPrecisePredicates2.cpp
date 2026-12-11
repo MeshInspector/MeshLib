@@ -239,10 +239,16 @@ Vector3i64 lift( const Vector2i & p )
 }
 
 /// the exact orientation determinant of three lifted differences; with all differences within +-0.99*2^31 as getToIntConverter
-/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.9606 * 2^127 < 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99
+/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.9606 * 2^127 < 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99;
+/// it is expanded along the lifted column, a.z * cross(b,c) + b.z * cross(c,a) + c.z * cross(a,b) with the 2D cross products of xy-parts:
+/// every lifted coordinate and every such cross product is within 2 * (0.99*2^31)^2 = 0.9801 * 2^63 by magnitude, so it is exact in 64 bits,
+/// each of the three terms is a single widening product within 0.9606 * 2^126, and the sum of the first two is within 0.9606 * 2^127
 FastInt128 orientParaboloid3dExact( const Vector3i64 & a, const Vector3i64 & b, const Vector3i64 & c )
 {
-    return mixed( Vector3i128fast( a ), Vector3i64mul( b ), Vector3i64mul( c ) );
+    const Vector2i64 axy{ a.x, a.y }, bxy{ b.x, b.y }, cxy{ c.x, c.y };
+    return Int64Mul128( a.z ) * Int64Mul128( cross( bxy, cxy ) )
+         + Int64Mul128( b.z ) * Int64Mul128( cross( cxy, axy ) )
+         + Int64Mul128( c.z ) * Int64Mul128( cross( axy, bxy ) );
 }
 
 /// orientation of the lifted points 0, a, b, c known to be exactly coplanar (the original four points are cocircular), resolved by simulation-of-simplicity

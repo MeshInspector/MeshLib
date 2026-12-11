@@ -276,12 +276,13 @@ TEST( MRMesh, PointMeasurementSetAllVisualizeProperties )
 
 TEST( MRMesh, MakeObjectMeshTransparentColorsWarning )
 {
-    const auto make = [] ( const VertColors& vertColors, const FaceColors& faceColors )
+    const auto make = [] ( const VertColors& vertColors, const FaceColors& faceColors, std::optional<Color> solidColor = {} )
     {
         LoadedMeshData data;
         data.mesh = std::make_shared<Mesh>( makeCube() );
         data.vertColors = vertColors;
         data.faceColors = faceColors;
+        data.solidColor = solidColor;
         return makeObjectMesh( "cube", std::move( data ) ).warnings;
     };
     const Color transparent( 255, 0, 0, 0 );
@@ -298,6 +299,10 @@ TEST( MRMesh, MakeObjectMeshTransparentColorsWarning )
     EXPECT_FALSE( mentionsTransparency( make( {}, FaceColors( 12, opaque ) ) ) );
     // vertex colors are shown, not triangle colors
     EXPECT_FALSE( mentionsTransparency( make( VertColors( 8, opaque ), FaceColors( 12, transparent ) ) ) );
+    EXPECT_TRUE( mentionsTransparency( make( {}, {}, transparent ) ) );
+    EXPECT_FALSE( mentionsTransparency( make( {}, {}, opaque ) ) );
+    // triangle colors are shown, not the solid color
+    EXPECT_FALSE( mentionsTransparency( make( {}, FaceColors( 12, opaque ), transparent ) ) );
 }
 
 } //namespace MR

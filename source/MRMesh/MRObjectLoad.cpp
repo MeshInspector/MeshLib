@@ -273,6 +273,8 @@ LoadedObject makeObjectMesh( std::string objName, LoadedMeshData data )
             if ( validFaces.any() && std::all_of( begin( validFaces ), end( validFaces ), [&] ( FaceId f ) { return data.faceColors[f].a == 0; } ) )
                 warnings += "All triangle colors of the mesh are fully transparent (alpha is zero), so the mesh may be invisible.\n";
         }
+        else if ( data.solidColor && data.solidColor->a == 0 )
+            warnings += "The color of the mesh is fully transparent (alpha is zero), so the mesh may be invisible.\n";
     }
 
     auto objectMesh = std::make_unique<ObjectMesh>();

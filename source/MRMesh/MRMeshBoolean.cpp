@@ -195,20 +195,18 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
     // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
     const auto numFaces = mesh.topology.numValidFaces();
-    VertBitSet newFins( mesh.topology.vertSize() ); // the ends that became fins, for the next sweep: it takes what a rescan would find, in its order
-    for ( auto fins = findInnerVertsOfDegree( mesh.topology, 2 ); fins.any(); fins = std::exchange( newFins, VertBitSet( fins.size() ) ) )
-        for ( auto v : fins )
+    for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
+        while ( mesh.topology.hasVert( v ) ) // then at once the end of the merged edge that became a tip, if any (both only in a pillow)
         {
-            if ( !mesh.topology.hasVert( v ) )
-                continue;
             const auto e = mesh.topology.edgeWithOrg( v ).sym();
+            v = {};
             if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) )
                 for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
                     mesh.topology.deleteFace( f ); // no faces beyond both third edges: merged, they would make an edge without faces
             else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
                 for ( auto x : { ep, ep.sym() } )
                     if ( mesh.topology.isOrgInnerAndHasDegree( x, 2 ) )
-                        newFins.set( mesh.topology.org( x ) );
+                        v = mesh.topology.org( x );
         }
     if ( mesh.topology.numValidFaces() != numFaces )
         mesh.invalidateCaches(); // the search tree of the input

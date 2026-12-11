@@ -762,7 +762,8 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
 // edges 0_v-1_v and 0_v-2_v, which both triangles share, cross it at two points, on a closed lone contour of two points; it has zero area
-// and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes
+// and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes; selfBoolean of the lens
+// alone, where they cross nothing, eliminates them too
 TEST( MRMesh, BooleanTwoPointLoneContour )
 {
     const Mesh lens = makeMeshWithMultipleEdge();
@@ -782,10 +783,16 @@ TEST( MRMesh, BooleanTwoPointLoneContour )
 
     Mesh both = cube;
     both.addMesh( lens );
-    const auto res = selfBoolean( both );
-    ASSERT_TRUE( res.has_value() ) << res.error();
-    EXPECT_TRUE( res->topology.checkValidity() );
-    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    for ( const Mesh& mesh : { both, lens } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        EXPECT_EQ( res->topology.numValidFaces(), mesh.topology.numValidFaces() - 2 ); // the lens alone: 10 -> 8
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
 }
 
 // the lens (see makeMeshWithMultipleEdge) without the faces beyond its multiple edge, or without all faces but the two triangles of the same

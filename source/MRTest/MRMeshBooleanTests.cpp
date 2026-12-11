@@ -1155,4 +1155,119 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
     checkNew2OldFaces( *res, new2old, meshes );
 }
 
+TEST( MRMesh, UniteByWinding )
+{
+    // expectedShells = 0 where surfaces touch or coincide: then the number of shells can depend on the order of the components
+    auto check = [] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells = 0 )
+    {
+        Mesh all;
+        for ( auto m : meshes )
+            all.addMesh( *m );
+        FaceMap new2old;
+        auto res = uniteByWinding( all, { .new2oldFaces = &new2old } );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.isClosed() );
+        EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );
+        if ( expectedShells )
+        {
+            EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+        }
+        Vector<ObjFaceId, FaceId> objNew2Old( new2old.size() );
+        for ( auto f : res->topology.getValidFaces() )
+            objNew2Old[f] = { ObjId( 0 ), new2old[f] };
+        checkNew2OldFaces( *res, objNew2Old, { &all } );
+    };
+    auto unite = [] ( const Mesh& a, const Mesh& b )
+    {
+        auto res = boolean( a, b, BooleanOperation::Union );
+        EXPECT_TRUE( res.valid() );
+        return res.mesh;
+    };
+    auto sphere = [] ( float r, const Vector3f& center = {} )
+    {
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 2000 } );
+        res.transform( AffineXf3f::translation( center ) );
+        return res;
+    };
+
+    const auto outer = sphere( 2 );
+    auto cavity = sphere( 1 );
+    cavity.topology.flipOrientation();
+    auto hollow = outer;
+    hollow.addMesh( cavity );
+
+    // a box from the cavity through both shells fills a part of the cavity
+    const auto box = makeCube( { 2.5f, 1, 1 }, { 0.5f, -0.5f, -0.5f } );
+    check( { &box, &cavity, &outer }, unite( hollow, box ).volume(), 2 );
+
+    // an island in the cavity stays
+    const auto island = sphere( 0.5f );
+    check( { &island, &cavity, &outer }, outer.volume() + cavity.volume() + island.volume(), 3 );
+
+    // a positive in a positive, a cavity in a cavity and a cavity outside of everything add nothing
+    check( { &island, &outer }, outer.volume(), 1 );
+    auto innerCavity = sphere( 0.5f );
+    innerCavity.topology.flipOrientation();
+    check( { &innerCavity, &cavity, &outer }, outer.volume() + cavity.volume(), 2 );
+    auto farCavity = sphere( 1, { 10, 0, 0 } );
+    farCavity.topology.flipOrientation();
+    check( { &farCavity, &outer }, outer.volume(), 1 );
+
+    // the common block of crossing beams has no input vertex
+    const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } );
+    const auto beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );
+    check( { &beamA, &beamB }, unite( beamA, beamB ).volume(), 1 );
+    // and with plates of equal thickness, the faces of the common block lie in the planes of both plates
+    const auto plateA = makeCube( { 10, 4, 0.2f }, { -5, -2, -0.1f } );
+    const auto plateB = makeCube( { 4, 10, 0.2f }, { -2, -5, -0.1f } );
+    check( { &plateA, &plateB }, 12.8 );
+    check( { &plateB, &plateA }, 12.8 );
+    // and with a sheet much thinner than its faces
+    const auto sheet = makeCube( { 10, 4, 0.002f }, { -5, -2, -0.001f } );
+    const auto slab = makeCube( { 4, 10, 1 }, { -2, -5, -0.5f } );
+    const auto sheetSlabVolume = unite( sheet, slab ).volume();
+    check( { &sheet, &slab }, sheetSlabVolume );
+    check( { &slab, &sheet }, sheetSlabVolume );
+
+    // cubes overlapping at a corner: all faces at the vertex inside the other cube are cut
+    const auto cubeA = makeCube();
+    const auto cubeB = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
+    check( { &cubeA, &cubeB }, unite( cubeA, cubeB ).volume(), 1 );
+
+    // a box in a bigger box sharing a corner, so three faces of each partly coincide
+    const auto bigBox = makeCube( Vector3f::diagonal( 2 ), Vector3f() );
+    check( { &cubeB, &bigBox }, 8 );
+    check( { &bigBox, &cubeB }, 8 );
+
+    // cubes stacked on a common face, which make one or two shells depending on their order
+    const auto upperCube = makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) );
+    check( { &cubeB, &upperCube }, 2 );
+
+    // a pillow (two opposite triangles on the same vertices) crossing a ball bounds nothing and is removed
+    const auto pillow = Mesh::fromTriangles( { Vector3f( -2, -0.1f, -0.2f ), Vector3f( 2, -0.1f, 0.3f ), Vector3f( 0, 2, 0.1f ) },
+        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+    const auto ball = sphere( 0.3f, { 0, 0.7f, 0.1f } );
+    check( { &pillow, &ball }, ball.volume(), 1 );
+
+    // coincident opposite surfaces bound nothing and leave no skin
+    auto flippedCube = cubeA;
+    flippedCube.topology.flipOrientation();
+    for ( bool flippedFirst : { false, true } )
+    {
+        auto twins = flippedFirst ? flippedCube : cubeA;
+        twins.addMesh( flippedFirst ? cubeA : flippedCube );
+        const auto res = uniteByWinding( twins );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_EQ( res->topology.numValidFaces(), 0 );
+    }
+
+    // three spheres with a common part: the contours cross at triple points
+    const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
+    check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );
+
+    // canceled by the first report in the loop over the components only (after the report of the cut), so the loop must stop
+    int numReports = 0;
+    EXPECT_FALSE( uniteByWinding( hollow, { .progressCb = [&numReports] ( float ) { return ++numReports != 2; } } ).has_value() );
+}
+
 } //namespace MR

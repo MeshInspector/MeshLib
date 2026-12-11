@@ -2616,8 +2616,7 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
         {
             // the model: Y moves from X along the direction t of its cut (toward o or w), so with the shifts sX of X and sR of the end R of the cut,
             // each over the |n.d| of its segment, the triangle of X, Y and R is counterclockwise iff Y is ahead of X along t
-            // and sR - sX is on the left of t; with sR - sX along t, the perturbed shifts tell the side, as the expansion with the perturbed shift
-            // of Y does too
+            // and sR - sX is on the left of t; with sR - sX along t, the perturbed shifts tell the side (tieSides)
             const auto [kx, ky] = projectionAxes( f );
             auto scale = [&] ( const PreciseCutPoint& x )
             {

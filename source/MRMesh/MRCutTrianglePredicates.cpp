@@ -1167,45 +1167,26 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
     return res;
 }
 
-/// the sign of cross( t, wr - wx ) in the projection for the shifts wx and wr (see CutTrianglePredicates::shift_) of the crossings x and r
-/// of two edges in plane P, and the direction t = n x nP of the line of P on the triangle of normal n: with nP.d = 0 for the segments d,
-/// nP.w = nP.u for w = u - ( n.u ) / ( n.d ) * d, and n.w = 0, so cross( t, w ) = -n * ( nP.u ), and n.d drops out; with n[kz] > 0
-/// in the projection and the ends of the segments in P, the sign is that of the sum of orient3dVolume( P0, P1, P2, v ) = -nP.( v - P0 )
-/// over the wedge vertices v of r minus that over those of x, each flipped where its shift is away; 0 if the perturbed sum is zero too
+/// the side of the shift of the crossing r of an edge of plane P from that of the crossing x of another one, along the line of P (see
+/// CutTrianglePredicates::shift_): with the segments in P, n.d drops out, and it is the sign of the perturbed volumes of P with the wedge vertices
+/// of r minus those of x, flipped where away; 0 if that is zero at every stage
 int shiftSideOnPlane( const std::array<PreciseVertCoords, 3> & plane, const ShiftDef & x, const ShiftDef & r )
 {
-    const std::array ws{ r.w[0], r.w[1], x.w[0], x.w[1] };
-    const bool plus[2] = { !r.away[0], x.away[0] };
-    // every volume is below 3 * 2^94 (see orient3dVolume), so the sum is below 2^98
-    FastInt128 sum = 0;
-    for ( int k = 0; k < 4; ++k )
-    {
-        const auto vol = orient3dVolume( plane[0].pt, plane[1].pt, plane[2].pt, ws[k].pt );
-        sum += plus[k / 2] ? vol : -vol;
-    }
-    if ( sum != 0 )
-        return sgn( sum );
-    // the lowest term of the perturbed sum, where a vertex of the plane has the weight at most 9 in a term of a volume, and the fourth one 13
+    // a vertex of the plane has the weight at most 9 in a term of a volume, and the fourth one 13
     SosVerts sv;
     const std::array t{ sv.add( plane[0], 9 ), sv.add( plane[1], 9 ), sv.add( plane[2], 9 ) };
-    std::array<int, 4> iw{};
-    for ( int k = 0; k < 4; ++k )
-        iw[k] = sv.add( ws[k], 13 );
+    const std::array iw{ sv.add( r.w[0], 13 ), sv.add( r.w[1], 13 ), sv.add( x.w[0], 13 ), sv.add( x.w[1], 13 ) };
     const auto ps = sv.stages();
     return ps.firstStage( [&] ( int s ) -> std::optional<int>
     {
         VolumePoly<cMaxPolyDAll> v;
         for ( int k = 0; k < 4; ++k )
         {
-            const auto vol = orient3dPoly<cMaxPolyDAll>( ps.at( t[0], s ), ps.at( t[1], s ), ps.at( t[2], s ), ps.at( iw[k], s ) );
-            if ( plus[k / 2] )
-                v += vol;
-            else
-                v -= vol;
+            // the volumes of x, and of r if away, with the first two vertices of the plane swapped, which negates them
+            const int i = ( k < 2 ? r.away[0] : !x.away[0] ) ? 1 : 0;
+            v += orient3dPoly<cMaxPolyDAll>( ps.at( t[i], s ), ps.at( t[1 - i], s ), ps.at( t[2], s ), ps.at( iw[k], s ) );
         }
-        if ( v.empty() )
-            return {};
-        return sgn( v.get().front().second );
+        return v.empty() ? std::nullopt : std::optional<int>( sgn( v.get().front().second ) );
     } ).value_or( 0 );
 }
 
@@ -2455,9 +2436,8 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;
         }
-        // on the line of a cut, q - p goes along it, and the crossing at the common edge moves from the crossing x of the edge of the cut along it,
-        // so the side of wr - wx of the direction of the cut decides with the order of p and q along it, also without an exact shift
-        // of the crossing at the common edge (P and Q in one plane); r is on the plane of the cut, so the segment of the crossing r of an edge is in it
+        // on the line of a cut, the crossing at the common edge moves from the crossing x of the edge of the cut along it, so the side of wr - wx
+        // decides with the order of p and q along it; r is on the plane of the cut, and so is its segment
         if ( cut && !sr->def.delta )
         {
             const auto sx = shiftDefOf( points, cutEdge );
@@ -2466,8 +2446,6 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( const int side = shiftSideOnPlane( cut->plane, *sx, sr->def ) )
                 return along_( lineDirection_( *cut ), p, q ) == ( side > 0 );
         }
-        // off the line of a cut, or for a crossing r of two cuts, only the perturbed shifts would tell, and on it, the shifts are on one line
-        // also after the perturbation
         fail_();
         return false;
     }

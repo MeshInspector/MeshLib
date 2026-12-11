@@ -22,6 +22,7 @@
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
+#include "MRPch/MRTBB.h"
 
 namespace MR
 {
@@ -439,18 +440,27 @@ void MeshDecimator::updateQueue_()
 {
     MR_TIMER;
 
-    Timer t( "compute" );
+    Timer t( "partition" );
     auto & vec = queue_.c;
-    // recompute errors for outdated edges
-    BitSet del( vec.size(), false );
+    // drop invalid elements, move outdated ones to the tail
+    auto keepEnd = std::partition( vec.begin(), vec.end(), [&]( const QueueElement & qe )
+    {
+        const auto ue = qe.uedgeId();
+        return validInQueue_.test( ue ) && !outdated_.test( ue );
+    } );
+    auto outEnd = std::partition( keepEnd, vec.end(), [&]( const QueueElement & qe ) { return validInQueue_.test( qe.uedgeId() ); } );
+    vec.erase( outEnd, vec.end() );
+
+    t.restart( "sort" );
+    // recompute outdated edges in the order of their ids: neighboring edges are close in memory, unlike in heap order
+    const size_t keep = keepEnd - vec.begin();
+    tbb::parallel_sort( vec.begin() + keep, vec.end(), []( const QueueElement & a, const QueueElement & b ) { return a.x.uedgeId < b.x.uedgeId; } );
+
+    t.restart( "compute" );
+    BitSet del( vec.size() - keep, false );
     BitSetParallelForAll( del, [&]( size_t i )
     {
-        auto& qe = vec[i];
-        const auto ue = qe.uedgeId();
-        if ( !validInQueue_.test( ue ) )
-            return;
-        if ( !outdated_.test( ue ) )
-            return;
+        auto & qe = vec[keep + i];
         if ( auto n = computeQueueElement_( qe.uedgeId(), qe.x.edgeOp ) )
             qe = *n;
         else
@@ -462,11 +472,15 @@ void MeshDecimator::updateQueue_()
     t.restart( "invalidate" );
     // removed valid flag for outdated edges with failed computeQueueElement_
     for ( auto i : del )
-        validInQueue_.reset( vec[i].uedgeId() );
+        validInQueue_.reset( vec[keep + i].uedgeId() );
 
     t.restart( "remove deleted" );
-    // remove invalid and deleted edges from the queue
-    erase_if( vec, [&]( QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
+    // remove the edges with failed computeQueueElement_ from the queue
+    size_t w = keep;
+    for ( size_t i = keep; i < vec.size(); ++i )
+        if ( !del.test( i - keep ) )
+            vec[w++] = vec[i];
+    vec.resize( w );
 
     t.restart( "restore heap" );
     // sort elements to restore heap property

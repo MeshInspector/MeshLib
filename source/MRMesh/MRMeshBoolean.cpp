@@ -193,15 +193,23 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 
     // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
-    // before the search, also those that eliminating others makes (as in a stack of fins)
+    // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
     const auto numFaces = mesh.topology.numValidFaces();
-    for ( bool changed = true; changed; )
-    {
-        changed = false;
-        for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
-            if ( mesh.topology.hasVert( v ) && eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ) )
-                changed = true;
-    }
+    VertBitSet next( mesh.topology.vertSize() ); // the ends that became fins, for the next sweep: it takes what a rescan would find, in its order
+    for ( auto fins = findInnerVertsOfDegree( mesh.topology, 2 ); fins.any(); fins = std::exchange( next, VertBitSet( fins.size() ) ) )
+        for ( auto v : fins )
+        {
+            if ( !mesh.topology.hasVert( v ) )
+                continue;
+            const auto e = mesh.topology.edgeWithOrg( v ).sym();
+            if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) && isEdgeBetweenDoubleTris( mesh.topology, e ) )
+                for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
+                    mesh.topology.deleteFace( f ); // no faces beyond both third edges: merged, they would make an edge without faces
+            else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
+                for ( auto x : { ep, ep.sym() } )
+                    if ( mesh.topology.isOrgInnerAndHasDegree( x, 2 ) )
+                        next.set( mesh.topology.org( x ) );
+        }
     if ( mesh.topology.numValidFaces() != numFaces )
         mesh.invalidateCaches(); // the search tree of the input
 

@@ -16,23 +16,31 @@ template struct QuadraticForm<Vector3<double>>;
 
 // two planes crossing at angle theta along a line via x1: the sum is singular along the line,
 // and its minimum closest to the center of x0 and x1 is x1
-TEST( MRMesh, QuadraticFormSumTwoPlanes )
+template <typename T>
+static void testSumTwoPlanes( T maxDist, T maxCost )
 {
+    using V = Vector3<T>;
     for ( int k = 0; k < 50; ++k )
     {
-        const auto rot = Matrix3f::rotation( Vector3f( 1, 2, 3 + 0.1f * k ).normalized(), 0.37f * k );
-        const Vector3f x0 = Vector3f( 12.3f, -45.6f, 78.9f ) + float( k ) * Vector3f( 1, 1, 1 );
-        const Vector3f x1 = x0 + rot * Vector3f( 1, 0, 0 );
-        for ( float theta : { 0.1f, 0.01f } )
+        const auto rot = Matrix3<T>::rotation( V( 1, 2, 3 + T( 0.1 ) * k ).normalized(), T( 0.37 ) * k );
+        const V x0 = V( T( 12.3 ), T( -45.6 ), T( 78.9 ) ) + T( k ) * V( 1, 1, 1 );
+        const V x1 = x0 + rot * V( 1, 0, 0 );
+        for ( T theta : { T( 0.1 ), T( 0.01 ) } )
         {
-            QuadraticForm3f q0, q1;
-            q0.addDistToPlane( rot * Vector3f( 0, 0, 1 ) );
-            q1.addDistToPlane( ( rot * Vector3f( std::sin( theta ), 0, std::cos( theta ) ) ).normalized() );
+            QuadraticForm<V> q0, q1;
+            q0.addDistToPlane( rot * V( 0, 0, 1 ) );
+            q1.addDistToPlane( ( rot * V( std::sin( theta ), 0, std::cos( theta ) ) ).normalized() );
             const auto [q2, x2] = sum( q0, x0, q1, x1 );
-            EXPECT_LT( ( x2 - x1 ).length(), 0.05f );
-            EXPECT_LT( q2.c, 1e-6f );
+            EXPECT_LT( ( x2 - x1 ).length(), maxDist );
+            EXPECT_LT( q2.c, maxCost );
         }
     }
+}
+
+TEST( MRMesh, QuadraticFormSumTwoPlanes )
+{
+    testSumTwoPlanes<float>( 0.05f, 1e-6f );
+    testSumTwoPlanes<double>( 1e-9, 1e-15 );
 }
 
 } //namespace MR

@@ -23,7 +23,6 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
-#include "MRUnionFind.h"
 #include <atomic>
 #include <limits>
 #include <optional>
@@ -495,20 +494,20 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             fn( cutRes.resultCut[todo[p].second] );
     };
     // the pairs are cut in parallel if every vertex of their paths is only once on them: then each gets one new vertex at its edge
-    // of a path, so the new edges and vertices are known in advance as the pairs make them one after another; the pairs with
-    // neighbor vertices on their paths change the same faces, so they are cut one after another in the same task;
+    // of a path, so the new edges and vertices are known in advance as the pairs make them one after another; a pair changes only
+    // the rings of its vertices and the faces at the edges of its paths, and reads the rings of their other vertices only at these faces;
     // that takes passes over all vertices and faces, worth it only for many edges of the paths
-    std::vector<std::atomic<int>> owner; // the pair + 1 with the vertex on its paths
+    std::vector<std::atomic<bool>> onPath; // the vertices met on the paths
     std::atomic<bool> once{ todo.size() > 1 && 64 * size_t( firstNew.back() ) > mesh.topology.vertSize() };
     if ( once )
     {
-        owner = std::vector<std::atomic<int>>( mesh.topology.vertSize() );
+        onPath = std::vector<std::atomic<bool>>( mesh.topology.vertSize() );
         ParallelFor( todo, [&] ( size_t p )
         {
             forPaths( p, [&] ( const EdgePath& path )
             {
                 for ( auto e : path )
-                    if ( int none = 0; !owner[mesh.topology.org( e )].compare_exchange_strong( none, int( p ) + 1 ) )
+                    if ( onPath[mesh.topology.org( e )].exchange( true ) )
                         once = false;
             } );
         } );
@@ -520,35 +519,6 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     }
     else
     {
-        tbb::enumerable_thread_specific<std::vector<std::pair<int, int>>> neighborPairs;
-        ParallelFor( todo, [&] ( size_t p )
-        {
-            auto& neighbors = neighborPairs.local();
-            forPaths( p, [&] ( const EdgePath& path )
-            {
-                for ( auto e : path )
-                    for ( auto x : orgRing( mesh.topology, e ) )
-                        if ( const int q = owner[mesh.topology.dest( x )] - 1; q >= 0 && q != int( p ) )
-                            neighbors.emplace_back( int( p ), q );
-            } );
-        } );
-        UnionFind<GraphVertId> groups( todo.size() ); // the pairs as the vertices of a graph with the neighbor pairs connected
-        for ( const auto& neighbors : neighborPairs )
-            for ( auto [p, q] : neighbors )
-                groups.unite( GraphVertId( p ), GraphVertId( q ) );
-        std::vector<std::vector<int>> tasks; // the pairs of every group, in their order
-        std::vector<int> taskOfRoot( todo.size(), -1 );
-        for ( int p = 0; p < todo.size(); ++p )
-        {
-            auto& t = taskOfRoot[groups.find( GraphVertId( p ) )];
-            if ( t < 0 )
-            {
-                t = int( tasks.size() );
-                tasks.emplace_back();
-            }
-            tasks[t].push_back( p );
-        }
-
         const auto firstEdge = mesh.topology.makeEdges( firstNew.back() );
         const VertId firstVert( mesh.topology.vertSize() );
         mesh.topology.vertResize( mesh.topology.vertSize() + firstNew.back() );
@@ -568,14 +538,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             } );
         }
         mesh.topology.stopUpdatingValids(); // the vertices are set in parallel
-        ParallelFor( tasks, [&] ( size_t t )
+        ParallelFor( todo, [&] ( size_t p )
         {
-            for ( int p : tasks[t] )
-            {
-                NewIds ids{ firstEdge + 2 * firstNew[p], firstVert + firstNew[p] };
-                cutAndStitch( todo[p], &ids );
-                assert( ids.edge == firstEdge + 2 * firstNew[p + 1] && ids.vert == firstVert + firstNew[p + 1] );
-            }
+            NewIds ids{ firstEdge + 2 * firstNew[p], firstVert + firstNew[p] };
+            cutAndStitch( todo[p], &ids );
+            assert( ids.edge == firstEdge + 2 * firstNew[p + 1] && ids.vert == firstVert + firstNew[p + 1] );
         } );
         mesh.topology.computeValidsFromEdges();
     }

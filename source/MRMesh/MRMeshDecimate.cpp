@@ -11,7 +11,6 @@
 #include "MRMeshSubdivide.h"
 #include "MRMeshRelax.h"
 #include "MRLineSegm.h"
-#include "MRPriorityQueue.h"
 #include "MRBuffer.h"
 #include "MRTbbThreadMutex.h"
 #include "MRMeshFixer.h"
@@ -50,6 +49,65 @@ struct QueueElement
 };
 static_assert( sizeof( QueueElement ) == 8 );
 
+/// max-heap with 4 children per node: half the depth of a binary heap, so fewer cache misses per pop in a large queue
+struct QuadHeap
+{
+    Vector<QueueElement> c;
+    QuadHeap() = default;
+    explicit QuadHeap( Vector<QueueElement> && v ) : c( std::move( v ) ) { make(); }
+    bool empty() const { return c.empty(); }
+    size_t size() const { return c.size(); }
+    const QueueElement & top() const { return c.front(); }
+    void push( const QueueElement & x )
+    {
+        size_t i = c.size();
+        c.push_back( x );
+        while ( i > 0 )
+        {
+            const size_t p = ( i - 1 ) / 4;
+            if ( !( c[p] < x ) )
+                break;
+            c[i] = c[p];
+            i = p;
+        }
+        c[i] = x;
+    }
+    void pop()
+    {
+        const auto x = c.back();
+        c.pop_back();
+        if ( !c.empty() )
+            siftDown( 0, x );
+    }
+    void make()
+    {
+        if ( c.size() < 2 )
+            return;
+        for ( size_t i = ( c.size() - 2 ) / 4 + 1; i-- > 0; )
+            siftDown( i, c[i] );
+    }
+    void siftDown( size_t i, QueueElement x )
+    {
+        const size_t n = c.size();
+        for (;;)
+        {
+            const size_t f = 4 * i + 1;
+            if ( f >= n )
+                break;
+            size_t best = f;
+            const size_t l = std::min( f + 4, n );
+            for ( size_t k = f + 1; k < l; ++k )
+                if ( c[best] < c[k] )
+                    best = k;
+            if ( !( x < c[best] ) )
+                break;
+            c[i] = c[best];
+            i = best;
+        }
+        c[i] = x;
+    }
+};
+
 } // anonymous namespace
 
 class MeshDecimator
@@ -73,7 +131,7 @@ private:
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
-    PriorityQueue<QueueElement> queue_;
+    QuadHeap queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
@@ -163,8 +221,8 @@ void MeshDecimator::prefetchNextTops_() const
     if ( c.empty() )
         return;
     const auto & topology = mesh_.topology;
-    // the top after the next one is one of two children of the heap's root
-    for ( size_t i = 1; i <= 2 && i < c.size(); ++i )
+    // the top after the next one is one of four children of the heap's root
+    for ( size_t i = 1; i <= 4 && i < c.size(); ++i )
         topology.prefetchEdge( c[i].uedgeId() );
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
@@ -428,7 +486,7 @@ void MeshDecimator::initializeQueue_()
     // free space occupied by existing queue
     queue_ = {};
 
-    queue_ = PriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
+    queue_ = QuadHeap{ makeQueueElements_() };
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
@@ -470,7 +528,7 @@ void MeshDecimator::updateQueue_()
 
     t.restart( "restore heap" );
     // sort elements to restore heap property
-    std::make_heap( vec.begin(), vec.end() );
+    queue_.make();
 }
 
 QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const

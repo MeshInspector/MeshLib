@@ -1,7 +1,6 @@
 #!/bin/bash
 # CI step of the x86_64 cross builds (build-test-macos.yml, pip-build.yml): prepares
 # the job for building x86_64 on the arm64 runner with the native toolchain, see README.md.
-# Must run before the compiler setup and any other `brew --prefix`.
 #
 # Puts a shim directory first on the job's PATH ($GITHUB_PATH) with the native arm64
 # cmake and ninja, so that the compiler is not run under Rosetta, and exports

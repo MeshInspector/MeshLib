@@ -68,7 +68,6 @@ jobs:
       - name: macOS Diagnostics
         uses: ./.github/actions/macos-diagnostics
 
-      # Before the compiler setup and every other `brew --prefix`.
       - name: Configure native x86_64 cross-build environment
         if: ${{ matrix.cross-osx-arch == 'x86_64' }}
         run: ./macos/crossplatform-builds/setup-ci-environment.sh
@@ -292,6 +291,7 @@ jobs:
           python3 scripts/sbom/generate_sbom.py \
             --installed vcpkg_installed \
             --triplet "$VCPKG_TRIPLET" \
+            --platform "${{ matrix.arch }}-osx-meshlib" \
             --manifest thirdparty/vcpkg/vcpkg.json \
             --version "${APP_VERSION#v}" \
             --output build/Release/MeshLib.spdx.json

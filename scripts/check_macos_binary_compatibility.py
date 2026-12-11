@@ -9,8 +9,10 @@ import sys
 
 
 # First four bytes of a Mach-O file: 32- and 64-bit thin binaries and universal
-# (fat) ones, each in both byte orders.
+# (fat) ones, each in both byte orders; and of a static archive (`!<arch>`), whose
+# members lipo and otool read as well.
 MACH_O_MAGICS = (
+    b'!<ar',
     b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe',
     b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe',
     b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',

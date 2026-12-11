@@ -18,12 +18,10 @@
 #include "MRBox.h"
 #include "MRContoursStitch.h"
 #include "MREdgePaths.h"
-#include "MRRingIterator.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
-#include <atomic>
 #include <limits>
 #include <optional>
 
@@ -193,37 +191,25 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
     Mesh mesh = inMesh;
 
+    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
+    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
+    // before the search, also those that eliminating others makes (as in a stack of fins)
+    const auto numFaces = mesh.topology.numValidFaces();
+    for ( bool changed = true; changed; )
+    {
+        changed = false;
+        for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
+            if ( mesh.topology.hasVert( v ) && eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ) )
+                changed = true;
+    }
+    if ( mesh.topology.numValidFaces() != numFaces )
+        mesh.invalidateCaches(); // the search tree of the input
+
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
-    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
-    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: such parts are eliminated
-    // with their intersections, in one pass (where eliminating a pair makes its neighbours a pair, as in a stack of fins, and their
-    // intersections came earlier, the new pair stays); such a pair has a vertex with at most two edges, so the pass changes nothing
-    // before the first intersection with that vertex in a face
-    std::atomic<size_t> firstDouble{ intersections.size() };
-    ParallelFor( intersections, [&] ( size_t i )
-    {
-        const auto& x = intersections[i];
-        for ( auto f : { x.tri, mesh.topology.left( x.edge ) } )
-            if ( f )
-                for ( auto e : leftRing( mesh.topology, f ) )
-                    if ( mesh.topology.next( mesh.topology.next( e ) ) == e )
-                    {
-                        for ( auto j = firstDouble.load(); i < j && !firstDouble.compare_exchange_weak( j, i ); ) {}
-                        return;
-                    }
-    } );
-    for ( auto i = firstDouble.load(); i < intersections.size(); ++i )
-        for ( auto f : { intersections[i].tri, mesh.topology.left( intersections[i].edge ) } )
-            if ( f && mesh.topology.hasFace( f ) )
-                for ( auto e : leftRing( mesh.topology, f ) )
-                    if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
-                        break;
-    std::erase_if( intersections, [&] ( const EdgeTri& x ) { return !mesh.topology.hasFace( x.tri ) || mesh.topology.isLoneEdge( x.edge ); } );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
-    removeTwoPointLoops( contours ); // both contours of a pair together, as they have the same points
     // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
     assert( contours.size() % 2 == 0 );
 #ifndef NDEBUG
@@ -232,6 +218,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         const auto& x = contours[f].front();
         const auto& y = isClosed( contours[f] ) ? contours[f + 1].front() : contours[f + 1].back();
         assert( x.edge == y.edge.sym() && x.tri() == y.tri() && x.isEdgeATriB() != y.isEdgeATriB() );
+        // a closed contour of two points runs along two faces that share both crossed edges, which only the eliminated pairs do
+        assert( contours[f].size() != 3 || !isClosed( contours[f] ) );
     }
 #endif
 

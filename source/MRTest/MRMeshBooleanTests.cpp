@@ -611,8 +611,8 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
 }
 
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
-// without volume; its crossings with the cube are alike for both triangles, so no cut can resolve them: selfBoolean removes the part,
-// which leaves the cube as it was, also turned inside out or flattened
+// without volume, and a copy of that part away from the cube; the crossings with the cube are alike for both triangles, so no cut can
+// resolve them: selfBoolean removes both parts, which leaves the cube as it was, also turned inside out or flattened
 TEST( MRMesh, SelfBooleanTwinTriangles )
 {
     for ( bool flip : { false, true } )
@@ -620,8 +620,11 @@ TEST( MRMesh, SelfBooleanTwinTriangles )
         for ( float zScale : { 1.f, 1e-3f } )
         {
             Mesh mesh = makeCube( Vector3f::diagonal( 2.f ), Vector3f::diagonal( -1.f ) );
-            mesh.addMesh( Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
-                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } ) );
+            Mesh pillow = Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
+                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+            mesh.addMesh( pillow );
+            pillow.transform( AffineXf3f::translation( Vector3f( 10.f, 0.f, 0.f ) ) );
+            mesh.addMesh( pillow );
             if ( flip )
                 mesh.topology.flipOrientation();
             mesh.transform( AffineXf3f::linear( Matrix3f::scale( 1.f, 1.f, zScale ) ) );
@@ -742,7 +745,7 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
 // edges 0_v-1_v and 0_v-2_v, which both triangles share, cross it at two points, on a closed lone contour of two points; it has zero area
-// and is dropped, so the boolean and selfBoolean give valid closed meshes
+// and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes
 TEST( MRMesh, BooleanTwoPointLoneContour )
 {
     const Mesh lens = makeMeshWithMultipleEdge();

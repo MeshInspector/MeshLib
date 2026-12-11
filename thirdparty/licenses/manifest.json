@@ -289,7 +289,8 @@
     {
       "id": "OpenCASCADE",
       "modules": [
-        "MRIOExtras"
+        "MRIOExtras",
+        "MRCad"
       ],
       "license": "LGPL-2.1-only WITH OCCT-exception-1.0",
       "upstream": "https://dev.opencascade.org",

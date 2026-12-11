@@ -239,7 +239,7 @@ Vector3i64 lift( const Vector2i & p )
 }
 
 /// the exact orientation determinant of three lifted differences; with all differences within +-0.99*2^31 as getToIntConverter
-/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.96 * 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99
+/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.9606 * 2^127 < 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99
 FastInt128 orientParaboloid3dExact( const Vector3i64 & a, const Vector3i64 & b, const Vector3i64 & c )
 {
     return mixed( Vector3i128fast( a ), Vector3i64mul( b ), Vector3i64mul( c ) );

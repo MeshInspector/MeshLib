@@ -1000,8 +1000,8 @@ TEST( MRMesh, sosInSphere )
     EXPECT_EQ( inSphere( { vc( 0_v, -2,1,1 ), vc( 1_v, 2,-1,-1 ), vc( 2_v, 1,1,-2 ), vc( 3_v, -1,-1,2 ) }, 9 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, -2,1,1 ), vc( 2_v, 2,-1,-1 ), vc( 1_v, 1,1,-2 ), vc( 0_v, -1,-1,2 ) }, 9 ), Out );
 
-    // rSq exactly equal to the squared circumradius in the plane z = 0: any perturbation
-    // enlarges the circumradius, so the perturbed sphere does not exist
+    // rSq exactly equal to the squared circumradius in the plane z = 0: the leading perturbation lifts (3,4,0), the triangle point of
+    // the smallest id, out of the plane and enlarges the circumradius, so the perturbed sphere does not exist (lifting (5,0,0) shrinks it)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), InSphereResult::NoSphere );
 
     // no tie: same answers as the plain overload (rSq = 4 > squared circumradius 2)

@@ -2319,6 +2319,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     // grow with the vertices of the cuts and of r; with r defined alike on the line too, all terms are zero, and the bulge decides, as for other
     // points of one line; the vertices of the cut are ab and the third vertex of its triangle
     std::optional<Line> cut;
+    VertId cutEdge; // the crossing of the edge of the cut, which the crossing at the common edge moves from along the cut
     bool rOnCut = false;
     for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
     {
@@ -2332,6 +2333,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( onCut( y ) )
             {
                 cut = Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
+                cutEdge = xs[k];
                 rOnCut = alikeR && onCut( r );
             }
         }
@@ -2402,13 +2404,26 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     const auto sr = shift_( r );
     if ( sr && !alikeR )
     {
-        // the shift of another multiple edge: only the exact shifts
+        // the shift of another edge: only the exact shifts
+        auto scaled = [] ( const Shift & s ) { return Shift{ .x = s.x, .y = s.y, .den = FastInt256( s.den * s.scale ) }; };
         if ( exact && sr->den != 0 )
         {
-            auto scaled = [] ( const Shift & s ) { return Shift{ .x = s.x, .y = s.y, .den = FastInt256( s.den * s.scale ) }; };
             const auto fw = shiftDiff( scaled( *sp ), scaled( *sr ) ); // over den * scale below 2^96 * 2^97, so below 2 * 2^226 * 2^193
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;
+        }
+        // on the line of a cut, q - p goes along it, and the crossing at the common edge moves from the crossing x of the edge of the cut along it,
+        // so the side of wr - wx of the direction of the cut decides with the order of p and q along it, also without an exact shift
+        // of the crossing at the common edge (P and Q in one plane); wr - wx below 2 * 6 * 2^126 * 2^97 for den 1 of x and r, times the direction
+        // below 2^127 (see lineDirectionOf)
+        else if ( cut && sr->den != 0 )
+        {
+            const auto sx = shift_( cutEdge );
+            assert( sx && sx->den == 1 );
+            const auto fw = shiftDiff( scaled( *sx ), scaled( *sr ) );
+            const auto [lx, ly] = lineDirectionOf( normal_, cut->plane, kx_, ky_ );
+            if ( const int s = ( FastInt<768>( lx ) * fw.y - FastInt<768>( ly ) * fw.x ).sign() )
+                return along_( lineDirection_( *cut ), p, q ) == ( s > 0 );
         }
         fail_();
         return false;

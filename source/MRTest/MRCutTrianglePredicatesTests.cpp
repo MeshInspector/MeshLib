@@ -2482,6 +2482,112 @@ TEST( MRMesh, CutTrianglePredicatesDeltaCrossing )
     EXPECT_GE( numInOnePlane, 1 );
 }
 
+// The points of CutTrianglePredicatesDeltaCrossing without the cut by u, with the wedges b, e of R and b, eQ of RQ (the third vertices of the triangles
+// of ao and aw), as the cut of a mesh gives every crossing of an edge of two triangles: XP and Y are on the line of the cut by P with R at every stage
+// of the perturbation, so only the shifts tell the triangle of the three, by the side of the shift of R from that of XP, the second-order term,
+// also with P and Q in one plane, where Y has no exact shift; the same for XQ, Y and RQ; ccw must be consistent (see checkCcw),
+// the same for Y with its cuts swapped or rotated, and with all coordinates scaled to near 2^30
+TEST( MRMesh, CutTrianglePredicatesDeltaCrossingWedgedEnds )
+{
+    struct Case
+    {
+        Vector3i o2, w, w2;
+        bool nested = false; // whether the triangles of XQ are in the angle of those of XP, which reverses the shift of XP
+    };
+    const Case cases[] =
+    {
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 7, -10, -2 } }, // interleaved
+        { { -11, 8, 2 }, { 1, 9, 1 }, { 6, 8, -2 }, true }, // nested
+        { { -11, 8, 2 }, { -7, 1, 1 }, { 7, -10, -2 } }, // in one plane
+        { { -11, 8, 2 }, { 7, 1, 2 }, { 5, -8, -2 } }, // in one plane, overlapping, as in selfBoolean of a mesh with these wedges
+    };
+    // e and eQ, none of them with the shift of R or RQ on the line of its cut through the shift of XP or XQ, and on both sides of it in every case
+    const std::array<Vector3i, 2> ends[] = { { Vector3i( 5, 10, 2 ), Vector3i( 9, 4, 2 ) }, { Vector3i( 4, 2, 2 ), Vector3i( -6, -12, 2 ) },
+        { Vector3i( 3, -9, 2 ), Vector3i( 3, 6, 1 ) } };
+    // for the model: bit 0 if the shift of R (k = 0) or RQ (k = 1) is on the left of its cut through the shift of XP or XQ, bit 1 if on the right
+    std::array<int, 2> sides{};
+    auto table = [&] ( const Case& c, const std::array<Vector3i, 2>& es, int m, int mz, int variant, CcwStats& ccwStats )
+    {
+        auto v = [&] ( int id, const Vector3i& p ) { return vert( id, p.x * m, p.y * m, p.z * mz ); };
+        const Tri f = { v( 0, { -16, -16, 0 } ), v( 1, { 32, -16, 0 } ), v( 2, { -16, 32, 0 } ) };
+        const auto a = v( 3, { 1, 1, -1 } ), b = v( 4, { 1, 1, 1 } ), o = v( 5, { 9, 1, 1 } ), o2 = v( 6, c.o2 );
+        const auto w = v( 7, c.w ), w2 = v( 8, c.w2 ), e = v( 9, es[0] ), eQ = v( 10, es[1] );
+        const Tri p = { a, b, o }, q = { a, b, w };
+        auto pts = cutPoints( f, {} );
+        // XP, XQ and Y, marked on no cut, since their shifts move them off the cuts, and R and RQ
+        pts.add( { .seg = { a, b }, .tri = f, .wedge = { o, o2 } }, 0 );
+        pts.add( { .seg = { b, a }, .tri = f, .wedge = { w, w2 } }, 0 );
+        const PreciseCutPoint ys[] = { { .tri = p, .tri2 = q }, { .tri = q, .tri2 = p }, { .tri = { b, o, a }, .tri2 = { w, a, b } } };
+        pts.add( ys[variant], 0 );
+        pts.add( { .seg = { a, o }, .tri = f, .wedge = { b, e } }, cutBit( 0 ) );
+        pts.add( { .seg = { a, w }, .tri = f, .wedge = { b, eQ } }, cutBit( 1 ) );
+        const int n = int( pts.defs.size() );
+        std::vector<std::optional<Fraction<FastInt256>>> pos;
+        for ( const auto& def : pts.defs )
+            pos.push_back( fractionOf<FastInt256>( def ) );
+        pos[5] = pos[3]; // Y is at ( 1, 1 ) before the shifts
+        CutTrianglePredicates preds;
+        preds.reset( f );
+        for ( int i = 0; i < n; ++i )
+            preds.addPoint( VertId( i ), pts.defs[i] );
+        EXPECT_FALSE( preds.failed() );
+        // the exact orientations of the triangles with at most one of XP, XQ and Y, at ( 1, 1 )
+        checkCcw( preds, pts, [&] ( int i, int j, int k )
+        {
+            const int numAlike = ( i >= 3 && i <= 5 ) + ( j >= 3 && j <= 5 ) + ( k >= 3 && k <= 5 );
+            return numAlike < 2 ? orientFractions( *pos[i], *pos[j], *pos[k], 0, 1 ) : 0;
+        }, 0, ccwStats );
+        if ( m == 1 )
+        {
+            // the model: Y moves from X along the direction t of its cut (toward o or w), so with the shifts sX of X and sR of the end R of the cut,
+            // each over the |n.d| of its segment, the triangle of X, Y and R is counterclockwise iff Y is ahead of X along t
+            // and sR - sX is on the left of t
+            const auto [kx, ky] = projectionAxes( f );
+            auto scale = [&] ( const PreciseCutPoint& x )
+            {
+                const auto nd = dot( exactNormal( f ), Vector3i64( x.seg[1].pt ) - Vector3i64( x.seg[0].pt ) );
+                return nd < 0 ? -nd : nd;
+            };
+            auto forward = [] ( const Vector2i64& d ) { return d.x != 0 ? d.x > 0 : d.y > 0; };
+            for ( int k = 0; k < 2; ++k )
+            {
+                const auto& x = pts.defs[3 + k];
+                const auto& r = pts.defs[6 + k];
+                const auto t = shiftOf( f, { .seg = { a, b }, .wedge = { k == 0 ? o : w, k == 0 ? o : w } }, kx, ky );
+                const auto s = shiftOf( f, x, kx, ky ), sx = k == 0 && c.nested ? -s : s, sr = shiftOf( f, r, kx, ky );
+                const auto side = cross2( t, sr * scale( x ) - sx * scale( r ) );
+                EXPECT_NE( side, 0 );
+                sides[k] |= side > 0 ? 1 : 2;
+                const bool ahead = preds.less( VertId( 3 + k ), 5_v ) == forward( t );
+                EXPECT_EQ( preds.ccw( VertId( 3 + k ), 5_v, VertId( 6 + k ) ), ahead == ( side > 0 ) );
+                EXPECT_EQ( preds.ccw( 5_v, VertId( 6 + k ), VertId( 3 + k ) ), ahead == ( side > 0 ) );
+            }
+        }
+        std::vector<char> res;
+        for ( int i = 0; i < n; ++i )
+            for ( int j = 0; j < n; ++j )
+                for ( int k = 0; k < n; ++k )
+                    res.push_back( i != j && j != k && k != i && preds.ccw( VertId( i ), VertId( j ), VertId( k ) ) );
+        EXPECT_FALSE( preds.failed() );
+        return res;
+    };
+    CcwStats ccwStats;
+    for ( const auto& c : cases )
+    {
+        sides = {};
+        for ( const auto& es : ends )
+        {
+            const auto base = table( c, es, 1, 1, 0, ccwStats );
+            for ( int variant = 1; variant < 3; ++variant )
+                EXPECT_EQ( table( c, es, 1, 1, variant, ccwStats ), base );
+            EXPECT_EQ( table( c, es, ( 1 << 25 ) - 1, ( 1 << 29 ) - 1, 0, ccwStats ), base );
+        }
+        // the shifts of R and RQ decide both ways
+        EXPECT_EQ( sides[0], 3 );
+        EXPECT_EQ( sides[1], 3 );
+    }
+}
+
 // The crossings of the cuts by the triangles P = abo, Q = abw and S = abv of a triple edge ab with f, defined alike with the crossings XP, XQ
 // and XS of its edges with distinct wedges (see CutTrianglePredicates::shift_): Y1 of P and Q and Y2 of P and S, which are on the line
 // of the cut by P with XP at every stage, and Y3 of Q and S, with the ends R, RQ and RS of the cuts, and with the crossing X of the cut by P

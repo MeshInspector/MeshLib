@@ -22,6 +22,7 @@
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
+#include "MRTriangleIntersection.h"
 
 namespace MR
 {
@@ -81,6 +82,8 @@ private:
     DecimateResult res_;
     Vector<VertId> originNeis_;
     Vector<Vector3f> triDblAreas_; // directed double areas of newly formed triangles to check that they are consistently oriented
+    Vector<VertId> nearVerts_; // vertices within a few edges of a boundary edge being collapsed
+    Vector<FaceId> nearFaces_; // their triangles, not incident to the edge
     class EdgeMetricCalc;
 
     bool initialize_();
@@ -111,6 +114,7 @@ private:
         TriAspect,   ///< new triangle aspect ratio would be larger than all of old triangle aspect ratios and larger than allowed in settings
         LongEdge,    ///< new edge would be longer than all of old edges and longer than allowed in settings
         NormalFlip,  ///< if at least one triangle normal flips, checks that all new normals are consistent (do not check for degenerate edges); or two triangles would fold onto each other
+        BdOverlap,   ///< near the boundary, a new triangle would intersect another triangle of the surface
         User,        ///< user callback prohibits the collapse
         Tetrahedron  ///< the edge is of a closed tetrahedron, which cannot be collapsed in two triangles lying on each other, only removed completely
     };
@@ -119,7 +123,7 @@ private:
     static bool geomFail_( CollapseStatus s )
     {
         return
-            s == CollapseStatus::TriAspect || s == CollapseStatus::NormalFlip ||
+            s == CollapseStatus::TriAspect || s == CollapseStatus::NormalFlip || s == CollapseStatus::BdOverlap ||
             s == CollapseStatus::PosFarBd || s == CollapseStatus::LongEdge;
     }
 
@@ -131,6 +135,9 @@ private:
         CollapseStatus status = CollapseStatus::Ok;
     };
     CanCollapseRes canCollapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos ); // not const because it changes temporary originNeis_ and triDblAreas_
+
+    /// true if a triangle that the collapse of the edge in collapsePos makes intersects a triangle within three edges from the edge
+    bool newTriOverlaps_( EdgeId edgeToCollapse, const Vector3f & collapsePos );
 
     /// performs edge collapse after previous successful check by canCollapse_,
     /// if one of the edge's vertices remain, then stores (collapseForm) as its new form and updates error of its neighbor edges
@@ -844,6 +851,10 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
         if ( sharp( sideAreas[i].first, sideAreas[i + 1].first ) && !sharp( sideAreas[i].second, sideAreas[i + 1].second ) )
             return { .status =  CollapseStatus::NormalFlip };
 
+    // the ring of a boundary vertex is open, so a new triangle can be laid over a nearby part of the surface without any normal flip
+    if ( !tetrahedron && settings_.preventNormalFlips && ( oBdEdge || dBdEdge ) && newTriOverlaps_( edgeToCollapse, collapsePos ) )
+        return { .status =  CollapseStatus::BdOverlap };
+
     assert( topology.org( edgeToCollapse ) == vo );
     if ( tetrahedron )
         return { .e = edgeToCollapse, .status = CollapseStatus::Tetrahedron }; // removeTetrahedron_ calls preCollapse right before the removal
@@ -852,6 +863,54 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
         return { .status =  CollapseStatus::User }; // user prohibits the collapse
 
     return { .e = edgeToCollapse };
+}
+
+bool MeshDecimator::newTriOverlaps_( EdgeId edgeToCollapse, const Vector3f & collapsePos )
+{
+    const auto & topology = mesh_.topology;
+    const auto vo = topology.org( edgeToCollapse );
+    const auto vd = topology.dest( edgeToCollapse );
+    nearVerts_.assign( { vo, vd } );
+    for ( size_t begin = 0, end = nearVerts_.size(), hop = 0; hop < 3; ++hop, begin = std::exchange( end, nearVerts_.size() ) )
+        for ( size_t i = begin; i < end; ++i )
+            for ( EdgeId e : orgRing( topology, nearVerts_[i] ) )
+                if ( auto w = topology.dest( e ); std::find( nearVerts_.begin(), nearVerts_.end(), w ) == nearVerts_.end() )
+                    nearVerts_.push_back( w );
+
+    nearFaces_.clear();
+    for ( size_t i = 2; i < nearVerts_.size(); ++i )
+        for ( EdgeId e : orgRing( topology, nearVerts_[i] ) )
+        {
+            const auto f = topology.left( e );
+            if ( !f || std::find( nearFaces_.begin(), nearFaces_.end(), f ) != nearFaces_.end() )
+                continue;
+            const auto vs = topology.getTriVerts( f );
+            if ( std::find( vs.begin(), vs.end(), vo ) == vs.end() && std::find( vs.begin(), vs.end(), vd ) == vs.end() )
+                nearFaces_.push_back( f );
+        }
+
+    const Vector3d p{ collapsePos };
+    // the new triangle collapsePos, dest( e ), dest( next( e ) ) instead of left( e )
+    auto overlaps = [&]( EdgeId e )
+    {
+        const auto b = topology.dest( e );
+        const auto c = topology.dest( topology.next( e ) );
+        const Vector3d pb{ mesh_.points[b] }, pc{ mesh_.points[c] };
+        for ( auto f : nearFaces_ )
+        {
+            const auto vs = topology.getTriVerts( f );
+            if ( std::find( vs.begin(), vs.end(), b ) != vs.end() || std::find( vs.begin(), vs.end(), c ) != vs.end() )
+                continue;
+            if ( doTrianglesIntersect( p, pb, pc, Vector3d{ mesh_.points[vs[0]] }, Vector3d{ mesh_.points[vs[1]] }, Vector3d{ mesh_.points[vs[2]] } ) )
+                return true;
+        }
+        return false;
+    };
+    for ( auto [ring, other] : { std::pair{ edgeToCollapse, vd }, std::pair{ edgeToCollapse.sym(), vo } } )
+        for ( EdgeId e : orgRing( topology, ring ) )
+            if ( topology.left( e ) && topology.dest( e ) != other && topology.dest( topology.next( e ) ) != other && overlaps( e ) )
+                return true;
+    return false;
 }
 
 VertId MeshDecimator::forceCollapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm )

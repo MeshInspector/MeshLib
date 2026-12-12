@@ -38,30 +38,16 @@ jobs:
           python3 harness/run.py --ml gcc,clang --out results --rounds 2
           --build PR=$SHA_PR --case "sphere:8 1600000 1 1:p:1"
 
-      - name: Compile commands
-        run: |
-          for k in gcc clang; do
-            b=$(ls -d $RUNNER_TEMP/decpf/build-*-$k*)
-            echo "== $k"; ninja -C $b -t commands MRMesh | grep "MRMeshDecimate.cpp" | head -1 | tr ' ' '\n' | grep -v "^-I\|^-isystem\|^/" || true
-          done
-
-      - name: One-thread timing tree
-        run: |
-          for k in gcc clang; do
-            d=$RUNNER_TEMP/decpf/PR-$k
-            echo "== $k"
-            DEC_THREADS=1 DEC_TIMING=1 LD_LIBRARY_PATH=$d/bin:$d/lib $d/bin/dec "sphere:8" 1600000 1 1:p:1 2>&1 | tail -60
-          done
-
       - name: perf, one thread
         run: |
+          set +o pipefail
           mkdir -p results/annotate
           for k in gcc clang; do
             d=$RUNNER_TEMP/decpf/PR-$k
             DEC_THREADS=1 LD_LIBRARY_PATH=$d/bin:$d/lib $PERF record -F 999 -o perf-$k.data -- $d/bin/dec "sphere:8" 1600000 1 1:p:1 > /dev/null 2>&1
             echo "== $k"
-            $PERF report -i perf-$k.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^#" | grep -v "^$" | head -40
-            $PERF annotate -i perf-$k.data --stdio 2>/dev/null | head -8000 > results/annotate/$k.txt || true
+            $PERF report -i perf-$k.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^#" | grep -v "^$" | head -40 || true
+            $PERF annotate -i perf-$k.data --stdio 2>/dev/null | head -30000 > results/annotate/$k.txt || true
           done
           ls -la results/annotate
 

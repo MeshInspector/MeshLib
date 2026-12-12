@@ -29,7 +29,7 @@ jobs:
       - name: Tools
         run: |
           nproc; grep -m1 "model name" /proc/cpuinfo
-          apt-get update -qq && apt-get install -y -qq ninja-build linux-tools-common linux-tools-generic >/dev/null
+          apt-get update -qq && apt-get install -y -qq ninja-build linux-tools-common linux-tools-generic g++-14 >/dev/null
           ls /usr/lib/linux-tools/
           echo "PERF=$(ls /usr/lib/linux-tools/*/perf | head -1)" >> $GITHUB_ENV
 
@@ -42,7 +42,8 @@ jobs:
         run: |
           for k in gcc clang; do
             b=$(ls -d $RUNNER_TEMP/decpf/build-*-$k*)
-            echo "== $k"; ninja -C $b -t commands MRMesh | grep -m1 "MRMeshDecimate.cpp"
+            echo "== $k"; ninja -C $b -t commands MRMesh | grep "MRMeshDecimate.cpp" | head -1 | tr ' ' '
+' | grep -v "^-I\|^-isystem\|^/" || true
           done
 
       - name: One-thread timing tree
@@ -64,6 +65,15 @@ jobs:
             $PERF annotate -i perf-$k.data --stdio 2>/dev/null | head -8000 > results/annotate/$k.txt || true
           done
           ls -la results/annotate
+
+      - name: GCC 14 with all threads
+        env:
+          AB_GXX: g++-14
+          AB_GCC: gcc-14
+          RUNNER_TEMP: /tmp/g14
+        run: >
+          python3 harness/run.py --ml gcc --out results/g14 --rounds 2
+          --build PR14=$SHA_PR --case "sphere:8 1600000 1 1:p:1"
 
       - uses: actions/upload-artifact@v4
         if: always()

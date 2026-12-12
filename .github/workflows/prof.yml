@@ -42,8 +42,7 @@ jobs:
         run: |
           for k in gcc clang; do
             b=$(ls -d $RUNNER_TEMP/decpf/build-*-$k*)
-            echo "== $k"; ninja -C $b -t commands MRMesh | grep "MRMeshDecimate.cpp" | head -1 | tr ' ' '
-' | grep -v "^-I\|^-isystem\|^/" || true
+            echo "== $k"; ninja -C $b -t commands MRMesh | grep "MRMeshDecimate.cpp" | head -1 | tr ' ' '\n' | grep -v "^-I\|^-isystem\|^/" || true
           done
 
       - name: One-thread timing tree

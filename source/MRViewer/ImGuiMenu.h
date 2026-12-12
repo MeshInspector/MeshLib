@@ -79,6 +79,12 @@ protected:
   // the real down states of the ImGui modifier keys replaced by testKeyModifiers_ in this frame
   std::vector<std::pair<ImGuiKey, bool>> realKeyModifiers_;
 
+  // positions of a secondary viewport seen at the previous frame start: in ImGui and of its OS window
+  struct ViewportPositions { ImGuiID id = 0; ImVec2 imgui; ImVec2 os; };
+  std::vector<ViewportPositions> prevViewportPositions_;
+  // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
+  void syncMovedViewports_();
+
   // if true, then pre_draw will start from polling glfw events
   bool pollEventsInPreDraw = false; // be careful here with true, this can cause infinite recurse
 

@@ -1,0 +1,72 @@
+# TEMPORARY: why decimateMesh is slower with GCC than with Clang on Linux: one-thread timing tree and perf profile of both.
+# Lives only on the orphan branch ab/dec-gcc; delete the branch afterwards.
+name: TMP decimate GCC vs Clang profile
+
+on:
+  push:
+    branches: [ ab/dec-gcc ]
+
+env:
+  SHA_PR: 5a6600239fa68698d4cb438d62106090e18bd5fb
+
+jobs:
+  prof:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/meshinspector/meshlib-ubuntu24:latest
+      options: --privileged
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      AB_KEEP: 1
+      AB_CXX_FLAGS: -g
+      DEC_NOSTATS: 1
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tools
+        run: |
+          nproc; grep -m1 "model name" /proc/cpuinfo
+          apt-get update -qq && apt-get install -y -qq ninja-build linux-tools-common linux-tools-generic >/dev/null
+          ls /usr/lib/linux-tools/
+          echo "PERF=$(ls /usr/lib/linux-tools/*/perf | head -1)" >> $GITHUB_ENV
+
+      - name: Build and time with all threads
+        run: >
+          python3 harness/run.py --ml gcc,clang --out results --rounds 2
+          --build PR=$SHA_PR --case "sphere:8 1600000 1 1:p:1"
+
+      - name: Compile commands
+        run: |
+          for k in gcc clang; do
+            b=$(ls -d $RUNNER_TEMP/decpf/build-*-$k*)
+            echo "== $k"; ninja -C $b -t commands MRMesh | grep -m1 "MRMeshDecimate.cpp"
+          done
+
+      - name: One-thread timing tree
+        run: |
+          for k in gcc clang; do
+            d=$RUNNER_TEMP/decpf/PR-$k
+            echo "== $k"
+            DEC_THREADS=1 DEC_TIMING=1 LD_LIBRARY_PATH=$d/bin:$d/lib $d/bin/dec "sphere:8" 1600000 1 1:p:1 2>&1 | tail -60
+          done
+
+      - name: perf, one thread
+        run: |
+          mkdir -p results/annotate
+          for k in gcc clang; do
+            d=$RUNNER_TEMP/decpf/PR-$k
+            DEC_THREADS=1 LD_LIBRARY_PATH=$d/bin:$d/lib $PERF record -F 999 -o perf-$k.data -- $d/bin/dec "sphere:8" 1600000 1 1:p:1 > /dev/null 2>&1
+            echo "== $k"
+            $PERF report -i perf-$k.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^#" | grep -v "^$" | head -40
+            $PERF annotate -i perf-$k.data --stdio 2>/dev/null | head -8000 > results/annotate/$k.txt || true
+          done
+          ls -la results/annotate
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prof
+          path: results/

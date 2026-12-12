@@ -72,8 +72,9 @@ struct DecimateSettings
     float tinyEdgeLength = -1;
 
     /// Small stabilizer is important to achieve good results on completely planar mesh parts,
-    /// if your mesh is not-planer everywhere, then you can set it to zero
-    float stabilizer = 0.001f;
+    /// if your mesh is not-planer everywhere, then you can set it to zero;
+    /// larger values make triangles more regular, but increase the error of decimated mesh and stop decimation earlier by maxError
+    float stabilizer = 1e-6f;
 
     /// if false, then quadratic error metric is equal to the sum of distances to the planes of original mesh triangles;
     /// if true, then the sum is weighted, and the weight is equal to the angle of adjacent triangle at the vertex divided on PI (to get one after summing all 3 vertices of the triangle)

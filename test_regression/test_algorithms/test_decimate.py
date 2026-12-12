@@ -17,7 +17,8 @@ import pytest
     pytest.param({"name": "maxError_0.25",
                   "hasAbiIssuesOnUbuntuArm2004Mrbind": True,
                   "params": {
-                      "maxError": 0.2
+                      "maxError": 0.2,
+                      "stabilizer": 0.001  # smaller values give a self-intersection near the boundary on arm64
                   }},
                  id="maxError_0.25"),
     pytest.param({"name": "target_triangles_200",

@@ -46,8 +46,8 @@ struct QueueElement
     } x;
     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
     std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
-#ifdef __clang__
-    /// asPair() < r.asPair() without data-dependent branches: faster with Clang, but slower with MSVC and GCC
+#if defined( __clang__ ) && !defined( __aarch64__ )
+    /// asPair() < r.asPair() without data-dependent branches: faster with Clang on x64 and WebAssembly, but slower with MSVC, GCC and Clang on ARM64
     bool operator < ( const QueueElement & r ) const { return ( c > r.c ) | ( ( c == r.c ) & ( x.uedgeId < r.x.uedgeId ) ); }
 #else
     bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }

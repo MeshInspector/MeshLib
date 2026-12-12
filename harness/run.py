@@ -170,6 +170,7 @@ def version(env, args):
 def build_ml(tag, spec, work, kinds):
     """builds one variant; the variants of one sha share the checkout and the build folders (only the patched files recompile),
     and each one's bin and lib folders are copied to <tag>-<kind> to be run from there"""
+    spec, _, fl = spec.partition("^")  # ^flag,flag: extra compiler flags of this build, in its own build folder
     spec, _, kk = spec.partition("@")
     if kk:
         kinds = kk.split("+")
@@ -185,7 +186,10 @@ def build_ml(tag, spec, work, kinds):
     res = {}
     for k in kinds:
         env, args = toolchain(k)
-        b = os.path.join(work, "build-" + sha + "-" + k)
+        b = os.path.join(work, "build-" + sha + "-" + k + ( "-" + tag if fl else "" ))
+        if fl:
+            args = [a for a in args if not a.startswith("-DCMAKE_CXX_FLAGS=")]
+            args.append("-DCMAKE_CXX_FLAGS=" + " ".join([os.environ.get("AB_CXX_FLAGS", ""), *fl.split(",")]).strip())
         flags = ["-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc -Wno-microsoft-include"] if WIN and k == "clang" else []
         if not os.path.isdir(b):
             run(["cmake", "-S", HERE, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DMESHLIB_SOURCE={cpath(src)}", *args, *flags], env=env)

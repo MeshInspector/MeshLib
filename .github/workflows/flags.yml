@@ -1,0 +1,43 @@
+# TEMPORARY: is decimateMesh slower with GCC than with Clang on Linux because of Ubuntu's default hardening
+# (stack protector, CET, stack clash protection, fortify) or of GCC's semantic interposition of exported functions?
+# Lives only on the orphan branch ab/dec-gcc; delete the branch afterwards.
+name: TMP decimate GCC flags
+
+on:
+  push:
+    branches: [ ab/dec-gcc ]
+
+env:
+  SHA_PR: 5a6600239fa68698d4cb438d62106090e18bd5fb
+  NOHARD: -fno-stack-protector,-fcf-protection=none,-fno-stack-clash-protection,-U_FORTIFY_SOURCE
+  NOINTERP: -fno-semantic-interposition
+
+jobs:
+  flags:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/meshinspector/meshlib-ubuntu24:latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEC_NOSTATS: 1
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Machine state
+        run: nproc; grep -m1 "model name" /proc/cpuinfo; g++ -Q --help=common -O3 2>/dev/null | grep -E "stack-protector|cf-protection|stack-clash|semantic-interposition" || true
+
+      - name: Benchmark
+        run: >
+          python3 harness/run.py --out results --rounds 4
+          --build G=$SHA_PR@gcc --build GH=$SHA_PR@gcc^$NOHARD --build GI=$SHA_PR@gcc^$NOINTERP
+          --build GHI=$SHA_PR@gcc^$NOHARD,$NOINTERP --build C=$SHA_PR@clang
+          --case "sphere:8 1600000 2 1:p:1" --case "sphere:8 1600000 3 64:p:1"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flags
+          path: results/

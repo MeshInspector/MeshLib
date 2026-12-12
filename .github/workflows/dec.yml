@@ -1,14 +1,13 @@
-# TEMPORARY: decimateMesh time of master vs PR 7757 on GitHub-hosted runners: Linux x64 GCC and WebAssembly (node).
+# TEMPORARY: decimateMesh time of PR 7760 child-search variants on GitHub-hosted runners: Linux x64 GCC + Clang and WebAssembly (node).
 # Lives only on the orphan branch ab/dec-7757; delete the branch afterwards.
-name: TMP decimate 7757 Linux GCC + WASM
+name: TMP decimate 7760 variants Linux + WASM
 
 on:
   push:
     branches: [ ab/dec-7757 ]
 
 env:
-  SHA_MASTER: b006bfa68f398c72892e183eb24384738cdb9772
-  SHA_PR: fefd9dc4d16c5bfbbcbf8f8e86cf189284174e0a
+  SHA_PR: 5a6600239fa68698d4cb438d62106090e18bd5fb
 
 jobs:
   dec:
@@ -20,7 +19,7 @@ jobs:
           - name: linux-x64-gcc
             runs-on: ubuntu-24.04
             image: ghcr.io/meshinspector/meshlib-ubuntu24:latest
-            ml: gcc
+            ml: gcc,clang
             cases: '--case "sphere:8 1600000 2 1:p:1" --case "sphere:8 1600000 3 64:p:1"'
           - name: wasm-arm64-host
             runs-on: ubuntu-24.04-arm
@@ -49,7 +48,9 @@ jobs:
 
       - name: Benchmark
         run: >
-          python3 harness/run.py --build M=$SHA_MASTER --build PR=$SHA_PR --ml ${{ matrix.ml }} --out results --rounds 3
+          python3 harness/run.py --ml ${{ matrix.ml }} --out results --rounds 4
+          --build PR=$SHA_PR --build VB=$SHA_PR:vb.diff --build VS=$SHA_PR:vs.diff
+          --build VT=$SHA_PR:vt.diff --build T=$SHA_PR:t.diff --build TB=$SHA_PR:tb.diff
           ${{ matrix.cases }}
 
       - uses: actions/upload-artifact@v4

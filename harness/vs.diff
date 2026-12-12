@@ -1,0 +1,28 @@
+diff --git a/source/MRMesh/MRCacheLinePriorityQueue.h b/source/MRMesh/MRCacheLinePriorityQueue.h
+index 7b2c660b6c..a9a2d9c679 100644
+--- a/source/MRMesh/MRCacheLinePriorityQueue.h
++++ b/source/MRMesh/MRCacheLinePriorityQueue.h
+@@ -146,8 +146,7 @@ void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
+         size_t best = first;
+         const size_t last = std::min( first + cArity, n );
+         for ( size_t k = first + 1; k < last; ++k )
+-            if ( pred_( at_( best ), at_( k ) ) )
+-                best = k;
++            best = pred_( at_( best ), at_( k ) ) ? k : best;
+         if ( !pred_( x, at_( best ) ) )
+             break;
+         at_( i ) = std::move( at_( best ) );
+diff --git a/source/MRMesh/MRMeshDecimate.cpp b/source/MRMesh/MRMeshDecimate.cpp
+index 80bfbb947f..33a72e8322 100644
+--- a/source/MRMesh/MRMeshDecimate.cpp
++++ b/source/MRMesh/MRMeshDecimate.cpp
+@@ -46,7 +46,8 @@ struct QueueElement
+     } x;
+     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
+     std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
+-    bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
++    /// asPair() < r.asPair() without data-dependent branches
++    bool operator < ( const QueueElement & r ) const { return ( c > r.c ) | ( ( c == r.c ) & ( x.uedgeId < r.x.uedgeId ) ); }
+     static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
+ };
+ static_assert( sizeof( QueueElement ) == 8 );

@@ -1,6 +1,6 @@
 """TEMPORARY: decimation time of MeshLib builds (dec.cpp) on one machine.
 
-    python run.py --build A=<MeshLib sha> --build B=<sha>[:<patch next to this script>] --out <dir> [--rounds N] [--ml msvc,clang]
+    python run.py --build A=<MeshLib sha> --build B=<sha>[:<patch next to this script>][@<compiler>+...] --out <dir> [--rounds N] [--ml msvc,clang]
         --case "<dec arguments>" ...
 
 Builds MRMesh of every build + dec.cpp with each compiler of --ml, then runs every case in alternating rounds.
@@ -166,12 +166,16 @@ def version(env, args):
 
 
 def build_ml(tag, spec, work, kinds):
+    """builds one variant; the variants of one sha share the checkout and the build folders (only the patched files recompile),
+    and each one's bin and lib folders are copied to <tag>-<kind> to be run from there"""
     spec, _, kk = spec.partition("@")
     if kk:
         kinds = kk.split("+")
     sha, _, patch = spec.partition(":")
-    src = os.path.join(work, "MeshLib-" + tag)
-    clone("https://github.com/MeshInspector/MeshLib.git", sha, src)
+    src = os.path.join(work, "MeshLib-" + sha)
+    if not os.path.isdir(src):
+        clone("https://github.com/MeshInspector/MeshLib.git", sha, src)
+    run(["git", "-C", src, "checkout", "-q", "--", "."])
     if patch:
         lf = os.path.join(work, tag + ".diff")  # the checkout of this repo may have given the patch CRLF lines
         open(lf, "wb").write(open(os.path.join(HERE, patch), "rb").read().replace(b"\r\n", b"\n"))
@@ -179,13 +183,23 @@ def build_ml(tag, spec, work, kinds):
     res = {}
     for k in kinds:
         env, args = toolchain(k)
-        b = os.path.join(work, tag + "-" + k)
+        b = os.path.join(work, "build-" + sha + "-" + k)
         flags = ["-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc -Wno-microsoft-include"] if WIN and k == "clang" else []
-        run(["cmake", "-S", HERE, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DMESHLIB_SOURCE={cpath(src)}", *args, *flags], env=env)
+        if not os.path.isdir(b):
+            run(["cmake", "-S", HERE, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DMESHLIB_SOURCE={cpath(src)}", *args, *flags], env=env)
         run(["cmake", "--build", b, "--target", "dec", "--parallel"], env=env)
-        exe = os.path.join(b, "bin", "dec" + (".js" if k == "wasm" else EXE))
+        snap = os.path.join(work, tag + "-" + k)
+        for d in ("bin", "lib"):
+            if os.path.isdir(os.path.join(b, d)):
+                shutil.copytree(os.path.join(b, d), os.path.join(snap, d), symlinks=True)
+        exe = os.path.join(snap, "bin", "dec" + (".js" if k == "wasm" else EXE))
+        libs = os.path.join(snap, "bin") + os.pathsep + os.path.join(snap, "lib")
         if WIN:
-            env["PATH"] = os.path.join(b, "bin") + os.pathsep + os.path.join(vcpkg_root(), "installed", triplet(), "bin") + os.pathsep + env["PATH"]
+            env["PATH"] = libs + os.pathsep + os.path.join(vcpkg_root(), "installed", triplet(), "bin") + os.pathsep + env["PATH"]
+        elif MAC:
+            env["DYLD_LIBRARY_PATH"] = libs
+        else:
+            env["LD_LIBRARY_PATH"] = libs + os.pathsep + env.get("LD_LIBRARY_PATH", "")
         print(f"{tag}-{k}: {version(env, args)}", flush=True)
         res[tag + "-" + k] = (exe, env)
     return res
@@ -207,6 +221,8 @@ def main():
     for spec in a.build:
         tag, rest = spec.split("=", 1)
         exes += list(build_ml(tag, rest, work, a.ml.split(",")).items())
+    for b in glob.glob(os.path.join(work, "build-*")):
+        os.rename(b, b + ".built")  # the runs must find the libraries of their own copies, never by an rpath into the build folder
     data = ""
     print(f"{platform.platform()}, {os.cpu_count()} logical CPUs", flush=True)
     with open(os.path.join(out, "dec.csv"), "w", encoding="utf-8") as csv:

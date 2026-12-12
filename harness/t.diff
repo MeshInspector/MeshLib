@@ -1,0 +1,57 @@
+diff --git a/source/MRMesh/MRCacheLinePriorityQueue.h b/source/MRMesh/MRCacheLinePriorityQueue.h
+index 7b2c660b6c..aa92ef4400 100644
+--- a/source/MRMesh/MRCacheLinePriorityQueue.h
++++ b/source/MRMesh/MRCacheLinePriorityQueue.h
+@@ -70,6 +70,9 @@ private:
+     T & at_( size_t i ) { return c_[cPad + i]; }
+     void siftDown_( size_t i, T x );
+ 
++    /// the index of the greatest among cArity elements starting from given one, found by a tournament without data-dependent branches
++    size_t bestOfFullLine_( size_t first ) const;
++
+     /// empty (e.g. default-constructed or moved-from) or cPad unused elements followed by the heap
+     Vector<T> c_;
+     MR_NO_UNIQUE_ADDRESS P pred_;
+@@ -134,6 +137,20 @@ void CacheLinePriorityQueue<T, P>::restoreHeap()
+         siftDown_( i, std::move( at_( i ) ) );
+ }
+ 
++template <typename T, typename P>
++size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
++{
++    static_assert( ( cArity & ( cArity - 1 ) ) == 0 );
++    size_t idx[cArity];
++    for ( size_t k = 0; k < cArity; ++k )
++        idx[k] = first + k;
++    // on ties the left one wins, as in a sequential search
++    for ( size_t w = cArity / 2; w > 0; w /= 2 )
++        for ( size_t k = 0; k < w; ++k )
++            idx[k] = pred_( (*this)[idx[2 * k]], (*this)[idx[2 * k + 1]] ) ? idx[2 * k + 1] : idx[2 * k];
++    return idx[0];
++}
++
+ template <typename T, typename P>
+ void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
+ {
+@@ -143,11 +160,16 @@ void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
+         const size_t first = cArity * i + 1;
+         if ( first >= n )
+             break;
+-        size_t best = first;
+-        const size_t last = std::min( first + cArity, n );
+-        for ( size_t k = first + 1; k < last; ++k )
+-            if ( pred_( at_( best ), at_( k ) ) )
+-                best = k;
++        size_t best;
++        if ( first + cArity <= n )
++            best = bestOfFullLine_( first );
++        else
++        {
++            best = first;
++            for ( size_t k = first + 1; k < n; ++k )
++                if ( pred_( at_( best ), at_( k ) ) )
++                    best = k;
++        }
+         if ( !pred_( x, at_( best ) ) )
+             break;
+         at_( i ) = std::move( at_( best ) );

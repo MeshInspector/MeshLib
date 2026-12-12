@@ -1,0 +1,14 @@
+diff --git a/source/MRMesh/MRMeshDecimate.cpp b/source/MRMesh/MRMeshDecimate.cpp
+index 80bfbb947f..33a72e8322 100644
+--- a/source/MRMesh/MRMeshDecimate.cpp
++++ b/source/MRMesh/MRMeshDecimate.cpp
+@@ -46,7 +46,8 @@ struct QueueElement
+     } x;
+     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
+     std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
+-    bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
++    /// asPair() < r.asPair() without data-dependent branches
++    bool operator < ( const QueueElement & r ) const { return ( c > r.c ) | ( ( c == r.c ) & ( x.uedgeId < r.x.uedgeId ) ); }
+     static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
+ };
+ static_assert( sizeof( QueueElement ) == 8 );

@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/meshinspector/meshlib-ubuntu24:latest
-      options: --privileged
+      options: --privileged --user root
     timeout-minutes: 180
     defaults:
       run:

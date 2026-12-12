@@ -140,6 +140,8 @@ def toolchain(kind):
     cxx, cc = {"gcc": (os.environ.get("AB_GXX", "g++"), os.environ.get("AB_GCC", "gcc")), "clang": ("clang++", "clang")}[kind]
     cxx, cc = shutil.which(cxx, path=env["PATH"]) or cxx, shutil.which(cc, path=env["PATH"]) or cc
     args = [f"-DCMAKE_CXX_COMPILER={cxx}", f"-DCMAKE_C_COMPILER={cc}"]
+    if os.environ.get("AB_CXX_FLAGS"):
+        args.append("-DCMAKE_CXX_FLAGS=" + os.environ["AB_CXX_FLAGS"])
     if kind == "clang":
         args.append("-DCMAKE_LINKER_TYPE=LLD")
     tp = "/usr/local/lib/MeshLib"  # the third-party install of MeshLib's images

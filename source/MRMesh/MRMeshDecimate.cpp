@@ -11,7 +11,7 @@
 #include "MRMeshSubdivide.h"
 #include "MRMeshRelax.h"
 #include "MRLineSegm.h"
-#include "MRPriorityQueue.h"
+#include "MRCacheLinePriorityQueue.h"
 #include "MRBuffer.h"
 #include "MRTbbThreadMutex.h"
 #include "MRMeshFixer.h"
@@ -46,7 +46,13 @@ struct QueueElement
     } x;
     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
     std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
+#ifdef __clang__
+    /// asPair() < r.asPair() without data-dependent branches: faster with Clang, but slower with MSVC and GCC
+    bool operator < ( const QueueElement & r ) const { return ( c > r.c ) | ( ( c == r.c ) & ( x.uedgeId < r.x.uedgeId ) ); }
+#else
     bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
+#endif
+    static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
 };
 static_assert( sizeof( QueueElement ) == 8 );
 
@@ -73,7 +79,7 @@ private:
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
-    PriorityQueue<QueueElement> queue_;
+    CacheLinePriorityQueue<QueueElement> queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
@@ -159,16 +165,15 @@ private:
 
 void MeshDecimator::prefetchNextTops_() const
 {
-    const auto & c = queue_.c;
-    if ( c.empty() )
+    if ( queue_.empty() )
         return;
     const auto & topology = mesh_.topology;
-    // the top after the next one is one of two children of the heap's root
-    for ( size_t i = 1; i <= 2 && i < c.size(); ++i )
-        topology.prefetchEdge( c[i].uedgeId() );
+    // the top after the next one is one of the children of the heap's root
+    for ( size_t i = 1; i <= queue_.cArity && i < queue_.size(); ++i )
+        topology.prefetchEdge( queue_[i].uedgeId() );
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
-    const auto ue = c[0].uedgeId();
+    const auto ue = queue_.top().uedgeId();
     if ( !validInQueue_.test( ue ) )
         return;
     for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
@@ -409,7 +414,8 @@ auto MeshDecimator::makeQueueElements_() -> Vector<QueueElement>
         queueSize += v.size();
 
     Vector<QueueElement> elms;
-    elms.reserve( queueSize );
+    // the queue takes elms without reallocation
+    elms.reserve( queueSize + CacheLinePriorityQueue<QueueElement>::cPad );
     for ( auto & v : threadData )
     {
         elms.insert( elms.end(), v.begin(), v.end() );
@@ -428,7 +434,7 @@ void MeshDecimator::initializeQueue_()
     // free space occupied by existing queue
     queue_ = {};
 
-    queue_ = PriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
+    queue_ = CacheLinePriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
@@ -440,7 +446,7 @@ void MeshDecimator::updateQueue_()
     MR_TIMER;
 
     Timer t( "compute" );
-    auto & vec = queue_.c;
+    auto vec = queue_.elements();
     // recompute errors for outdated edges
     BitSet del( vec.size(), false );
     BitSetParallelForAll( del, [&]( size_t i )
@@ -466,11 +472,11 @@ void MeshDecimator::updateQueue_()
 
     t.restart( "remove deleted" );
     // remove invalid and deleted edges from the queue
-    erase_if( vec, [&]( QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
+    queue_.eraseIf( [&]( const QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
 
     t.restart( "restore heap" );
     // sort elements to restore heap property
-    std::make_heap( vec.begin(), vec.end() );
+    queue_.restoreHeap();
 }
 
 QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const

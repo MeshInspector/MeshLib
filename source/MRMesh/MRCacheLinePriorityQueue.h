@@ -1,0 +1,185 @@
+#pragma once
+
+#include "MRMacros.h"
+#include "MRAllocator.h"
+#include "MRVector.h"
+#include "MRTimer.h"
+#include <algorithm>
+#include <cassert>
+#include <functional>
+#include <span>
+
+namespace MR
+{
+
+/// similar to std::priority_queue, but the heap is d-ary, where the children of each node occupy exactly one cache line:
+/// faster for large queues, where each level of a binary heap costs a cache miss;
+/// T must have static member cAllocAlignment = 64 for Allocator<T>, and 64 must be divisible by sizeof( T )
+template <typename T, typename P = std::less<T>>
+class CacheLinePriorityQueue
+{
+public:
+    static constexpr size_t cLineSize = 64;
+    static_assert( cLineSize % sizeof( T ) == 0 );
+    static_assert( cAllocatorAlignment<T> >= cLineSize );
+
+    /// the number of children of each node
+    static constexpr size_t cArity = cLineSize / sizeof( T );
+
+    /// the number of unused elements before the top in the storage of a not-empty queue,
+    /// so that the children of each node start at a cache line
+    static constexpr size_t cPad = cArity - 1;
+
+    /// constructs empty queue
+    CacheLinePriorityQueue() {}
+    explicit CacheLinePriorityQueue( const P& pred ) : pred_( pred ) {}
+
+    /// initializes queue elements from given vector, taking its storage;
+    /// if v.capacity() >= v.size() + cPad then no reallocation happens
+    explicit CacheLinePriorityQueue( const P& pred, Vector<T>&& v );
+
+    /// checks if the queue has no elements
+    bool empty() const { return c_.size() <= cPad; }
+
+    /// returns the number of elements
+    size_t size() const { return empty() ? 0 : c_.size() - cPad; }
+
+    /// accesses the top element
+    const T & top() const MR_LIFETIMEBOUND { assert( !empty() ); return c_[cPad]; }
+
+    /// accesses i-th element in the heap order: top() is the 0th, and its children are from 1 to cArity
+    const T & operator[]( size_t i ) const MR_LIFETIMEBOUND { assert( i < size() ); return c_[cPad + i]; }
+
+    /// inserts element in the queue
+    void push( T value );
+
+    /// removes the top element from the priority queue
+    void pop();
+
+    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
+    std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
+
+    /// removes all elements satisfying given predicate; then the user must call restoreHeap() before calling of any other method
+    template <typename F>
+    void eraseIf( F && f ) { if ( !empty() ) c_.erase( std::remove_if( c_.begin() + cPad, c_.end(), f ), c_.end() ); }
+
+    /// restores the heap property of all elements
+    void restoreHeap();
+
+private:
+    T & at_( size_t i ) { return c_[cPad + i]; }
+    void siftDown_( size_t i, T x );
+
+    /// the index of the greatest among cArity elements starting from given one, found by a tournament without data-dependent branches
+    size_t bestOfFullLine_( size_t first ) const;
+
+    /// empty (e.g. default-constructed or moved-from) or cPad unused elements followed by the heap
+    Vector<T> c_;
+    MR_NO_UNIQUE_ADDRESS P pred_;
+};
+
+template <typename T, typename P>
+CacheLinePriorityQueue<T, P>::CacheLinePriorityQueue( const P& pred, Vector<T>&& v ) : c_( std::move( v ) ), pred_( pred )
+{
+    MR_TIMER;
+    const auto n = c_.size();
+    if ( n == 0 )
+        return;
+    if ( n >= cPad )
+    {
+        // the first cPad elements become unused, and their copies are appended
+        for ( size_t i = 0; i < cPad; ++i )
+        {
+            T x = c_[i];
+            c_.push_back( std::move( x ) );
+        }
+    }
+    else
+        c_.insert( c_.begin(), cPad, T{} );
+    restoreHeap();
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::push( T value )
+{
+    if ( c_.empty() )
+        c_.resize( cPad );
+    size_t i = size();
+    c_.push_back( value );
+    while ( i > 0 )
+    {
+        const size_t p = ( i - 1 ) / cArity;
+        if ( !pred_( at_( p ), value ) )
+            break;
+        at_( i ) = std::move( at_( p ) );
+        i = p;
+    }
+    at_( i ) = std::move( value );
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::pop()
+{
+    assert( !empty() );
+    T x = std::move( c_.back() );
+    c_.pop_back();
+    if ( !empty() )
+        siftDown_( 0, std::move( x ) );
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::restoreHeap()
+{
+    const auto n = size();
+    if ( n < 2 )
+        return;
+    for ( size_t i = ( n - 2 ) / cArity + 1; i-- > 0; )
+        siftDown_( i, std::move( at_( i ) ) );
+}
+
+template <typename T, typename P>
+size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
+{
+    static_assert( ( cArity & ( cArity - 1 ) ) == 0 );
+    size_t idx[cArity];
+    for ( size_t k = 0; k < cArity; ++k )
+        idx[k] = first + k;
+    // on ties the left one wins, as in a sequential search
+    for ( size_t w = cArity / 2; w > 0; w /= 2 )
+        for ( size_t k = 0; k < w; ++k )
+            idx[k] = pred_( (*this)[idx[2 * k]], (*this)[idx[2 * k + 1]] ) ? idx[2 * k + 1] : idx[2 * k];
+    return idx[0];
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
+{
+    const size_t n = size();
+    for (;;)
+    {
+        const size_t first = cArity * i + 1;
+        if ( first >= n )
+            break;
+        size_t best;
+#ifdef __clang__
+        // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
+        if ( first + cArity <= n )
+            best = bestOfFullLine_( first );
+        else
+#endif
+        {
+            best = first;
+            const size_t last = std::min( first + cArity, n );
+            for ( size_t k = first + 1; k < last; ++k )
+                if ( pred_( at_( best ), at_( k ) ) )
+                    best = k;
+        }
+        if ( !pred_( x, at_( best ) ) )
+            break;
+        at_( i ) = std::move( at_( best ) );
+        i = best;
+    }
+    at_( i ) = std::move( x );
+}
+
+} // namespace MR

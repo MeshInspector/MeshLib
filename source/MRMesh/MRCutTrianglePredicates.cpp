@@ -1167,6 +1167,30 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
     return res;
 }
 
+/// 1 or -1 as the shift of the crossing r of an edge of plane P goes from that of the crossing x of another one toward the side of P where orient3d
+/// is true or false (see sideOfPlane_ and CutTrianglePredicates::shift_): with the segments in P, n.d drops out, and it is the sign of the perturbed
+/// volumes of P with the wedge vertices of r minus those of x, flipped where away; 0 if that is zero at every stage, as with the same wedge vertex
+/// off P in both, at a vertex of valence 3
+int shiftSideOnPlane( const std::array<PreciseVertCoords, 3> & plane, const ShiftDef & x, const ShiftDef & r )
+{
+    // a vertex of the plane has the weight at most 9 in a term of a volume, and the fourth one 13
+    SosVerts sv;
+    const std::array t{ sv.add( plane[0], 9 ), sv.add( plane[1], 9 ), sv.add( plane[2], 9 ) };
+    const std::array iw{ sv.add( r.w[0], 13 ), sv.add( r.w[1], 13 ), sv.add( x.w[0], 13 ), sv.add( x.w[1], 13 ) };
+    const auto ps = sv.stages();
+    return ps.firstStage( [&] ( int s ) -> std::optional<int>
+    {
+        VolumePoly<cMaxPolyDAll> v;
+        for ( int k = 0; k < 4; ++k )
+        {
+            // the volumes of x, and of r if away, with the first two vertices of the plane swapped, which negates them
+            const int i = ( k < 2 ? r.away[0] : !x.away[0] ) ? 1 : 0;
+            v += orient3dPoly<cMaxPolyDAll>( ps.at( t[i], s ), ps.at( t[1 - i], s ), ps.at( t[2], s ), ps.at( iw[k], s ) );
+        }
+        return v.empty() ? std::nullopt : std::optional<int>( sgn( v.get().front().second ) );
+    } ).value_or( 0 );
+}
+
 using SosPolyW = SosPolyOf<FastInt512>;
 
 /// the indices among those of SosVerts of the vertices of the cut triangle and of the segment ab of the points defined alike
@@ -2320,6 +2344,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     // grow with the vertices of the cuts and of r; with r defined alike on the line too, all terms are zero, and the bulge decides, as for other
     // points of one line; the vertices of the cut are ab and the third vertex of its triangle
     std::optional<Line> cut;
+    VertId cutEdge; // the crossing of the edge of the cut, which the crossing at the common edge moves from along the cut
     bool rOnCut = false;
     for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
     {
@@ -2333,6 +2358,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( onCut( y ) )
             {
                 cut = Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
+                cutEdge = xs[k];
                 rOnCut = alikeR && onCut( r );
             }
         }
@@ -2403,13 +2429,23 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     const auto sr = shift_( r );
     if ( sr && !alikeR )
     {
-        // the shift of another multiple edge: only the exact shifts
+        // the shift of another edge: the exact shifts first
         if ( exact && sr->den != 0 )
         {
             auto scaled = [] ( const Shift & s ) { return Shift{ .x = s.x, .y = s.y, .den = FastInt256( s.den * s.scale ) }; };
             const auto fw = shiftDiff( scaled( *sp ), scaled( *sr ) ); // over den * scale below 2^96 * 2^97, so below 2 * 2^226 * 2^193
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;
+        }
+        // on the line of a cut, the crossing at the common edge moves from the crossing x of the edge of the cut along it, so the side of wr - wx
+        // decides with the order of p and q along it; r is on the plane of the cut, and so is its segment
+        if ( cut && !sr->def.delta )
+        {
+            const auto sx = shiftDefOf( points, cutEdge );
+            assert( sx && !sx->delta );
+            assert( hasVert( cut->plane, points[r].def.seg[0].id ) && hasVert( cut->plane, points[r].def.seg[1].id ) );
+            if ( const int side = shiftSideOnPlane( cut->plane, *sx, sr->def ) )
+                return along_( lineDirection_( *cut ), p, q ) == ( side > 0 );
         }
         fail_();
         return false;

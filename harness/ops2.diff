@@ -1,0 +1,80 @@
+diff --git a/source/MRMesh/MRMeshDecimate.cpp b/source/MRMesh/MRMeshDecimate.cpp
+index 122092d5b6..dd6bebf53d 100644
+--- a/source/MRMesh/MRMeshDecimate.cpp
++++ b/source/MRMesh/MRMeshDecimate.cpp
+@@ -78,7 +78,7 @@ private:
+     PriorityQueue<QueueElement> queue_;
+     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
+     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
+-    UndirectedEdgeBitSet outdatedOp0_, outdatedOp1_; // the bits of EdgeOp of outdated edges, used only inside updateQueue_ and all zeros outside
++    BitSet outdatedOps_; // bits 2*ue and 2*ue+1 are EdgeOp of outdated edge ue (both in one block), used only inside updateQueue_ and all zeros outside
+     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
+     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
+     DecimateResult res_;
+@@ -437,8 +437,7 @@ void MeshDecimator::initializeQueue_()
+ 
+     outdated_.clear();
+     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
+-    outdatedOp0_.resize( mesh_.topology.undirectedEdgeSize(), false );
+-    outdatedOp1_.resize( mesh_.topology.undirectedEdgeSize(), false );
++    outdatedOps_.resize( 2 * mesh_.topology.undirectedEdgeSize(), false );
+     numOutdated_ = 0;
+ }
+ 
+@@ -544,7 +543,7 @@ void MeshDecimator::updateQueue_()
+     Timer t( "partition" );
+     auto & vec = queue_.c;
+     // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements
+-    // in outdatedOp0_ and outdatedOp1_, which are all zeros here
++    // in outdatedOps_, which is all zeros here
+     size_t keep = 0;
+     UndirectedEdgeId lo( (int)outdated_.size() ), hi( 0 );
+     auto noteOutdated = [&]( const QueueElement & qe )
+@@ -572,9 +571,9 @@ void MeshDecimator::updateQueue_()
+             }
+             outdated.set( i );
+             if ( (unsigned)qe.x.edgeOp & 1 )
+-                (void)outdatedOp0_.atomicTestSet( ue );
++                (void)outdatedOps_.atomicTestSet( 2 * (size_t)ue );
+             if ( (unsigned)qe.x.edgeOp & 2 )
+-                (void)outdatedOp1_.atomicTestSet( ue );
++                (void)outdatedOps_.atomicTestSet( 2 * (size_t)ue + 1 );
+         } );
+         keep = kept.count();
+         compactInParallel_( kept, keep, outdated, lo, hi );
+@@ -593,9 +592,9 @@ void MeshDecimator::updateQueue_()
+                 continue;
+             }
+             if ( (unsigned)qe.x.edgeOp & 1 )
+-                outdatedOp0_.set( ue );
++                outdatedOps_.set( 2 * (size_t)ue );
+             if ( (unsigned)qe.x.edgeOp & 2 )
+-                outdatedOp1_.set( ue );
++                outdatedOps_.set( 2 * (size_t)ue + 1 );
+             noteOutdated( qe );
+         }
+     }
+@@ -608,6 +607,7 @@ void MeshDecimator::updateQueue_()
+         // an edge can stay in outdated_ after it left the queue
+         const auto & outBlocks = outdated_.bits();
+         const auto & validBlocks = validInQueue_.bits();
++        const auto & opBlocks = outdatedOps_.bits();
+         for ( size_t b = lo / BitSet::bits_per_block; b <= hi / BitSet::bits_per_block; ++b )
+         {
+             for ( auto w = outBlocks[b] & validBlocks[b]; w; w &= w - 1 )
+@@ -615,12 +615,12 @@ void MeshDecimator::updateQueue_()
+                 const UndirectedEdgeId ue( int( b * BitSet::bits_per_block + std::countr_zero( w ) ) );
+                 QueueElement qe;
+                 qe.x.uedgeId = (unsigned)(int)ue;
+-                qe.x.edgeOp = EdgeOp( ( outdatedOp0_.test( ue ) ? 1 : 0 ) | ( outdatedOp1_.test( ue ) ? 2 : 0 ) );
++                const size_t opBit = 2 * (size_t)ue;
++                qe.x.edgeOp = EdgeOp( ( opBlocks[opBit / BitSet::bits_per_block] >> ( opBit % BitSet::bits_per_block ) ) & 3 );
+                 vec.push_back( qe );
+             }
+         }
+-        outdatedOp0_.reset( lo, hi - lo + 1 );
+-        outdatedOp1_.reset( lo, hi - lo + 1 );
++        outdatedOps_.reset( 2 * (size_t)lo, 2 * size_t( hi - lo + 1 ) );
+     }
+ 
+     t.restart( "compute" );

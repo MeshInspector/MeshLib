@@ -1,13 +1,15 @@
-# TEMPORARY: decimateMesh time of PR 7760 child-search variants on GitHub-hosted runners: Linux x64 GCC + Clang and WebAssembly (node).
+# TEMPORARY: decimateMesh time of master vs PR 7760 (as pushed, T, TB) and PR 7757 (as pushed, ops2.diff) on GitHub-hosted runners: Linux x64 GCC + Clang and WebAssembly (node).
 # Lives only on the orphan branch ab/dec-7757; delete the branch afterwards.
-name: TMP decimate 7760 variants Linux + WASM
+name: TMP decimate master vs 7760 vs 7757 Linux + WASM
 
 on:
   push:
     branches: [ ab/dec-7757 ]
 
 env:
+  SHA_MASTER: b006bfa68f398c72892e183eb24384738cdb9772
   SHA_PR: 5a6600239fa68698d4cb438d62106090e18bd5fb
+  SHA_7757: b04cf31baccb6969d1aff53356f5959ec621fea6
 
 jobs:
   dec:
@@ -49,8 +51,8 @@ jobs:
       - name: Benchmark
         run: >
           python3 harness/run.py --ml ${{ matrix.ml }} --out results --rounds 4
-          --build PR=$SHA_PR --build VB=$SHA_PR:vb.diff --build VS=$SHA_PR:vs.diff
-          --build VT=$SHA_PR:vt.diff --build T=$SHA_PR:t.diff --build TB=$SHA_PR:tb.diff
+          --build M=$SHA_MASTER --build PR=$SHA_PR --build T=$SHA_PR:t.diff --build TB=$SHA_PR:tb.diff
+          --build U=$SHA_7757 --build OPS2=$SHA_7757:ops2.diff
           ${{ matrix.cases }}
 
       - uses: actions/upload-artifact@v4

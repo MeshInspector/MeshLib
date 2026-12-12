@@ -221,7 +221,7 @@ def main():
     for spec in a.build:
         tag, rest = spec.split("=", 1)
         exes += list(build_ml(tag, rest, work, a.ml.split(",")).items())
-    for b in glob.glob(os.path.join(work, "build-*")):
+    for b in [] if WIN else glob.glob(os.path.join(work, "build-*")):  # Windows loads the DLLs next to the exe first
         os.rename(b, b + ".built")  # the runs must find the libraries of their own copies, never by an rpath into the build folder
     data = ""
     print(f"{platform.platform()}, {os.cpu_count()} logical CPUs", flush=True)

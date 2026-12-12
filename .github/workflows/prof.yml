@@ -1,4 +1,4 @@
-# TEMPORARY: why decimateMesh is slower with GCC than with Clang on Linux: one-thread timing tree and perf profile of both.
+# TEMPORARY: why decimateMesh is slower with GCC than with Clang on Linux: one-thread perf profile of decimateMesh only, both compilers.
 # Lives only on the orphan branch ab/dec-gcc; delete the branch afterwards.
 name: TMP decimate GCC vs Clang profile
 
@@ -44,7 +44,9 @@ jobs:
           mkdir -p results/annotate
           for k in gcc clang; do
             d=$RUNNER_TEMP/decpf/PR-$k
-            DEC_THREADS=1 LD_LIBRARY_PATH=$d/bin:$d/lib $PERF record -F 999 -o perf-$k.data -- $d/bin/dec "sphere:8" 1600000 1 1:p:1 > /dev/null 2>&1
+            rm -f ctl ack; mkfifo ctl ack
+            # dec enables the events only around decimateMesh, so the sphere generation is not in the profile
+            DEC_PERF_CTL=$PWD/ctl DEC_PERF_ACK=$PWD/ack DEC_THREADS=1 LD_LIBRARY_PATH=$d/bin:$d/lib               $PERF record -F 999 -D -1 --control=fifo:ctl,ack -o perf-$k.data -- $d/bin/dec "sphere:8" 1600000 1 1:p:1
             echo "== $k"
             $PERF report -i perf-$k.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^#" | grep -v "^$" | head -40 || true
             $PERF annotate -i perf-$k.data --stdio 2>/dev/null | head -30000 > results/annotate/$k.txt || true

@@ -39,6 +39,26 @@ static double cpuSec() { rusage u{}; getrusage( RUSAGE_SELF, &u ); return u.ru_u
 using namespace MR;
 using clk = std::chrono::steady_clock;
 
+// with perf record --control=fifo:<DEC_PERF_CTL>,<DEC_PERF_ACK> -D -1: profiles only the decimation
+static void perfControl( const char * cmd )
+{
+    const char * ctl = std::getenv( "DEC_PERF_CTL" );
+    const char * ack = std::getenv( "DEC_PERF_ACK" );
+    if ( !ctl || !ack )
+        return;
+    if ( FILE * f = std::fopen( ctl, "w" ) )
+    {
+        std::fputs( cmd, f );
+        std::fclose( f );
+    }
+    if ( FILE * f = std::fopen( ack, "r" ) )
+    {
+        char buf[16];
+        (void)std::fgets( buf, sizeof( buf ), f );
+        std::fclose( f );
+    }
+}
+
 // DEC_AFFINITY = hex mask of the logical processors to run on (the P-cores of a hybrid CPU); also opts out of power throttling,
 // which moves a long single-threaded run of a service's child process to the E-cores
 static void pinProcess()
@@ -171,7 +191,9 @@ int main( int argc, char ** argv )
                 if ( p >= 0.92f && t092 < 0 ) t092 = t;
                 return true;
             };
+            perfControl( "enable\n" );
             auto dr = decimateMesh( m, ds );
+            perfControl( "disable\n" );
             const double sec = std::chrono::duration<double>( clk::now() - s0 ).count() - tPackOpt;
             v.best = std::min( v.best, sec );
             v.sum += sec;

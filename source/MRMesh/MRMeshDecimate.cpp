@@ -46,7 +46,12 @@ struct QueueElement
     } x;
     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
     std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
+#ifdef __clang__
+    /// asPair() < r.asPair() without data-dependent branches: faster with Clang, but slower with MSVC and GCC
+    bool operator < ( const QueueElement & r ) const { return ( c > r.c ) | ( ( c == r.c ) & ( x.uedgeId < r.x.uedgeId ) ); }
+#else
     bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
+#endif
     static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
 };
 static_assert( sizeof( QueueElement ) == 8 );

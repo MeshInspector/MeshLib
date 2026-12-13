@@ -1,0 +1,35 @@
+diff --git a/cmake/Modules/CompilerOptions.cmake b/cmake/Modules/CompilerOptions.cmake
+index 6240bba07..b40157144 100644
+--- a/cmake/Modules/CompilerOptions.cmake
++++ b/cmake/Modules/CompilerOptions.cmake
+@@ -142,15 +142,6 @@ ENDIF()
+ 
+ IF(MSVC)
+   add_definitions(-DUNICODE -D_UNICODE)
+-  # Set _ITERATOR_DEBUG_LEVEL based on vcpkg triplet
+-  # default val is 0 for backward compatibility
+-  IF(DEFINED VCPKG_TARGET_TRIPLET AND VCPKG_TARGET_TRIPLET MATCHES ".*iterator-debug.*")
+-    add_definitions(-D_ITERATOR_DEBUG_LEVEL=2)
+-    add_definitions(-DMR_ITERATOR_DEBUG_LEVEL=2)
+-  ELSE()
+-    add_definitions(-D_ITERATOR_DEBUG_LEVEL=0)
+-    add_definitions(-DMR_ITERATOR_DEBUG_LEVEL=0)
+-  ENDIF()
+ ENDIF()
+ 
+ IF(NOT MSVC)
+diff --git a/source/MRMesh/config_dist.h b/source/MRMesh/config_dist.h
+new file mode 100644
+index 000000000..1882a3e24
+--- /dev/null
++++ b/source/MRMesh/config_dist.h
+@@ -0,0 +1,9 @@
++#pragma once
++
++// vcpkg builds MeshLib with the _ITERATOR_DEBUG_LEVEL of the triplet, as its other libraries:
++// MSVC's default 2 in the debug binaries, which code compiled with _DEBUG links, and 0 in the release ones
++#ifdef _DEBUG
++#define MR_ITERATOR_DEBUG_LEVEL 2
++#else
++#define MR_ITERATOR_DEBUG_LEVEL 0
++#endif

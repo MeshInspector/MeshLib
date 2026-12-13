@@ -2,9 +2,7 @@ diff --git a/cmake/Modules/CompilerOptions.cmake b/cmake/Modules/CompilerOptions
 index 6240bba07..b40157144 100644
 --- a/cmake/Modules/CompilerOptions.cmake
 +++ b/cmake/Modules/CompilerOptions.cmake
-@@ -142,15 +142,6 @@ ENDIF()
- 
- IF(MSVC)
+@@ -144,11 +144,2 @@ ENDIF()
    add_definitions(-DUNICODE -D_UNICODE)
 -  # Set _ITERATOR_DEBUG_LEVEL based on vcpkg triplet
 -  # default val is 0 for backward compatibility
@@ -16,8 +14,6 @@ index 6240bba07..b40157144 100644
 -    add_definitions(-DMR_ITERATOR_DEBUG_LEVEL=0)
 -  ENDIF()
  ENDIF()
- 
- IF(NOT MSVC)
 diff --git a/source/MRMesh/config_dist.h b/source/MRMesh/config_dist.h
 new file mode 100644
 index 000000000..1882a3e24

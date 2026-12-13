@@ -7,6 +7,7 @@
 #include "MRFastInt.h"
 #include "MRHighPrecision.h"
 #include "MRVector2.h"
+#include "MRVector4.h"
 #include "MRBox.h"
 #include "MRDivRound.h"
 #include <optional>
@@ -154,10 +155,137 @@ std::optional<bool> segmentIntersectionOrderDegenerate( const PerturbationStages
     }, M );
 }
 
-/// the same from the terms of degrees not above M, which are enough for most inputs, or else from all terms
-template <std::int64_t M>
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs )
+/// the determinant of the matrix with the given rows, which is orient3dVolume( a, b, c, d ) for the rows ( point, 1 );
+/// its 2x2 minors of two rows are exact in 64 bits for the points within the range of ConvertToIntVector and unit axes
+FastInt128 det4( const Vector4i64 & a, const Vector4i64 & b, const Vector4i64 & c, const Vector4i64 & d )
 {
+    auto minor2 = []( const Vector4i64 & p, const Vector4i64 & q, int i, int j ) { return Int64Mul128( p[i] * q[j] - p[j] * q[i] ); };
+    return minor2( a, b, 0, 1 ) * minor2( c, d, 2, 3 ) - minor2( a, b, 0, 2 ) * minor2( c, d, 1, 3 ) + minor2( a, b, 0, 3 ) * minor2( c, d, 1, 2 )
+         + minor2( a, b, 1, 2 ) * minor2( c, d, 0, 3 ) - minor2( a, b, 1, 3 ) * minor2( c, d, 0, 2 ) + minor2( a, b, 2, 3 ) * minor2( c, d, 0, 1 );
+}
+
+/// the sign of the leading term of nom = taOrg * tbDest - tbOrg * taDest of the perturbed points (s=01, ta=234, tb=567), whose exact value is zero,
+/// or 0 if it is not among the first maxTerms terms;
+/// a volume is affine in every its point, so the coefficient of nom at a degree of eps is nom with some points replaced by the axes z, y, x
+/// (see PointDegree), summed over the ways to get that degree from two copies of a vertex shared by ta and tb
+int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
+{
+    // the replacements of a point: 0 - none, 1, 2, 3 - axes z, y, x with the weights 1, 3, 9;
+    // the replacements of two copies of a shared vertex in the order of increasing sum of weights: 0, 1, 2, 3, 4, 6, 9, 10, 12, 18
+    struct SharedOption
+    {
+        int num;
+        int copies[2][2];
+    };
+    static constexpr SharedOption sharedOptions[10] =
+    {
+        { 1, { { 0, 0 } } }, { 2, { { 1, 0 }, { 0, 1 } } }, { 1, { { 1, 1 } } }, { 2, { { 2, 0 }, { 0, 2 } } }, { 2, { { 1, 2 }, { 2, 1 } } },
+        { 1, { { 2, 2 } } }, { 2, { { 3, 0 }, { 0, 3 } } }, { 2, { { 1, 3 }, { 3, 1 } } }, { 2, { { 2, 3 }, { 3, 2 } } }, { 1, { { 3, 3 } } }
+    };
+
+    // distinct ids in the increasing order, that is of decreasing perturbation
+    struct Rank
+    {
+        int pts[2];
+        int numPts;
+    };
+    int order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    for ( int i = 1; i < 8; ++i )
+        for ( int j = i; j > 0 && vs[order[j]].id < vs[order[j - 1]].id; --j )
+            std::swap( order[j], order[j - 1] );
+    Rank ranks[8];
+    int numRanks = 0;
+    int sharedRanks[2] = {}, numShared = 0;
+    for ( int i = 0; i < 8; ++i )
+    {
+        if ( i > 0 && vs[order[i]].id == vs[order[i - 1]].id )
+        {
+            assert( numShared < 2 && ranks[numRanks - 1].numPts == 1 );
+            ranks[numRanks - 1].pts[1] = order[i];
+            ranks[numRanks - 1].numPts = 2;
+            sharedRanks[numShared++] = numRanks - 1;
+        }
+        else
+            ranks[numRanks++] = { { order[i], -1 }, 1 };
+    }
+
+    Vector4i64 h[8];
+    auto replace = [&]( int n, int axis )
+    {
+        h[n] = axis == 0 ? Vector4i64( vs[n].pt.x, vs[n].pt.y, vs[n].pt.z, 1 ) : Vector4i64( axis == 3, axis == 2, axis == 1, 0 );
+    };
+    for ( int n = 0; n < 8; ++n )
+        replace( n, 0 );
+    auto nom = [&]
+    {
+        return Int128Mul256( det4( h[2], h[3], h[4], h[0] ) ) * Int128Mul256( det4( h[5], h[6], h[7], h[1] ) )
+             - Int128Mul256( det4( h[5], h[6], h[7], h[0] ) ) * Int128Mul256( det4( h[2], h[3], h[4], h[1] ) );
+    };
+
+    // the options of all ranks are the digits of a number, which grows together with the degree
+    int digits[8] = {};
+    for ( int t = 0; t < maxTerms; ++t )
+    {
+        int k = 0;
+        for ( ; k < numRanks && digits[k] + 1 == ( ranks[k].numPts == 1 ? 4 : 10 ); ++k )
+        {
+            digits[k] = 0;
+            for ( int i = 0; i < ranks[k].numPts; ++i )
+                replace( ranks[k].pts[i], 0 );
+        }
+        if ( k == numRanks )
+            break;
+        ++digits[k];
+        if ( ranks[k].numPts == 1 )
+            replace( ranks[k].pts[0], digits[k] );
+
+        FastInt256 coeff;
+        if ( numShared == 0 )
+            coeff = nom();
+        else
+        {
+            coeff = FastInt256( 0 );
+            const auto & r0 = ranks[sharedRanks[0]];
+            const auto & o0 = sharedOptions[digits[sharedRanks[0]]];
+            for ( int i0 = 0; i0 < o0.num; ++i0 )
+            {
+                replace( r0.pts[0], o0.copies[i0][0] );
+                replace( r0.pts[1], o0.copies[i0][1] );
+                if ( numShared == 1 )
+                {
+                    coeff += nom();
+                    continue;
+                }
+                const auto & r1 = ranks[sharedRanks[1]];
+                const auto & o1 = sharedOptions[digits[sharedRanks[1]]];
+                for ( int i1 = 0; i1 < o1.num; ++i1 )
+                {
+                    replace( r1.pts[0], o1.copies[i1][0] );
+                    replace( r1.pts[1], o1.copies[i1][1] );
+                    coeff += nom();
+                }
+            }
+        }
+        if ( coeff != 0 )
+            return coeff > 0 ? 1 : -1;
+    }
+    return 0;
+}
+
+/// the same from the first terms of nom found directly, which are enough for most inputs, or else from the polynomials:
+/// first with the terms of degrees not above M, then with all terms; v are the exact volumes
+template <std::int64_t M>
+bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v )
+{
+    // if all exact volumes are zero then the terms of nom with one replaced point are zero as well, and the leading term is rarely among the first ones
+    constexpr int cMaxDirectTerms = 16;
+    const bool tryDirect = v.taOrg != 0 || v.taDest != 0 || v.tbOrg != 0 || v.tbDest != 0;
+    if ( const int nomSign = tryDirect ? leadingNomSign( vs, cMaxDirectTerms ) : 0 )
+    {
+        // the denominator is negative if s[0] is on different sides of ta and tb
+        const bool sameSide = orient3d( { vs[2], vs[3], vs[4], vs[0] } ) == orient3d( { vs[5], vs[6], vs[7], vs[0] } );
+        return ( nomSign > 0 ) == sameSide;
+    }
     const auto ps = perturbationStages( vs );
     if ( const auto res = segmentIntersectionOrderDegenerate<M>( ps ) )
         return *res;
@@ -366,7 +494,7 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords, 8> & vs )
         return *sideB == ( v.taDest != 0 ? v.taDest > 0 : orient3dDegenerate( vs[2], vs[3], vs[4], vs[1] ) ); // tb is on one side of ta's plane
 
     // triangles ta and tb intersect one another
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs, v );
 }
 
 bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & vs )
@@ -406,7 +534,7 @@ bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & 
         return *sideA == o0; // ta is on one side of pb
 
     // pb is infinite, so even if all its three points are on one side of ta, pb can cross s on either side of s^ta
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs, v );
 }
 
 ConvertToIntVector getToIntConverter( const Box3d& box )

@@ -6,9 +6,13 @@ if(EMSCRIPTEN)
   find_dependency(draco)
   find_dependency(LAZPERF)
   find_dependency(Freetype)
-  # linked by target only if their configs were found at build time
-  find_package(tinyxml2 CONFIG QUIET)
-  find_package(libjpeg-turbo CONFIG QUIET)
+  # only if MRIOExtras was linked with the targets of these packages
+  if(@MRIOEXTRAS_TINYXML2_TARGET_LINKED@)
+    find_dependency(tinyxml2 CONFIG)
+  endif()
+  if(@MRIOEXTRAS_JPEG_TURBO_TARGET_LINKED@)
+    find_dependency(libjpeg-turbo CONFIG)
+  endif()
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/MRIOExtrasTargets.cmake")

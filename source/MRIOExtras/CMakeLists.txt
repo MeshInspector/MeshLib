@@ -34,10 +34,15 @@ target_link_libraries(${PROJECT_NAME}
     MRMesh
 )
 
+# whether the CMake targets of these packages are linked, for MRIOExtrasConfig.cmake
+set(MRIOEXTRAS_TINYXML2_TARGET_LINKED OFF)
+set(MRIOEXTRAS_JPEG_TURBO_TARGET_LINKED OFF)
+
 IF(NOT MRIOEXTRAS_NO_XML)
   find_package(tinyxml2 CONFIG QUIET)
   IF(TARGET tinyxml2::tinyxml2)
     target_link_libraries(${PROJECT_NAME} PRIVATE tinyxml2::tinyxml2)
+    set(MRIOEXTRAS_TINYXML2_TARGET_LINKED ON)
   ELSE()
     target_link_libraries(${PROJECT_NAME} PRIVATE tinyxml2)
   ENDIF()
@@ -79,8 +84,10 @@ IF(NOT MRIOEXTRAS_NO_JPEG)
     find_package(libjpeg-turbo CONFIG QUIET)
     IF(TARGET libjpeg-turbo::turbojpeg)
       target_link_libraries(${PROJECT_NAME} PRIVATE libjpeg-turbo::turbojpeg)
+      set(MRIOEXTRAS_JPEG_TURBO_TARGET_LINKED ON)
     ELSEIF(TARGET libjpeg-turbo::turbojpeg-static)
       target_link_libraries(${PROJECT_NAME} PRIVATE libjpeg-turbo::turbojpeg-static)
+      set(MRIOEXTRAS_JPEG_TURBO_TARGET_LINKED ON)
     ELSE()
       target_link_libraries(${PROJECT_NAME} PRIVATE turbojpeg)
     ENDIF()
@@ -167,8 +174,9 @@ install(
   DESTINATION "${MR_INCLUDE_DIR}/${PROJECT_NAME}"
 )
 
+configure_file(${PROJECT_NAME}Config.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake @ONLY)
 install(
-  FILES ${CMAKE_CURRENT_SOURCE_DIR}/${PROJECT_NAME}Config.cmake
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
   DESTINATION ${MR_CONFIG_DIR}
 )
 

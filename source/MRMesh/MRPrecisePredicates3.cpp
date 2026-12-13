@@ -10,6 +10,7 @@
 #include "MRVector4.h"
 #include "MRBox.h"
 #include "MRDivRound.h"
+#include <bit>
 #include <optional>
 
 namespace MR
@@ -165,10 +166,11 @@ FastInt128 det4( const Vector4i64 & a, const Vector4i64 & b, const Vector4i64 & 
 }
 
 /// the sign of the leading term of nom = taOrg * tbDest - tbOrg * taDest of the perturbed points (s=01, ta=234, tb=567), whose exact value is zero,
-/// or 0 if it is not among the first maxTerms terms;
+/// or 0 if it is not among the first maxTerms terms that are not zero by structure;
 /// a volume is affine in every its point, so the coefficient of nom at a degree of eps is nom with some points replaced by the axes z, y, x
-/// (see PointDegree), summed over the ways to get that degree from two copies of a vertex shared by ta and tb
-int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
+/// (see PointDegree), summed over the ways to get that degree from two copies of a vertex shared by ta and tb;
+/// a volume without replaced points keeps its exact value from v, so a product with such a zero volume is zero by structure
+int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v, int maxTerms )
 {
     // the replacements of a point: 0 - none, 1, 2, 3 - axes z, y, x with the weights 1, 3, 9;
     // the replacements of two copies of a shared vertex in the order of increasing sum of weights: 0, 1, 2, 3, 4, 6, 9, 10, 12, 18
@@ -210,21 +212,82 @@ int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
     }
 
     Vector4i64 h[8];
+    int axes[8] = {}; // the replacement of every point
+    unsigned replaced = 0; // bit n is set if point n is replaced by an axis
     auto replace = [&]( int n, int axis )
     {
         h[n] = axis == 0 ? Vector4i64( vs[n].pt.x, vs[n].pt.y, vs[n].pt.z, 1 ) : Vector4i64( axis == 3, axis == 2, axis == 1, 0 );
+        axes[n] = axis;
+        replaced = axis == 0 ? replaced & ~( 1u << n ) : replaced | ( 1u << n );
     };
     for ( int n = 0; n < 8; ++n )
         replace( n, 0 );
-    auto nom = [&]
-    {
-        return Int128Mul256( det4( h[2], h[3], h[4], h[0] ) ) * Int128Mul256( det4( h[5], h[6], h[7], h[1] ) )
-             - Int128Mul256( det4( h[5], h[6], h[7], h[0] ) ) * Int128Mul256( det4( h[2], h[3], h[4], h[1] ) );
-    };
 
-    // the options of all ranks are the digits of a number, which grows together with the degree
+    // the volumes taOrg, taDest, tbOrg, tbDest: their points, the same as a bit mask, and their exact values
+    static constexpr int cVolPts[4][4] = { { 2, 3, 4, 0 }, { 2, 3, 4, 1 }, { 5, 6, 7, 0 }, { 5, 6, 7, 1 } };
+    static constexpr unsigned cVolMasks[4] = { 0b00011101, 0b00011110, 0b11100001, 0b11100010 };
+    const FastInt128 exact[4] = { v.taOrg, v.taDest, v.tbOrg, v.tbDest };
+
+    // the volume with one point replaced by an axis is a component of its gradient by that point, found on first use:
+    // volume( a, b, c, d ) = ( a - d ) . ( ( b - d ) x ( c - d ) ) does not change if all points move together,
+    // so its gradient by a is ( b - d ) x ( c - d ), cyclic in a, b, c, and by d is ( c - a ) x ( b - a )
+    struct Gradient
+    {
+        FastInt128 c[3]; // by axes z, y, x
+        bool found = false;
+    };
+    Gradient grads[4][4];
+    auto gradient = [&]( int vol, int row ) -> const Gradient &
+    {
+        auto & g = grads[vol][row];
+        if ( g.found )
+            return g;
+        const int * p = cVolPts[vol];
+        auto diff = [&]( int i, int j ) { return Vector3i64( vs[p[i]].pt ) - Vector3i64( vs[p[j]].pt ); };
+        const auto u = row < 3 ? diff( ( row + 1 ) % 3, 3 ) : diff( 2, 0 );
+        const auto w = row < 3 ? diff( ( row + 2 ) % 3, 3 ) : diff( 1, 0 );
+        g.c[2] = Int64Mul128( u.y ) * Int64Mul128( w.z ) - Int64Mul128( u.z ) * Int64Mul128( w.y );
+        g.c[1] = Int64Mul128( u.z ) * Int64Mul128( w.x ) - Int64Mul128( u.x ) * Int64Mul128( w.z );
+        g.c[0] = Int64Mul128( u.x ) * Int64Mul128( w.y ) - Int64Mul128( u.y ) * Int64Mul128( w.x );
+        g.found = true;
+        return g;
+    };
+    auto volume = [&]( int vol ) -> FastInt128
+    {
+        const unsigned r = replaced & cVolMasks[vol];
+        if ( !r )
+            return exact[vol];
+        const int * p = cVolPts[vol];
+        if ( r & ( r - 1 ) ) // more than one replaced point
+            return det4( h[p[0]], h[p[1]], h[p[2]], h[p[3]] );
+        const int n = std::countr_zero( r );
+        const int row = p[0] == n ? 0 : p[1] == n ? 1 : p[2] == n ? 2 : 3;
+        return gradient( vol, row ).c[axes[n] - 1];
+    };
+    auto product = [&]( int vol0, int vol1 )
+    {
+        const auto x = volume( vol0 );
+        if ( x == 0 )
+            return FastInt256( 0 );
+        const auto y = volume( vol1 );
+        if ( y == 0 )
+            return FastInt256( 0 );
+        return Int128Mul256( x ) * Int128Mul256( y );
+    };
+    auto nom = [&] { return product( 0, 3 ) - product( 2, 1 ); };
+
+    // whether nom is zero by structure: each of its products has a volume without replaced points and with zero exact value
+    auto zeroProduct = [&]( int vol0, int vol1 )
+    {
+        return ( !( replaced & cVolMasks[vol0] ) && exact[vol0] == 0 ) || ( !( replaced & cVolMasks[vol1] ) && exact[vol1] == 0 );
+    };
+    auto zeroNom = [&] { return zeroProduct( 0, 3 ) && zeroProduct( 2, 1 ); };
+
+    // the options of all ranks are the digits of a number, which grows together with the degree;
+    // the terms that are zero by structure are skipped without counting, but not more than cMaxSkips of them
+    constexpr int cMaxSkips = 256;
     int digits[8] = {};
-    for ( int t = 0; t < maxTerms; ++t )
+    for ( int t = 0, skips = 0; t < maxTerms && skips < cMaxSkips; )
     {
         int k = 0;
         for ( ; k < numRanks && digits[k] + 1 == ( ranks[k].numPts == 1 ? 4 : 10 ); ++k )
@@ -239,12 +302,19 @@ int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
         if ( ranks[k].numPts == 1 )
             replace( ranks[k].pts[0], digits[k] );
 
-        FastInt256 coeff;
+        FastInt256 coeff( 0 );
+        bool zero = true; // whether all summands of the term are zero by structure
+        auto add = [&]
+        {
+            if ( zeroNom() )
+                return;
+            zero = false;
+            coeff += nom();
+        };
         if ( numShared == 0 )
-            coeff = nom();
+            add();
         else
         {
-            coeff = FastInt256( 0 );
             const auto & r0 = ranks[sharedRanks[0]];
             const auto & o0 = sharedOptions[digits[sharedRanks[0]]];
             for ( int i0 = 0; i0 < o0.num; ++i0 )
@@ -253,7 +323,7 @@ int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
                 replace( r0.pts[1], o0.copies[i0][1] );
                 if ( numShared == 1 )
                 {
-                    coeff += nom();
+                    add();
                     continue;
                 }
                 const auto & r1 = ranks[sharedRanks[1]];
@@ -262,10 +332,16 @@ int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
                 {
                     replace( r1.pts[0], o1.copies[i1][0] );
                     replace( r1.pts[1], o1.copies[i1][1] );
-                    coeff += nom();
+                    add();
                 }
             }
         }
+        if ( zero )
+        {
+            ++skips;
+            continue;
+        }
+        ++t;
         if ( coeff != 0 )
             return coeff > 0 ? 1 : -1;
     }
@@ -280,7 +356,7 @@ bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> 
     // if all exact volumes are zero then the terms of nom with one replaced point are zero as well, and the leading term is rarely among the first ones
     constexpr int cMaxDirectTerms = 16;
     const bool tryDirect = v.taOrg != 0 || v.taDest != 0 || v.tbOrg != 0 || v.tbDest != 0;
-    if ( const int nomSign = tryDirect ? leadingNomSign( vs, cMaxDirectTerms ) : 0 )
+    if ( const int nomSign = tryDirect ? leadingNomSign( vs, v, cMaxDirectTerms ) : 0 )
     {
         // the denominator is negative if s[0] is on different sides of ta and tb
         const bool sameSide = orient3d( { vs[2], vs[3], vs[4], vs[0] } ) == orient3d( { vs[5], vs[6], vs[7], vs[0] } );

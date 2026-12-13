@@ -106,8 +106,8 @@ std::int64_t area( const Vector2i & a, const Vector2i & b, const Vector2i & c )
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 given by exact coordinates,
-/// or nullopt if the intersection points coincide exactly
-std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs )
+/// or nullopt if the intersection points coincide exactly, then allAreasZero tells whether both ends of s are on the lines of sa and sb
+std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs, bool & allAreasZero )
 {
     // res = ( ccw(sa,s[0])*ccw(sb,s[1])   -   ccw(sb,s[0])*ccw(sa,s[1]) ) /
     //       ( ccw(sa,s[0])-ccw(sa,s[1]) ) * ( ccw(sb,s[0])-ccw(sb,s[1]) )
@@ -121,7 +121,10 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 
     const auto nomSimple = Int64Mul128( areaSaOrg ) * Int64Mul128( areaSbDest ) - Int64Mul128( areaSbOrg ) * Int64Mul128( areaSaDest );
     if ( nomSimple == 0 )
+    {
+        allAreasZero = !areaSaOrg && !areaSaDest && !areaSbOrg && !areaSbDest;
         return {};
+    }
 
     bool res = nomSimple > 0;
     assert( areaSaOrg || areaSaDest );
@@ -134,8 +137,9 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
-/// resolved by simulation-of-simplicity; all six points must have distinct ids
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
+/// resolved by simulation-of-simplicity from the terms of nom found one by one, which is fast if the leading term is among the first ones;
+/// all six points must have distinct ids
+bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
 {
     // points in the order of increasing id, that is of decreasing perturbation
     int order[6] = { 0, 1, 2, 3, 4, 5 };
@@ -177,6 +181,37 @@ bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6>
             return ( nom > 0 ) == sameSide;
         }
     }
+}
+
+/// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
+/// resolved by simulation-of-simplicity from the polynomials of the perturbed areas;
+/// the caller must have checked that neither segment is on one side of the other's line, which is only needed if all four exact areas are zero
+bool segmentIntersectionOrderByPolynomials( const std::array<PreciseVertCoords2, 6> & vs )
+{
+    const auto ds = getPointDegrees( vs );
+
+    // 984 was found by an exhaustive search over all inputs with the points on 3x3 grid and all orders of ids;
+    // if it is not enough then we will get assert violation on nomSign below, and increase the value
+    constexpr int MaxD = 984;
+    const auto polySaOrg  = ccwPoly<MaxD>( ds[2], ds[3], ds[0], 3 );
+    const auto polySaDest = ccwPoly<MaxD>( ds[2], ds[3], ds[1], 3 );
+    assert( !polySaOrg.empty() || !polySaDest.empty() );
+    assert( polySaOrg.empty() || polySaDest.empty() || polySaOrg.isPositive() != polySaDest.isPositive() );
+    const bool posSaOrg = polySaOrg.empty() ? !polySaDest.isPositive() : polySaOrg.isPositive();
+
+    const auto polySbOrg  = ccwPoly<MaxD>( ds[4], ds[5], ds[0], 3 );
+    const auto polySbDest = ccwPoly<MaxD>( ds[4], ds[5], ds[1], 3 );
+    assert( !polySbOrg.empty() || !polySbDest.empty() );
+    assert( polySbOrg.empty() || polySbDest.empty() || polySbOrg.isPositive() != polySbDest.isPositive() );
+    const bool posSbOrg = polySbOrg.empty() ? !polySbDest.isPositive() : polySbOrg.isPositive();
+
+    // the sign of the leading term of nom = polySaOrg * polySbDest - polySbOrg * polySaDest, whose zero-degree coefficient is nomSimple == 0
+    const int nomSign = signOfProductsDiff<Int64Mul128>( polySaOrg, polySbDest, polySbOrg, polySaDest );
+    assert( nomSign != 0 );
+    bool res = nomSign > 0;
+    if ( posSaOrg != posSbOrg ) // denominator is negative
+        res = !res;
+    return res;
 }
 
 } // anonymous namespace
@@ -449,7 +484,8 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[2], vs[3] } ) );
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[4], vs[5] } ) );
 
-    if ( auto res = segmentIntersectionOrderExact( vs ) )
+    bool allAreasZero = false;
+    if ( auto res = segmentIntersectionOrderExact( vs, allAreasZero ) )
         return *res;
 
     // the intersection points coincide exactly, and the perturbation of the points decides;
@@ -473,7 +509,27 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
         return ccw( { vs[2], vs[3], secondPointB } ) == ccw( { vs[2], vs[3], vs[1] } );
     }
 
-    return segmentIntersectionOrderDegenerate( vs );
+    // every term of nom with one moved point has an exact area as a factor, so the first terms decide only if an area is not zero
+    if ( !allAreasZero )
+        return segmentIntersectionOrderByTerms( vs );
+
+    // both ends of s are on the lines of sa and sb
+    const bool a1 = ccw( { vs[4], vs[5], vs[2] } );
+    if ( a1 == ccw( { vs[4], vs[5], vs[3] } ) )
+    {
+        // all a-points are on one side of sb
+        return a1 == ccw( { vs[4], vs[5], vs[0] } );
+    }
+
+    const bool b1 = ccw( { vs[2], vs[3], vs[4] } );
+    if ( b1 == ccw( { vs[2], vs[3], vs[5] } ) )
+    {
+        // all b-points are on one side of sa
+        return b1 == ccw( { vs[2], vs[3], vs[1] } );
+    }
+
+    // segments sa and sb intersect one another
+    return segmentIntersectionOrderByPolynomials( vs );
 }
 
 namespace

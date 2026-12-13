@@ -106,8 +106,8 @@ std::int64_t area( const Vector2i & a, const Vector2i & b, const Vector2i & c )
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 given by exact coordinates,
-/// or nullopt if the intersection points coincide exactly
-std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs )
+/// or nullopt if the intersection points coincide exactly, then allAreasZero tells whether both ends of s are on the lines of sa and sb
+std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs, bool & allAreasZero )
 {
     // res = ( ccw(sa,s[0])*ccw(sb,s[1])   -   ccw(sb,s[0])*ccw(sa,s[1]) ) /
     //       ( ccw(sa,s[0])-ccw(sa,s[1]) ) * ( ccw(sb,s[0])-ccw(sb,s[1]) )
@@ -121,7 +121,10 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 
     const auto nomSimple = Int64Mul128( areaSaOrg ) * Int64Mul128( areaSbDest ) - Int64Mul128( areaSbOrg ) * Int64Mul128( areaSaDest );
     if ( nomSimple == 0 )
+    {
+        allAreasZero = !areaSaOrg && !areaSaDest && !areaSbOrg && !areaSbDest;
         return {};
+    }
 
     bool res = nomSimple > 0;
     assert( areaSaOrg || areaSaDest );
@@ -181,7 +184,8 @@ bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & 
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
-/// resolved by simulation-of-simplicity from the polynomials of the perturbed areas; the caller must have checked that neither segment is on one side of the other's line
+/// resolved by simulation-of-simplicity from the polynomials of the perturbed areas;
+/// the caller must have checked that neither segment is on one side of the other's line, which is only needed if all four exact areas are zero
 bool segmentIntersectionOrderByPolynomials( const std::array<PreciseVertCoords2, 6> & vs )
 {
     const auto ds = getPointDegrees( vs );
@@ -480,7 +484,8 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[2], vs[3] } ) );
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[4], vs[5] } ) );
 
-    if ( auto res = segmentIntersectionOrderExact( vs ) )
+    bool allAreasZero = false;
+    if ( auto res = segmentIntersectionOrderExact( vs, allAreasZero ) )
         return *res;
 
     // the intersection points coincide exactly, and the perturbation of the points decides;
@@ -505,8 +510,7 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     }
 
     // every term of nom with one moved point has an exact area as a factor, so the first terms decide only if an area is not zero
-    auto exactArea = [&]( int a, int b, int c ) { return area( vs[a].pt, vs[b].pt, vs[c].pt ); };
-    if ( exactArea( 2, 3, 0 ) != 0 || exactArea( 2, 3, 1 ) != 0 || exactArea( 4, 5, 0 ) != 0 || exactArea( 4, 5, 1 ) != 0 )
+    if ( !allAreasZero )
         return segmentIntersectionOrderByTerms( vs );
 
     // both ends of s are on the lines of sa and sb

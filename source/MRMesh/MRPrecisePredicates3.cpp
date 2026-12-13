@@ -273,12 +273,14 @@ int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, int maxTerms )
 }
 
 /// the same from the first terms of nom found directly, which are enough for most inputs, or else from the polynomials:
-/// first with the terms of degrees not above M, then with all terms
+/// first with the terms of degrees not above M, then with all terms; v are the exact volumes
 template <std::int64_t M>
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs )
+bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v )
 {
+    // if all exact volumes are zero then the terms of nom with one replaced point are zero as well, and the leading term is rarely among the first ones
     constexpr int cMaxDirectTerms = 16;
-    if ( const int nomSign = leadingNomSign( vs, cMaxDirectTerms ) )
+    const bool tryDirect = v.taOrg != 0 || v.taDest != 0 || v.tbOrg != 0 || v.tbDest != 0;
+    if ( const int nomSign = tryDirect ? leadingNomSign( vs, cMaxDirectTerms ) : 0 )
     {
         // the denominator is negative if s[0] is on different sides of ta and tb
         const bool sameSide = orient3d( { vs[2], vs[3], vs[4], vs[0] } ) == orient3d( { vs[5], vs[6], vs[7], vs[0] } );
@@ -492,7 +494,7 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords, 8> & vs )
         return *sideB == ( v.taDest != 0 ? v.taDest > 0 : orient3dDegenerate( vs[2], vs[3], vs[4], vs[1] ) ); // tb is on one side of ta's plane
 
     // triangles ta and tb intersect one another
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs, v );
 }
 
 bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & vs )
@@ -532,7 +534,7 @@ bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & 
         return *sideA == o0; // ta is on one side of pb
 
     // pb is infinite, so even if all its three points are on one side of ta, pb can cross s on either side of s^ta
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs, v );
 }
 
 ConvertToIntVector getToIntConverter( const Box3d& box )

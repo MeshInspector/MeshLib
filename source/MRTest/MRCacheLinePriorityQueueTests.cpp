@@ -159,8 +159,8 @@ TEST( MRMesh, CacheLinePriorityQueueParallelRestore )
 {
     // enough elements for restoreHeap() to work in parallel, and the last line of children is not full
     using Q = CacheLinePriorityQueue<Elem>;
-    const size_t n = Q::cMinParallelRestoreSize + 12345;
-    auto make = [n]
+    static constexpr size_t n = Q::cMinParallelRestoreSize + 12345;
+    auto make = []
     {
         Vector<Elem> v;
         v.reserve( n + Q::cPad );

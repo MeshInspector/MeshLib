@@ -134,33 +134,49 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
-/// resolved by simulation-of-simplicity; the caller must have checked that neither segment is on one side of the other's line
+/// resolved by simulation-of-simplicity; all six points must have distinct ids
 bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
 {
-    const auto ds = getPointDegrees( vs );
+    // points in the order of increasing id, that is of decreasing perturbation
+    int order[6] = { 0, 1, 2, 3, 4, 5 };
+    for ( int i = 1; i < 6; ++i )
+        for ( int j = i; j > 0 && vs[order[j]].id < vs[order[j - 1]].id; --j )
+            std::swap( order[j], order[j - 1] );
 
-    // 984 was found by an exhaustive search over all inputs with the points on 3x3 grid and all orders of ids;
-    // if it is not enough then we will get assert violation on nomSign below, and increase the value
-    constexpr int MaxD = 984;
-    const auto polySaOrg  = ccwPoly<MaxD>( ds[2], ds[3], ds[0], 3 );
-    const auto polySaDest = ccwPoly<MaxD>( ds[2], ds[3], ds[1], 3 );
-    assert( !polySaOrg.empty() || !polySaDest.empty() );
-    assert( polySaOrg.empty() || polySaDest.empty() || polySaOrg.isPositive() != polySaDest.isPositive() );
-    const bool posSaOrg = polySaOrg.empty() ? !polySaDest.isPositive() : polySaOrg.isPositive();
+    // homogeneous coordinates, where area( a, b, c ) = mixed( a, b, c ), and its derivative by y or x of a point is the area with the point replaced by the axis
+    auto point = [&]( int n ) { return Vector3i64( vs[n].pt.x, vs[n].pt.y, 1 ); };
+    Vector3i64 h[6];
+    for ( int n = 0; n < 6; ++n )
+        h[n] = point( n );
 
-    const auto polySbOrg  = ccwPoly<MaxD>( ds[4], ds[5], ds[0], 3 );
-    const auto polySbDest = ccwPoly<MaxD>( ds[4], ds[5], ds[1], 3 );
-    assert( !polySbOrg.empty() || !polySbDest.empty() );
-    assert( polySbOrg.empty() || polySbDest.empty() || polySbOrg.isPositive() != polySbDest.isPositive() );
-    const bool posSbOrg = polySbOrg.empty() ? !polySbDest.isPositive() : polySbOrg.isPositive();
+    // nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest is affine in every point, and the point of rank k gets eps^(9^k) in y and eps^(3*9^k) in x,
+    // so the coefficient of nom at every degree of eps is nom with some points replaced by the axes: by y for digit 1 and by x for digit 2
+    // of a ternary number, which grows together with the degree
+    int digits[6] = {};
+    for ( ;; )
+    {
+        int k = 0;
+        for ( ; k < 6 && digits[k] == 2; ++k )
+        {
+            digits[k] = 0;
+            h[order[k]] = point( order[k] );
+        }
+        if ( k == 6 )
+        {
+            assert( false );
+            return false;
+        }
+        h[order[k]] = ++digits[k] == 1 ? Vector3i64( 0, 1, 0 ) : Vector3i64( 1, 0, 0 );
 
-    // the sign of the leading term of nom = polySaOrg * polySbDest - polySbOrg * polySaDest, whose zero-degree coefficient is nomSimple == 0
-    const int nomSign = signOfProductsDiff<Int64Mul128>( polySaOrg, polySbDest, polySbOrg, polySaDest );
-    assert( nomSign != 0 );
-    bool res = nomSign > 0;
-    if ( posSaOrg != posSbOrg ) // denominator is negative
-        res = !res;
-    return res;
+        const auto nom = Int64Mul128( mixed( h[2], h[3], h[0] ) ) * Int64Mul128( mixed( h[4], h[5], h[1] ) )
+                       - Int64Mul128( mixed( h[4], h[5], h[0] ) ) * Int64Mul128( mixed( h[2], h[3], h[1] ) );
+        if ( nom != 0 )
+        {
+            // the denominator is negative if s[0] is on different sides of sa and sb
+            const bool sameSide = ccw( { vs[2], vs[3], vs[0] } ) == ccw( { vs[4], vs[5], vs[0] } );
+            return ( nom > 0 ) == sameSide;
+        }
+    }
 }
 
 } // anonymous namespace
@@ -455,25 +471,6 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
         auto secondPointB = ( sharedPoint.id == vs[4].id ) ? vs[5] : vs[4];
         assert( secondPointB.id != vs[2].id && secondPointB.id != vs[3].id ); // the case when both segments share all 2 points is not valid
         return ccw( { vs[2], vs[3], secondPointB } ) == ccw( { vs[2], vs[3], vs[1] } );
-    }
-    else
-    {
-        // segments sa and sb have no shared points
-        const bool a1 = ccw( { vs[4], vs[5], vs[2] } );
-        if ( a1 == ccw( { vs[4], vs[5], vs[3] } ) )
-        {
-            // all a-points are on one side of sb
-            return a1 == ccw( { vs[4], vs[5], vs[0] } );
-        }
-
-        const bool b1 = ccw( { vs[2], vs[3], vs[4] } );
-        if ( b1 == ccw( { vs[2], vs[3], vs[5] } ) )
-        {
-            // all b-points are on one side of sa
-            return b1 == ccw( { vs[2], vs[3], vs[1] } );
-        }
-
-        // segments sa and sb intersect one another, process it as general case
     }
 
     return segmentIntersectionOrderDegenerate( vs );

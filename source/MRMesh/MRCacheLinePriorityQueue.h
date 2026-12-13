@@ -170,9 +170,21 @@ void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
         {
             best = first;
             const size_t last = std::min( first + cArity, n );
+#if defined( _MSC_VER ) && !defined( __clang__ )
+            // MSVC is faster if the greatest child found so far is kept by value, not read again by its index
+            T bestVal = at_( first );
+            for ( size_t k = first + 1; k < last; ++k )
+            {
+                const T v = at_( k );
+                const bool greater = pred_( bestVal, v );
+                bestVal = greater ? v : bestVal;
+                best = greater ? k : best;
+            }
+#else
             for ( size_t k = first + 1; k < last; ++k )
                 if ( pred_( at_( best ), at_( k ) ) )
                     best = k;
+#endif
         }
         if ( !pred_( x, at_( best ) ) )
             break;

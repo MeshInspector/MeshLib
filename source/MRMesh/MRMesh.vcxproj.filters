@@ -1350,6 +1350,9 @@
     <ClInclude Include="MRRadiusCompensation.h">
       <Filter>Source Files\Gcode</Filter>
     </ClInclude>
+    <ClInclude Include="MRCacheLinePriorityQueue.h">
+      <Filter>Source Files\Basic</Filter>
+    </ClInclude>
     <ClInclude Include="MRPriorityQueue.h">
       <Filter>Source Files\Basic</Filter>
     </ClInclude>

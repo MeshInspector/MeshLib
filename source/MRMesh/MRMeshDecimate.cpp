@@ -77,6 +77,8 @@ private:
     const DecimateSettings & settings_;
     const DeloneSettings deloneSettings_;
     const float maxErrorSq_;
+    const float maxCollapsibleEdgeLenSq_;
+    const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -160,6 +162,7 @@ private:
     CollapseRes collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm );
 
     /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
+    /// none of its edges is longer than maxCollapsibleEdgeLen,
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
@@ -218,6 +221,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         .criticalTriAspectRatio = settings.criticalTriAspectRatio,
         .region = settings.region }
     , maxErrorSq_( sqr( settings.maxError ) )
+    , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
+    , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
 {
@@ -527,7 +532,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
                 errSq = deviationSqAfterFlip;
             }
         }
-        if ( ( edgeOp == EdgeOp::Flip || !settings_.adjustCollapse ) && errSq > maxErrorSq_ )
+        if ( ( edgeOp == EdgeOp::Flip || !settings_.adjustCollapse ) && errSq > maxKeySq_ )
             return true;
         found = true;
         resOp = edgeOp;
@@ -569,8 +574,11 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     if ( settings_.strategy == DecimateStrategy::MinimizeError )
     {
-        if ( earlyReturn( qf.c ) )
+        const bool collapsible = ( po - pd ).lengthSq() <= maxCollapsibleEdgeLenSq_;
+        if ( earlyReturn( collapsible ? qf.c : FLT_MAX ) )
             return res();
+        if ( !collapsible )
+            return {}; // a too long edge can only be flipped
     }
     if ( bdO && bdD )
         return {}; // both ends are fixed, so the edge can only be flipped
@@ -582,11 +590,13 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         settings_.adjustCollapse( ue, resC, pos );
         if ( bdO || bdD )
             pos = pos0; // a fixed end keeps its position
-        if ( resC > maxErrorSq_ )
+        if ( resC > maxKeySq_ )
             return {};
-        if ( outCollapseForm && pos != pos0 )
+        if ( pos != pos0 )
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && qf.c > maxErrorSq_ )
+        return {};
 
     // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
     if ( resC == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
@@ -714,7 +724,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     float maxOldAspectRatio = settings_.maxTriangleAspectRatio;
     float maxNewAspectRatio = 0;
     const float edgeLenSq = ( po - pd ).lengthSq();
-    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLen ), edgeLenSq );
+    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLenAfterCollapse ), edgeLenSq );
     float maxNewEdgeLenSq = 0;
 
     originNeis_.clear();
@@ -946,23 +956,25 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->test( x ); } ) )
         return;
 
-    // the error of collapsing all four vertices in one point; for ShortestEdgeFirst, maxError limits the length of collapsing edges instead
+    // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
     const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
     const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
     const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
     auto [q, pos] = sum( q01, p01, q23, p23 );
-    float errSq = q.c;
-    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst )
-    {
-        errSq = 0;
-        for ( EdgeId x : es )
-            errSq = std::max( errSq, mesh_.edgeLengthSq( x ) );
-    }
+    const auto pos0 = pos;
+    float maxLenSq = 0;
+    for ( EdgeId x : es )
+        maxLenSq = std::max( maxLenSq, mesh_.edgeLengthSq( x ) );
+    if ( settings_.strategy == DecimateStrategy::MinimizeError && maxLenSq > maxCollapsibleEdgeLenSq_ )
+        return; // a large tetrahedron is kept
+    float errSq = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? maxLenSq : q.c;
     if ( settings_.adjustCollapse )
         settings_.adjustCollapse( e.undirected(), errSq, pos );
-    if ( errSq > maxErrorSq_ )
+    if ( errSq > maxKeySq_ )
         return; // a large tetrahedron is kept
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && q.eval( pos - pos0 ) > maxErrorSq_ )
+        return; // the final position deviates too much
 
     // the last check, since preCollapse may update vertex attributes expecting the removal
     if ( settings_.preCollapse && !settings_.preCollapse( e, pos ) )
@@ -1062,7 +1074,7 @@ DecimateResult MeshDecimator::run()
     if ( !initialize_() )
         return res_;
 
-    res_.errorIntroduced = settings_.maxError;
+    res_.errorIntroduced = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? settings_.maxCollapsibleEdgeLen : settings_.maxError;
     int lastProgressFacesDeleted = 0;
     const int maxFacesDeleted = std::min(
         settings_.region ? (int)settings_.region->count() : mesh_.topology.numValidFaces(), settings_.maxDeletedFaces );
@@ -1801,7 +1813,8 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
 {
     auto settings = settings0;
     if ( settings.maxError >= FLT_MAX &&
-         settings.maxEdgeLen >= FLT_MAX &&
+         settings.maxCollapsibleEdgeLen >= FLT_MAX &&
+         settings.maxEdgeLenAfterCollapse >= FLT_MAX &&
          settings.maxDeletedFaces >= INT_MAX &&
          settings.maxDeletedVertices >= INT_MAX )
     {
@@ -1996,8 +2009,8 @@ bool remesh( MR::Mesh& mesh, const RemeshSettings & settings )
     {
         DecimateSettings decs;
         decs.strategy = DecimateStrategy::ShortestEdgeFirst;
-        decs.maxError = FLT_MAX;
-        decs.maxEdgeLen = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
+        decs.maxError = 0.5f * settings.targetEdgeLen; // keeps sharp edges and corners
+        decs.maxEdgeLenAfterCollapse = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
         decs.maxDeletedFaces = currNumTri - targetNumTri;
         decs.touchBdVerts = !settings.frozenBoundary;
         decs.maxBdShift = settings.maxBdShift;

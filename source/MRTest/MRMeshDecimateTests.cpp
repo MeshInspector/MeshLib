@@ -156,9 +156,25 @@ TEST( MRMesh, MeshDecimateTetrahedronKept )
     EXPECT_EQ( facesLeft( { .maxError = 10, .preCollapse = countCalls } ), 0 );
     EXPECT_EQ( preCollapseCalls, 1 );
 
-    // for ShortestEdgeFirst, maxError limits the length of the edges, and the longest one is sqrt(2)
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxError = 1.2f } ), 4 );
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxError = 1.5f } ), 0 );
+    // maxCollapsibleEdgeLen limits the length of the removed edges, and the longest one is sqrt(2)
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.2f } ), 4 );
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.5f } ), 0 );
+    }
+}
+
+TEST( MRMesh, MeshDecimateMaxCollapsibleEdgeLen )
+{
+    // the edges of the cube are 1 and sqrt(2) long
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) );
+        Mesh cube = makeCube();
+        EXPECT_EQ( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 0.9f } ).vertsDeleted, 0 );
+        cube = makeCube();
+        EXPECT_GT( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.1f } ).vertsDeleted, 0 );
+    }
 }
 
 // all parts modes decimate a region of the mesh in parallel and keep the sets from the settings consistent with the mesh
@@ -258,7 +274,7 @@ TEST( MRMesh, MeshDecimateMultipleEdgeResolve )
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxEdgeLen = 0.1f,
+        .maxEdgeLenAfterCollapse = 0.1f,
         .criticalTriAspectRatio = 1e4f,
         .tinyEdgeLength = 0.025f,
         .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
@@ -298,7 +314,7 @@ static void testResolveDegen( const char * offMesh, float maxError, int vertsDel
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxError = maxError,
+        .maxCollapsibleEdgeLen = maxError,
         .criticalTriAspectRatio = 1000,
         .tinyEdgeLength = 0.1f * maxError,
         .stabilizer = 1e-6f,
@@ -487,16 +503,16 @@ TEST( MRMesh, DecimateFixedBoundary )
     remesh( mesh, { .targetEdgeLen = 3 * len, .frozenBoundary = true, .region = &region } );
     expectFixed( mesh, regionBd );
 
-    for ( auto [strategy, maxError] : { std::pair{ DecimateStrategy::MinimizeError, 0.01f }, std::pair{ DecimateStrategy::MinimizeError, FLT_MAX },
-        std::pair{ DecimateStrategy::ShortestEdgeFirst, 3 * len } } )
+    for ( auto [strategy, maxError, maxCollapsibleEdgeLen] : { std::tuple{ DecimateStrategy::MinimizeError, 0.01f, FLT_MAX },
+        std::tuple{ DecimateStrategy::MinimizeError, FLT_MAX, FLT_MAX }, std::tuple{ DecimateStrategy::ShortestEdgeFirst, FLT_MAX, 3 * len } } )
         for ( bool touchNearBdEdges : { true, false } )
             for ( int parts : { 1, 8 } )
                 for ( auto givenBd : { (VertBitSet*)nullptr, &bdVerts } )
                 {
-                    SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) << ", maxError " << maxError << ", touchNearBdEdges " << touchNearBdEdges
-                        << ", parts " << parts << ", bdVerts " << ( givenBd != nullptr ) );
+                    SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) << ", maxError " << maxError << ", maxCollapsibleEdgeLen " << maxCollapsibleEdgeLen
+                        << ", touchNearBdEdges " << touchNearBdEdges << ", parts " << parts << ", bdVerts " << ( givenBd != nullptr ) );
                     mesh = mesh0;
-                    const auto res = decimateMesh( mesh, { .strategy = strategy, .maxError = maxError, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2,
+                    const auto res = decimateMesh( mesh, { .strategy = strategy, .maxError = maxError, .maxCollapsibleEdgeLen = maxCollapsibleEdgeLen, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2,
                         .touchNearBdEdges = touchNearBdEdges, .touchBdVerts = false, .bdVerts = givenBd, .subdivideParts = parts } );
                     EXPECT_GT( res.vertsDeleted, 0 );
                     expectFixed( mesh, bdVerts );
@@ -534,7 +550,7 @@ TEST( MRMesh, DecimateTinyEdgeFixedVertex )
     {
         Mesh mesh = mesh0;
         settings.strategy = DecimateStrategy::ShortestEdgeFirst;
-        settings.maxError = 0.05f;
+        settings.maxCollapsibleEdgeLen = 0.05f;
         settings.tinyEdgeLength = 0.02f;
         settings.optimizeVertexPos = false;
         decimateMesh( mesh, settings );
@@ -641,6 +657,10 @@ TEST( MRMesh, RemeshKeepsSharpEdges )
     for ( auto v : mesh.topology.getValidVerts() )
         maxDist = std::max( maxDist, std::sqrt( findProjection( mesh.points[v], cube ).distSq ) );
     EXPECT_LT( maxDist, rs.targetEdgeLen );
+
+    // decimation used to cut the corners off, deleting the vertex of each corner
+    for ( auto v : cube.topology.getValidVerts() )
+        EXPECT_LT( findProjection( cube.points[v], mesh ).distSq, 1e-12f );
 }
 
 TEST( MRMesh, MeshDecimateNoFold )

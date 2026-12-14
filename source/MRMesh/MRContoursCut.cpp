@@ -17,7 +17,6 @@
 #include "MRSurfaceDistance.h"
 #include "MRExtractIsolines.h"
 #include "MRParallelFor.h"
-#include "MRBitSetParallelFor.h"
 #include "MRMeshIntersect.h"
 #include "MRSurfacePath.h"
 #include "MRphmap.h"
@@ -27,8 +26,6 @@
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
 #include <tbb/parallel_scan.h>
-#include <algorithm>
-#include <atomic>
 #include <numeric>
 #include <span>
 
@@ -1744,135 +1741,29 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     };
     bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
     bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
-    auto findHolesOneByOne = [&]
+    for ( int pathId = 0; pathId < preRes.paths.size(); ++pathId )
     {
-        for ( int pathId = 0; pathId < preRes.paths.size(); ++pathId )
+        const auto& path = preRes.paths[pathId];
+        const auto* oldEdgesInfo = preRes.oldFaces( pathId );
+        for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
         {
-            const auto& path = preRes.paths[pathId];
-            const auto* oldEdgesInfo = preRes.oldFaces( pathId );
-            for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
+            const FaceId oldf = oldEdgesInfo[edgeId].left;
+            if ( !oldf.valid() )
+                continue;
+            const FaceId oldRightF = oldEdgesInfo[edgeId].right;
+            bool addLeftDesc = !mesh.topology.left( path[edgeId] ).valid();
+            bool addRightDesc = oldRightF && !mesh.topology.right( path[edgeId] ).valid();
+            // order does matter because bad holes have tunnels and passes through both left and right
+            if ( !fillLeft )
             {
-                const FaceId oldf = oldEdgesInfo[edgeId].left;
-                if ( !oldf.valid() )
-                    continue;
-                const FaceId oldRightF = oldEdgesInfo[edgeId].right;
-                bool addLeftDesc = !mesh.topology.left( path[edgeId] ).valid();
-                bool addRightDesc = oldRightF && !mesh.topology.right( path[edgeId] ).valid();
-                // order does matter because bad holes have tunnels and passes through both left and right
-                if ( !fillLeft )
-                {
-                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
-                }
-                else
-                {
-                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
-                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-                }
+                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
+                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
             }
-        }
-    };
-    // the map of new edges is a hash map, and one thread gains nothing from the parallel passes below, so then the holes are found and filled one after another
-    const bool parallel = !params.new2oldEdgesMap && tbb::this_task_arena::max_concurrency() > 1
-        && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1;
-    // in parallel, the valid sets are not updated from here to the end of the fill, which only adds vertices and faces
-    const VertId firstNewVert( mesh.topology.vertSize() );
-    const FaceId firstNewFace( mesh.topology.faceSize() );
-    if ( !parallel )
-        findHolesOneByOne();
-    else
-    {
-        mesh.topology.stopUpdatingValids(); // the faces of the holes and of their fill are set in parallel
-        // the side of a path edge at position k in preRes.oldEdgesInfo is side 2k or 2k+1 in the order of findHolesOneByOne, which gives its hole
-        // to the first side on it; a side finds whether it is the first by walking its hole towards the sides before it on its path
-        const auto& offsets = *preRes.offsets;
-        const auto& oldInfo = preRes.oldEdgesInfo;
-        const int numPos = int( oldInfo.size() );
-        Vector<EdgeId> posEdge( numPos ); // the path edge with an old face at each position
-        // 1 + the first position of every new path edge with an old face, or 0; a path can go along an edge and back
-        Vector<std::atomic<int>> edgePos( mesh.topology.undirectedEdgeSize() - firstNewEdge );
-        std::atomic<bool> alongOldEdge{ false }; // a path edge with an old face goes along an edge of the old mesh, or a piece of it
-        tbb::parallel_for( tbb::blocked_range( 0, numPos ), [&] ( const tbb::blocked_range<int>& r )
-        {
-            auto c = int( std::upper_bound( offsets.begin(), offsets.end(), r.begin() ) - offsets.begin() ) - 1;
-            for ( int k = r.begin(); k < r.end(); ++k )
+            else
             {
-                while ( k >= offsets[c + 1] )
-                    ++c;
-                const auto j = size_t( k - offsets[c] );
-                if ( j >= preRes.paths[c].size() || !oldInfo[k].left )
-                    continue;
-                const auto e = preRes.paths[c][j];
-                if ( e.undirected() < firstNewEdge || oldInfo[k].right != oldInfo[k].left )
-                {
-                    alongOldEdge = true;
-                    continue;
-                }
-                posEdge[k] = e; // inside its old face, so both its sides are holes of that face
-                auto& pos = edgePos[e.undirected() - firstNewEdge];
-                int cur = pos.load( std::memory_order_relaxed );
-                while ( ( cur == 0 || cur > k + 1 ) && !pos.compare_exchange_weak( cur, k + 1, std::memory_order_relaxed ) )
-                    {} // cur gets the stored value
+                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
+                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
             }
-        } );
-        if ( alongOldEdge )
-            findHolesOneByOne(); // such edges are not in edgePos
-        else
-        {
-            // the first side in the order that is the hole to the left of (e), or -1 if (e) is no path edge
-            auto side = [&] ( EdgeId e )
-            {
-                if ( e.undirected() < firstNewEdge )
-                    return -1;
-                const auto k = edgePos[e.undirected() - firstNewEdge].load( std::memory_order_relaxed ) - 1;
-                return k < 0 ? -1 : 2 * k + int( ( e == posEdge[k] ) != fillLeft );
-            };
-            BitSet first( 2 * size_t( numPos ) );
-            BitSetParallelForAll( first, [&] ( size_t s )
-            {
-                const auto k = int( s / 2 );
-                if ( !posEdge[k] )
-                    return;
-                const bool left = ( s % 2 == 0 ) == fillLeft;
-                const auto e = left ? posEdge[k] : posEdge[k].sym();
-                if ( mesh.topology.left( e ) )
-                    return;
-                // a hole has the sides on the left of a path in the order of the path, and those on the right in the opposite order
-                auto step = [&] ( EdgeId a ) { return left ? mesh.topology.next( a ).sym() : mesh.topology.prev( a.sym() ); };
-                auto a = e;
-                do
-                {
-                    if ( size_t( side( a ) ) < s ) // -1 as size_t is not less
-                        return;
-                    a = step( a );
-                } while ( a != e );
-                first.set( s );
-            } );
-            const FaceId firstFace( mesh.topology.faceSize() );
-            Vector<EdgeId> faceEdges; // of the new faces
-            faceEdges.reserve( first.count() );
-            for ( auto s : first )
-            {
-                const auto k = int( s / 2 );
-                const bool left = ( s % 2 == 0 ) == fillLeft;
-                const auto e = left ? posEdge[k] : posEdge[k].sym();
-                const auto oldf = left ? oldInfo[k].left : oldInfo[k].right;
-                if ( params.new2OldMap )
-                    params.new2OldMap->autoResizeSet( firstFace + int( faceEdges.size() ), oldf );
-                faceEdges.push_back( e );
-                if ( left ? fillLeft : fillRight )
-                {
-                    holeRepresentativeEdges.push_back( e );
-                    if ( needOldFaces )
-                        oldFaces.push_back( oldf );
-                }
-            }
-            mesh.topology.faceResize( mesh.topology.faceSize() + faceEdges.size() );
-            ParallelFor( faceEdges, [&] ( size_t i )
-            {
-                mesh.topology.setLeft( faceEdges[i], firstFace + int( i ) );
-            } );
-            numNewFaces = int( faceEdges.size() );
         }
     }
     t.finish();
@@ -1883,186 +1774,136 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     // fill contours
     t.restart( "run TriangulateContourPlans" );
     const auto numHoles = holeRepresentativeEdges.size();
-    Vector<int> firstItem, firstNewTri; // the first new edge and face of every plan in their order, for the parallel fill below
-    int numItems = 0;
+    // a plan without items fills a hole that is no triangle trivially, with a new vertex and numTris edges
+    auto numPlanEdges = [] ( const HoleFillPlan& plan ) { return plan.items.empty() && plan.numTris > 1 ? plan.numTris : int( plan.items.size() ); };
     int numTris = 0; // besides the face of each hole
-    if ( parallel )
+    int numEdges = 0;
+    for ( const auto& plan : fillPlans )
     {
-        firstItem.resize( numHoles + 1 );
-        firstNewTri.resize( numHoles + 1 );
-        struct Sums { int items = 0, tris = 0; };
-        const auto sums = tbb::parallel_scan( tbb::blocked_range<size_t>( 0, numHoles ), Sums{},
-            [&] ( const tbb::blocked_range<size_t>& r, Sums sum, bool final )
-            {
-                for ( auto i = r.begin(); i < r.end(); ++i )
-                {
-                    sum.items += int( fillPlans[i].items.size() );
-                    sum.tris += fillPlans[i].numTris - 1; // every hole has its face already
-                    if ( final )
-                    {
-                        firstItem[i + 1] = sum.items;
-                        firstNewTri[i + 1] = sum.tris;
-                    }
-                }
-                return sum;
-            },
-            [] ( Sums a, Sums b ) { return Sums{ a.items + b.items, a.tris + b.tris }; } );
-        numItems = sums.items;
-        numTris = sums.tris;
-    }
-    else
-    {
-        for ( const auto& plan : fillPlans )
-        {
-            numTris += plan.numTris - 1;
-            numItems += int( plan.items.size() );
-        }
+        numTris += plan.numTris - 1;
+        numEdges += 2 * numPlanEdges( plan );
     }
     numNewFaces += numTris;
     auto expectedTotalTris = mesh.topology.faceSize() + numTris;
-    const auto expectedTotalEdges = mesh.topology.edgeSize() + 2 * numItems;
+    const auto expectedTotalEdges = mesh.topology.edgeSize() + numEdges;
 
     mesh.topology.faceReserve( expectedTotalTris );
     mesh.topology.edgeReserve( expectedTotalEdges );
     if ( params.new2OldMap )
         params.new2OldMap->reserve( expectedTotalTris );
 
-    if ( !parallel )
+    // every plan gets the new edges and faces that the plans executed one after another make, so the plans with items are executed
+    // in parallel; the valid faces are not updated till the end of the fill, which only adds faces and vertices
+    mesh.topology.stopUpdatingValids();
+    const auto firstEdge = mesh.topology.makeEdges( numEdges / 2 );
+    const FaceId firstFace( mesh.topology.faceSize() );
+    mesh.topology.faceResize( expectedTotalTris );
+    if ( params.new2OldMap && numTris > 0 )
+        params.new2OldMap->resize( expectedTotalTris );
+    struct Ids { int edges = 0, faces = 0; }; // the new undirected edges and faces of the plans before a plan
+    auto nextIds = [&] ( Ids ids, const HoleFillPlan& plan ) { return Ids{ ids.edges + numPlanEdges( plan ), ids.faces + plan.numTris - 1 }; };
+    // executes plan i with the new edges and faces from (ids) to (end), and with new ones after them if it needs more
+    auto execute = [&] ( size_t i, Ids ids, Ids end )
     {
-        for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
-        {
-            // regenerate fill plan, if the execution of the old one (prepared before filling of other holes)
-            // leads to the appearance of multiple edges; the new plan can make another number of triangles (as a trivial fill)
-            if ( !isFillingMultipleEdgeFree( mesh.topology, fillPlans[i] ) )
-            {
-                const auto oldNumTris = fillPlans[i].numTris;
-                fillPlans[i] = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
-                expectedTotalTris += fillPlans[i].numTris - oldNumTris;
-            }
-
-            executeTriangulateContourPlan( mesh, holeRepresentativeEdges[i], fillPlans[i],
-                needOldFaces ? oldFaces[i] : FaceId{}, params.new2OldMap, params.new2oldEdgesMap );
-        }
-    }
-    else
+        auto e = firstEdge + 2 * ids.edges;
+        auto f = firstFace + ids.faces;
+        executeHoleFillPlanWithIds( mesh, holeRepresentativeEdges[i], fillPlans[i],
+            [&] { return e < firstEdge + 2 * end.edges ? std::exchange( e, e + 2 ) : mesh.topology.makeEdge(); },
+            [&] { return f < firstFace + end.faces ? f++ : mesh.topology.addFaceId(); } );
+        assert( e == firstEdge + 2 * end.edges && f == firstFace + end.faces );
+    };
+    tbb::parallel_scan( tbb::blocked_range<size_t>( 0, numHoles ), Ids{}, [&] ( const tbb::blocked_range<size_t>& r, Ids ids, bool final )
     {
-        // a plan is made again, if its execution (prepared before filling of other holes) leads to the appearance of multiple edges:
-        // with an edge of the mesh before the fill, found here in parallel, or with an edge of a plan executed before it, found below
-        // from the edges of all plans by their end-vertices
-        struct PlanEdge
+        for ( auto i = r.begin(); i < r.end(); ++i )
         {
-            std::uint64_t verts; // the smaller vertex in the high bits
-            int plan;
-            auto operator<=>( const PlanEdge& ) const = default;
-        };
-        auto planEdge = [] ( VertPair vs, size_t plan )
-        {
-            const auto [a, b] = std::minmax( vs.first, vs.second );
-            return PlanEdge{ std::uint64_t( std::uint32_t( a ) ) << 32 | std::uint32_t( b ), int( plan ) };
-        };
-        BitSet remake( numHoles ), trivial( numHoles ); // trivial: the plans that fill their holes with a new vertex
-        Vector<PlanEdge> planEdges( numItems );
-        BitSetParallelForAll( remake, [&] ( size_t i )
-        {
-            const auto& plan = fillPlans[i];
-            if ( plan.items.empty() && !mesh.topology.isLeftTri( holeRepresentativeEdges[i] ) )
-                trivial.set( i );
-            for ( int k = 0; k < plan.items.size(); ++k )
-            {
-                const auto vs = getFillingEdgeVerts( mesh.topology, plan, k );
-                planEdges[firstItem[i] + k] = planEdge( vs, i );
-                if ( mesh.topology.findEdge( vs.first, vs.second ) )
-                    remake.set( i );
-            }
-        } );
-        tbb::parallel_sort( planEdges.begin(), planEdges.end() );
-        BitSet shared( numHoles ); // the plans with an edge of another plan
-        for ( size_t j = 1; j < planEdges.size(); ++j )
-        {
-            if ( planEdges[j].verts == planEdges[j - 1].verts && planEdges[j].plan != planEdges[j - 1].plan )
-            {
-                shared.set( planEdges[j].plan );
-                shared.set( planEdges[j - 1].plan );
-            }
+            const auto end = nextIds( ids, fillPlans[i] );
+            if ( final && !fillPlans[i].items.empty() )
+                execute( i, ids, end );
+            if ( final && params.new2OldMap )
+                for ( auto f = firstFace + ids.faces; f < firstFace + end.faces; ++f )
+                    ( *params.new2OldMap )[f] = oldFaces[i];
+            ids = end;
         }
-        // the plans after plan i with an edge of this plan of hole i are made again
-        auto remakeLater = [&] ( size_t i, const HoleFillPlan& plan )
-        {
-            for ( int k = 0; k < plan.items.size(); ++k )
-            {
-                const auto e = planEdge( getFillingEdgeVerts( mesh.topology, plan, k ), i );
-                for ( auto it = std::upper_bound( planEdges.begin(), planEdges.end(), e ); it != planEdges.end() && it->verts == e.verts; ++it )
-                    remake.set( it->plan );
-            }
-        };
-        // the first set bit from (from) on, or numHoles
-        auto nextSet = [numHoles] ( const BitSet& bs, size_t from )
-        {
-            return std::min( from == 0 ? bs.find_first() : bs.find_next( from - 1 ), numHoles );
-        };
+        return ids;
+    }, [] ( Ids a, Ids b ) { return Ids{ a.edges + b.edges, a.faces + b.faces }; } );
 
-        // the holes are filled in runs of plans executed in parallel, which only touch their own holes, with the new edges and faces
-        // made in advance as one plan after another would make them; a plan made again or filling a hole trivially (with a new vertex)
-        // is executed alone between the runs
-        for ( size_t i = 0; i < numHoles; )
+    // as with the plans executed one after another, a plan is made again if it adds an edge that the mesh or an earlier plan has,
+    // which has a smaller id
+    auto addsEarlierEdge = [&] ( const HoleFillPlan& plan )
+    {
+        const EdgeId first( plan.items[0].edgeCode1 ); // of the plan's edges, the one with the smallest id
+        for ( const auto& item : plan.items )
         {
-            // the plans of the run with an edge of another plan make the later plans with that edge be made again
-            size_t end = i;
-            for ( ;; )
+            const EdgeId e( item.edgeCode1 );
+            const auto d = mesh.topology.dest( e );
+            for ( auto x : orgRing( mesh.topology, e ) )
+                if ( x < first && mesh.topology.dest( x ) == d )
+                    return true;
+        }
+        return false;
+    };
+    // the plans to check again below are marked by negative numTris
+    ParallelFor( fillPlans, [&] ( size_t i )
+    {
+        if ( !fillPlans[i].items.empty() && addsEarlierEdge( fillPlans[i] ) )
+            fillPlans[i].numTris = -fillPlans[i].numTris;
+    } );
+
+    // in the order of the plans: a marked plan that still adds an edge of the mesh or of an earlier plan is undone and made again
+    // with its ids (and more, if it fills its hole trivially), and the trivial fills are executed
+    Ids ids;
+    for ( size_t i = 0; i < numHoles; ++i )
+    {
+        auto& plan = fillPlans[i];
+        const bool marked = plan.numTris < 0;
+        if ( marked )
+            plan.numTris = -plan.numTris;
+        const auto end = nextIds( ids, plan );
+        const auto fsz = mesh.topology.faceSize();
+        const auto uesz = mesh.topology.undirectedEdgeSize();
+        if ( marked && addsEarlierEdge( plan ) )
+        {
+            auto& tp = mesh.topology;
+            const auto f0 = tp.left( EdgeId( plan.items[0].edgeCode1 ) ); // the face of the hole
+            for ( const auto& item : plan.items )
             {
-                const auto stop = std::min( nextSet( remake, end ), nextSet( trivial, end ) );
-                const auto s = nextSet( shared, end );
-                if ( s >= stop )
+                tp.setLeft( EdgeId( item.edgeCode1 ), {} );
+                tp.setLeft( EdgeId( item.edgeCode1 ).sym(), {} );
+            }
+            for ( const auto& item : plan.items )
+            {
+                for ( auto x : { EdgeId( item.edgeCode1 ), EdgeId( item.edgeCode1 ).sym() } )
                 {
-                    end = stop;
-                    break;
+                    assert( tp.edgeWithOrg( tp.org( x ) ) != x );
+                    tp.splice( tp.prev( x ), x );
                 }
-                remakeLater( s, fillPlans[s] );
-                end = s + 1;
+                assert( tp.isLoneEdge( EdgeId( item.edgeCode1 ) ) );
             }
-            if ( end > i )
-            {
-                const auto firstEdge = mesh.topology.makeEdges( firstItem[end] - firstItem[i] );
-                const FaceId firstFace( mesh.topology.faceSize() );
-                mesh.topology.faceResize( mesh.topology.faceSize() + ( firstNewTri[end] - firstNewTri[i] ) );
-                if ( params.new2OldMap )
-                    params.new2OldMap->resize( mesh.topology.faceSize() );
-                ParallelFor( i, end, [&] ( size_t k )
-                {
-                    if ( fillPlans[k].items.empty() )
-                        return; // a triangle with its face
-                    const auto f = firstFace + ( firstNewTri[k] - firstNewTri[i] );
-                    executeHoleFillPlanWithIds( mesh.topology, holeRepresentativeEdges[k], fillPlans[k],
-                        firstEdge + 2 * ( firstItem[k] - firstItem[i] ), f );
-                    if ( params.new2OldMap )
-                        for ( auto nf = f; nf < f + ( fillPlans[k].numTris - 1 ); ++nf )
-                            ( *params.new2OldMap )[nf] = oldFaces[k];
-                } );
-                i = end;
-                continue;
-            }
-            // the new plan can make another number of triangles (as a trivial fill)
-            if ( remake.test( i ) )
-            {
-                const auto oldNumTris = fillPlans[i].numTris;
-                fillPlans[i] = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
-                expectedTotalTris += fillPlans[i].numTris - oldNumTris;
-                remakeLater( i, fillPlans[i] );
-            }
-            else if ( shared.test( i ) )
-                remakeLater( i, fillPlans[i] );
-
-            executeTriangulateContourPlan( mesh, holeRepresentativeEdges[i], fillPlans[i],
-                needOldFaces ? oldFaces[i] : FaceId{}, params.new2OldMap, params.new2oldEdgesMap );
-            ++i;
+            tp.setLeft( holeRepresentativeEdges[i], f0 );
+            const auto oldNumTris = plan.numTris;
+            plan = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
+            expectedTotalTris += plan.numTris - oldNumTris;
+            execute( i, ids, end );
         }
-        mesh.topology.resumeUpdatingValids( firstNewVert, firstNewFace );
-        // the plans are many small arrays, freed faster in parallel
-        ParallelFor( fillPlans, [&] ( size_t i )
+        else if ( plan.items.empty() && plan.numTris > 1 )
+            execute( i, ids, end );
+        if ( params.new2OldMap && mesh.topology.faceSize() > fsz )
+            params.new2OldMap->autoResizeSet( FaceId( fsz ), mesh.topology.faceSize() - fsz, oldFaces[i] );
+        if ( params.new2oldEdgesMap )
         {
-            fillPlans[i] = {};
-        } );
+            for ( auto ue = firstEdge.undirected() + ids.edges; ue < firstEdge.undirected() + end.edges; ++ue )
+                params.new2oldEdgesMap->map[ue] = oldFaces[i];
+            for ( auto ue = uesz; ue < mesh.topology.undirectedEdgeSize(); ++ue )
+                params.new2oldEdgesMap->map[UndirectedEdgeId( ue )] = oldFaces[i];
+        }
+        ids = end;
     }
+    mesh.topology.resumeUpdatingValids();
+    // the plans are many small arrays, freed faster in parallel
+    ParallelFor( fillPlans, [&] ( size_t i )
+    {
+        fillPlans[i] = {};
+    } );
 
     assert( mesh.topology.faceSize() == expectedTotalTris );
     if ( params.new2OldMap )

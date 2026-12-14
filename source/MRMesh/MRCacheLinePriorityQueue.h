@@ -3,6 +3,7 @@
 #include "MRMacros.h"
 #include "MRAllocator.h"
 #include "MRVector.h"
+#include "MRParallelFor.h"
 #include "MRTimer.h"
 #include <algorithm>
 #include <cassert>
@@ -63,8 +64,11 @@ public:
     template <typename F>
     void eraseIf( F && f ) { if ( !empty() ) c_.erase( std::remove_if( c_.begin() + cPad, c_.end(), f ), c_.end() ); }
 
-    /// restores the heap property of all elements
+    /// restores the heap property of all elements; in parallel if there are at least cMinParallelRestoreSize of them
     void restoreHeap();
+
+    /// the minimal number of elements, with which restoreHeap() works in parallel
+    static constexpr size_t cMinParallelRestoreSize = size_t( 1 ) << 22;
 
 private:
     T & at_( size_t i ) { return c_[cPad + i]; }
@@ -133,8 +137,27 @@ void CacheLinePriorityQueue<T, P>::restoreHeap()
     const auto n = size();
     if ( n < 2 )
         return;
-    for ( size_t i = ( n - 2 ) / cArity + 1; i-- > 0; )
-        siftDown_( i, std::move( at_( i ) ) );
+    const size_t numParents = ( n - 2 ) / cArity + 1; // the nodes having at least one child
+    if ( n < cMinParallelRestoreSize )
+    {
+        for ( size_t i = numParents; i-- > 0; )
+            siftDown_( i, std::move( at_( i ) ) );
+        return;
+    }
+    // the same order as above, except inside one level of the heap,
+    // where the nodes have not-intersecting subtrees and are sifted down independently, so the result is the same
+    size_t levelBegin = 0;
+    while ( levelBegin * cArity + 1 < numParents )
+        levelBegin = levelBegin * cArity + 1;
+    for ( size_t levelEnd = numParents;; levelEnd = levelBegin, levelBegin = ( levelBegin - 1 ) / cArity )
+    {
+        ParallelFor( levelBegin, levelEnd, [&]( size_t i )
+        {
+            siftDown_( i, std::move( at_( i ) ) );
+        } );
+        if ( levelBegin == 0 )
+            break;
+    }
 }
 
 template <typename T, typename P>

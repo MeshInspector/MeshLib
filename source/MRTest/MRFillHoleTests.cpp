@@ -381,17 +381,24 @@ TEST( MRMesh, HoleFillPlanWithIds )
     ASSERT_EQ( plan.items.size(), 3 );
     ASSERT_EQ( plan.numTris, 4 );
 
-    auto expected = mesh;
-    auto expectedPlan = plan;
-    executeHoleFillPlan( expected, e, expectedPlan );
+    // the same fill with the new edges and faces made in advance in the order executeHoleFillPlan makes them
+    auto test = [&] ( HoleFillPlan plan, int numEdges )
+    {
+        auto expected = mesh;
+        auto expectedPlan = plan;
+        executeHoleFillPlan( expected, e, expectedPlan );
 
-    // the new edges and faces made in advance in the order executeHoleFillPlan makes them
-    const auto firstNewEdge = mesh.topology.makeEdges( int( plan.items.size() ) );
-    const FaceId firstNewFace( mesh.topology.faceSize() );
-    mesh.topology.faceResize( mesh.topology.faceSize() + plan.numTris - 1 );
-    executeHoleFillPlanWithIds( mesh.topology, e, plan, firstNewEdge, firstNewFace );
-    EXPECT_EQ( mesh.topology, expected.topology );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
+        auto m = mesh;
+        auto newEdge = m.topology.makeEdges( numEdges );
+        FaceId newFace( m.topology.faceSize() );
+        m.topology.faceResize( m.topology.faceSize() + plan.numTris - 1 );
+        executeHoleFillPlanWithIds( m, e, plan, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
+        EXPECT_EQ( m.topology, expected.topology );
+        EXPECT_EQ( m.points, expected.points );
+        EXPECT_TRUE( m.topology.checkValidity() );
+    };
+    test( plan, int( plan.items.size() ) );
+    test( HoleFillPlan{ .numTris = 6 }, 6 ); // trivial fill with a new vertex
 }
 
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )

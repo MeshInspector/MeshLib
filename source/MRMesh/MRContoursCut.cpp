@@ -1786,7 +1786,8 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
         const auto& oldInfo = preRes.oldEdgesInfo;
         const int numPos = int( oldInfo.size() );
         Vector<EdgeId> posEdge( numPos ); // the path edge with an old face at each position
-        Vector<int> edgePos( mesh.topology.undirectedEdgeSize() - firstNewEdge, -1 ); // the position of every new path edge with an old face
+        // 1 + the first position of every new path edge with an old face, or 0; a path can go along an edge and back
+        Vector<std::atomic<int>> edgePos( mesh.topology.undirectedEdgeSize() - firstNewEdge );
         std::atomic<bool> oldPathEdge{ false }; // a path edge with an old face is an edge of the old mesh
         tbb::parallel_for( tbb::blocked_range( 0, numPos ), [&] ( const tbb::blocked_range<int>& r )
         {
@@ -1804,20 +1805,25 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
                     oldPathEdge = true;
                     continue;
                 }
+                assert( oldInfo[k].right == oldInfo[k].left ); // a new path edge is inside its old face, so both sides are holes of it
                 posEdge[k] = e;
-                assert( edgePos[e.undirected() - firstNewEdge] < 0 );
-                edgePos[e.undirected() - firstNewEdge] = k;
+                auto& pos = edgePos[e.undirected() - firstNewEdge];
+                int cur = pos.load( std::memory_order_relaxed );
+                while ( ( cur == 0 || cur > k + 1 ) && !pos.compare_exchange_weak( cur, k + 1, std::memory_order_relaxed ) )
+                    {} // cur gets the stored value
             }
         } );
         if ( oldPathEdge )
             findHolesOneByOne(); // such edges are not in edgePos
         else
         {
-            // the side of the hole to the left of (e), a side of the path edge at position k, or -1 if the old face there is not cut
-            auto side = [&] ( EdgeId e, int k )
+            // the first side in the order that is the hole to the left of (e), or -1 if (e) is no path edge
+            auto side = [&] ( EdgeId e )
             {
-                const bool left = e == posEdge[k];
-                return !left && !oldInfo[k].right ? -1 : 2 * k + int( left != fillLeft );
+                if ( e.undirected() < firstNewEdge )
+                    return -1;
+                const auto k = edgePos[e.undirected() - firstNewEdge].load( std::memory_order_relaxed ) - 1;
+                return k < 0 ? -1 : 2 * k + int( ( e == posEdge[k] ) != fillLeft );
             };
             BitSet first( 2 * size_t( numPos ) );
             BitSetParallelForAll( first, [&] ( size_t s )
@@ -1827,18 +1833,17 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
                     return;
                 const bool left = ( s % 2 == 0 ) == fillLeft;
                 const auto e = left ? posEdge[k] : posEdge[k].sym();
-                if ( side( e, k ) < 0 || mesh.topology.left( e ) )
+                if ( mesh.topology.left( e ) )
                     return;
                 // a hole has the sides on the left of a path in the order of the path, and those on the right in the opposite order
                 auto step = [&] ( EdgeId a ) { return left ? mesh.topology.next( a ).sym() : mesh.topology.prev( a.sym() ); };
-                for ( auto a = step( e ); a != e; a = step( a ) )
+                auto a = e;
+                do
                 {
-                    if ( a.undirected() < firstNewEdge )
-                        continue;
-                    const auto ka = edgePos[a.undirected() - firstNewEdge];
-                    if ( ka >= 0 && size_t( side( a, ka ) ) < s ) // -1 as size_t is not less
+                    if ( size_t( side( a ) ) < s ) // -1 as size_t is not less
                         return;
-                }
+                    a = step( a );
+                } while ( a != e );
                 first.set( s );
             } );
             const FaceId firstFace( mesh.topology.faceSize() );

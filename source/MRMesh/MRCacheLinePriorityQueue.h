@@ -57,7 +57,7 @@ public:
     /// removes the top element from the priority queue
     void pop();
 
-    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
+    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method except keepFirst()
     std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
 
     /// removes all elements satisfying given predicate; then the user must call restoreHeap() before calling of any other method

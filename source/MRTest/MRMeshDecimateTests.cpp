@@ -75,6 +75,23 @@ TEST( MRMesh, MeshDecimateParallel )
     }
 }
 
+// the queue is updated in parallel if it has at least 2^22 elements: here it has about 4.7M of them at the first update;
+// too slow for Debug
+#ifdef NDEBUG
+TEST( MRMesh, MeshDecimateLargeQueue )
+{
+    const int cNumVerts = 2000000;
+    const int cNumDeleted = 600000;
+    auto mesh = makeSphere( { .numMeshVertices = cNumVerts } );
+    const auto res = decimateMesh( mesh, { .maxError = 1000000, .maxDeletedVertices = cNumDeleted } );
+    EXPECT_EQ( res.vertsDeleted, cNumDeleted );
+    EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
+    // 5.56e-6 on x64, the tolerance is for other floating-point arithmetic
+    EXPECT_NEAR( res.errorIntroduced, 5.56e-6f, 0.3e-6f );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+#endif
+
 // a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
 TEST( MRMesh, MeshDecimateTetrahedron )
 {

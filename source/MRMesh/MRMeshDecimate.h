@@ -45,11 +45,13 @@ struct DecimateSettings
 {
     DecimateStrategy strategy = DecimateStrategy::MinimizeError;
 
-    /// for DecimateStrategy::MinimizeError:
-    ///   stop the decimation as soon as the estimated distance deviation from the original mesh is more than this value
-    /// for DecimateStrategy::ShortestEdgeFirst only:
-    ///   stop the decimation as soon as the shortest edge in the mesh is greater than this value
+    /// an edge is not collapsed if the estimated distance deviation from the original mesh would be more than this value;
+    /// DecimateStrategy::MinimizeError collapses edges in the order of their deviation, so it stops the decimation
     float maxError = FLT_MAX;
+
+    /// for DecimateStrategy::ShortestEdgeFirst only:
+    ///   stop the decimation as soon as the shortest edge in the mesh is longer than this value
+    float targetEdgeLen = FLT_MAX;
 
     /// Maximal possible edge length created during decimation
     float maxEdgeLen = FLT_MAX;

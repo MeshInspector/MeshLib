@@ -305,7 +305,7 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxError = params.maxDeviation,
+        .targetEdgeLen = params.maxDeviation,
         .criticalTriAspectRatio = maxSteps > 1 ? FLT_MAX : params.criticalTriAspectRatio, // no need to bypass checks in decimation if subdivision is on
         .tinyEdgeLength = params.tinyEdgeLength,
         .stabilizer = params.stabilizer,

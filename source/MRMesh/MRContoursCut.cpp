@@ -1791,7 +1791,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
         Vector<EdgeId> posEdge( numPos ); // the path edge with an old face at each position
         // 1 + the first position of every new path edge with an old face, or 0; a path can go along an edge and back
         Vector<std::atomic<int>> edgePos( mesh.topology.undirectedEdgeSize() - firstNewEdge );
-        std::atomic<bool> oldPathEdge{ false }; // a path edge with an old face is an edge of the old mesh
+        std::atomic<bool> alongOldEdge{ false }; // a path edge with an old face goes along an edge of the old mesh, or a piece of it
         tbb::parallel_for( tbb::blocked_range( 0, numPos ), [&] ( const tbb::blocked_range<int>& r )
         {
             auto c = int( std::upper_bound( offsets.begin(), offsets.end(), r.begin() ) - offsets.begin() ) - 1;
@@ -1803,20 +1803,19 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
                 if ( j >= preRes.paths[c].size() || !oldInfo[k].left )
                     continue;
                 const auto e = preRes.paths[c][j];
-                if ( e.undirected() < firstNewEdge )
+                if ( e.undirected() < firstNewEdge || oldInfo[k].right != oldInfo[k].left )
                 {
-                    oldPathEdge = true;
+                    alongOldEdge = true;
                     continue;
                 }
-                assert( oldInfo[k].right == oldInfo[k].left ); // a new path edge is inside its old face, so both sides are holes of it
-                posEdge[k] = e;
+                posEdge[k] = e; // inside its old face, so both its sides are holes of that face
                 auto& pos = edgePos[e.undirected() - firstNewEdge];
                 int cur = pos.load( std::memory_order_relaxed );
                 while ( ( cur == 0 || cur > k + 1 ) && !pos.compare_exchange_weak( cur, k + 1, std::memory_order_relaxed ) )
                     {} // cur gets the stored value
             }
         } );
-        if ( oldPathEdge )
+        if ( alongOldEdge )
             findHolesOneByOne(); // such edges are not in edgePos
         else
         {

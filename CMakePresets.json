@@ -10,7 +10,10 @@
             "name": "ninja",
             "hidden": true,
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/${presetName}"
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "MESHLIB_WARNINGS_AS_ERRORS": "ON"
+            }
         },
         {
             "name": "release",

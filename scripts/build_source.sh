@@ -35,7 +35,7 @@ if [ ! -n "$MESHLIB_BUILD_DEBUG" ]; then
 fi
 
 # add env options to cmake
-MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS:-}"
+MR_CMAKE_OPTIONS="-D MESHLIB_WARNINGS_AS_ERRORS=ON ${MR_CMAKE_OPTIONS:-}"
 # Extra flags for `cmake --build`.
 MR_CMAKE_BUILD_OPTIONS="${MR_CMAKE_BUILD_OPTIONS:-}"
 

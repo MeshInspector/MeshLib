@@ -77,7 +77,7 @@ private:
     const DecimateSettings & settings_;
     const DeloneSettings deloneSettings_;
     const float maxErrorSq_;
-    const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared targetEdgeLen for ShortestEdgeFirst
+    const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -161,7 +161,7 @@ private:
     CollapseRes collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm );
 
     /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError
-    /// (for ShortestEdgeFirst: also none of its edges is longer than targetEdgeLen),
+    /// (for ShortestEdgeFirst: also none of its edges is longer than maxEdgeLen),
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
@@ -220,7 +220,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         .criticalTriAspectRatio = settings.criticalTriAspectRatio,
         .region = settings.region }
     , maxErrorSq_( sqr( settings.maxError ) )
-    , maxKeySq_( sqr( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? settings.targetEdgeLen : settings.maxError ) )
+    , maxKeySq_( sqr( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? settings.maxEdgeLen : settings.maxError ) )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
 {
@@ -719,7 +719,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     float maxOldAspectRatio = settings_.maxTriangleAspectRatio;
     float maxNewAspectRatio = 0;
     const float edgeLenSq = ( po - pd ).lengthSq();
-    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLen ), edgeLenSq );
+    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLenAfterCollapse ), edgeLenSq );
     float maxNewEdgeLenSq = 0;
 
     originNeis_.clear();
@@ -951,7 +951,7 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->test( x ); } ) )
         return;
 
-    // the error of collapsing all four vertices in one point; for ShortestEdgeFirst, targetEdgeLen limits the length of collapsing edges as well
+    // the error of collapsing all four vertices in one point; for ShortestEdgeFirst, maxEdgeLen limits the length of collapsing edges as well
     const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
     const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
@@ -1070,7 +1070,7 @@ DecimateResult MeshDecimator::run()
     if ( !initialize_() )
         return res_;
 
-    res_.errorIntroduced = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? settings_.targetEdgeLen : settings_.maxError;
+    res_.errorIntroduced = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? settings_.maxEdgeLen : settings_.maxError;
     int lastProgressFacesDeleted = 0;
     const int maxFacesDeleted = std::min(
         settings_.region ? (int)settings_.region->count() : mesh_.topology.numValidFaces(), settings_.maxDeletedFaces );
@@ -1809,8 +1809,8 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
 {
     auto settings = settings0;
     if ( settings.maxError >= FLT_MAX &&
-         settings.targetEdgeLen >= FLT_MAX &&
          settings.maxEdgeLen >= FLT_MAX &&
+         settings.maxEdgeLenAfterCollapse >= FLT_MAX &&
          settings.maxDeletedFaces >= INT_MAX &&
          settings.maxDeletedVertices >= INT_MAX )
     {
@@ -2006,7 +2006,7 @@ bool remesh( MR::Mesh& mesh, const RemeshSettings & settings )
         DecimateSettings decs;
         decs.strategy = DecimateStrategy::ShortestEdgeFirst;
         decs.maxError = 0.5f * settings.targetEdgeLen; // keeps sharp edges and corners
-        decs.maxEdgeLen = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
+        decs.maxEdgeLenAfterCollapse = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
         decs.maxDeletedFaces = currNumTri - targetNumTri;
         decs.touchBdVerts = !settings.frozenBoundary;
         decs.maxBdShift = settings.maxBdShift;

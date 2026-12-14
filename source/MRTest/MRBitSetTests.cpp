@@ -216,6 +216,24 @@ TEST( MRMesh, BitSetAtomicTestSet )
     EXPECT_EQ( firstSets, expected.count() );
 }
 
+TEST( MRMesh, BitSetSetBits )
+{
+    BitSet b( 130 );
+    b.setBits( 60, 0b1010 ).setBits( 61, 0b111 ).setBits( 62, 0 );
+    EXPECT_EQ( b.count(), size_t( 3 ) );
+    EXPECT_FALSE( b.test( 60 ) );
+    EXPECT_TRUE( b.test( 61 ) && b.test( 62 ) && b.test( 63 ) );
+    b.setBits( 64, ~BitSet::block_type( 0 ) );
+    b.setBits( 128, 0b10 );
+    EXPECT_EQ( b.count(), size_t( 3 + 64 + 1 ) );
+    EXPECT_TRUE( b.test( 64 ) && b.test( 127 ) && !b.test( 128 ) && b.test( 129 ) );
+
+    VertBitSet vs( 10 );
+    vs.setBits( 3_v, 0b101 );
+    EXPECT_EQ( vs.count(), size_t( 2 ) );
+    EXPECT_TRUE( vs.test( 3_v ) && !vs.test( 4_v ) && vs.test( 5_v ) );
+}
+
 TEST( MRMesh, BitSetAtomicTestSetBits )
 {
     BitSet b( 130 );

@@ -27,6 +27,24 @@
             }
         },
         {
+            "name": "developer",
+            "hidden": true,
+            "inherits": ["ninja"],
+            "cacheVariables": {
+                "MESHLIB_WARNINGS_AS_ERRORS": "ON"
+            }
+        },
+        {
+            "name": "developer-release",
+            "displayName": "Developer (Release)",
+            "inherits": ["release", "developer"]
+        },
+        {
+            "name": "developer-debug",
+            "displayName": "Developer (Debug)",
+            "inherits": ["debug", "developer"]
+        },
+        {
             "name": "emscripten",
             "hidden": true,
             "inherits": ["ninja"],

@@ -731,9 +731,9 @@ EdgeId eliminateDoubleTris( MeshTopology& topology, EdgeId e, FaceBitSet * regio
     const EdgeId en = topology.next( e );
     if ( ex != topology.prev( e.sym() ) || !topology.isLeftTri( e ) || !topology.isLeftTri( e.sym() ) )
         return {};
-    if ( ep == en )
+    if ( ep == en || ( eliminatePillows && !topology.left( en ) && !topology.right( ep ) ) )
     {
-        // a pillow: both triangles have the same three edges, so nothing of them stays
+        // a pillow: both triangles have the same three edges, or no faces beyond both third edges, which merged would have none: nothing stays
         const auto l = topology.left( e ), r = topology.right( e );
         if ( !eliminatePillows || !l || !r )
             return {};

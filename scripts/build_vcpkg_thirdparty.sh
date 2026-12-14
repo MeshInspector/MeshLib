@@ -13,24 +13,34 @@ if [ -z "${VCPKG_DEFAULT_HOST_TRIPLET}" ] ; then
   export VCPKG_DEFAULT_HOST_TRIPLET="${VCPKG_TRIPLET}"
 fi
 
-# some vcpkg packages have host dependencies
-if command -v brew >/dev/null 2>&1 ; then
-  # any installed version will do; upgrading builds from source on Intel (Tier 3)
-  HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --quiet autoconf autoconf-archive automake libtool
+VCPKG_ARGS=(
+    --x-manifest-root="${BASE_DIR}/thirdparty/vcpkg"
+    --x-install-root="${INSTALL_DIR}"
+    --x-abi-tools-use-exact-versions
+)
+
+# some vcpkg packages have host dependencies, needed only when a port is to be built
+# (a restored installed tree needs none): on Intel (Tier 3) brew builds them from
+# sources at ftp.gnu.org, so a CI run with a cache hit must not depend on it
+PLAN=$(vcpkg install "${VCPKG_ARGS[@]}" --dry-run 2>&1) || true
+echo "${PLAN}"
+if grep -q -E "The following packages will be (built|rebuilt)" <<< "${PLAN}" ; then
+  if command -v brew >/dev/null 2>&1 ; then
+    # any installed version will do; upgrading builds from source on Intel (Tier 3)
+    HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --quiet autoconf autoconf-archive automake libtool
+  else
+    echo "Make sure the following host dependencies are installed:"
+    echo "    autoconf autoconf-archive automake libtool"
+  fi
 else
-  echo "Make sure the following host dependencies are installed:"
-  echo "    autoconf autoconf-archive automake libtool"
+  echo "vcpkg has nothing to build: skipping its host dependencies"
 fi
 
 if [ -n "${CI}" ] ; then
   VCPKG_INSTALL_FLAGS=--debug
 fi
 
-vcpkg install \
-    --x-manifest-root=${BASE_DIR}/thirdparty/vcpkg \
-    --x-install-root="${INSTALL_DIR}" \
-    --x-abi-tools-use-exact-versions \
-    ${VCPKG_INSTALL_FLAGS}
+vcpkg install "${VCPKG_ARGS[@]}" ${VCPKG_INSTALL_FLAGS}
 
 # vcpkg does not strip the libraries it builds
 find "${INSTALL_DIR}" -type f \

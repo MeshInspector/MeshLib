@@ -9,8 +9,7 @@ INSTALL_DIR="${1:-./vcpkg_installed}"
 if [ -z "${VCPKG_TRIPLET}" ] ; then
   VCPKG_TRIPLET=$("${BASE_DIR}/scripts/detect_vcpkg_triplet.sh")
 fi
-# The host triplet defaults to the target one. The target is passed to vcpkg
-# explicitly below, not left to follow the host triplet.
+# The host triplet defaults to the target one.
 if [ -z "${VCPKG_DEFAULT_HOST_TRIPLET}" ] ; then
   export VCPKG_DEFAULT_HOST_TRIPLET="${VCPKG_TRIPLET}"
 fi

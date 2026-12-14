@@ -1,5 +1,5 @@
-# x86_64 target built on an arm64 host, see macos/crossplatform-builds/README.md. Same settings as x64-osx-meshlib; the
-# separate name keeps the vcpkg caches (S3, GitHub) of the two legs apart.
+# x64-osx-meshlib built on an arm64 host, see macos/crossplatform-builds/README.md.
+# The separate name keeps its vcpkg caches apart from those built on Intel runners.
 set(VCPKG_TARGET_ARCHITECTURE x64)
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE dynamic)

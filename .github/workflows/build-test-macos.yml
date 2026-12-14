@@ -224,8 +224,7 @@ jobs:
           else
             DEPS_BASE_DIR=.
           fi
-          # The cross leg names its target: the keg's clang defaults to the architecture
-          # it runs as, which is the host's.
+          # Without -arch, clang compiles for the runner's own architecture.
           ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"
           # No distribution carries these; only this job's own tests use them.
           make -f scripts/mrbind/generate.mk \
@@ -327,8 +326,6 @@ jobs:
             --build cpp-examples-build \
             --parallel $(sysctl -n hw.physicalcpu)
 
-      # On the cross leg cargo targets x86_64-apple-darwin to link the x86_64
-      # libraries; the examples and tests then run under Rosetta like MRTestC2.
       - name: Build and test Rust bindings
         if: ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
         uses: ./.github/actions/build-rust-bindings
@@ -336,7 +333,7 @@ jobs:
           lib-dir: ${{ github.workspace }}/build/${{ matrix.config }}/bin
           target: ${{ matrix.cross-osx-arch == 'x86_64' && 'x86_64-apple-darwin' || '' }}
 
-      # On the cross build an x64 JDK runs under Rosetta: the arm64 JVM loads arm64 libraries only.
+      # The x86_64 libraries need an x64 JDK.
       - name: Build and test Java bindings
         if: ${{ inputs.mrbind_c && matrix.config == 'Release' && matrix.lib-source == 'vcpkg' }}
         uses: ./.github/actions/build-java-bindings

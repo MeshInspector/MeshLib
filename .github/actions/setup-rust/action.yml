@@ -52,8 +52,7 @@ runs:
       env:
         TARGET: ${{ inputs.target }}
       run: |
-        # A cargo that was already on the runner may come without rustup (a Homebrew
-        # `rust`, for one); such a toolchain has the standard library of the host only.
+        # A cargo installed without rustup (from Homebrew, say) cannot add targets.
         if ! command -v rustup >/dev/null; then
           echo "::error::setup-rust: the target $TARGET needs rustup, and" \
             "$(command -v cargo) on this runner comes without it"

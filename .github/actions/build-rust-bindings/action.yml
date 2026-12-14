@@ -15,10 +15,7 @@ inputs:
     required: false
     default: ''
     description: >
-      Not on Windows: a Rust target triple to cross-compile for, such as
-      `x86_64-apple-darwin` on an arm64 macOS host whose MeshLib libraries
-      are x86_64. The examples and tests then run under the host's
-      emulation (Rosetta). Empty: the host.
+      A Rust target triple to cross-compile for. Empty: the host.
   windows-vsdevcmd:
     required: false
     default: ''
@@ -43,14 +40,9 @@ runs:
         TARGET: ${{ inputs.target }}
       run: |
         set -eu
-        # Exported here, not in `env`: with System Integrity Protection on (the
-        # self-hosted Macs), dyld strips DYLD_* from the environment of a platform
-        # binary such as the /bin/bash that runs this step, so nothing below would
-        # inherit it. Set after bash has started, it reaches cargo and the examples.
+        # Not in `env`: macOS drops DYLD_* variables when it starts /bin/bash.
         export DYLD_LIBRARY_PATH="$MESHLIB_LIB_DIR"
         export CARGO_TARGET_DIR="$PWD/source/MeshLibRust/target"
-        # With a target, cargo compiles and links the crates for it (the build
-        # scripts still for the host) and puts the output under target/<triple>/.
         if [ -n "$TARGET" ]; then
           export CARGO_BUILD_TARGET="$TARGET"
         fi

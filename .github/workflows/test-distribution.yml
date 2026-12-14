@@ -293,11 +293,7 @@ jobs:
           echo "MESHLIB_FW=${MESHLIB_FW}" >> "${GITHUB_ENV}"
           echo "${MESHLIB_FW}/bin" >> "${GITHUB_PATH}"
 
-      # Every Mach-O in the framework must be x86_64 and may not require a macOS
-      # newer than 12.0: the packages come from the vcpkg legs, whose triplets build
-      # every dependency with VCPKG_OSX_DEPLOYMENT_TARGET 12.0, and MeshLib's own
-      # binaries target 12.0 too. (A Homebrew-built package would sit at 15.0, the
-      # bundled bottles carry the target of the macOS they were built on.)
+      # Every binary in the package must be x86_64 and run on macOS 12.0.
       - name: Check package binary compatibility
         if: ${{ matrix.arch != 'arm64' }}
         run: >-

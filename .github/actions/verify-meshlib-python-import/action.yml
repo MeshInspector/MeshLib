@@ -11,8 +11,7 @@ inputs:
     description: >-
       Machine architecture the modules were built for, as Python's platform.machine()
       reports it (x86_64 or arm64). When set, interpreters of another architecture are
-      skipped: on the macOS x86_64 cross build the PATH also carries the host's native
-      arm64 interpreters, which cannot load the x86_64 modules.
+      skipped.
     required: false
     default: ''
 

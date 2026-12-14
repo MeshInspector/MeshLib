@@ -35,7 +35,7 @@ def test_issue_2899(tmp_path):
     # Eliminate edges shorter than 10
     settings = mr.DecimateSettings()
     settings.strategy = mr.DecimateStrategy.ShortestEdgeFirst
-    settings.maxEdgeLen = 10
+    settings.maxCollapsibleEdgeLen = 10
 
     # Collapse contour edges together in Slide and Slope
     settings.twinMap = twin_map

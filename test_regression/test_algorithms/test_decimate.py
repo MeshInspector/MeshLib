@@ -55,7 +55,7 @@ import pytest
                   "params": {
                       "strategy": "ShortestEdgeFirst",
                       "maxError": float("inf"),
-                      "maxEdgeLen": 0.05
+                      "maxCollapsibleEdgeLen": 0.05
                   }}, id="strategy_ShortestEdgeFirst"),
     pytest.param({"name": "strategy_MinimizeError",
                   "params": {

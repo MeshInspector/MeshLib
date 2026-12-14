@@ -18,6 +18,8 @@ MACH_O_MAGICS = (
     b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
     b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca',
 )
+# A Java class file starts with the magic of a universal binary.
+JAVA_CLASS_MAGIC = b'\xca\xfe\xba\xbe'
 
 
 def output(*args):
@@ -59,8 +61,10 @@ def main():
         try:
             arches = output('lipo', '-archs', str(path)).split()
         except subprocess.CalledProcessError:
-            # A Java class file starts with the magic of a universal binary.
-            count -= 1
+            if magic == JAVA_CLASS_MAGIC:
+                count -= 1
+            else:
+                failures.append(f'{name}: lipo cannot read its architectures')
             continue
         if args.arch not in arches:
             failures.append(f'{name}: missing {args.arch}; found {arches}')

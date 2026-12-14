@@ -1,8 +1,5 @@
 # https://cmake.org/cmake/help/latest/manual/cmake-developer.7.html#a-sample-find-module
-#
-# Provides the imported target tinyxml2::tinyxml2.
 
-# the package's own CMake config, if any (vcpkg, MeshLib's thirdparty build, recent distributions)
 find_package(tinyxml2 CONFIG QUIET)
 if(TARGET tinyxml2::tinyxml2)
   include(FindPackageHandleStandardArgs)
@@ -17,29 +14,12 @@ endif()
 
 find_path(tinyxml2_INCLUDE_DIR
   NAMES tinyxml2.h
-  HINTS
-    ${PC_tinyxml2_INCLUDE_DIRS}
-    # within MeshLib's own build
-    ${MESHLIB_THIRDPARTY_ROOT_DIR}/include
-    # from an installed MeshLib, where meshlib-config.cmake defines this before find_dependency
-    ${MESHLIB_THIRDPARTY_INCLUDE_DIR}
+  HINTS ${PC_tinyxml2_INCLUDE_DIRS}
 )
-find_library(tinyxml2_LIBRARY_RELEASE
+find_library(tinyxml2_LIBRARY
   NAMES tinyxml2
-  HINTS
-    ${PC_tinyxml2_LIBRARY_DIRS}
-    ${MESHLIB_THIRDPARTY_ROOT_DIR}/lib
-    ${MESHLIB_THIRDPARTY_LIB_DIR}
+  HINTS ${PC_tinyxml2_LIBRARY_DIRS}
 )
-find_library(tinyxml2_LIBRARY_DEBUG
-  NAMES tinyxml2d
-  HINTS
-    ${PC_tinyxml2_LIBRARY_DIRS}
-    ${MESHLIB_THIRDPARTY_ROOT_DIR}/lib
-    ${MESHLIB_THIRDPARTY_LIB_DIR}
-)
-include(SelectLibraryConfigurations)
-select_library_configurations(tinyxml2)
 
 if(tinyxml2_INCLUDE_DIR)
   file(READ "${tinyxml2_INCLUDE_DIR}/tinyxml2.h" tinyxml2_VERSION_FILE)
@@ -59,26 +39,13 @@ find_package_handle_standard_args(tinyxml2
 )
 mark_as_advanced(
   tinyxml2_INCLUDE_DIR
-  tinyxml2_LIBRARY_RELEASE
-  tinyxml2_LIBRARY_DEBUG
+  tinyxml2_LIBRARY
 )
 
 if(tinyxml2_FOUND AND NOT TARGET tinyxml2::tinyxml2)
   add_library(tinyxml2::tinyxml2 UNKNOWN IMPORTED)
   set_target_properties(tinyxml2::tinyxml2 PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${tinyxml2_INCLUDE_DIR}"
+    IMPORTED_LOCATION "${tinyxml2_LIBRARY}"
   )
-  if(tinyxml2_LIBRARY_RELEASE)
-    set_property(TARGET tinyxml2::tinyxml2 APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
-    set_target_properties(tinyxml2::tinyxml2 PROPERTIES IMPORTED_LOCATION_RELEASE "${tinyxml2_LIBRARY_RELEASE}")
-  endif()
-  if(tinyxml2_LIBRARY_DEBUG)
-    set_property(TARGET tinyxml2::tinyxml2 APPEND PROPERTY IMPORTED_CONFIGURATIONS DEBUG)
-    set_target_properties(tinyxml2::tinyxml2 PROPERTIES IMPORTED_LOCATION_DEBUG "${tinyxml2_LIBRARY_DEBUG}")
-  endif()
-  if(NOT tinyxml2_LIBRARY_RELEASE)
-    set_target_properties(tinyxml2::tinyxml2 PROPERTIES IMPORTED_LOCATION "${tinyxml2_LIBRARY_DEBUG}")
-  else()
-    set_target_properties(tinyxml2::tinyxml2 PROPERTIES IMPORTED_LOCATION "${tinyxml2_LIBRARY_RELEASE}")
-  endif()
 endif()

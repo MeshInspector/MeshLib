@@ -10,10 +10,7 @@
             "name": "ninja",
             "hidden": true,
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/${presetName}",
-            "cacheVariables": {
-                "MESHLIB_WARNINGS_AS_ERRORS": "ON"
-            }
+            "binaryDir": "${sourceDir}/build/${presetName}"
         },
         {
             "name": "release",
@@ -28,6 +25,24 @@
             "environment": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
+        },
+        {
+            "name": "developer",
+            "hidden": true,
+            "inherits": ["ninja"],
+            "cacheVariables": {
+                "MESHLIB_WARNINGS_AS_ERRORS": "ON"
+            }
+        },
+        {
+            "name": "developer-release",
+            "displayName": "Developer (Release)",
+            "inherits": ["release", "developer"]
+        },
+        {
+            "name": "developer-debug",
+            "displayName": "Developer (Debug)",
+            "inherits": ["debug", "developer"]
         },
         {
             "name": "emscripten",

@@ -68,13 +68,8 @@ IF(NOT MRIOEXTRAS_NO_E57)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_JPEG)
-  IF(APPLE AND MESHLIB_USE_HOMEBREW)
-    target_include_directories(${PROJECT_NAME} PRIVATE $<BUILD_INTERFACE:${HOMEBREW_PREFIX}/opt/jpeg-turbo/include>) # @todo
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${HOMEBREW_PREFIX}/opt/jpeg-turbo/lib/libturbojpeg.dylib)
-  ELSE()
-    find_package(libjpeg-turbo REQUIRED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE libjpeg-turbo::turbojpeg)
-  ENDIF()
+  find_package(libjpeg-turbo REQUIRED)
+  target_link_libraries(${PROJECT_NAME} PRIVATE libjpeg-turbo::turbojpeg)
 ENDIF()
 
 IF(NOT MRIOEXTRAS_NO_LAS)

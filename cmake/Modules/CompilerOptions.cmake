@@ -33,7 +33,7 @@ IF(UNIX AND NOT APPLE AND NOT MR_EMSCRIPTEN AND CMAKE_CXX_COMPILER_ID STREQUAL "
 ENDIF()
 
 # Warnings and misc compiler settings.
-option(MESHLIB_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (ON in CI and in CMakePresets.json)" OFF)
+option(MESHLIB_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 set(MESHLIB_GCC_CLANG_WARNINGS "-Wall -Wextra -Wdeprecated -Wno-missing-field-initializers -Wno-unknown-pragmas -Wno-sign-compare")
 IF(MESHLIB_WARNINGS_AS_ERRORS)
   set(MESHLIB_GCC_CLANG_WARNINGS "${MESHLIB_GCC_CLANG_WARNINGS} -Werror")

@@ -97,6 +97,7 @@ jobs:
           MR_EMSCRIPTEN_WASM64: ${{ fromJSON('["OFF", "ON"]')[matrix.config == 'Multithreaded-64Bit'] }}
           # options to be passed to cmake
           MR_CMAKE_OPTIONS: >
+            -DMESHLIB_WARNINGS_AS_ERRORS=ON
             -DMR_CXX_STANDARD=23
             -DMR_PCH_USE_EXTRA_HEADERS=ON
             -DMRVOXELS_UNITY_BUILD=ON
@@ -233,6 +234,7 @@ jobs:
           MR_EMSCRIPTEN_WASM64: ${{ fromJSON('["OFF", "ON"]')[matrix.wasm64 == 1] }}
           # No viewer: with it, ConfigureEmscripten.cmake adds the GL/GLFW glue (and asyncify with MR_EMSCRIPTEN_ASYNCIFY=ON) to every executable.
           MR_CMAKE_OPTIONS: >
+            -DMESHLIB_WARNINGS_AS_ERRORS=ON
             -DMR_CXX_STANDARD=23
             -DMR_PCH_USE_EXTRA_HEADERS=ON
             -DMRVOXELS_UNITY_BUILD=ON

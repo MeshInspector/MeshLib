@@ -1,12 +1,8 @@
 # https://cmake.org/cmake/help/latest/manual/cmake-developer.7.html#a-sample-find-module
-#
-# Provides the imported target libjpeg-turbo::turbojpeg (the TurboJPEG API library).
 
-# the package's own CMake config, if any (vcpkg, recent distributions)
 find_package(libjpeg-turbo CONFIG QUIET)
 if(TARGET libjpeg-turbo::turbojpeg OR TARGET libjpeg-turbo::turbojpeg-static)
   if(NOT TARGET libjpeg-turbo::turbojpeg)
-    # a static-only build of libjpeg-turbo
     add_library(libjpeg-turbo::turbojpeg INTERFACE IMPORTED)
     set_target_properties(libjpeg-turbo::turbojpeg PROPERTIES
       INTERFACE_LINK_LIBRARIES libjpeg-turbo::turbojpeg-static
@@ -24,21 +20,12 @@ endif()
 
 find_path(libjpeg-turbo_INCLUDE_DIR
   NAMES turbojpeg.h
-  HINTS
-    ${PC_libjpeg_turbo_INCLUDE_DIRS}
-    # within MeshLib's own build
-    ${MESHLIB_THIRDPARTY_ROOT_DIR}/include
-    # from an installed MeshLib, where meshlib-config.cmake defines this before find_dependency
-    ${MESHLIB_THIRDPARTY_INCLUDE_DIR}
+  HINTS ${PC_libjpeg_turbo_INCLUDE_DIRS}
 )
 find_library(libjpeg-turbo_LIBRARY
   NAMES turbojpeg turbojpeg-static
-  HINTS
-    ${PC_libjpeg_turbo_LIBRARY_DIRS}
-    ${MESHLIB_THIRDPARTY_ROOT_DIR}/lib
-    ${MESHLIB_THIRDPARTY_LIB_DIR}
+  HINTS ${PC_libjpeg_turbo_LIBRARY_DIRS}
 )
-
 set(libjpeg-turbo_VERSION "${PC_libjpeg_turbo_VERSION}")
 
 include(FindPackageHandleStandardArgs)

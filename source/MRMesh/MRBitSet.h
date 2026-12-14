@@ -203,7 +203,7 @@ public:
     [[nodiscard]] MRMESH_API size_type count() const noexcept;
 
     /// computes the number of set bits in the range [n, n + len); all bits after size() are considered as not-set
-    [[nodiscard]] MRMESH_API size_type count( IndexType n, size_type len ) const noexcept;
+    [[nodiscard]] MRMESH_API size_type countInRange( IndexType n, size_type len ) const noexcept;
 
     /// the numbers of set bits and of non-empty blocks
     struct Counts { size_type bits = 0; size_type blocks = 0; };
@@ -356,8 +356,7 @@ public:
     [[nodiscard]] bool test( IndexType n ) const { return base::test( n ); }
     [[nodiscard]] bool test_set( IndexType n, bool val = true ) { return base::test_set( n, val ); }
 
-    [[nodiscard]] size_type count() const noexcept { return base::count(); }
-    [[nodiscard]] size_type count( IndexType n, size_type len ) const noexcept { return base::count( n, len ); }
+    [[nodiscard]] size_type countInRange( IndexType n, size_type len ) const noexcept { return base::countInRange( n, len ); }
 
     [[nodiscard]] IndexType find_first() const { return IndexType( base::find_first() ); }
     [[nodiscard]] IndexType find_next( IndexType pos ) const { return IndexType( base::find_next( pos ) ); }

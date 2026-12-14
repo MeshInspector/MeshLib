@@ -202,7 +202,7 @@ auto BitSet::count() const noexcept -> size_type
     return countImpl( blocks_.data(), blocks_.size() );
 }
 
-auto BitSet::count( IndexType n, size_type len ) const noexcept -> size_type
+auto BitSet::countInRange( IndexType n, size_type len ) const noexcept -> size_type
 {
     if ( n >= size() || len == 0 )
         return 0;

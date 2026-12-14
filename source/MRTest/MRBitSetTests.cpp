@@ -244,15 +244,15 @@ TEST( MRMesh, BitSetCountRangeAndNthSetBit )
         prefix[i + 1] = prefix[i] + bs.test( i );
     for ( size_t from = 0; from <= n; from += ( from % 64 < 3 || from % 64 > 60 ) ? 1 : 7 )
         for ( size_t to = from; to <= n; to += ( to % 64 < 3 || to % 64 > 60 ) ? 1 : 5 )
-            ASSERT_EQ( bs.count( from, to - from ), prefix[to] - prefix[from] ) << from << ' ' << to;
+            ASSERT_EQ( bs.countInRange( from, to - from ), prefix[to] - prefix[from] ) << from << ' ' << to;
 
     // the range is cut by the size of the bitset
-    EXPECT_EQ( bs.count( 0, n + 1000 ), setBits.size() );
-    EXPECT_EQ( bs.count( 0, ~size_t( 0 ) ), setBits.size() );
-    EXPECT_EQ( bs.count( n - 1, ~size_t( 0 ) ), size_t( bs.test( n - 1 ) ) );
-    EXPECT_EQ( bs.count( n, 10 ), size_t( 0 ) );
-    EXPECT_EQ( bs.count( n + 1000, 10 ), size_t( 0 ) );
-    EXPECT_EQ( BitSet().count( 0, 10 ), size_t( 0 ) );
+    EXPECT_EQ( bs.countInRange( 0, n + 1000 ), setBits.size() );
+    EXPECT_EQ( bs.countInRange( 0, ~size_t( 0 ) ), setBits.size() );
+    EXPECT_EQ( bs.countInRange( n - 1, ~size_t( 0 ) ), size_t( bs.test( n - 1 ) ) );
+    EXPECT_EQ( bs.countInRange( n, 10 ), size_t( 0 ) );
+    EXPECT_EQ( bs.countInRange( n + 1000, 10 ), size_t( 0 ) );
+    EXPECT_EQ( BitSet().countInRange( 0, 10 ), size_t( 0 ) );
 
     for ( size_t i = 0; i < setBits.size(); ++i )
         ASSERT_EQ( bs.nthSetBit( i ), setBits[i] );
@@ -263,8 +263,8 @@ TEST( MRMesh, BitSetCountRangeAndNthSetBit )
     VertBitSet vs( 100 );
     vs.set( 10_v, 30, true );
     EXPECT_EQ( vs.count(), size_t( 30 ) );
-    EXPECT_EQ( vs.count( 5_v, 10 ), size_t( 5 ) );
-    EXPECT_EQ( vs.count( 35_v, 100 ), size_t( 5 ) );
+    EXPECT_EQ( vs.countInRange( 5_v, 10 ), size_t( 5 ) );
+    EXPECT_EQ( vs.countInRange( 35_v, 100 ), size_t( 5 ) );
     EXPECT_EQ( vs.nthSetBit( 29 ), 39_v );
 }
 

@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
-#include <span>
 #include <utility>
 
 namespace MR
@@ -17,14 +16,14 @@ namespace MR
 /// the elements with set bits located at or after keep.count() are moved in their order into the positions with not-set bits before keep.count(),
 /// the elements with set bits located before keep.count() are not touched, so the relative order of all kept elements is not preserved;
 /// the elements at or after keep.count() are left in valid but unspecified (moved-from or original) state
-/// \param keep must have the same size as \p elems
+/// \param elems the array of keep.size() elements
 /// \return keep.count(), the number of kept elements
 template <typename T>
-size_t parallelCompact( std::span<T> elems, const BitSet & keep )
+size_t parallelCompact( T * elems, const BitSet & keep )
 {
     MR_TIMER;
-    const size_t n = elems.size();
-    assert( keep.size() == n );
+    const size_t n = keep.size();
+    assert( elems || n == 0 );
     const size_t numKeep = keep.count();
     if ( numKeep == n )
         return numKeep;

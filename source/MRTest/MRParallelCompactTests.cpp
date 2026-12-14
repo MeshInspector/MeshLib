@@ -17,7 +17,7 @@ void checkParallelCompact( const BitSet & keep )
     std::vector<size_t> v( n );
     for ( size_t i = 0; i < n; ++i )
         v[i] = i;
-    const size_t numKeep = parallelCompact( std::span<size_t>( v ), keep );
+    const size_t numKeep = parallelCompact( v.data(), keep );
     ASSERT_EQ( numKeep, keep.count() );
 
     // movers are kept elements at or after numKeep
@@ -95,7 +95,7 @@ TEST( MRMesh, ParallelCompact )
         if ( i % 3 == 1 )
             keep.set( i );
     }
-    const size_t numKeep = parallelCompact( std::span<std::unique_ptr<size_t>>( v ), keep );
+    const size_t numKeep = parallelCompact( v.data(), keep );
     ASSERT_EQ( numKeep, keep.count() );
     size_t sum = 0, expectedSum = 0;
     for ( size_t i = 0; i < numKeep; ++i )

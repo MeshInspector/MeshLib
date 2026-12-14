@@ -45,13 +45,11 @@ TEST( MRMesh, ResumeUpdatingValids )
     topology.setLeft( a, topology.addFaceId() );
 
     topology.stopUpdatingValids();
-    const VertId firstNewVert( topology.vertSize() );
-    const FaceId firstNewFace( topology.faceSize() );
     topology.splitEdge( a ); // a new vertex, and the quad split in a triangle and a quad
     topology.setLeft( a.sym(), topology.addFaceId() ); // the pentagon on the other side
     auto recomputed = topology;
     recomputed.computeValidsFromEdges();
-    topology.resumeUpdatingValids( firstNewVert, firstNewFace );
+    topology.resumeUpdatingValids();
 
     EXPECT_TRUE( topology.updatingValids() );
     EXPECT_EQ( topology.numValidVerts(), 5 );

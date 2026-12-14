@@ -45,14 +45,16 @@ struct DecimateSettings
 {
     DecimateStrategy strategy = DecimateStrategy::MinimizeError;
 
-    /// for DecimateStrategy::MinimizeError:
-    ///   stop the decimation as soon as the estimated distance deviation from the original mesh is more than this value
-    /// for DecimateStrategy::ShortestEdgeFirst only:
-    ///   stop the decimation as soon as the shortest edge in the mesh is greater than this value
+    /// an edge is not collapsed if the estimated distance deviation from the original mesh would be more than this value;
+    /// DecimateStrategy::MinimizeError collapses edges in the order of their deviation, so it stops the decimation
     float maxError = FLT_MAX;
 
+    /// an edge longer than this value is not collapsed (but can be flipped);
+    /// DecimateStrategy::ShortestEdgeFirst collapses edges in the order of their length, so it stops the decimation
+    float maxCollapsibleEdgeLen = FLT_MAX;
+
     /// Maximal possible edge length created during decimation
-    float maxEdgeLen = FLT_MAX;
+    float maxEdgeLenAfterCollapse = FLT_MAX;
 
     /// Maximal shift of a boundary during one edge collapse
     float maxBdShift = FLT_MAX;
@@ -72,8 +74,9 @@ struct DecimateSettings
     float tinyEdgeLength = -1;
 
     /// Small stabilizer is important to achieve good results on completely planar mesh parts,
-    /// if your mesh is not-planer everywhere, then you can set it to zero
-    float stabilizer = 0.001f;
+    /// if your mesh is not-planer everywhere, then you can set it to zero;
+    /// larger values make triangles more regular, but increase the error of decimated mesh and stop decimation earlier by maxError
+    float stabilizer = 1e-6f;
 
     /// if false, then quadratic error metric is equal to the sum of distances to the planes of original mesh triangles;
     /// if true, then the sum is weighted, and the weight is equal to the angle of adjacent triangle at the vertex divided on PI (to get one after summing all 3 vertices of the triangle)
@@ -200,6 +203,7 @@ struct DecimateResult
     ///    estimated distance deviation of decimated mesh from the original mesh
     /// for DecimateStrategy::ShortestEdgeFirst:
     ///    the shortest remaining edge in the mesh
+    /// if the decimation stopped because no more edges could be collapsed, it is maxError or maxCollapsibleEdgeLen respectively
     float errorIntroduced = 0;
     /// whether the algorithm was cancelled by the callback
     bool cancelled = true;
@@ -208,7 +212,7 @@ struct DecimateResult
 /**
  * \brief Performs mesh simplification in mesh region according to the settings
  * \details A closed tetrahedron is never collapsed in two triangles lying on each other: it is removed completely
- * if its four vertices can be collapsed in one point within maxError (for ShortestEdgeFirst: none of its edges is longer than maxError),
+ * if its four vertices can be collapsed in one point within maxError, none of its edges is longer than maxCollapsibleEdgeLen,
  * and preCollapse, the limits on deleted faces and vertices, region, fixed boundary vertices, notFlippable and edgesToCollapse permit it;
  * otherwise it is kept whole.
  * \ingroup DecimateGroup
@@ -285,7 +289,9 @@ MRMESH_API bool resolveMeshDegenerations( Mesh & mesh, const ResolveMeshDegenSet
 struct RemeshSettings
 {
     /// the algorithm will try to keep the length of all edges close to this value,
-    /// splitting the edges longer than targetEdgeLen, and then eliminating the edges shorter than targetEdgeLen
+    /// splitting the edges longer than targetEdgeLen, and then eliminating the edges shorter than targetEdgeLen;
+    /// the elimination keeps the estimated surface deviation below targetEdgeLen / 2,
+    /// so regions curved tighter than about targetEdgeLen / 4 keep more and shorter edges
     float targetEdgeLen = 0.001f;
     /// Maximum number of edge splits allowed during subdivision
     int maxEdgeSplits = 10'000'000;

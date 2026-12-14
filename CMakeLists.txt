@@ -225,7 +225,9 @@ else()
   endif()
 endif()
 
-if(MESHLIB_USE_VCPKG)
+include(CMakeDependentOption)
+cmake_dependent_option(MESHLIB_INSTALL_VCPKG_DEPENDENCIES "Install the vcpkg-built dependencies together with MeshLib" ON "MESHLIB_USE_VCPKG" OFF)
+if(MESHLIB_INSTALL_VCPKG_DEPENDENCIES)
   set(VCPKG_TRIPLET_DIR "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
   # headers of private dependencies, not reachable from MeshLib's public headers
   set(VCPKG_PRIVATE_HEADERS

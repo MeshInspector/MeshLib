@@ -11,7 +11,7 @@
 #include "MRMeshSubdivide.h"
 #include "MRMeshRelax.h"
 #include "MRLineSegm.h"
-#include "MRPriorityQueue.h"
+#include "MRCacheLinePriorityQueue.h"
 #include "MRBuffer.h"
 #include "MRTbbThreadMutex.h"
 #include "MRMeshFixer.h"
@@ -22,6 +22,7 @@
 #include "MRObjectMesh.h"
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
+#include "MRBitCast.h"
 
 namespace MR
 {
@@ -39,14 +40,26 @@ enum class EdgeOp : unsigned int
 
 struct QueueElement
 {
-    float c = 0;
-    struct X {
-        EdgeOp edgeOp : 2 = EdgeOp::CollapseOptPos;
-        unsigned int uedgeId : 30 = 0;
-    } x;
-    UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ (int)x.uedgeId }; }
-    std::pair<float, int> asPair() const { return { -c, x.uedgeId }; }
-    bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
+    /// the cost in the high 32 bits, mapped so that greater cost gives smaller key, then the edge id and the operation:
+    /// the queue order is one integer comparison without data-dependent branches, unlike float comparison with MSVC and GCC
+    std::uint64_t key = 0;
+
+    QueueElement() = default;
+    QueueElement( float c, UndirectedEdgeId ue, EdgeOp op )
+    {
+        const auto b = bit_cast<std::uint32_t>( c + 0.0f ); // -0 becomes +0
+        const auto decreasing = b ^ ( ~std::uint32_t( std::int32_t( b ) >> 31 ) >> 1 ); // decreases with c
+        key = ( std::uint64_t( decreasing ) << 32 ) | ( std::uint32_t( ue ) << 2 ) | std::uint32_t( op );
+    }
+    float c() const
+    {
+        const auto decreasing = std::uint32_t( key >> 32 );
+        return bit_cast<float>( decreasing ^ ( ~std::uint32_t( std::int32_t( decreasing ) >> 31 ) >> 1 ) );
+    }
+    UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ int( std::uint32_t( key ) >> 2 ) }; }
+    EdgeOp edgeOp() const { return EdgeOp( key & 3 ); }
+    bool operator < ( const QueueElement & r ) const { return key < r.key; }
+    static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
 };
 static_assert( sizeof( QueueElement ) == 8 );
 
@@ -64,6 +77,8 @@ private:
     const DecimateSettings & settings_;
     const DeloneSettings deloneSettings_;
     const float maxErrorSq_;
+    const float maxCollapsibleEdgeLenSq_;
+    const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -73,7 +88,7 @@ private:
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
-    PriorityQueue<QueueElement> queue_;
+    CacheLinePriorityQueue<QueueElement> queue_;
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
@@ -147,6 +162,7 @@ private:
     CollapseRes collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm );
 
     /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
+    /// none of its edges is longer than maxCollapsibleEdgeLen,
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
@@ -159,16 +175,15 @@ private:
 
 void MeshDecimator::prefetchNextTops_() const
 {
-    const auto & c = queue_.c;
-    if ( c.empty() )
+    if ( queue_.empty() )
         return;
     const auto & topology = mesh_.topology;
-    // the top after the next one is one of two children of the heap's root
-    for ( size_t i = 1; i <= 2 && i < c.size(); ++i )
-        topology.prefetchEdge( c[i].uedgeId() );
+    // the top after the next one is one of the children of the heap's root
+    for ( size_t i = 1; i <= queue_.cArity && i < queue_.size(); ++i )
+        topology.prefetchEdge( queue_[i].uedgeId() );
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
-    const auto ue = c[0].uedgeId();
+    const auto ue = queue_.top().uedgeId();
     if ( !validInQueue_.test( ue ) )
         return;
     for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
@@ -206,6 +221,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         .criticalTriAspectRatio = settings.criticalTriAspectRatio,
         .region = settings.region }
     , maxErrorSq_( sqr( settings.maxError ) )
+    , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
+    , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
 {
@@ -409,7 +426,8 @@ auto MeshDecimator::makeQueueElements_() -> Vector<QueueElement>
         queueSize += v.size();
 
     Vector<QueueElement> elms;
-    elms.reserve( queueSize );
+    // the queue takes elms without reallocation
+    elms.reserve( queueSize + CacheLinePriorityQueue<QueueElement>::cPad );
     for ( auto & v : threadData )
     {
         elms.insert( elms.end(), v.begin(), v.end() );
@@ -428,7 +446,7 @@ void MeshDecimator::initializeQueue_()
     // free space occupied by existing queue
     queue_ = {};
 
-    queue_ = PriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
+    queue_ = CacheLinePriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
@@ -440,7 +458,7 @@ void MeshDecimator::updateQueue_()
     MR_TIMER;
 
     Timer t( "compute" );
-    auto & vec = queue_.c;
+    auto vec = queue_.elements();
     // recompute errors for outdated edges
     BitSet del( vec.size(), false );
     BitSetParallelForAll( del, [&]( size_t i )
@@ -451,7 +469,7 @@ void MeshDecimator::updateQueue_()
             return;
         if ( !outdated_.test( ue ) )
             return;
-        if ( auto n = computeQueueElement_( qe.uedgeId(), qe.x.edgeOp ) )
+        if ( auto n = computeQueueElement_( qe.uedgeId(), qe.edgeOp() ) )
             qe = *n;
         else
             del.set( i );
@@ -466,11 +484,11 @@ void MeshDecimator::updateQueue_()
 
     t.restart( "remove deleted" );
     // remove invalid and deleted edges from the queue
-    erase_if( vec, [&]( QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
+    queue_.eraseIf( [&]( const QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
 
     t.restart( "restore heap" );
     // sort elements to restore heap property
-    std::make_heap( vec.begin(), vec.end() );
+    queue_.restoreHeap();
 }
 
 QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const
@@ -496,7 +514,10 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     const auto vo = (*pVertForms_)[o];
     const auto vd = (*pVertForms_)[d];
 
-    std::optional<QueueElement> res;
+    bool found = false;
+    float resC = 0;
+    EdgeOp resOp = op;
+    auto res = [&]() -> std::optional<QueueElement> { if ( !found ) return {}; return QueueElement( resC, ue, resOp ); };
     // prepares res; checks flip metric; returns true if the edge does not collpase and function can return
     auto earlyReturn = [&]( float errSq )
     {
@@ -511,19 +532,18 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
                 errSq = deviationSqAfterFlip;
             }
         }
-        if ( ( edgeOp == EdgeOp::Flip || !settings_.adjustCollapse ) && errSq > maxErrorSq_ )
+        if ( ( edgeOp == EdgeOp::Flip || !settings_.adjustCollapse ) && errSq > maxKeySq_ )
             return true;
-        res.emplace();
-        res->x.uedgeId = (int)ue;
-        res->x.edgeOp = edgeOp;
-        res->c = errSq;
+        found = true;
+        resOp = edgeOp;
+        resC = errSq;
         return edgeOp == EdgeOp::Flip;
     };
 
     if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst )
     {
         if ( earlyReturn( mesh_.edgeLengthSq( e ) ) )
-            return res;
+            return res();
     }
 
     QuadraticForm3f qf;
@@ -554,31 +574,40 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     if ( settings_.strategy == DecimateStrategy::MinimizeError )
     {
-        if ( earlyReturn( qf.c ) )
-            return res;
+        const bool collapsible = ( po - pd ).lengthSq() <= maxCollapsibleEdgeLenSq_;
+        if ( earlyReturn( collapsible ? qf.c : FLT_MAX ) )
+            return res();
+        if ( !collapsible )
+            return {}; // a too long edge can only be flipped
     }
     if ( bdO && bdD )
         return {}; // both ends are fixed, so the edge can only be flipped
 
-    assert( res && res->x.edgeOp != EdgeOp::Flip );
+    assert( found && resOp != EdgeOp::Flip );
     if ( settings_.adjustCollapse )
     {
         const auto pos0 = pos;
-        settings_.adjustCollapse( ue, res->c, pos );
+        settings_.adjustCollapse( ue, resC, pos );
         if ( bdO || bdD )
             pos = pos0; // a fixed end keeps its position
-        if ( res->c > maxErrorSq_ )
+        if ( resC > maxKeySq_ )
             return {};
-        if ( outCollapseForm && pos != pos0 )
+        if ( pos != pos0 )
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && qf.c > maxErrorSq_ )
+        return {};
+
+    // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
+    if ( resC == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
+        resC = -1 / std::max( ( po - pd ).lengthSq(), FLT_MIN );
 
     if ( outCollapseForm )
         *outCollapseForm = qf;
     if ( outCollapsePos )
         *outCollapsePos = pos;
 
-    return res;
+    return res();
 }
 
 bool MeshDecimator::addInQueueIfMissing_( UndirectedEdgeId ue )
@@ -695,7 +724,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     float maxOldAspectRatio = settings_.maxTriangleAspectRatio;
     float maxNewAspectRatio = 0;
     const float edgeLenSq = ( po - pd ).lengthSq();
-    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLen ), edgeLenSq );
+    float maxOldEdgeLenSq = std::max( sqr( settings_.maxEdgeLenAfterCollapse ), edgeLenSq );
     float maxNewEdgeLenSq = 0;
 
     originNeis_.clear();
@@ -927,23 +956,25 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->test( x ); } ) )
         return;
 
-    // the error of collapsing all four vertices in one point; for ShortestEdgeFirst, maxError limits the length of collapsing edges instead
+    // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
     const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
     const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
     const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
     auto [q, pos] = sum( q01, p01, q23, p23 );
-    float errSq = q.c;
-    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst )
-    {
-        errSq = 0;
-        for ( EdgeId x : es )
-            errSq = std::max( errSq, mesh_.edgeLengthSq( x ) );
-    }
+    const auto pos0 = pos;
+    float maxLenSq = 0;
+    for ( EdgeId x : es )
+        maxLenSq = std::max( maxLenSq, mesh_.edgeLengthSq( x ) );
+    if ( settings_.strategy == DecimateStrategy::MinimizeError && maxLenSq > maxCollapsibleEdgeLenSq_ )
+        return; // a large tetrahedron is kept
+    float errSq = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? maxLenSq : q.c;
     if ( settings_.adjustCollapse )
         settings_.adjustCollapse( e.undirected(), errSq, pos );
-    if ( errSq > maxErrorSq_ )
+    if ( errSq > maxKeySq_ )
         return; // a large tetrahedron is kept
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && q.eval( pos - pos0 ) > maxErrorSq_ )
+        return; // the final position deviates too much
 
     // the last check, since preCollapse may update vertex attributes expecting the removal
     if ( settings_.preCollapse && !settings_.preCollapse( e, pos ) )
@@ -1043,7 +1074,7 @@ DecimateResult MeshDecimator::run()
     if ( !initialize_() )
         return res_;
 
-    res_.errorIntroduced = settings_.maxError;
+    res_.errorIntroduced = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? settings_.maxCollapsibleEdgeLen : settings_.maxError;
     int lastProgressFacesDeleted = 0;
     const int maxFacesDeleted = std::min(
         settings_.region ? (int)settings_.region->count() : mesh_.topology.numValidFaces(), settings_.maxDeletedFaces );
@@ -1062,7 +1093,7 @@ DecimateResult MeshDecimator::run()
         prefetchNextTops_();
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
-            res_.errorIntroduced = std::sqrt( topQE.c );
+            res_.errorIntroduced = std::sqrt( std::max( topQE.c(), 0.f ) );
             break;
         }
 
@@ -1083,14 +1114,14 @@ DecimateResult MeshDecimator::run()
 
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
-        auto qe = computeQueueElement_( ue, topQE.x.edgeOp, &collapseForm, &collapsePos );
+        auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         if ( !qe )
         {
             validInQueue_.reset( ue );
             continue;
         }
 
-        if ( qe->c > topQE.c )
+        if ( qe->c() > topQE.c() )
         {
             queue_.push( *qe );
             if ( outdated_.test_set( ue, false ) )
@@ -1100,7 +1131,7 @@ DecimateResult MeshDecimator::run()
 
         validInQueue_.reset( ue );
 
-        if ( qe->x.edgeOp == EdgeOp::Flip )
+        if ( qe->edgeOp() == EdgeOp::Flip )
         {
             flipEdge_( ue );
             if ( settings_.twinMap )
@@ -1119,16 +1150,16 @@ DecimateResult MeshDecimator::run()
             if ( canCollapseRes.status != CollapseStatus::Ok )
             {
                 // a flip element that became a failed collapse is not retried: the retry can become the same flip again, endlessly
-                if ( ( topQE.x.edgeOp == EdgeOp::CollapseOptPos || topQE.x.edgeOp == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
+                if ( ( topQE.edgeOp() == EdgeOp::CollapseOptPos || topQE.edgeOp() == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
                 {
                     // after the optimal position try the end with smaller error, then the other end
-                    addInQueue_( ue, topQE.x.edgeOp == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );
+                    addInQueue_( ue, topQE.edgeOp() == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );
                     continue;
                 }
                 if ( canCollapseRes.status != CollapseStatus::MultipleEdge )
                     continue;
 
-                const bool tinyEdge = ( settings_.tinyEdgeLength >= 0 && topQE.x.edgeOp == EdgeOp::CollapseEnd )
+                const bool tinyEdge = ( settings_.tinyEdgeLength >= 0 && topQE.edgeOp() == EdgeOp::CollapseEnd )
                     ? mesh_.edgeLengthSq( ue ) <= sqr( settings_.tinyEdgeLength ) : false;
                 if ( !tinyEdge )
                     continue;
@@ -1782,7 +1813,8 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
 {
     auto settings = settings0;
     if ( settings.maxError >= FLT_MAX &&
-         settings.maxEdgeLen >= FLT_MAX &&
+         settings.maxCollapsibleEdgeLen >= FLT_MAX &&
+         settings.maxEdgeLenAfterCollapse >= FLT_MAX &&
          settings.maxDeletedFaces >= INT_MAX &&
          settings.maxDeletedVertices >= INT_MAX )
     {
@@ -1977,8 +2009,8 @@ bool remesh( MR::Mesh& mesh, const RemeshSettings & settings )
     {
         DecimateSettings decs;
         decs.strategy = DecimateStrategy::ShortestEdgeFirst;
-        decs.maxError = FLT_MAX;
-        decs.maxEdgeLen = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
+        decs.maxError = 0.5f * settings.targetEdgeLen; // keeps sharp edges and corners
+        decs.maxEdgeLenAfterCollapse = 1.5f * settings.targetEdgeLen; // not to over-decimate when there are many notFlippable edges in the region
         decs.maxDeletedFaces = currNumTri - targetNumTri;
         decs.touchBdVerts = !settings.frozenBoundary;
         decs.maxBdShift = settings.maxBdShift;

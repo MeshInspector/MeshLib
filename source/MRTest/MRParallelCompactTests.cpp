@@ -1,6 +1,5 @@
 #include <MRMesh/MRParallelCompact.h>
 #include <gtest/gtest.h>
-#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -44,18 +43,9 @@ void checkParallelCompact( const BitSet & keep )
 }
 
 /// checks the bitset where the first numKeep bits are set except for given holes, and given movers are set after them
-void checkLayout( size_t n, size_t numKeep, std::vector<size_t> holes, std::vector<size_t> movers )
+void checkLayout( size_t n, size_t numKeep, const std::vector<size_t> & holes, const std::vector<size_t> & movers )
 {
-    // remove repeating positions, and leave equal number of holes and movers
-    for ( auto * v : { &holes, &movers } )
-    {
-        std::sort( v->begin(), v->end() );
-        v->erase( std::unique( v->begin(), v->end() ), v->end() );
-    }
-    const auto num = std::min( holes.size(), movers.size() );
-    ASSERT_GT( num, size_t( 0 ) );
-    holes.resize( num );
-    movers.resize( num );
+    ASSERT_EQ( holes.size(), movers.size() );
     BitSet keep( n );
     keep.set( 0, numKeep, true );
     for ( auto h : holes )
@@ -130,8 +120,11 @@ TEST( MRMesh, ParallelCompact )
         for ( size_t n : { numKeep + 3 * B, numKeep + 3 * B + 17, numKeep + C + 5, numKeep + 2 * C } )
         {
             // holes and movers next to all boundaries
-            checkLayout( n, numKeep, { 0, 1, B / 2, B - 1, numKeep - B, numKeep - 1 },
-                { numKeep, numKeep + B - 1, numKeep + B, numKeep + 2 * B - 1, n - 2, n - 1 } );
+            if ( numKeep > B )
+                checkLayout( n, numKeep, { 0, 1, B / 2, B - 1, numKeep - B, numKeep - 1 },
+                    { numKeep, numKeep + B - 1, numKeep + B, numKeep + 2 * B - 1, n - 2, n - 1 } );
+            else // the first block is the last one before numKeep
+                checkLayout( n, numKeep, { 0, 1, B / 2, B - 1 }, { numKeep, numKeep + B - 1, n - 2, n - 1 } );
             checkLayout( n, numKeep, { numKeep - 1 }, { numKeep } );
             checkLayout( n, numKeep, { 0 }, { n - 1 } );
             // the first block is all holes, and whole blocks of movers

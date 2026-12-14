@@ -40,8 +40,6 @@ size_t parallelCompact( T * elems, const BitSet & keep )
     for ( size_t c = 0; c < numChunks; ++c )
         kept[c + 1] += kept[c];
     const size_t numKeep = kept.back();
-    if ( numKeep == n )
-        return numKeep;
 
     // holes are not-set bits before numKeep, movers are set bits at or after it: the i-th mover goes to the i-th hole;
     // the number of set bits before numKeep, so the i-th mover is (keptBefore + i)-th set bit

@@ -336,8 +336,9 @@ InSphereResult InSphereTester<int>::operator()( const Vector3i & d ) const
         return InSphereResult::Inside;
     if ( A >= 0 && t <= 0 )
         return ( A == 0 && ( t == 0 || E == 0 ) ) ? InSphereResult::OnSphere : InSphereResult::Outside;
-    const auto lhs = FastInt<448>( A * A ) * W; // A * A <= 2^388, the product <= 2^514
-    const auto rhs = E * sqr( Int128Mul256( t ) ); // <= 2^513
+    // both products fit in 576 bits, one word less than the types of their arguments give
+    const auto lhs = mulTo<576>( FastInt<448>( A * A ), W ); // A * A <= 2^388, the product <= 2^514
+    const auto rhs = mulTo<576>( E, sqr( Int128Mul256( t ) ) ); // <= 2^513
     if ( lhs == rhs )
         return InSphereResult::OnSphere;
     return ( A < 0 ) == ( lhs > rhs ) ? InSphereResult::Inside : InSphereResult::Outside;
@@ -644,7 +645,7 @@ bool FastInSphereTesterSoS::outsideBothSpheres( const Vector3i & d ) const
     if ( A <= 0 )
         return false; // d is inside the selected sphere, or on it
     const auto t = dot( Vector3i64mul{ q }, Vector3i64mul{ w } );
-    return FastInt<448>( A * A ) * W > E * sqr( Int128Mul256( t ) );
+    return mulTo<576>( FastInt<448>( A * A ), W ) > mulTo<576>( E, sqr( Int128Mul256( t ) ) );
 }
 
 InSphereResult inSphere( const std::array<PreciseVertCoords, 4> & vs, std::int64_t rSq )

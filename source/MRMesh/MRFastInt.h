@@ -90,6 +90,49 @@ template <std::size_t n, std::size_t m> // std::size_t and not int, to be deduci
     return res;
 }
 
+/// the lowest r words of the product of two two's-complement values given by their 64-bit words,
+/// which is the exact product if it fits in r words (the caller proves that); r <= n + m.
+/// All partial products of the words reach the word n + m - 2 at most, so for r = n + m - 1 this
+/// saves no multiplication, only the last carry of each row, a part of the sign corrections and
+/// the width of everything done with the result afterwards
+template <std::size_t r, std::size_t n, std::size_t m>
+[[nodiscard]] constexpr std::array<std::uint64_t, r> mulWordsTo(
+    const std::array<std::uint64_t, n> & a, const std::array<std::uint64_t, m> & b ) noexcept
+{
+    static_assert( r <= n + m );
+    std::array<std::uint64_t, r> res = {};
+    for ( std::size_t i = 0; i < n && i < r; ++i ) // schoolbook multiplication modulo 2^(64*r)
+    {
+        if ( a[i] == 0 )
+            continue; // see mulWords
+        const std::size_t jEnd = m < r - i ? m : r - i;
+        std::uint64_t carry = 0;
+        for ( std::size_t j = 0; j < jEnd; ++j )
+        {
+            const FastUInt128 t = FastUInt128( a[i] ) * FastUInt128( b[j] ) + FastUInt128( res[i + j] ) + FastUInt128( carry );
+            res[i + j] = std::uint64_t( t );
+            carry = std::uint64_t( t >> 64 );
+        }
+        if ( i + m < r )
+            res[i + m] = carry;
+    }
+
+    // the same corrections as in mulWords, cut at the end of res
+    if ( std::int64_t( a[n - 1] ) < 0 )
+    {
+        std::uint64_t borrow = 0;
+        for ( std::size_t i = 0; n + i < r; ++i )
+            res[n + i] = subBorrow64( res[n + i], b[i], borrow );
+    }
+    if ( std::int64_t( b[m - 1] ) < 0 )
+    {
+        std::uint64_t borrow = 0;
+        for ( std::size_t i = 0; m + i < r; ++i )
+            res[m + i] = subBorrow64( res[m + i], a[i], borrow );
+    }
+    return res;
+}
+
 /// the number of bits a multiplier of FastInt occupies: 128 for FastInt128 and for an unsigned
 /// 64-bit integer, both of which need two words, and 64 for anything signed or narrower
 template <typename T>
@@ -260,6 +303,18 @@ template <int nBits, int mBits>
 {
     FastInt<nBits + mBits> res;
     res.w = detail::mulWords( a.w, b.w );
+    return res;
+}
+
+/// the product a * b in a type of rBits bits, narrower than the type of a * b; the product must fit
+/// in rBits bits, which is not checked. Same as FastInt<rBits>( a * b ) without computing the words
+/// that the narrowing would drop
+template <int rBits, int nBits, int mBits>
+requires ( rBits < nBits + mBits )
+[[nodiscard]] MR_BIND_IGNORE constexpr FastInt<rBits> mulTo( const FastInt<nBits> & a, const FastInt<mBits> & b ) noexcept
+{
+    FastInt<rBits> res;
+    res.w = detail::mulWordsTo<std::size_t( rBits / 64 )>( a.w, b.w );
     return res;
 }
 

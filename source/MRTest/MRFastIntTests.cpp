@@ -500,6 +500,19 @@ TEST( MRMesh, FastIntMixedWidths )
         // widening and narrowing back keeps the value
         EXPECT_TRUE( FastInt<192>( FastInt<448>( fa ) ) == fa );
         EXPECT_TRUE( FastInt<256>( FastInt<512>( fb ) ) == fb );
+
+        // a product with a known bound is formed directly in a narrower type
+        const Words<3> sa = randomWords<3>( gen, 150 );
+        const Words<4> sb = randomWords<4>( gen, 200 );
+        const Words<4> sc = randomWords<4>( gen, 100 );
+        const auto fsa = toFastInt<192>( sa );
+        const auto fsb = toFastInt<256>( sb ), fsc = toFastInt<256>( sc );
+        static_assert( std::is_same_v<decltype( mulTo<384>( fsa, fsb ) ), FastInt<384> > );
+        EXPECT_EQ( toRef( mulTo<384>( fsa, fsb ) ), toRef( sa ) * toRef( sb ) ); // < 2^350
+        EXPECT_EQ( toRef( mulTo<384>( fsb, fsa ) ), toRef( sa ) * toRef( sb ) );
+        EXPECT_EQ( toRef( mulTo<256>( fsa, fsc ) ), toRef( sa ) * toRef( sc ) ); // < 2^250
+        EXPECT_EQ( toRef( mulTo<256>( fsc, fsa ) ), toRef( sa ) * toRef( sc ) );
+        EXPECT_TRUE( mulTo<384>( fsa, fsb ) == FastInt<384>( fsa * fsb ) );
     }
 }
 

@@ -645,29 +645,28 @@ void executeHoleFillPlanWithIds( MeshTopology & topology, EdgeId a0, HoleFillPla
 
 bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan )
 {
-    for ( int i = 0; i < plan.items.size(); ++i )
-    {
-        const auto [v1, v2] = getFillingEdgeVerts( topology, plan, i );
-        if ( topology.findEdge( v1, v2 ) )
-            return false;
-    }
-    return true;
-}
+    if ( plan.items.empty() )
+        return true;
 
-VertPair getFillingEdgeVerts( const MeshTopology & topology, const HoleFillPlan & plan, int item )
-{
     auto getVert = [&]( int code )
     {
         // makeNewEdge( a, b ) runs from org(a) to org(b), so the origin of a not yet created edge
         // taken in the opposite direction is the origin of the second code of its item
         while ( code < 0 )
         {
-            const auto [i, sym] = FillHoleItemEdge::decode( code );
-            code = sym ? plan.items[i].edgeCode2 : plan.items[i].edgeCode1;
+            const auto [item, sym] = FillHoleItemEdge::decode( code );
+            code = sym ? plan.items[item].edgeCode2 : plan.items[item].edgeCode1;
         }
         return topology.org( EdgeId( code ) );
     };
-    return { getVert( plan.items[item].edgeCode1 ), getVert( plan.items[item].edgeCode2 ) };
+    for ( int i = 0; i < plan.items.size(); ++i )
+    {
+        auto v1 = getVert( plan.items[i].edgeCode1 );
+        auto v2 = getVert( plan.items[i].edgeCode2 );
+        if ( topology.findEdge( v1, v2 ) )
+            return false;
+    }
+    return true;
 }
 
 /// this class allows you to prepare fill plans for several holes with no new memory allocations on

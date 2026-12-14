@@ -467,9 +467,10 @@ void MeshDecimator::updateQueue_()
     // the ids of all outdated edges are in [lo, hi]; the range can be wider than necessary,
     // since an edge can stay in outdated_ after it left the queue
     const auto lo = outdated_.find_first();
-    const auto hi = lo ? outdated_.find_last() : lo;
+    assert( lo ); // this function is called only if there are many outdated edges
+    const auto hi = outdated_.find_last();
     // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
-    BitSet ops( lo ? 2 * size_t( hi - lo + 1 ) : 0, false );
+    BitSet ops( 2 * size_t( hi - lo + 1 ), false );
     // the number of outdated elements dropped from the queue, counted only for the assert below
     [[maybe_unused]] std::atomic<size_t> numDropped{ 0 };
 
@@ -520,7 +521,6 @@ void MeshDecimator::updateQueue_()
     // put outdated edges after the kept ones in the order of their ids: neighboring edges are close in memory, unlike in heap order;
     // each valid edge has exactly one element in the queue, so they take exactly the place of the dropped outdated elements
     size_t end = keep;
-    if ( lo )
     {
         const auto & outBlocks = outdated_.bits();
         const auto & validBlocks = validInQueue_.bits();
@@ -549,7 +549,7 @@ void MeshDecimator::updateQueue_()
         else
             del.set( i );
     } );
-    outdated_.reset( 0_ue, outdated_.size() );
+    outdated_.reset( lo, size_t( hi - lo + 1 ) );
     numOutdated_ = 0;
 
     t.restart( "remove deleted" );

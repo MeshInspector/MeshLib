@@ -1398,6 +1398,9 @@
     <ClInclude Include="MRMeshDoubleLayer.h">
       <Filter>Source Files\AABBTree</Filter>
     </ClInclude>
+    <ClInclude Include="MRParallelCompact.h">
+      <Filter>Source Files\Basic</Filter>
+    </ClInclude>
     <ClInclude Include="MRParallelMinMax.h">
       <Filter>Source Files\Basic</Filter>
     </ClInclude>

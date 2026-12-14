@@ -1775,6 +1775,9 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     // the map of new edges is a hash map, and one thread gains nothing from the parallel passes below, so then the holes are found and filled one after another
     const bool parallel = !params.new2oldEdgesMap && tbb::this_task_arena::max_concurrency() > 1
         && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1;
+    // in parallel, the valid sets are not updated from here to the end of the fill, which only adds vertices and faces
+    const VertId firstNewVert( mesh.topology.vertSize() );
+    const FaceId firstNewFace( mesh.topology.faceSize() );
     if ( !parallel )
         findHolesOneByOne();
     else
@@ -2054,7 +2057,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
                 needOldFaces ? oldFaces[i] : FaceId{}, params.new2OldMap, params.new2oldEdgesMap );
             ++i;
         }
-        mesh.topology.computeValidsFromEdges();
+        mesh.topology.resumeUpdatingValids( firstNewVert, firstNewFace );
         // the plans are many small arrays, freed faster in parallel
         ParallelFor( fillPlans, [&] ( size_t i )
         {

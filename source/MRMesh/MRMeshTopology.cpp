@@ -1736,11 +1736,20 @@ void MeshTopology::stopUpdatingValids()
 {
     assert( updateValids_ );
     updateValids_ = false;
+}
+
+void MeshTopology::resumeUpdatingValids( VertId firstNewVert, FaceId firstNewFace )
+{
+    assert( !updateValids_ );
+    assert( validVerts_.size() == size_t( firstNewVert ) && validFaces_.size() == size_t( firstNewFace ) );
+    numValidVerts_ += int( edgePerVertex_.size() - size_t( firstNewVert ) );
+    validVerts_.resize( edgePerVertex_.size(), true );
+    numValidFaces_ += int( edgePerFace_.size() - size_t( firstNewFace ) );
+    validFaces_.resize( edgePerFace_.size(), true );
+    updateValids_ = true;
 #ifndef NDEBUG
-    validFaces_ = {};
-    validVerts_ = {};
-    numValidFaces_ = -1;
-    numValidFaces_ = -1;
+    BitSetParallelForAll( validVerts_, [&] ( VertId v ) { assert( validVerts_.test( v ) == edgePerVertex_[v].valid() ); } );
+    BitSetParallelForAll( validFaces_, [&] ( FaceId f ) { assert( validFaces_.test( f ) == edgePerFace_[f].valid() ); } );
 #endif
 }
 

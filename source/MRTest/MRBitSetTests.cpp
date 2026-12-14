@@ -3,6 +3,8 @@
 #include <MRMesh/MRParallelFor.h>
 #include <atomic>
 #include <bit>
+#include <cstdint>
+#include <vector>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -214,6 +216,56 @@ TEST( MRMesh, BitSetAtomicTestSet )
     } );
     EXPECT_EQ( bs, expected );
     EXPECT_EQ( firstSets, expected.count() );
+}
+
+TEST( MRMesh, BitSetCountRangeAndNthSetBit )
+{
+    // several blocks, the last one is not full
+    constexpr size_t n = 5 * BitSet::bits_per_block + 17;
+    BitSet bs( n );
+    std::vector<size_t> setBits;
+    std::uint64_t x = 12345;
+    for ( size_t i = 0; i < n; ++i )
+    {
+        x = x * 6364136223846793005ull + 1442695040888963407ull;
+        // the block #2 is empty, the block #3 is full
+        const auto block = i / BitSet::bits_per_block;
+        if ( block != 2 && ( block == 3 || ( x >> 40 ) % 3 == 0 ) )
+        {
+            bs.set( i );
+            setBits.push_back( i );
+        }
+    }
+    EXPECT_EQ( bs.count(), setBits.size() );
+
+    // prefix[i] is the number of set bits before i
+    std::vector<size_t> prefix( n + 1, 0 );
+    for ( size_t i = 0; i < n; ++i )
+        prefix[i + 1] = prefix[i] + bs.test( i );
+    for ( size_t from = 0; from <= n; from += ( from % 64 < 3 || from % 64 > 60 ) ? 1 : 7 )
+        for ( size_t to = from; to <= n; to += ( to % 64 < 3 || to % 64 > 60 ) ? 1 : 5 )
+            ASSERT_EQ( bs.count( from, to - from ), prefix[to] - prefix[from] ) << from << ' ' << to;
+
+    // the range is cut by the size of the bitset
+    EXPECT_EQ( bs.count( 0, n + 1000 ), setBits.size() );
+    EXPECT_EQ( bs.count( 0, ~size_t( 0 ) ), setBits.size() );
+    EXPECT_EQ( bs.count( n - 1, ~size_t( 0 ) ), size_t( bs.test( n - 1 ) ) );
+    EXPECT_EQ( bs.count( n, 10 ), size_t( 0 ) );
+    EXPECT_EQ( bs.count( n + 1000, 10 ), size_t( 0 ) );
+    EXPECT_EQ( BitSet().count( 0, 10 ), size_t( 0 ) );
+
+    for ( size_t i = 0; i < setBits.size(); ++i )
+        ASSERT_EQ( bs.nthSetBit( i ), setBits[i] );
+    EXPECT_EQ( bs.nthSetBit( setBits.size() ), BitSet::npos );
+    EXPECT_EQ( bs.nthSetBit( ~size_t( 0 ) ), BitSet::npos );
+    EXPECT_EQ( BitSet().nthSetBit( 0 ), BitSet::npos );
+
+    VertBitSet vs( 100 );
+    vs.set( 10_v, 30, true );
+    EXPECT_EQ( vs.count(), size_t( 30 ) );
+    EXPECT_EQ( vs.count( 5_v, 10 ), size_t( 5 ) );
+    EXPECT_EQ( vs.count( 35_v, 100 ), size_t( 5 ) );
+    EXPECT_EQ( vs.nthSetBit( 29 ), 39_v );
 }
 
 TEST( MRMesh, BitSetSetBits )

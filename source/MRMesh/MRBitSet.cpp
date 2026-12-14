@@ -158,6 +158,22 @@ auto BitSet::count() const noexcept -> size_type
     return countImpl( blocks_.data(), blocks_.size() );
 }
 
+auto BitSet::count( IndexType n, size_type len ) const noexcept -> size_type
+{
+    if ( n >= size() || len == 0 )
+        return 0;
+    const auto last = n + std::min( len, size() - n ) - 1; // the last bit of the range
+    const auto firstBlock = blockIndex_( n );
+    const auto lastBlock = blockIndex_( last );
+    const auto firstMask = ~block_type{} << bitIndex_( n );
+    const auto lastMask = ~block_type{} >> ( bits_per_block - 1 - bitIndex_( last ) );
+    if ( firstBlock == lastBlock )
+        return (size_type)std::popcount( blocks_[firstBlock] & firstMask & lastMask );
+    return (size_type)std::popcount( blocks_[firstBlock] & firstMask )
+        + countImpl( blocks_.data() + firstBlock + 1, lastBlock - firstBlock - 1 )
+        + (size_type)std::popcount( blocks_[lastBlock] & lastMask );
+}
+
 auto BitSet::countBitsAndBlocks( size_type maxBits ) const noexcept -> Counts
 {
     return countBitsAndBlocksImpl( blocks_.data(), blocks_.size(), maxBits );
@@ -386,9 +402,20 @@ BitSet::IndexType BitSet::find_last_not_set() const
 
 size_t BitSet::nthSetBit( size_t n ) const
 {
-    for ( auto b : *this )
-        if ( n-- == 0 )
-            return b;
+    // skip whole blocks, relying on all bits after size() being not-set
+    for ( size_type i = 0; i < blocks_.size(); ++i )
+    {
+        auto block = blocks_[i];
+        const auto c = (size_t)std::popcount( block );
+        if ( n >= c )
+        {
+            n -= c;
+            continue;
+        }
+        for ( ; n > 0; --n )
+            block &= block - 1; // remove the lowest set bit
+        return i * bits_per_block + std::countr_zero( block );
+    }
     return npos;
 }
 

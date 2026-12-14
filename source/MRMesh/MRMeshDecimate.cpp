@@ -583,10 +583,8 @@ void MeshDecimator::updateQueue_()
                 return;
             }
             outdated.set( i );
-            if ( (unsigned)qe.edgeOp() & 1 )
-                (void)outdatedOps_.atomicTestSet( 2 * (size_t)ue );
-            if ( (unsigned)qe.edgeOp() & 2 )
-                (void)outdatedOps_.atomicTestSet( 2 * (size_t)ue + 1 );
+            if ( const auto bits = (unsigned)qe.edgeOp() )
+                (void)outdatedOps_.atomicTestSetBits( 2 * (size_t)ue, bits );
         } );
         keep = kept.count();
         compactInParallel_( kept, keep, outdated, lo, hi );
@@ -604,10 +602,7 @@ void MeshDecimator::updateQueue_()
                 vec[keep++] = qe;
                 continue;
             }
-            if ( (unsigned)qe.edgeOp() & 1 )
-                outdatedOps_.set( 2 * (size_t)ue );
-            if ( (unsigned)qe.edgeOp() & 2 )
-                outdatedOps_.set( 2 * (size_t)ue + 1 );
+            outdatedOps_.setBits( 2 * (size_t)ue, (unsigned)qe.edgeOp() );
             noteOutdated( qe );
         }
     }

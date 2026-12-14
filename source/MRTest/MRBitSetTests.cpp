@@ -2,6 +2,7 @@
 #include <MRMesh/MRBitSetParallelFor.h>
 #include <MRMesh/MRParallelFor.h>
 #include <atomic>
+#include <bit>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -210,6 +211,64 @@ TEST( MRMesh, BitSetAtomicTestSet )
     {
         if ( i % n % 3 == 0 && !bs.atomicTestSet( bitOf( i % n ) ) )
             ++firstSets;
+    } );
+    EXPECT_EQ( bs, expected );
+    EXPECT_EQ( firstSets, expected.count() );
+}
+
+TEST( MRMesh, BitSetSetBits )
+{
+    BitSet b( 130 );
+    b.setBits( 60, 0b1010 ).setBits( 61, 0b111 ).setBits( 62, 0 );
+    EXPECT_EQ( b.count(), size_t( 3 ) );
+    EXPECT_FALSE( b.test( 60 ) );
+    EXPECT_TRUE( b.test( 61 ) && b.test( 62 ) && b.test( 63 ) );
+    b.setBits( 64, ~BitSet::block_type( 0 ) );
+    b.setBits( 128, 0b10 );
+    EXPECT_EQ( b.count(), size_t( 3 + 64 + 1 ) );
+    EXPECT_TRUE( b.test( 64 ) && b.test( 127 ) && !b.test( 128 ) && b.test( 129 ) );
+
+    VertBitSet vs( 10 );
+    vs.setBits( 3_v, 0b101 );
+    EXPECT_EQ( vs.count(), size_t( 2 ) );
+    EXPECT_TRUE( vs.test( 3_v ) && !vs.test( 4_v ) && vs.test( 5_v ) );
+}
+
+TEST( MRMesh, BitSetAtomicTestSetBits )
+{
+    BitSet b( 130 );
+    EXPECT_EQ( b.atomicTestSetBits( 60, 0b1010 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 61, 0b111 ), BitSet::block_type( 0b101 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 62, 0 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 64, ~BitSet::block_type( 0 ) ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 128, 0b11 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 129, 0b1 ), BitSet::block_type( 0b1 ) );
+    EXPECT_EQ( b.count(), size_t( 3 + 64 + 2 ) );
+    EXPECT_FALSE( b.test( 60 ) );
+    EXPECT_TRUE( b.test( 61 ) && b.test( 62 ) && b.test( 63 ) && b.test( 64 ) && b.test( 127 ) && b.test( 128 ) && b.test( 129 ) );
+
+    // every element owns two neighbor bits, which are always in one block;
+    // odd multiplier scatters consecutive indices, so different threads hit bits of the same blocks
+    constexpr size_t n = 1 << 20;
+    auto elemOf = [] ( size_t i ) { return ( i * 7919 ) % n; };
+    auto bitsOf = [] ( size_t i ) { return BitSet::block_type( ( i * 2654435761u ) >> 13 ) & 3; };
+
+    constexpr size_t numRounds = 3;
+    BitSet expected( 2 * n );
+    for ( size_t i = 0; i < numRounds * n; ++i )
+        for ( int k = 0; k < 2; ++k )
+            if ( bitsOf( i ) & ( BitSet::block_type( 1 ) << k ) )
+                expected.set( 2 * elemOf( i ) + k );
+
+    // every element is updated numRounds times, and every bit must be found unset by exactly one of the calls setting it
+    BitSet bs( 2 * n );
+    std::atomic<size_t> firstSets{ 0 };
+    ParallelFor( size_t( 0 ), numRounds * n, [&] ( size_t i )
+    {
+        const auto bits = bitsOf( i );
+        const auto old = bs.atomicTestSetBits( 2 * elemOf( i ), bits );
+        EXPECT_EQ( old & ~BitSet::block_type( 3 ), BitSet::block_type( 0 ) );
+        firstSets += (size_t)std::popcount( bits & ~old );
     } );
     EXPECT_EQ( bs, expected );
     EXPECT_EQ( firstSets, expected.count() );

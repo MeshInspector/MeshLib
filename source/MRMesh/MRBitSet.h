@@ -7,6 +7,7 @@
 #include "MRVector.h"
 #include "MRPch/MRBindingMacros.h"
 #include <atomic>
+#include <bit>
 #include <functional>
 #include <iosfwd>
 #include <iterator>
@@ -115,6 +116,19 @@ public:
     MR_BIND_OVERLOAD_SUFFIX(bit) BitSet & set( IndexType n ) { assert( n < size() ); blocks_[blockIndex_( n )] |= bitMask_( n ); return * this; }
     MR_BIND_OVERLOAD_SUFFIX(all) MRMESH_API BitSet & set();
 
+    /// sets several bits located in one block by one operation: bit (n+i) is set if i-th bit of \p bits is set;
+    /// all set bits of \p bits must correspond to the bits of the same block as n-th bit, and be within the size of the bitset
+    BitSet & setBits( IndexType n, block_type bits )
+    {
+        assert( n < size() );
+        const auto shift = bitIndex_( n );
+        const auto mask = bits << shift;
+        assert( ( mask >> shift ) == bits ); // all bits are in one block
+        assert( !bits || n + ( std::bit_width( bits ) - 1 ) < size() );
+        blocks_[blockIndex_( n )] |= mask;
+        return * this;
+    }
+
     /// sets n-th bit and returns its previous value; it is safe to call simultaneously from several threads for any bits of the same bitset,
     /// provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestSet( IndexType n )
@@ -126,6 +140,26 @@ public:
 #else
         return __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED ) & mask;
 #endif
+    }
+
+    /// sets several bits located in one block by one atomic operation: bit (n+i) is set if i-th bit of \p bits is set;
+    /// returns the previous values of these bits in the same form (i-th bit of the result is the previous value of bit (n+i));
+    /// all set bits of \p bits must correspond to the bits of the same block as n-th bit, and be within the size of the bitset;
+    /// it is safe to call simultaneously from several threads for any bits of the same bitset,
+    /// provided no other modification of the bitset (including resizing) is performed in parallel
+    block_type atomicTestSetBits( IndexType n, block_type bits )
+    {
+        assert( n < size() );
+        const auto shift = bitIndex_( n );
+        const auto mask = bits << shift;
+        assert( ( mask >> shift ) == bits ); // all bits are in one block
+        assert( !bits || n + ( std::bit_width( bits ) - 1 ) < size() );
+#ifdef __cpp_lib_atomic_ref
+        const auto old = std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_or( mask, std::memory_order_relaxed );
+#else
+        const auto old = __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED );
+#endif
+        return ( old & mask ) >> shift;
     }
 
     MRMESH_API BitSet & reset( IndexType n, size_type len );
@@ -307,7 +341,9 @@ public:
     MR_BIND_OVERLOAD_SUFFIX() TypedBitSet & set( IndexType n, bool val ) { base::set( n, val ); return * this; } // Not using a default argument for `val` to get better C bindings.
     MR_BIND_OVERLOAD_SUFFIX(bit) TypedBitSet & set( IndexType n ) { base::set( n ); return * this; }
     MR_BIND_OVERLOAD_SUFFIX(all) TypedBitSet & set() { base::set(); return * this; }
+    TypedBitSet & setBits( IndexType n, block_type bits ) { base::setBits( n, bits ); return * this; }
     bool atomicTestSet( IndexType n ) { return base::atomicTestSet( n ); }
+    block_type atomicTestSetBits( IndexType n, block_type bits ) { return base::atomicTestSetBits( n, bits ); }
     TypedBitSet & reset( IndexType n, size_type len ) { base::reset( n, len ); return * this; }
     TypedBitSet & reset( IndexType n ) { base::reset( n ); return * this; }
     TypedBitSet & reset() { base::reset(); return * this; }

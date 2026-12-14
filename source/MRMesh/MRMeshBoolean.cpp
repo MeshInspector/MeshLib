@@ -196,17 +196,10 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
     const auto numFaces = mesh.topology.numValidFaces();
     for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
-        while ( mesh.topology.hasVert( v ) ) // then at once the end of the merged edge that became a tip, if any (both only in a pillow)
+        while ( mesh.topology.hasVert( v ) && mesh.topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
         {
-            const auto e = mesh.topology.edgeWithOrg( v ).sym();
-            v = {};
-            if ( !mesh.topology.left( mesh.topology.next( e ) ) && !mesh.topology.right( mesh.topology.prev( e ) ) )
-                for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
-                    mesh.topology.deleteFace( f ); // no faces beyond both third edges: merged, they would make an edge without faces
-            else if ( const auto ep = eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
-                for ( auto x : { ep, ep.sym() } )
-                    if ( mesh.topology.isOrgInnerAndHasDegree( x, 2 ) )
-                        v = mesh.topology.org( x );
+            const auto ep = eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
+            v = mesh.topology.isOrgInnerAndHasDegree( ep, 2 ) ? mesh.topology.org( ep ) : mesh.topology.dest( ep );
         }
     if ( mesh.topology.numValidFaces() != numFaces )
         mesh.invalidateCaches(); // the search tree of the input

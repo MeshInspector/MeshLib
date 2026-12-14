@@ -4,6 +4,7 @@
 #include "MRRegionBoundary.h"
 #include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
+#include "MRParallelCompact.h"
 #include "MRRingIterator.h"
 #include "MRTriMath.h"
 #include "MRTimer.h"
@@ -105,8 +106,9 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
-    /// moves the kept elements of queue_ in its first keep elements (not preserving their order) and finds the range of ids of the outdated elements
-    void compactInParallel_( const BitSet & kept, size_t keep, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi );
+    /// moves the kept elements of queue_ in its beginning (not preserving their order) and finds the range of ids of the outdated elements;
+    /// \return the number of kept elements
+    size_t compactInParallel_( const BitSet & kept, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi );
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         QuadraticForm3f * outCollapseForm = nullptr, Vector3f * outCollapsePos = nullptr ) const;
@@ -459,45 +461,28 @@ void MeshDecimator::initializeQueue_()
     numOutdated_ = 0;
 }
 
-void MeshDecimator::compactInParallel_( const BitSet & kept, size_t keep, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi )
+size_t MeshDecimator::compactInParallel_( const BitSet & kept, const BitSet & outdated, UndirectedEdgeId & lo, UndirectedEdgeId & hi )
 {
     MR_TIMER;
     const auto vec = queue_.elements();
     const size_t n = vec.size();
+    assert( kept.size() == n && outdated.size() == n );
     constexpr size_t B = BitSet::bits_per_block;
-    const auto & keptBlocks = kept.bits();
-    // the bits of block b of kept (or of its complement) at positions in [from, to)
-    auto block = [&]( size_t b, bool ones, size_t from, size_t to )
-    {
-        auto w = ones ? keptBlocks[b] : ~keptBlocks[b];
-        const size_t b0 = b * B;
-        if ( from > b0 )
-            w &= ~BitSet::block_type{} << ( from - b0 );
-        if ( to < b0 + B )
-            w &= ( BitSet::block_type( 1 ) << ( to - b0 ) ) - 1;
-        return w;
-    };
 
-    // holes are not kept elements before keep, movers are kept elements after it: the i-th mover goes to the i-th hole;
-    // count them per chunk, and find the range of outdated edges
+    // find the range of outdated edges, before their elements are overwritten
     constexpr size_t cChunk = 1 << 16;
+    static_assert( cChunk % B == 0 );
     const size_t numChunks = ( n + cChunk - 1 ) / cChunk;
-    Vector<size_t> holes( numChunks + 1, 0 ), movers( numChunks + 1, 0 );
     const UndirectedEdgeId noLo( (int)outdated_.size() );
     Vector<UndirectedEdgeId> chunkLo( numChunks, noLo ), chunkHi( numChunks, 0_ue );
     const auto & outBlocks = outdated.bits();
     ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
     {
         const size_t beg = c * cChunk, end = std::min( n, beg + cChunk );
-        size_t h = 0, m = 0;
         auto clo = noLo;
         auto chi = 0_ue;
         for ( size_t b = beg / B; b * B < end; ++b )
         {
-            if ( b * B < keep )
-                h += std::popcount( block( b, false, b * B, std::min( end, keep ) ) );
-            if ( b * B + B > keep )
-                m += std::popcount( block( b, true, std::max( b * B, keep ), end ) );
             for ( auto w = outBlocks[b]; w; w &= w - 1 )
             {
                 const auto ue = vec[b * B + std::countr_zero( w )].uedgeId();
@@ -505,53 +490,16 @@ void MeshDecimator::compactInParallel_( const BitSet & kept, size_t keep, const 
                 chi = std::max( chi, ue );
             }
         }
-        holes[c + 1] = h;
-        movers[c + 1] = m;
         chunkLo[c] = clo;
         chunkHi[c] = chi;
     } );
     for ( size_t c = 0; c < numChunks; ++c )
     {
-        holes[c + 1] += holes[c];
-        movers[c + 1] += movers[c];
         lo = std::min( lo, chunkLo[c] );
         hi = std::max( hi, chunkHi[c] );
     }
-    assert( holes.back() == movers.back() );
 
-    ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
-    {
-        if ( holes[c] == holes[c + 1] )
-            return;
-        // the first mover for the holes of this chunk
-        const size_t t = size_t( std::upper_bound( movers.begin(), movers.end(), holes[c] ) - movers.begin() ) - 1;
-        size_t skip = holes[c] - movers[t];
-        size_t mb = std::max( t * cChunk, keep ) / B;
-        auto mw = block( mb, true, std::max( t * cChunk, keep ), n );
-        for ( auto cnt = (size_t)std::popcount( mw ); skip >= cnt; cnt = (size_t)std::popcount( mw ) )
-        {
-            skip -= cnt;
-            ++mb;
-            mw = block( mb, true, mb * B, n );
-        }
-        for ( ; skip > 0; --skip )
-            mw &= mw - 1;
-
-        const size_t beg = c * cChunk, end = std::min( { n, beg + cChunk, keep } );
-        for ( size_t b = beg / B; b * B < end; ++b )
-        {
-            for ( auto w = block( b, false, b * B, end ); w; w &= w - 1 )
-            {
-                while ( !mw )
-                {
-                    ++mb;
-                    mw = block( mb, true, mb * B, n );
-                }
-                vec[b * B + std::countr_zero( w )] = vec[mb * B + std::countr_zero( mw )];
-                mw &= mw - 1;
-            }
-        }
-    } );
+    return parallelCompact( vec.data(), kept );
 }
 
 void MeshDecimator::updateQueue_()
@@ -591,8 +539,7 @@ void MeshDecimator::updateQueue_()
             if ( const auto bits = (unsigned)qe.edgeOp() )
                 (void)outdatedOps_.atomicTestSetBits( 2 * (size_t)ue, bits );
         } );
-        keep = kept.count();
-        compactInParallel_( kept, keep, outdated, lo, hi );
+        keep = compactInParallel_( kept, outdated, lo, hi );
     }
     else
     {

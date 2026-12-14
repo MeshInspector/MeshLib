@@ -160,7 +160,8 @@ private:
     /// canCollapse_ + forceCollapse_
     CollapseRes collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm );
 
-    /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
+    /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError
+    /// (for ShortestEdgeFirst: also none of its edges is longer than targetEdgeLen),
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
@@ -574,8 +575,6 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         if ( earlyReturn( qf.c ) )
             return res();
     }
-    else if ( qf.c > maxErrorSq_ )
-        return {};
     if ( bdO && bdD )
         return {}; // both ends are fixed, so the edge can only be flipped
 
@@ -588,9 +587,11 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
             pos = pos0; // a fixed end keeps its position
         if ( resC > maxKeySq_ )
             return {};
-        if ( outCollapseForm && pos != pos0 )
+        if ( pos != pos0 )
             qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && qf.c > maxErrorSq_ )
+        return {};
 
     // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
     if ( resC == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
@@ -956,11 +957,10 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
     const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
     auto [q, pos] = sum( q01, p01, q23, p23 );
+    const auto pos0 = pos;
     float errSq = q.c;
     if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst )
     {
-        if ( q.c > maxErrorSq_ )
-            return; // a large tetrahedron is kept
         errSq = 0;
         for ( EdgeId x : es )
             errSq = std::max( errSq, mesh_.edgeLengthSq( x ) );
@@ -969,6 +969,8 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
         settings_.adjustCollapse( e.undirected(), errSq, pos );
     if ( errSq > maxKeySq_ )
         return; // a large tetrahedron is kept
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && q.eval( pos - pos0 ) > maxErrorSq_ )
+        return; // the final position deviates too much
 
     // the last check, since preCollapse may update vertex attributes expecting the removal
     if ( settings_.preCollapse && !settings_.preCollapse( e, pos ) )

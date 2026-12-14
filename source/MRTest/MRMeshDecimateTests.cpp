@@ -487,16 +487,16 @@ TEST( MRMesh, DecimateFixedBoundary )
     remesh( mesh, { .targetEdgeLen = 3 * len, .frozenBoundary = true, .region = &region } );
     expectFixed( mesh, regionBd );
 
-    for ( auto [strategy, maxError] : { std::pair{ DecimateStrategy::MinimizeError, 0.01f }, std::pair{ DecimateStrategy::MinimizeError, FLT_MAX },
-        std::pair{ DecimateStrategy::ShortestEdgeFirst, 3 * len } } )
+    for ( auto [strategy, maxError, targetEdgeLen] : { std::tuple{ DecimateStrategy::MinimizeError, 0.01f, FLT_MAX },
+        std::tuple{ DecimateStrategy::MinimizeError, FLT_MAX, FLT_MAX }, std::tuple{ DecimateStrategy::ShortestEdgeFirst, FLT_MAX, 3 * len } } )
         for ( bool touchNearBdEdges : { true, false } )
             for ( int parts : { 1, 8 } )
                 for ( auto givenBd : { (VertBitSet*)nullptr, &bdVerts } )
                 {
-                    SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) << ", maxError " << maxError << ", touchNearBdEdges " << touchNearBdEdges
-                        << ", parts " << parts << ", bdVerts " << ( givenBd != nullptr ) );
+                    SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) << ", maxError " << maxError << ", targetEdgeLen " << targetEdgeLen
+                        << ", touchNearBdEdges " << touchNearBdEdges << ", parts " << parts << ", bdVerts " << ( givenBd != nullptr ) );
                     mesh = mesh0;
-                    const auto res = decimateMesh( mesh, { .strategy = strategy, .maxError = maxError, .targetEdgeLen = maxError, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2,
+                    const auto res = decimateMesh( mesh, { .strategy = strategy, .maxError = maxError, .targetEdgeLen = targetEdgeLen, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2,
                         .touchNearBdEdges = touchNearBdEdges, .touchBdVerts = false, .bdVerts = givenBd, .subdivideParts = parts } );
                     EXPECT_GT( res.vertsDeleted, 0 );
                     expectFixed( mesh, bdVerts );

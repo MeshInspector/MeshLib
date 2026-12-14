@@ -77,6 +77,7 @@ private:
     const DecimateSettings & settings_;
     const DeloneSettings deloneSettings_;
     const float maxErrorSq_;
+    const float maxCollapsibleEdgeLenSq_;
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     Vector<QuadraticForm3f, VertId> myVertForms_;
@@ -160,8 +161,8 @@ private:
     /// canCollapse_ + forceCollapse_
     CollapseRes collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm );
 
-    /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError
-    /// (for ShortestEdgeFirst: also none of its edges is longer than maxCollapsibleEdgeLen),
+    /// after canCollapse_ returned CollapseStatus::Tetrahedron for the edge, removes its tetrahedron completely if its four vertices can be collapsed in one point within maxError,
+    /// none of its edges is longer than maxCollapsibleEdgeLen,
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
@@ -220,7 +221,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         .criticalTriAspectRatio = settings.criticalTriAspectRatio,
         .region = settings.region }
     , maxErrorSq_( sqr( settings.maxError ) )
-    , maxKeySq_( sqr( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? settings.maxCollapsibleEdgeLen : settings.maxError ) )
+    , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
+    , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
 {
@@ -572,8 +574,11 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     if ( settings_.strategy == DecimateStrategy::MinimizeError )
     {
-        if ( earlyReturn( qf.c ) )
+        const bool collapsible = ( po - pd ).lengthSq() <= maxCollapsibleEdgeLenSq_;
+        if ( earlyReturn( collapsible ? qf.c : FLT_MAX ) )
             return res();
+        if ( !collapsible )
+            return {}; // a too long edge can only be flipped
     }
     if ( bdO && bdD )
         return {}; // both ends are fixed, so the edge can only be flipped
@@ -951,20 +956,19 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->test( x ); } ) )
         return;
 
-    // the error of collapsing all four vertices in one point; for ShortestEdgeFirst, maxCollapsibleEdgeLen limits the length of collapsing edges as well
+    // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
     const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
     const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
     const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
     auto [q, pos] = sum( q01, p01, q23, p23 );
     const auto pos0 = pos;
-    float errSq = q.c;
-    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst )
-    {
-        errSq = 0;
-        for ( EdgeId x : es )
-            errSq = std::max( errSq, mesh_.edgeLengthSq( x ) );
-    }
+    float maxLenSq = 0;
+    for ( EdgeId x : es )
+        maxLenSq = std::max( maxLenSq, mesh_.edgeLengthSq( x ) );
+    if ( settings_.strategy == DecimateStrategy::MinimizeError && maxLenSq > maxCollapsibleEdgeLenSq_ )
+        return; // a large tetrahedron is kept
+    float errSq = settings_.strategy == DecimateStrategy::ShortestEdgeFirst ? maxLenSq : q.c;
     if ( settings_.adjustCollapse )
         settings_.adjustCollapse( e.undirected(), errSq, pos );
     if ( errSq > maxKeySq_ )

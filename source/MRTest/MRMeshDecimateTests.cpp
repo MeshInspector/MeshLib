@@ -156,9 +156,25 @@ TEST( MRMesh, MeshDecimateTetrahedronKept )
     EXPECT_EQ( facesLeft( { .maxError = 10, .preCollapse = countCalls } ), 0 );
     EXPECT_EQ( preCollapseCalls, 1 );
 
-    // for ShortestEdgeFirst, maxCollapsibleEdgeLen limits the length of the edges, and the longest one is sqrt(2)
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxCollapsibleEdgeLen = 1.2f } ), 4 );
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxCollapsibleEdgeLen = 1.5f } ), 0 );
+    // maxCollapsibleEdgeLen limits the length of the removed edges, and the longest one is sqrt(2)
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.2f } ), 4 );
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.5f } ), 0 );
+    }
+}
+
+TEST( MRMesh, MeshDecimateMaxCollapsibleEdgeLen )
+{
+    // the edges of the cube are 1 and sqrt(2) long
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) );
+        Mesh cube = makeCube();
+        EXPECT_EQ( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 0.9f } ).vertsDeleted, 0 );
+        cube = makeCube();
+        EXPECT_GT( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.1f } ).vertsDeleted, 0 );
+    }
 }
 
 // all parts modes decimate a region of the mesh in parallel and keep the sets from the settings consistent with the mesh

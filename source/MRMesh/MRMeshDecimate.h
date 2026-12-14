@@ -49,8 +49,8 @@ struct DecimateSettings
     /// DecimateStrategy::MinimizeError collapses edges in the order of their deviation, so it stops the decimation
     float maxError = FLT_MAX;
 
-    /// for DecimateStrategy::ShortestEdgeFirst only:
-    ///   stop the decimation as soon as the shortest edge in the mesh is longer than this value
+    /// an edge longer than this value is not collapsed (but can be flipped);
+    /// DecimateStrategy::ShortestEdgeFirst collapses edges in the order of their length, so it stops the decimation
     float maxCollapsibleEdgeLen = FLT_MAX;
 
     /// Maximal possible edge length created during decimation
@@ -212,7 +212,7 @@ struct DecimateResult
 /**
  * \brief Performs mesh simplification in mesh region according to the settings
  * \details A closed tetrahedron is never collapsed in two triangles lying on each other: it is removed completely
- * if its four vertices can be collapsed in one point within maxError (for ShortestEdgeFirst: also none of its edges is longer than maxCollapsibleEdgeLen),
+ * if its four vertices can be collapsed in one point within maxError, none of its edges is longer than maxCollapsibleEdgeLen,
  * and preCollapse, the limits on deleted faces and vertices, region, fixed boundary vertices, notFlippable and edgesToCollapse permit it;
  * otherwise it is kept whole.
  * \ingroup DecimateGroup

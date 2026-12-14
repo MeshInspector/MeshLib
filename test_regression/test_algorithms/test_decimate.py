@@ -28,12 +28,12 @@ import pytest
                   }}, id="target_triangles_200"),
     pytest.param({"name": "maxEdgeLen_245",
                   "params": {
-                      "maxEdgeLen": 245,
+                      "maxEdgeLenAfterCollapse": 245,
                       "maxError": 0.03  # tuned to R0003C_V4-16aug19 mesh
                   }}, id="maxEdgeLen_245"),
     pytest.param({"name": "maxEdgeLen_0.4",
                   "params": {
-                      "maxEdgeLen": 0.4,  # tuned to R0003C_V4-16aug19 mesh
+                      "maxEdgeLenAfterCollapse": 0.4,  # tuned to R0003C_V4-16aug19 mesh
                       "maxError": 0.05
                   }}, id="maxEdgeLen_0.4"),
     pytest.param({"name": "maxTriangleAspectRatio_5",
@@ -54,7 +54,8 @@ import pytest
     pytest.param({"name": "strategy_ShortestEdgeFirst",
                   "params": {
                       "strategy": "ShortestEdgeFirst",
-                      "maxError": 0.05
+                      "maxError": float("inf"),
+                      "maxCollapsibleEdgeLen": 0.05
                   }}, id="strategy_ShortestEdgeFirst"),
     pytest.param({"name": "strategy_MinimizeError",
                   "params": {

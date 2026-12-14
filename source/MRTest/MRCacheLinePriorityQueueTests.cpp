@@ -131,4 +131,40 @@ TEST( MRMesh, CacheLinePriorityQueueStorage )
     EXPECT_EQ( q.top().v, 5 );
 }
 
+TEST( MRMesh, CacheLinePriorityQueueParallelRestore )
+{
+    // enough elements for restoreHeap() to work in parallel, and the last line of children is not full
+    using Q = CacheLinePriorityQueue<Elem>;
+    static constexpr size_t n = Q::cMinParallelRestoreSize + 12345;
+    auto make = []
+    {
+        Vector<Elem> v;
+        v.reserve( n + Q::cPad );
+        std::uint64_t x = 1;
+        for ( size_t i = 0; i < n; ++i )
+        {
+            x = x * 6364136223846793005ull + 1442695040888963407ull;
+            v.push_back( { x >> 20 } );
+        }
+        return v;
+    };
+    Q q( {}, make() );
+    ASSERT_EQ( q.size(), n );
+    for ( size_t i = 1; i < n; ++i )
+        ASSERT_FALSE( q[( i - 1 ) / Q::cArity].v < q[i].v );
+
+    // the same multiset of elements, and the greatest ones go first
+    auto v = make();
+    std::sort( v.begin(), v.end(), []( const Elem & a, const Elem & b ) { return a.v > b.v; } );
+    std::uint64_t sum = 0, sumV = 0;
+    for ( size_t i = 0; i < n; ++i )
+    {
+        sum += q[i].v;
+        sumV += v[i].v;
+    }
+    EXPECT_EQ( sum, sumV );
+    for ( size_t i = 0; i < 1000; ++i, q.pop() )
+        ASSERT_EQ( q.top().v, v[i].v );
+}
+
 } // namespace MR

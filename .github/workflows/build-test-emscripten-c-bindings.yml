@@ -107,6 +107,7 @@ jobs:
           MR_EMSCRIPTEN_MIMALLOC: "OFF"
           # options to be passed to cmake
           MR_CMAKE_OPTIONS: >
+            -DMESHLIB_WARNINGS_AS_ERRORS=ON
             -DMR_CXX_STANDARD=23
             -DMR_PCH_USE_EXTRA_HEADERS=ON
             -DMRVOXELS_UNITY_BUILD=ON

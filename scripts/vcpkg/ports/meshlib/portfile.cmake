@@ -4,8 +4,8 @@ vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO MeshInspector/MeshLib
-    REF 4f6ef76915068201629688695cfc7d5f969ce501
-    SHA512 a605c9c1307123e4b80df7c3de055d0050ed09f81a68d120a4fd6cdfd5d48a9f2afe20f03165faada2902df62c594ad8b921d47a6d871a852bd6e04b873fa25d
+    REF 5cfb1af970e8c5782f0c428e055937a76e5a81ac
+    SHA512 6d8876f61492539450f2ec23a5e5eafeea521a9287de2365ab99c8c450022176512dc5b0125e53019088664aca7979986b4c576988747c395c71206a70aac5f9
     HEAD_REF master
     PATCHES
         # MeshLib's CMake forces _ITERATOR_DEBUG_LEVEL=0, which in Debug differs from the dependencies built for a standard triplet

@@ -2,6 +2,7 @@
 
 #include "MRBitSet.h"
 #include "MRParallelFor.h"
+#include "MRTimer.h"
 #include "MRVector.h"
 #include <algorithm>
 #include <bit>
@@ -21,6 +22,7 @@ namespace MR
 template <typename T>
 size_t parallelCompact( std::span<T> elems, const BitSet & keep )
 {
+    MR_TIMER;
     const size_t n = elems.size();
     assert( keep.size() == n );
     const size_t numKeep = keep.count();
@@ -51,16 +53,18 @@ size_t parallelCompact( std::span<T> elems, const BitSet & keep )
     ParallelFor( size_t( 0 ), numChunks, [&]( size_t c )
     {
         const size_t beg = c * cChunk, end = std::min( n, beg + cChunk );
-        size_t h = 0, m = 0;
-        for ( size_t b = beg / B; b * B < end; ++b )
+        // not-set bits in [beg, numKeep)
+        if ( beg < numKeep )
         {
-            if ( b * B < numKeep )
-                h += (size_t)std::popcount( block( b, false, b * B, std::min( end, numKeep ) ) );
-            if ( b * B + B > numKeep )
-                m += (size_t)std::popcount( block( b, true, std::max( b * B, numKeep ), end ) );
+            const size_t len = std::min( end, numKeep ) - beg;
+            holes[c + 1] = len - keep.countInRange( beg, len );
         }
-        holes[c + 1] = h;
-        movers[c + 1] = m;
+        // set bits in [numKeep, end)
+        if ( end > numKeep )
+        {
+            const size_t from = std::max( beg, numKeep );
+            movers[c + 1] = keep.countInRange( from, end - from );
+        }
     } );
     for ( size_t c = 0; c < numChunks; ++c )
     {
@@ -78,14 +82,15 @@ size_t parallelCompact( std::span<T> elems, const BitSet & keep )
         const size_t t = size_t( std::upper_bound( movers.begin(), movers.end(), holes[c] ) - movers.begin() ) - 1;
         // the number of movers to skip in that chunk
         size_t skip = holes[c] - movers[t];
-        size_t mb = std::max( t * cChunk, numKeep ) / B; // the block of the current mover
-        auto mw = block( mb, true, std::max( t * cChunk, numKeep ), n ); // not yet used movers in that block
-        for ( auto cnt = (size_t)std::popcount( mw ); skip >= cnt; cnt = (size_t)std::popcount( mw ) )
+        size_t from = std::max( t * cChunk, numKeep ); // the first position of not yet skipped movers
+        size_t mb = from / B; // the block of the current mover
+        // skip whole blocks of movers
+        for ( auto cnt = keep.countInRange( from, ( mb + 1 ) * B - from ); skip >= cnt; cnt = keep.countInRange( from, B ) )
         {
             skip -= cnt;
-            ++mb;
-            mw = block( mb, true, mb * B, n );
+            from = ++mb * B;
         }
+        auto mw = block( mb, true, from, n ); // not yet used movers in the block
         for ( ; skip > 0; --skip )
             mw &= mw - 1;
 

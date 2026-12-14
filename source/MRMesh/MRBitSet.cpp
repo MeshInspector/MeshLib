@@ -69,6 +69,27 @@ MR_FORCE_INLINE Counts countBitsAndBlocksT( const Block* blocks, size_t numBlock
     return { bits, nonEmptyBlocks };
 }
 
+/// finds the position of n-th set bit in given blocks, or BitSet::npos if there are less set bits
+template <bool withPopcnt>
+MR_FORCE_INLINE size_t nthSetBitT( const Block* blocks, size_t numBlocks, size_t n ) noexcept
+{
+    // skip whole blocks
+    for ( size_t i = 0; i < numBlocks; ++i )
+    {
+        auto b = blocks[i];
+        const auto c = (size_t)popcount<withPopcnt>( b );
+        if ( n >= c )
+        {
+            n -= c;
+            continue;
+        }
+        for ( ; n > 0; --n )
+            b &= b - 1; // remove the lowest set bit
+        return i * BitSet::bits_per_block + (size_t)std::countr_zero( b );
+    }
+    return BitSet::npos;
+}
+
 #ifdef __wasm_simd128__
 // i8x16.popcnt on 4 blocks per step; much faster than i64.popcnt on arm64 and equal on x64 (clang's auto-vectorized scalar loop is slower on both)
 size_t countDefault( const Block* blocks, size_t numBlocks ) noexcept
@@ -93,17 +114,38 @@ size_t countDefault( const Block* blocks, size_t numBlocks ) noexcept
 size_t countDefault( const Block* blocks, size_t numBlocks ) noexcept { return countT<false>( blocks, numBlocks ); }
 #endif
 Counts countBitsAndBlocksDefault( const Block* blocks, size_t numBlocks, size_t maxBits ) noexcept { return countBitsAndBlocksT<false>( blocks, numBlocks, maxBits ); }
+size_t nthSetBitDefault( const Block* blocks, size_t numBlocks, size_t n ) noexcept { return nthSetBitT<false>( blocks, numBlocks, n ); }
+
+/// counts set bits in numBlocks > 0 blocks, where the first block is taken with firstMask and the last block is taken with lastMask
+template <bool withPopcnt>
+MR_FORCE_INLINE size_t countMaskedT( const Block* blocks, size_t numBlocks, Block firstMask, Block lastMask ) noexcept
+{
+    if ( numBlocks == 1 )
+        return (size_t)popcount<withPopcnt>( blocks[0] & firstMask & lastMask );
+    const auto ends = size_t( popcount<withPopcnt>( blocks[0] & firstMask ) + popcount<withPopcnt>( blocks[numBlocks - 1] & lastMask ) );
+    if constexpr ( withPopcnt )
+        return ends + countT<true>( blocks + 1, numBlocks - 2 );
+    else
+        return ends + countDefault( blocks + 1, numBlocks - 2 );
+}
+size_t countMaskedDefault( const Block* blocks, size_t numBlocks, Block firstMask, Block lastMask ) noexcept { return countMaskedT<false>( blocks, numBlocks, firstMask, lastMask ); }
 
 #ifndef MR_POPCNT_DISPATCH
 constexpr auto countImpl = &countDefault;
 constexpr auto countBitsAndBlocksImpl = &countBitsAndBlocksDefault;
+constexpr auto countMaskedImpl = &countMaskedDefault;
+constexpr auto nthSetBitImpl = &nthSetBitDefault;
 #else
 // constant-initialized, so the default versions serve calls from static initializers that run before selectPopcnt
 auto countImpl = &countDefault;
 auto countBitsAndBlocksImpl = &countBitsAndBlocksDefault;
+auto countMaskedImpl = &countMaskedDefault;
+auto nthSetBitImpl = &nthSetBitDefault;
 
 MR_TARGET_POPCNT size_t countPopcnt( const Block* blocks, size_t numBlocks ) noexcept { return countT<true>( blocks, numBlocks ); }
 MR_TARGET_POPCNT Counts countBitsAndBlocksPopcnt( const Block* blocks, size_t numBlocks, size_t maxBits ) noexcept { return countBitsAndBlocksT<true>( blocks, numBlocks, maxBits ); }
+MR_TARGET_POPCNT size_t countMaskedPopcnt( const Block* blocks, size_t numBlocks, Block firstMask, Block lastMask ) noexcept { return countMaskedT<true>( blocks, numBlocks, firstMask, lastMask ); }
+MR_TARGET_POPCNT size_t nthSetBitPopcnt( const Block* blocks, size_t numBlocks, size_t n ) noexcept { return nthSetBitT<true>( blocks, numBlocks, n ); }
 
 bool cpuHasPopcnt()
 {
@@ -123,6 +165,8 @@ bool cpuHasPopcnt()
         return false;
     countImpl = &countPopcnt;
     countBitsAndBlocksImpl = &countBitsAndBlocksPopcnt;
+    countMaskedImpl = &countMaskedPopcnt;
+    nthSetBitImpl = &nthSetBitPopcnt;
     return true;
 }();
 #endif
@@ -167,11 +211,7 @@ auto BitSet::count( IndexType n, size_type len ) const noexcept -> size_type
     const auto lastBlock = blockIndex_( last );
     const auto firstMask = ~block_type{} << bitIndex_( n );
     const auto lastMask = ~block_type{} >> ( bits_per_block - 1 - bitIndex_( last ) );
-    if ( firstBlock == lastBlock )
-        return (size_type)std::popcount( blocks_[firstBlock] & firstMask & lastMask );
-    return (size_type)std::popcount( blocks_[firstBlock] & firstMask )
-        + countImpl( blocks_.data() + firstBlock + 1, lastBlock - firstBlock - 1 )
-        + (size_type)std::popcount( blocks_[lastBlock] & lastMask );
+    return countMaskedImpl( blocks_.data() + firstBlock, lastBlock - firstBlock + 1, firstMask, lastMask );
 }
 
 auto BitSet::countBitsAndBlocks( size_type maxBits ) const noexcept -> Counts
@@ -402,21 +442,8 @@ BitSet::IndexType BitSet::find_last_not_set() const
 
 size_t BitSet::nthSetBit( size_t n ) const
 {
-    // skip whole blocks, relying on all bits after size() being not-set
-    for ( size_type i = 0; i < blocks_.size(); ++i )
-    {
-        auto block = blocks_[i];
-        const auto c = (size_t)std::popcount( block );
-        if ( n >= c )
-        {
-            n -= c;
-            continue;
-        }
-        for ( ; n > 0; --n )
-            block &= block - 1; // remove the lowest set bit
-        return i * bits_per_block + std::countr_zero( block );
-    }
-    return npos;
+    // relies on all bits after size() being not-set
+    return nthSetBitImpl( blocks_.data(), blocks_.size(), n );
 }
 
 bool BitSet::is_subset_of( const BitSet& a ) const

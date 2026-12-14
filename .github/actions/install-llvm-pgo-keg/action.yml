@@ -32,7 +32,9 @@ runs:
         echo "$SHA  /tmp/llvm-pgo.tar.gz" | shasum -a 256 -c -
         tar -xzf /tmp/llvm-pgo.tar.gz -C "$BP/Cellar"
         ln -sfn ../Cellar/llvm-pgo/22.1.8_2 "$BP/opt/llvm-pgo"
-        brew install --quiet zstd xz
+        # The keg only needs libzstd/liblzma at run time: any installed version will do.
+        # Upgrading an outdated one builds it from source on Intel (Tier 3), cmake included (~30 min).
+        HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet zstd xz
         "$KEG/bin/clang++" --version | head -n1
 
     - name: Install the PGO ld64.lld into the keg

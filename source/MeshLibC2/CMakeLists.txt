@@ -44,6 +44,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE include src ../..)
+# MRMesh is linked privately
+target_include_directories(${PROJECT_NAME} INTERFACE $<INSTALL_INTERFACE:${MR_INCLUDE_DIR}>)
 target_compile_definitions(${PROJECT_NAME} PRIVATE MR_COMPILING_ANY_BINDINGS MR_COMPILING_C_BINDINGS)
 
 install(

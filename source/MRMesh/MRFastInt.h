@@ -83,17 +83,19 @@ template <std::size_t r, std::size_t n, std::size_t m> // std::size_t and not in
 
     // a negative argument was taken 2^(64*words) times larger than it is; for r = n + m both
     // subtractions below end exactly at the end of res, so the borrow never leaves it,
-    // and for a smaller r they are cut there
+    // and for a smaller r they are cut there. The numbers of their words are spelled as constants
+    // (m and n for r = n + m), since MSVC unrolls a loop up to a constant but not up to n + i < r
+    constexpr std::size_t aFix = r > n ? r - n : 0, bFix = r > m ? r - m : 0;
     if ( std::int64_t( a[n - 1] ) < 0 )
     {
         std::uint64_t borrow = 0;
-        for ( std::size_t i = 0; n + i < r; ++i )
+        for ( std::size_t i = 0; i < aFix; ++i )
             res[n + i] = subBorrow64( res[n + i], b[i], borrow );
     }
     if ( std::int64_t( b[m - 1] ) < 0 )
     {
         std::uint64_t borrow = 0;
-        for ( std::size_t i = 0; m + i < r; ++i )
+        for ( std::size_t i = 0; i < bFix; ++i )
             res[m + i] = subBorrow64( res[m + i], a[i], borrow );
     }
     return res;

@@ -22,6 +22,17 @@ namespace detail
 template <typename T>
 constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, FastInt128>;
 
+/// the higher 64 bits of the value: std::_Unsigned128 gives them directly, since its shift by 64 leaves
+/// a variable shift instruction in the loops that MSVC unrolls, on the very chain of their carries
+[[nodiscard]] constexpr std::uint64_t highWord( const FastUInt128 & v ) noexcept
+{
+#ifdef MR_HAS_BUILTIN_INT128
+    return std::uint64_t( v >> 64 );
+#else
+    return v._Word[1];
+#endif
+}
+
 // the two functions below are spelled via FastUInt128, where the carry-out is simply
 // the higher word, as in mulWords below
 

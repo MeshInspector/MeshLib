@@ -1738,13 +1738,13 @@ void MeshTopology::stopUpdatingValids()
     updateValids_ = false;
 }
 
-void MeshTopology::resumeUpdatingValids( VertId firstNewVert, FaceId firstNewFace )
+void MeshTopology::resumeUpdatingValids()
 {
     assert( !updateValids_ );
-    assert( validVerts_.size() == size_t( firstNewVert ) && validFaces_.size() == size_t( firstNewFace ) );
-    numValidVerts_ += int( edgePerVertex_.size() - size_t( firstNewVert ) );
+    // the valid sets kept their sizes since the stop
+    numValidVerts_ += int( edgePerVertex_.size() - validVerts_.size() );
     validVerts_.resize( edgePerVertex_.size(), true );
-    numValidFaces_ += int( edgePerFace_.size() - size_t( firstNewFace ) );
+    numValidFaces_ += int( edgePerFace_.size() - validFaces_.size() );
     validFaces_.resize( edgePerFace_.size(), true );
     updateValids_ = true;
 #ifndef NDEBUG

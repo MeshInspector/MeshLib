@@ -566,9 +566,9 @@ public:
     MRMESH_API void stopUpdatingValids();
 
     /// resumes updating validVerts(), validFaces(), numValidVerts(), numValidFaces() after stopUpdatingValids(), if since then only
-    /// vertices from firstNewVert and faces from firstNewFace were added, all valid, and the others kept their validity;
-    /// unlike computeValidsFromEdges(), it takes the time of the new elements only
-    MRMESH_API void resumeUpdatingValids( VertId firstNewVert, FaceId firstNewFace );
+    /// vertices and faces were added, all valid, and the others kept their validity; unlike computeValidsFromEdges(), it takes the time
+    /// of the new elements only; not after resizeBeforeParallelAdd(), which resizes the valid sets: then use computeValidsFromEdges()
+    MRMESH_API void resumeUpdatingValids();
 
     /// returns whether the methods validVerts(), validFaces(), numValidVerts(), numValidFaces() can be called
     [[nodiscard]] bool updatingValids() const { return updateValids_; }

@@ -178,10 +178,12 @@ MRMESH_API void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const Fil
 /// quickly triangulates the face or hole to the left of (e) given the plan (quickly compared to fillHole function)
 MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces = nullptr );
 
-/// triangulates the face to the left of (e) given the plan with items as executeHoleFillPlan() does, but with the new edges
-/// from firstNewEdge on and the new faces from firstNewFace on (plan.numTris - 1 of them), made in advance in this order
+/// triangulates the face to the left of (a0) given the plan as executeHoleFillPlan() does, but with the new edges from firstNewEdge on
+/// (plan.items.size() of them) and the new faces from firstNewFace on (plan.numTris - 1 of them), made in advance in this order
 /// (e.g. by MeshTopology::makeEdges and MeshTopology::faceResize), so the plans of different faces can be executed in parallel
-/// while the topology does not update its valid faces
+/// while the topology does not update its valid faces;
+/// (a0) must have a face to its left, not a hole, and the plan must have items: a plan without them (a triangle,
+/// or a trivial fill with a new vertex) is for executeHoleFillPlan()
 MRMESH_API void executeHoleFillPlanWithIds( MeshTopology & topology, EdgeId a0, HoleFillPlan & plan, EdgeId firstNewEdge, FaceId firstNewFace );
 
 /// returns true if executeHoleFillPlan() with the same topology and plan

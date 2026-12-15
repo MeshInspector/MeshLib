@@ -92,6 +92,9 @@ protected:
   // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
   void syncMovedViewports_();
 
+  // the number of OS windows created by ImGui, as of the last call of takeWindowCreated()
+  int platformWindowsCreated_ = 0;
+
   // if true, then pre_draw will start from polling glfw events
   bool pollEventsInPreDraw = false; // be careful here with true, this can cause infinite recurse
 
@@ -187,6 +190,9 @@ public:
 
   // inits glfw and glsl backend
   MRVIEWER_API virtual void initBackend();
+
+  // returns true if ImGui has created an OS window for a secondary viewport since the previous call
+  MRVIEWER_API bool takeWindowCreated();
 
   // call this to validate imgui context in the begining of the frame
   MRVIEWER_API virtual void startFrame();

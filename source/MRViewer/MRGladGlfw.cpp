@@ -1,6 +1,12 @@
 #include "MRGladGlfw.h"
 #include "MRPch/MRWasm.h"
 
+#ifdef __linux__
+#include <dlfcn.h>
+#define GLFW_EXPOSE_NATIVE_X11
+#include <GLFW/glfw3native.h>
+#endif
+
 // Modifier for shortcuts
 // Some shortcuts still use GLFW_MOD_CONTROL on Mac to avoid conflict with system shortcuts
 #if !defined( __APPLE__ )
@@ -106,6 +112,22 @@ WindowSystem getWindowSystem()
     return WindowSystem::X11;
 #else
     return WindowSystem::Unknown;
+#endif
+}
+
+void setX11ParentWindow( [[maybe_unused]] GLFWwindow* window, [[maybe_unused]] GLFWwindow* parent )
+{
+#ifdef __linux__
+    if ( !window || !parent || getWindowSystem() != WindowSystem::X11 )
+        return;
+    // GLFW has already loaded this library; dlsym avoids linking with it
+    static const auto setTransientForHint = [] () -> decltype( &XSetTransientForHint )
+    {
+        void* lib = dlopen( "libX11.so.6", RTLD_LAZY | RTLD_LOCAL );
+        return lib ? (decltype( &XSetTransientForHint ))dlsym( lib, "XSetTransientForHint" ) : nullptr;
+    }();
+    if ( setTransientForHint )
+        setTransientForHint( glfwGetX11Display(), glfwGetX11Window( window ), glfwGetX11Window( parent ) );
 #endif
 }
 

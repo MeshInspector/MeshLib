@@ -264,10 +264,10 @@ bool fuzzyEqual( const Vector3f& a, const Vector3f& b, float eps )
 
 } // anonymous namespace
 
-Contours3f makeToolProfile( const MeshPart& tool )
+Contours3f makeToolProfile( const MeshPart& tool, const Plane3f& plane )
 {
     Contours3f results;
-    for ( const auto& section : extractPlaneSections( tool, { Vector3f::minusX(), 0.f } ) )
+    for ( const auto& section : extractPlaneSections( tool, plane ) )
     {
         Contour3f contour;
         contour.reserve( section.size() );

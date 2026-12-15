@@ -149,8 +149,17 @@ EMSCRIPTEN_KEEPALIVE void emsForceSettingsSave()
 }
 #endif
 
+// bit mask of the mouse buttons still held by the user, for which GLFW is about to report a release because of the focus loss
+static unsigned falseMouseReleases = 0;
+
 static void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modifier )
 {
+    if ( action == GLFW_RELEASE && ( falseMouseReleases & ( 1u << button ) ) )
+    {
+        falseMouseReleases &= ~( 1u << button );
+        return; // the real release will be reported later
+    }
+
     MR::Viewer::MouseButton mb;
 
     if ( button == GLFW_MOUSE_BUTTON_1 )
@@ -268,8 +277,21 @@ static void glfw_window_iconify( GLFWwindow* /*window*/, int iconified )
     MR::getViewerInstance().postSetIconified( bool( iconified ) );
 }
 
-static void glfw_window_focus( GLFWwindow* /*window*/, int focused )
+static void glfw_window_focus( GLFWwindow* window, int focused )
 {
+    // On Linux a new window of a secondary viewport takes the focus, and GLFW releases all mouse buttons of the main window
+    // right after this callback, which would stop dragging of an ImGui window out of the main one.
+    // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
+    const auto& menu = MR::getViewerInstance().getMenuPlugin();
+    const bool viewportWindowCreated = menu && menu->takeViewportWindowCreated();
+    falseMouseReleases = 0;
+    if ( !focused && viewportWindowCreated )
+    {
+        for ( int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button )
+            if ( glfwGetMouseButton( window, button ) == GLFW_PRESS )
+                falseMouseReleases |= 1u << button;
+    }
+
     MR::getViewerInstance().postFocus( bool( focused ) );
 }
 

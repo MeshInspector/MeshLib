@@ -113,6 +113,7 @@
 #include "MRPch/MRWinapi.h"
 
 #include <bitset>
+#include <utility>
 
 namespace
 {
@@ -203,6 +204,21 @@ void ImGuiMenu::init( MR::Viewer* _viewer )
     setupShortcuts_();
 }
 
+#ifdef __linux__
+// GLFW backend's function creating the OS window of a secondary viewport
+static void ( *createViewportWindow )( ImGuiViewport* ) = nullptr;
+static bool viewportWindowCreated = false;
+#endif
+
+bool ImGuiMenu::takeViewportWindowCreated()
+{
+#ifdef __linux__
+    return std::exchange( viewportWindowCreated, false );
+#else
+    return false;
+#endif
+}
+
 void ImGuiMenu::initBackend()
 {
     if ( !viewer || !viewer->isGLInitialized() )
@@ -216,6 +232,18 @@ void ImGuiMenu::initBackend()
     rescaleStyle_();
     ImGui_ImplGlfw_InitForOpenGL( viewer->window, false );
     ImGui_ImplOpenGL3_Init( glsl_version );
+
+#ifdef __linux__
+    createViewportWindow = ImGui::GetPlatformIO().Platform_CreateWindow;
+    if ( createViewportWindow )
+    {
+        ImGui::GetPlatformIO().Platform_CreateWindow = [] ( ImGuiViewport* viewport )
+        {
+            viewportWindowCreated = true;
+            createViewportWindow( viewport );
+        };
+    }
+#endif
 
     // init emscripten resize, fullscreen, mouse scroll callback
     // may duplicate an existing resize callback (resizeEmsCanvas in MRViewer.cpp)

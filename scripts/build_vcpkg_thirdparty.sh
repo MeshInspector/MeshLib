@@ -13,13 +13,15 @@ if [ -z "${VCPKG_DEFAULT_HOST_TRIPLET}" ] ; then
   export VCPKG_DEFAULT_HOST_TRIPLET="${VCPKG_TRIPLET}"
 fi
 
-# some vcpkg packages have host dependencies
-if command -v brew >/dev/null 2>&1 ; then
-  # any installed version will do; upgrading builds from source on Intel (Tier 3)
-  HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --quiet autoconf autoconf-archive automake libtool
-else
-  echo "Make sure the following host dependencies are installed:"
-  echo "    autoconf autoconf-archive automake libtool"
+# some vcpkg packages have host build dependencies
+# skip the stage for CI unless the rebuilding is required
+if [ -z "${CI}" ] || [ -n "${MESHLIB_CI_FORCE_VCPKG_BUILD}" ] ; then
+  if command -v brew >/dev/null 2>&1 ; then
+    HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --quiet autoconf autoconf-archive automake libtool
+  else
+    echo "Make sure the following host dependencies are installed:"
+    echo "    autoconf autoconf-archive automake libtool"
+  fi
 fi
 
 if [ -n "${CI}" ] ; then

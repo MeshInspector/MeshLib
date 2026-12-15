@@ -105,6 +105,7 @@ runs:
       env:
         VCPKG_TRIPLET: ${{ inputs.vcpkg-triplet }}
         VCPKG_VERSION: ${{ inputs.vcpkg-version }}
+        MESHLIB_CI_FORCE_VCPKG_BUILD: ${{ steps.vcpkg-cache.outputs.cache-hit != 'true' && '1' || '' }}
       run: |
         source ${REPO_PREFIX}thirdparty/vcpkg/configure_s3_cache.sh
         export CC="${VCPKG_CC}"

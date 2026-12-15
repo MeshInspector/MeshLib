@@ -339,13 +339,7 @@ bool orientParaboloid3dDegenerate( const Vector3i64 & a, const Vector3i64 & b, c
     if ( auto v = - 2 * b.y * c.y + c.z )
         return v > 0;
 
-    // e**18
-    if ( auto v = -axy_cxy )
-        return v > 0;
-
-    // e**21
-    if ( auto v = -c.y )
-        return v > 0;
+    // e**18 and e**21 are zero, because the zeros above already give c = 0
     assert( c.x == 0 && c.y == 0 && c.z == 0 );
 
     // e**81

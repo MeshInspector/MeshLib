@@ -81,7 +81,6 @@
 #include "MRViewerConfigConstants.h"
 
 #include <string_view>
-#include <utility>
 
 #ifndef __EMSCRIPTEN__
 #endif
@@ -300,12 +299,14 @@ void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
     if ( const auto* ctx = ImGui::GetCurrentContext() )
     {
         auto& viewer = MR::getViewerInstance();
-        const int prevWindowsCreated = std::exchange( viewer.platformWindowsCreated_, ctx->PlatformWindowsCreatedCount );
-        const bool newWindow = viewer.platformWindowsCreated_ != prevWindowsCreated;
-        viewer.falseMouseReleases_ = !focused && newWindow ? getPressedMouseButtons( window ) : 0;
-        // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
-        if ( viewer.falseMouseReleases_ )
-            return;
+        if ( ctx->PlatformWindowsCreatedCount != viewer.platformWindowsCreated_ )
+        {
+            viewer.platformWindowsCreated_ = ctx->PlatformWindowsCreatedCount;
+            viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
+            // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
+            if ( viewer.falseMouseReleases_ )
+                return;
+        }
     }
 #endif
 

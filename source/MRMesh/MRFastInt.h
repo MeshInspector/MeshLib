@@ -22,6 +22,17 @@ namespace detail
 template <typename T>
 constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, FastInt128>;
 
+/// the higher 64 bits of the value: std::_Unsigned128 gives them directly, since its shift by 64 leaves
+/// a variable shift instruction in the loops that MSVC unrolls, on the very chain of their carries
+[[nodiscard]] constexpr std::uint64_t highWord( const FastUInt128 & v ) noexcept
+{
+#ifdef MR_HAS_BUILTIN_INT128
+    return std::uint64_t( v >> 64 );
+#else
+    return v._Word[1];
+#endif
+}
+
 // the two functions below are spelled via FastUInt128, where the carry-out is simply
 // the higher word, as in mulWords below
 
@@ -29,7 +40,7 @@ constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, Fast
 [[nodiscard]] inline constexpr std::uint64_t addCarry64( std::uint64_t a, std::uint64_t b, std::uint64_t & carry ) noexcept
 {
     const FastUInt128 t = FastUInt128( a ) + FastUInt128( b ) + FastUInt128( carry );
-    carry = std::uint64_t( t >> 64 );
+    carry = highWord( t );
     return std::uint64_t( t );
 }
 
@@ -37,7 +48,7 @@ constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, Fast
 [[nodiscard]] inline constexpr std::uint64_t subBorrow64( std::uint64_t a, std::uint64_t b, std::uint64_t & borrow ) noexcept
 {
     const FastUInt128 t = FastUInt128( a ) - FastUInt128( b ) - FastUInt128( borrow );
-    borrow = std::uint64_t( t >> 64 ) & 1;
+    borrow = highWord( t ) & 1;
     return std::uint64_t( t );
 }
 
@@ -68,7 +79,7 @@ template <std::size_t n, std::size_t m> // std::size_t and not int, to be deduci
             // at most ( 2^64 - 1 )^2 + 2 * ( 2^64 - 1 ) < 2^128 here
             const FastUInt128 t = FastUInt128( a[i] ) * FastUInt128( b[j] ) + FastUInt128( res[i + j] ) + FastUInt128( carry );
             res[i + j] = std::uint64_t( t );
-            carry = std::uint64_t( t >> 64 );
+            carry = highWord( t );
         }
         res[i + m] = carry; // never written before, since the loop above stops at i + m - 1
     }

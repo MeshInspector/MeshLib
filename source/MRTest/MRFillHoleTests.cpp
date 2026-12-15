@@ -371,6 +371,29 @@ TEST( MRMesh, HoleFillPlanEdgesOnly )
     EXPECT_FALSE( mesh.topology.findEdge( v[2], v[4] ).valid() );
 }
 
+TEST( MRMesh, HoleFillPlanWithIds )
+{
+    EdgeId e;
+    std::vector<EdgeId> he;
+    auto mesh = makeHexagonHole( e, he );
+    mesh.topology.setLeft( e, mesh.topology.addFaceId() );
+    auto plan = getPlanarHoleFillPlan( mesh, e );
+    ASSERT_EQ( plan.items.size(), 3 );
+    ASSERT_EQ( plan.numTris, 4 );
+
+    auto expected = mesh;
+    auto expectedPlan = plan;
+    executeHoleFillPlan( expected, e, expectedPlan );
+
+    // the new edges and faces made in advance in the order executeHoleFillPlan makes them
+    const auto firstNewEdge = mesh.topology.makeEdges( int( plan.items.size() ) );
+    const FaceId firstNewFace( mesh.topology.faceSize() );
+    mesh.topology.faceResize( mesh.topology.faceSize() + plan.numTris - 1 );
+    executeHoleFillPlanWithIds( mesh.topology, e, plan, firstNewEdge, firstNewFace );
+    EXPECT_EQ( mesh.topology, expected.topology );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )
 {
     EdgeId e;

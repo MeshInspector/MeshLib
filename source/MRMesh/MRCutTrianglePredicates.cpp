@@ -1191,8 +1191,6 @@ int shiftSideOnPlane( const std::array<PreciseVertCoords, 3> & plane, const Shif
     } ).value_or( 0 );
 }
 
-using SosPolyW = SosPolyOf<FastInt512>;
-
 /// the indices among those of SosVerts of the vertices of the cut triangle and of the segment ab of the points defined alike
 struct GroupVerts
 {
@@ -1229,8 +1227,10 @@ ShiftVerts addShift( SosVerts & r, const std::array<PreciseVertCoords, 3> & tri,
 /// c is 1 for the crossing of an edge
 struct SosShift
 {
-    std::array<SosPolyW, 2> num;
-    SosPolyW c;
+    // the coefficients of the numerators are below 2^228 and of c below 2^97 (see sosShift), so they are kept in 256 bits,
+    // and the products of the predicates take 512 and 1024 bits, not 1024 and 2048
+    std::array<SosPoly256, 2> num;
+    SosPoly256 c;
 };
 
 /// the perturbed shift of a point at stage st without the terms of degrees above maxDeg, with the vertices v of its definition s
@@ -1255,8 +1255,8 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     if ( !s.delta )
     {
         const auto S = numOf( wedge( 0 ) );
-        res.num = { convertPoly<FastInt512>( S[kx] ), convertPoly<FastInt512>( S[ky] ) };
-        res.c = SosPolyW( Vector<SosPolyW::Term>{ { 0, FastInt512( 1 ) } } );
+        res.num = { S[kx], S[ky] };
+        res.c = SosPoly256( Vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
         return res;
     }
     const auto uP = wedge( 0 ), uQ = wedge( 1 );
@@ -1269,9 +1269,9 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     const auto c = dot( nP, q ), k = dot( nQ, sub( uQ, uP ) );
     const auto tP = cross<Int128Mul256>( n, nP, maxDeg );
     const auto S = numOf( uP );
-    res.num = { mulAs<FastInt256>( S[kx], c, maxDeg ) + mulAs<FastInt256>( tP[kx], k, maxDeg ),
-        mulAs<FastInt256>( S[ky], c, maxDeg ) + mulAs<FastInt256>( tP[ky], k, maxDeg ) };
-    res.c = convertPoly<FastInt512>( c );
+    res.num = { convertPoly<FastInt256>( mulAs<FastInt256>( S[kx], c, maxDeg ) + mulAs<FastInt256>( tP[kx], k, maxDeg ) ),
+        convertPoly<FastInt256>( mulAs<FastInt256>( S[ky], c, maxDeg ) + mulAs<FastInt256>( tP[ky], k, maxDeg ) ) };
+    res.c = c;
     return res;
 }
 
@@ -1344,10 +1344,10 @@ auto sosAlike( const std::array<PreciseVertCoords, 3> & tri, const std::array<Pr
 
 /// the numerator of the difference of the perturbed shifts q - p, ( q.num * p.c - p.num * q.c ) / ( ( n.d ) * p.c * q.c ),
 /// below 2 * 2^228 * 2^97, without the terms of degrees above maxDeg
-std::array<SosPolyOf<FastInt1024>, 2> sosShiftDiff( const SosShift & p, const SosShift & q, std::int64_t maxDeg )
+std::array<SosPoly512, 2> sosShiftDiff( const SosShift & p, const SosShift & q, std::int64_t maxDeg )
 {
-    return { mulAs<FastInt512>( q.num[0], p.c, maxDeg ) - mulAs<FastInt512>( p.num[0], q.c, maxDeg ),
-        mulAs<FastInt512>( q.num[1], p.c, maxDeg ) - mulAs<FastInt512>( p.num[1], q.c, maxDeg ) };
+    return { mulAs<FastInt256>( q.num[0], p.c, maxDeg ) - mulAs<FastInt256>( p.num[0], q.c, maxDeg ),
+        mulAs<FastInt256>( q.num[1], p.c, maxDeg ) - mulAs<FastInt256>( p.num[1], q.c, maxDeg ) };
 }
 
 /// the sign of the lowest term of cross( a, b ) for the projected vectors a and b, or 0 if it has a degree above maxDeg,
@@ -1972,7 +1972,8 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertI
     auto crossingCoord = [&] ( const FastInt512 & x, const FastInt128 & t )
     {
         const auto tk = FastInt512( Int128Mul256( t ) * Int128Mul256( k ) );
-        return FastInt512( FastInt256( x ) * FastInt256( c ) ) + ( ndNegative ? -tk : tk );
+        // c stays in its two words: a product iterates over every word of its right argument
+        return FastInt512( FastInt256( x ) * c ) + ( ndNegative ? -tk : tk );
     };
     res.x = crossingCoord( res.x, tP[kx_] );
     res.y = crossingCoord( res.y, tP[ky_] );
@@ -2375,7 +2376,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             const auto diff = sosShiftDiff( sh[0], sh[1], maxDeg );
             const std::array<SosPoly512, 2> e{ mulAs<FastInt256>( x[1].nx, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].nx, x[1].d, maxDeg ),
                 mulAs<FastInt256>( x[1].ny, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].ny, x[1].d, maxDeg ) };
-            if ( const int s = sosCross<FastInt1024, FastInt512>( diff, e, maxDeg ) )
+            if ( const int s = sosCross<FastInt512, FastInt512>( diff, e, maxDeg ) )
                 return ndSignOf( tri_, def ) * leadOf( sh[0].c ).second * leadOf( sh[1].c ).second * s;
             return {};
         }, &cutShort ).value_or( 0 );
@@ -2466,7 +2467,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             return sosAlike<3, 0>( tri_, ab, kx_, ky_, { &sp->def, &sq->def, &sr->def }, { 2, 1, 1 }, {},
                 [&] ( const std::array<SosShift, 3> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
             {
-                if ( const int s = sosCross<FastInt1024, FastInt1024>( sosShiftDiff( sh[0], sh[1], maxDeg ), sosShiftDiff( sh[0], sh[2], maxDeg ), maxDeg ) )
+                if ( const int s = sosCross<FastInt512, FastInt512>( sosShiftDiff( sh[0], sh[1], maxDeg ), sosShiftDiff( sh[0], sh[2], maxDeg ), maxDeg ) )
                     return leadOf( sh[1].c ).second * leadOf( sh[2].c ).second * s;
                 return {};
             } ).value_or( 0 );
@@ -2474,7 +2475,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         return sosAlike<2, 0>( tri_, ab, kx_, ky_, { &sp->def, &sq->def }, { 2, 1 }, {},
             [&] ( const std::array<SosShift, 2> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
         {
-            if ( const int s = sosCross<FastInt1024, FastInt512>( sosShiftDiff( sh[0], sh[1], maxDeg ), sh[0].num, maxDeg ) )
+            if ( const int s = sosCross<FastInt512, FastInt256>( sosShiftDiff( sh[0], sh[1], maxDeg ), sh[0].num, maxDeg ) )
                 return -leadOf( sh[1].c ).second * s;
             return {};
         } ).value_or( 0 );

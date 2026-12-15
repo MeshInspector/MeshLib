@@ -9,6 +9,7 @@
 #include "MRMesh/MRFlagOperators.h"
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRColor.h"
+#include "MRMesh/MRVector2.h"
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -80,7 +81,13 @@ protected:
   std::vector<std::pair<ImGuiKey, bool>> realKeyModifiers_;
 
   // positions of a secondary viewport seen at the previous frame start: in ImGui and of its OS window
-  struct ViewportPositions { ImGuiID id = 0; ImVec2 imgui; ImVec2 os; };
+  struct ViewportPositions
+  {
+    unsigned int id = 0;
+    Vector2f imgui;
+    Vector2f os;
+    bool operator ==( const ViewportPositions& ) const = default;
+  };
   std::vector<ViewportPositions> prevViewportPositions_;
   // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
   void syncMovedViewports_();

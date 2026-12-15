@@ -262,7 +262,6 @@ static bool hasGlfwBackend()
 // so the OS window position is taken when it differs from ImGui's one in the same way two frames in a row
 void ImGuiMenu::syncMovedViewports_()
 {
-    auto same = [] ( const ImVec2& a, const ImVec2& b ) { return a.x == b.x && a.y == b.y; };
     std::vector<ViewportPositions> cur;
     if ( ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable && getWindowSystem() == WindowSystem::X11 )
     {
@@ -275,13 +274,9 @@ void ImGuiMenu::syncMovedViewports_()
                 continue;
             int x = 0, y = 0;
             glfwGetWindowPos( window, &x, &y );
-            const ViewportPositions p{ vp->ID, vp->Pos, ImVec2( float( x ), float( y ) ) };
-            if ( !same( p.os, p.imgui ) )
-            {
-                auto it = std::find_if( prevViewportPositions_.begin(), prevViewportPositions_.end(), [&] ( const auto& q ) { return q.id == p.id; } );
-                if ( it != prevViewportPositions_.end() && same( it->imgui, p.imgui ) && same( it->os, p.os ) )
-                    vp->PlatformRequestMove = true; // ImGui::NewFrame() will read the position from the OS window
-            }
+            const ViewportPositions p{ vp->ID, vp->Pos, Vector2f( float( x ), float( y ) ) };
+            if ( p.os != p.imgui && std::find( prevViewportPositions_.begin(), prevViewportPositions_.end(), p ) != prevViewportPositions_.end() )
+                vp->PlatformRequestMove = true; // ImGui::NewFrame() will read the position from the OS window
             cur.push_back( p );
         }
     }

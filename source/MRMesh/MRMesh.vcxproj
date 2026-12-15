@@ -274,6 +274,7 @@
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
     <ClInclude Include="MRCacheLinePriorityQueue.h" />
     <ClInclude Include="MRPriorityQueue.h" />
+    <ClInclude Include="MRQueue.h" />
     <ClInclude Include="MRPrism.h" />
     <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />

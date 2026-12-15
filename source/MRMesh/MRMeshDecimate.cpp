@@ -96,7 +96,7 @@ private:
     VertBitSet myBdVerts_;
     const VertBitSet * pBdVerts_ = nullptr;
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
-    const size_t minOutdatedPercent_; // the queue is updated when the percentage of outdated elements there exceeds this value
+    const size_t minOutdatedPercent_ = cMinOutdatedPercent; // the queue is updated when the percentage of outdated elements there exceeds this value
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
     CacheLinePriorityQueue<QueueElement> queue_;

@@ -7,7 +7,9 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRColor.h>
+#include <MRMesh/MRConstants.h>
 #include <gtest/gtest.h>
+#include <atomic>
 
 namespace MR
 {
@@ -381,17 +383,62 @@ TEST( MRMesh, HoleFillPlanWithIds )
     ASSERT_EQ( plan.items.size(), 3 );
     ASSERT_EQ( plan.numTris, 4 );
 
-    auto expected = mesh;
-    auto expectedPlan = plan;
-    executeHoleFillPlan( expected, e, expectedPlan );
+    // the same fill with the new edges and faces made in advance in the order executeHoleFillPlan makes them
+    auto test = [&] ( HoleFillPlan plan, int numEdges )
+    {
+        auto expected = mesh;
+        auto expectedPlan = plan;
+        executeHoleFillPlan( expected, e, expectedPlan );
 
-    // the new edges and faces made in advance in the order executeHoleFillPlan makes them
-    const auto firstNewEdge = mesh.topology.makeEdges( int( plan.items.size() ) );
-    const FaceId firstNewFace( mesh.topology.faceSize() );
-    mesh.topology.faceResize( mesh.topology.faceSize() + plan.numTris - 1 );
-    executeHoleFillPlanWithIds( mesh.topology, e, plan, firstNewEdge, firstNewFace );
-    EXPECT_EQ( mesh.topology, expected.topology );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
+        auto m = mesh;
+        auto newEdge = m.topology.makeEdges( numEdges );
+        FaceId newFace( m.topology.faceSize() );
+        m.topology.faceResize( m.topology.faceSize() + plan.numTris - 1 );
+        executeHoleFillPlanWithIds( m, e, plan, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
+        EXPECT_EQ( m.topology, expected.topology );
+        EXPECT_EQ( m.points, expected.points );
+        EXPECT_TRUE( m.topology.checkValidity() );
+    };
+    test( plan, int( plan.items.size() ) );
+    test( HoleFillPlan{ .numTris = 6 }, 6 ); // trivial fill with a new vertex
+}
+
+TEST( MRMesh, HoleFillPlansWithCallback )
+{
+    // a disc of 20 triangles with a hole of 20 edges around it (planned by the swept line), and a square with a hole of 4 edges
+    constexpr int n = 20;
+    Triangulation t;
+    Mesh mesh;
+    mesh.points.emplace_back( 0.f, 0.f, 0.f );
+    for ( int k = 0; k < n; ++k )
+    {
+        const float a = 2 * PI_F * k / n;
+        mesh.points.emplace_back( std::cos( a ), std::sin( a ), 0.f );
+        t.push_back( { 0_v, VertId( 1 + k ), VertId( 1 + ( k + 1 ) % n ) } );
+    }
+    for ( auto p : { Vector3f( 3, 0, 0 ), Vector3f( 4, 0, 0 ), Vector3f( 4, 1, 0 ), Vector3f( 3, 1, 0 ) } )
+        mesh.points.push_back( p );
+    t.push_back( { VertId( n + 1 ), VertId( n + 2 ), VertId( n + 3 ) } );
+    t.push_back( { VertId( n + 1 ), VertId( n + 3 ), VertId( n + 4 ) } );
+    mesh.topology = MeshBuilder::fromTriangles( t );
+    const auto holes = mesh.topology.findHoleRepresentiveEdges();
+    ASSERT_EQ( holes.size(), 2 );
+
+    std::atomic<int> numCalls[2]{ 0, 0 }, swept[2]{ 0, 0 };
+    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan, bool sweptLine )
+    {
+        ++numCalls[i];
+        swept[i] = sweptLine;
+        plan.numTris = -plan.numTris; // the returned plan has the changes
+    } );
+    const auto expected = getPlanarHoleFillPlans( mesh, holes );
+    for ( size_t i = 0; i < holes.size(); ++i )
+    {
+        EXPECT_EQ( numCalls[i].load(), 1 );
+        EXPECT_EQ( swept[i].load() != 0, mesh.topology.getLeftDegree( holes[i] ) == n );
+        EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
+        EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
+    }
 }
 
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )

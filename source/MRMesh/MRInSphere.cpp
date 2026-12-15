@@ -338,8 +338,8 @@ InSphereResult InSphereTester<int>::operator()( const Vector3i & d ) const
         return ( A == 0 && ( t == 0 || E == 0 ) ) ? InSphereResult::OnSphere : InSphereResult::Outside;
     // both sides are below 2^510.5 and so fit in 512 bits: with L = 0.99*2^31 bounding a difference of two points,
     // |A| <= 54 L^6 since |q.M| <= |q||w||u||v||u-v|, W <= 9 L^4, E <= 4 W^2 rSq < 2^320, t^2 <= 27 L^6
-    const auto lhs = mulLow<512>( FastInt<448>( A * A ), W ); // A * A <= 2^388
-    const auto rhs = mulLow<512>( E, sqr( Int128Mul256( t ) ) );
+    const auto lhs = mulTo<512>( FastInt<448>( A * A ), W ); // A * A <= 2^388
+    const auto rhs = mulTo<512>( E, sqr( Int128Mul256( t ) ) );
     if ( lhs == rhs )
         return InSphereResult::OnSphere;
     return ( A < 0 ) == ( lhs > rhs ) ? InSphereResult::Inside : InSphereResult::Outside;

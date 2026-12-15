@@ -54,8 +54,6 @@ MR_SUPPRESS_WARNING_PUSH
 
 MR_SUPPRESS_WARNING_POP
 
-#include <stack>
-
 namespace
 {
 using namespace MR;
@@ -458,8 +456,8 @@ Expected<std::shared_ptr<Object>> deserializeObjectTreeFromGltf( const std::file
     std::shared_ptr<Object> scene = std::make_shared<Object>();
     std::shared_ptr<Object> rootObject;
 
-    std::stack<int> nodeStack;
-    std::stack<std::shared_ptr<Object>> objectStack;
+    Vector<int> nodeStack;
+    Vector<std::shared_ptr<Object>> objectStack;
 
     int counter = 0;
     int groupCounter = 0;
@@ -470,23 +468,23 @@ Expected<std::shared_ptr<Object>> deserializeObjectTreeFromGltf( const std::file
         if ( model.nodes[nodeIndex].mesh < 0 && model.nodes[nodeIndex].children.empty() )
             continue;
 
-        nodeStack.push( nodeIndex );
+        nodeStack.push_back( nodeIndex );
         if ( model.nodes[nodeIndex].mesh >= 0 )
-            objectStack.push( std::make_shared<ObjectMesh>() );
+            objectStack.push_back( std::make_shared<ObjectMesh>() );
         else
-            objectStack.push( std::make_shared<Object>() );
+            objectStack.push_back( std::make_shared<Object>() );
 
-        rootObject = objectStack.top();
+        rootObject = objectStack.back();
 
         while ( !nodeStack.empty() )
         {
             if ( callback && !callback( 0.8f + 0.2f * ( ++counter ) / float( model.nodes.size() ) ) )
                 return unexpected( "Operation was cancelled" );
 
-            const auto& node = model.nodes[nodeStack.top()];
-            nodeStack.pop();
-            auto curObject = objectStack.top();
-            objectStack.pop();
+            const auto& node = model.nodes[nodeStack.back()];
+            nodeStack.pop_back();
+            auto curObject = objectStack.back();
+            objectStack.pop_back();
 
             curObject->setXf( readXf( node ) );
             curObject->setName( node.name );
@@ -538,13 +536,13 @@ Expected<std::shared_ptr<Object>> deserializeObjectTreeFromGltf( const std::file
                 if ( model.nodes[childNode].mesh < 0 && model.nodes[childNode].children.empty() )
                     continue;
 
-                nodeStack.push( childNode );
+                nodeStack.push_back( childNode );
                 if ( model.nodes[childNode].mesh >= 0 )
-                    objectStack.push( std::make_shared<ObjectMesh>() );
+                    objectStack.push_back( std::make_shared<ObjectMesh>() );
                 else
-                    objectStack.push( std::make_shared<Object>() );
+                    objectStack.push_back( std::make_shared<Object>() );
 
-                curObject->addChild( objectStack.top() );
+                curObject->addChild( objectStack.back() );
             }
         }
 
@@ -589,8 +587,8 @@ Expected<void> serializeObjectTreeToGltf( const Object& root, const std::filesys
     std::unordered_map<MeshTexture, int, decltype( textureHash ), decltype( textureCompare )> textures( {}, textureHash, textureCompare );
 
 
-    std::stack<std::shared_ptr<const Object>> objectStack;
-    std::stack<size_t> indexStack;
+    Vector<std::shared_ptr<const Object>> objectStack;
+    Vector<size_t> indexStack;
 
     if ( !reportProgress( settings.progress, 0.1f ) )
         return unexpectedOperationCanceled();
@@ -600,17 +598,17 @@ Expected<void> serializeObjectTreeToGltf( const Object& root, const std::filesys
         if ( root.constChildren()[childIndex]->isAncillary() )
             continue;
 
-        objectStack.push( root.constChildren()[childIndex] );
+        objectStack.push_back( root.constChildren()[childIndex] );
         size_t lastIndex = model.nodes.size();
-        indexStack.push( lastIndex );
+        indexStack.push_back( lastIndex );
         model.scenes[0].nodes.push_back( int( lastIndex ) );
 
         while ( !objectStack.empty() )
         {
-            auto curObj = objectStack.top();
-            objectStack.pop();
-            size_t curIndex = indexStack.top();
-            indexStack.pop();
+            auto curObj = objectStack.back();
+            objectStack.pop_back();
+            size_t curIndex = indexStack.back();
+            indexStack.pop_back();
 
             if ( model.nodes.size() < curIndex + 1 )
                 model.nodes.resize( curIndex + 1 );
@@ -723,9 +721,9 @@ Expected<void> serializeObjectTreeToGltf( const Object& root, const std::filesys
                 if ( child->isAncillary() )
                     continue;
 
-                objectStack.push( child );
-                indexStack.push( ++lastIndex );
-                curNode.children.push_back( int( indexStack.top() ) );
+                objectStack.push_back( child );
+                indexStack.push_back( ++lastIndex );
+                curNode.children.push_back( int( indexStack.back() ) );
             }
         }
 

@@ -1,6 +1,6 @@
 #pragma once // This is needed solely to make C bindings happy, as only they include this file directly.
 
-#include <stack>
+#include <vector>
 
 namespace MR
 {
@@ -73,12 +73,12 @@ std::vector<std::shared_ptr<ObjectT>> getTopmostObjects( Object* root, const Obj
     if ( !root )
         return res;
 
-    std::stack<Object*> todo;
-    todo.push( root );
+    std::vector<Object*> todo; // not MR::Vector, which would get into Python bindings from here and break stub generation
+    todo.push_back( root );
     while ( !todo.empty() )
     {
-        root = todo.top();
-        todo.pop();
+        root = todo.back();
+        todo.pop_back();
         const auto & children = root->children();
         for ( const auto& child : children )
         {
@@ -87,7 +87,7 @@ std::vector<std::shared_ptr<ObjectT>> getTopmostObjects( Object* root, const Obj
             if ( auto visObj = asSelectivityType<ObjectT>( child, type ) )
                 res.push_back( std::move( visObj ) );
             else
-                todo.push( child.get() );
+                todo.push_back( child.get() );
         }
     }
 
@@ -100,12 +100,12 @@ std::shared_ptr<ObjectT> getDepthFirstObject( Object* root, const ObjectSelectiv
     if ( !root )
         return {};
 
-    std::stack<Object*> todo;
-    todo.push( root );
+    std::vector<Object*> todo; // not MR::Vector, which would get into Python bindings from here and break stub generation
+    todo.push_back( root );
     while ( !todo.empty() )
     {
-        root = todo.top();
-        todo.pop();
+        root = todo.back();
+        todo.pop_back();
         const auto & children = root->children();
         for ( const auto& child : children )
             if ( auto visObj = asSelectivityType<ObjectT>( child, type ) )
@@ -113,7 +113,7 @@ std::shared_ptr<ObjectT> getDepthFirstObject( Object* root, const ObjectSelectiv
         for ( auto it = children.rbegin(); it != children.rend(); ++it )
         {
             if ( auto * child = it->get() )
-                todo.push( child );
+                todo.push_back( child );
         }
     }
     return {};

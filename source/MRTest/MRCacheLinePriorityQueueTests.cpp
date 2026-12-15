@@ -131,6 +131,30 @@ TEST( MRMesh, CacheLinePriorityQueueStorage )
     EXPECT_EQ( q.top().v, 5 );
 }
 
+TEST( MRMesh, CacheLinePriorityQueueKeepFirst )
+{
+    CacheLinePriorityQueue<Elem> q;
+    q.keepFirst( 0 );
+    EXPECT_TRUE( q.empty() );
+    for ( std::uint64_t i = 0; i < 100; ++i )
+        q.push( { i } );
+    // new values in the first 40 elements, the others are dropped
+    const auto elems = q.elements();
+    for ( std::uint64_t i = 0; i < 40; ++i )
+        elems[i].v = ( i * 7 ) % 40;
+    q.keepFirst( 40 );
+    q.restoreHeap();
+    EXPECT_EQ( q.size(), 40 );
+    for ( std::uint64_t i = 0; i < 40; ++i, q.pop() )
+        ASSERT_EQ( q.top().v, 39 - i );
+    EXPECT_TRUE( q.empty() );
+    q.push( { 1 } );
+    q.keepFirst( 0 );
+    EXPECT_TRUE( q.empty() );
+    q.push( { 2 } );
+    EXPECT_EQ( q.top().v, 2 );
+}
+
 TEST( MRMesh, CacheLinePriorityQueueReplaceTop )
 {
     std::uint64_t seed = 1;

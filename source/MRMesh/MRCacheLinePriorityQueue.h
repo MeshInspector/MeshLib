@@ -54,16 +54,26 @@ public:
     /// inserts element in the queue
     void push( T value );
 
+    /// the indices (as in operator[]) of the elements found on the way down from the top
+    struct TopPath
+    {
+        size_t child = 0;      ///< the greatest child of the top, which becomes the top after pop(); or size() if there are no children
+        size_t grandChild = 0; ///< the greatest child of the element (child), or size() if there are no children
+    };
+
+    /// finds the elements that will move up after removal of the top
+    TopPath topPath() const;
+
     /// removes the top element from the priority queue
     void pop();
 
-    /// replaces the top element with given value, which must not be greater than the current top;
-    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value is close to the top
-    void replaceTop( T value ) { assert( !empty() ); assert( !pred_( top(), value ) ); siftDown_( 0, std::move( value ) ); }
+    /// the same, but reuses the result of topPath(), after which the queue was not modified
+    void pop( const TopPath & path );
 
-    /// returns the index (as in operator[]) of the greatest child of i-th element, or size() if it has no children;
-    /// bestChild( 0 ) will be the top after pop()
-    size_t bestChild( size_t i ) const;
+    /// replaces the top element with given value, which must not be greater than the current top, reusing the result of topPath();
+    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value is close to the top
+    void replaceTop( T value, const TopPath & path );
+    void replaceTop( T value ) { replaceTop( std::move( value ), topPath() ); }
 
     /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
     std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
@@ -81,6 +91,12 @@ public:
 private:
     T & at_( size_t i ) { return c_[cPad + i]; }
     void siftDown_( size_t i, T x );
+
+    /// siftDown_( 0, x ) without searching for the greatest children already known from the path
+    void siftDownFromTop_( T x, const TopPath & path );
+
+    /// the index of the greatest child of i-th element, or size() if it has no children
+    size_t bestChild_( size_t i ) const;
 
     /// the index of the greatest among cArity elements starting from given one, found by a tournament without data-dependent branches
     size_t bestOfFullLine_( size_t first ) const;
@@ -140,6 +156,54 @@ void CacheLinePriorityQueue<T, P>::pop()
 }
 
 template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::pop( const TopPath & path )
+{
+    assert( !empty() );
+    T x = std::move( c_.back() );
+    c_.pop_back();
+    if ( !empty() )
+        siftDownFromTop_( std::move( x ), path );
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::replaceTop( T value, const TopPath & path )
+{
+    assert( !empty() );
+    assert( !pred_( top(), value ) );
+    siftDownFromTop_( std::move( value ), path );
+}
+
+template <typename T, typename P>
+auto CacheLinePriorityQueue<T, P>::topPath() const -> TopPath
+{
+    const auto child = bestChild_( 0 );
+    return { child, child < size() ? bestChild_( child ) : child };
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::siftDownFromTop_( T x, const TopPath & path )
+{
+    // the elements of the path can be beyond the end only if they do not exist or were just removed from the end by pop(),
+    // then the search is repeated
+    const size_t n = size();
+    size_t i = 0;
+    for ( size_t best : { path.child, path.grandChild } )
+    {
+        if ( best >= n )
+            break;
+        assert( best == bestChild_( i ) );
+        if ( !pred_( x, at_( best ) ) )
+        {
+            at_( i ) = std::move( x );
+            return;
+        }
+        at_( i ) = std::move( at_( best ) );
+        i = best;
+    }
+    siftDown_( i, std::move( x ) );
+}
+
+template <typename T, typename P>
 void CacheLinePriorityQueue<T, P>::restoreHeap()
 {
     const auto n = size();
@@ -183,7 +247,7 @@ size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
 }
 
 template <typename T, typename P>
-inline size_t CacheLinePriorityQueue<T, P>::bestChild( size_t i ) const
+inline size_t CacheLinePriorityQueue<T, P>::bestChild_( size_t i ) const
 {
     const size_t n = size();
     const size_t first = cArity * i + 1;
@@ -220,7 +284,7 @@ void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
     const size_t n = size();
     for (;;)
     {
-        const size_t best = bestChild( i );
+        const size_t best = bestChild_( i );
         if ( best >= n || !pred_( x, at_( best ) ) )
             break;
         at_( i ) = std::move( at_( best ) );

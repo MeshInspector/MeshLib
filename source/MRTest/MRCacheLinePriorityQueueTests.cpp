@@ -161,10 +161,11 @@ TEST( MRMesh, CacheLinePriorityQueueReplaceTop )
         for ( ; !ref.empty(); ref.pop() )
         {
             ASSERT_EQ( q.top().v, ref.top().v );
-            const auto next = q.bestChild( 0 );
+            const auto path = q.topPath();
+            const auto next = path.child;
             ASSERT_EQ( next < q.size(), q.size() > 1 );
             const auto nextVal = next < q.size() ? q[next].v : 0;
-            q.pop();
+            q.pop( path );
             if ( !q.empty() )
             {
                 ASSERT_EQ( q.top().v, nextVal );

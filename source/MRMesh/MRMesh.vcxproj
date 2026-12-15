@@ -203,6 +203,7 @@
     <ClInclude Include="MRParabola.h" />
     <ClInclude Include="MRBestFitParabola.h" />
     <ClInclude Include="MRParallel.h" />
+    <ClInclude Include="MRParallelCompact.h" />
     <ClInclude Include="MRParallelMinMax.h" />
     <ClInclude Include="MRPartialChangeMeshAction.h" />
     <ClInclude Include="MRPartMappingAdapters.h" />
@@ -273,6 +274,7 @@
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
     <ClInclude Include="MRCacheLinePriorityQueue.h" />
     <ClInclude Include="MRPriorityQueue.h" />
+    <ClInclude Include="MRQueue.h" />
     <ClInclude Include="MRPrism.h" />
     <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />

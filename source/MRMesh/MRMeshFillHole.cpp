@@ -11,6 +11,7 @@
 #include "MRFillContours2D.h"
 #include "MRAABBTreePoints.h"
 #include "MRPointsProject.h"
+#include "MRQueue.h"
 #include "MRClosestPointInTriangle.h"
 #include "MRphmap.h"
 #include "MRPch/MRSpdlog.h"
@@ -210,7 +211,7 @@ bool removeMultipleEdgesFromTriangulation( const MeshTopology& topology, const W
         return it != edgesInTriangulation.end();
     };
     Vector<unsigned> optimalStepsCache( maxPolygonSubdivisions );
-    std::queue<WeightedConn, std::deque<WeightedConn, Allocator<WeightedConn>>> newEdgesQueue;
+    Queue<WeightedConn> newEdgesQueue;
 
     auto pushInQueue = [&] ( int a, int b )
     {
@@ -683,7 +684,7 @@ private:
     Vector<Vector<WeightedConn>> newEdgesMap_;
     tbb::enumerable_thread_specific<Vector<unsigned>> optimalStepsCache_;
     MapPatch savedMapPatch_, cachedMapPatch_;
-    std::queue<std::pair<WeightedConn, int>, std::deque<std::pair<WeightedConn, int>, Allocator<std::pair<WeightedConn, int>>>> newEdgesQueue_;
+    Queue<std::pair<WeightedConn, int>> newEdgesQueue_;
 };
 
 // Sub cubic complexity

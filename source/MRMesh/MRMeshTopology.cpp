@@ -1750,6 +1750,8 @@ void MeshTopology::resumeUpdatingValids()
 #ifndef NDEBUG
     BitSetParallelForAll( validVerts_, [&] ( VertId v ) { assert( validVerts_.test( v ) == edgePerVertex_[v].valid() ); } );
     BitSetParallelForAll( validFaces_, [&] ( FaceId f ) { assert( validFaces_.test( f ) == edgePerFace_[f].valid() ); } );
+    assert( numValidVerts_ == (int)validVerts_.count() );
+    assert( numValidFaces_ == (int)validFaces_.count() );
 #endif
 }
 

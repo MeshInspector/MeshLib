@@ -9,6 +9,7 @@
 #include "MRMesh/MRFlagOperators.h"
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRColor.h"
+#include "MRMesh/MRVector2.h"
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -78,6 +79,18 @@ protected:
   int testKeyModifiers_ = 0;
   // the real down states of the ImGui modifier keys replaced by testKeyModifiers_ in this frame
   std::vector<std::pair<ImGuiKey, bool>> realKeyModifiers_;
+
+  // positions of a secondary viewport seen at the previous frame start: in ImGui and of its OS window
+  struct ViewportPositions
+  {
+    unsigned int id = 0;
+    Vector2f imgui;
+    Vector2f os;
+    bool operator ==( const ViewportPositions& ) const = default;
+  };
+  std::vector<ViewportPositions> prevViewportPositions_;
+  // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
+  void syncMovedViewports_();
 
   // if true, then pre_draw will start from polling glfw events
   bool pollEventsInPreDraw = false; // be careful here with true, this can cause infinite recurse

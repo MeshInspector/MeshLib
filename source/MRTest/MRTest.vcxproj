@@ -32,6 +32,7 @@
     <ClCompile Include="MRBitSetTests.cpp" />
     <ClCompile Include="MRBoxTests.cpp" />
     <ClCompile Include="MRCacheLinePriorityQueueTests.cpp" />
+    <ClCompile Include="MRQueueTests.cpp" />
     <ClCompile Include="MRChunkIterator.cpp" />
     <ClCompile Include="MRContoursCutTests.cpp" />
     <ClCompile Include="MRCutAroundVertSetsTests.cpp" />
@@ -74,6 +75,7 @@
     <ClCompile Include="MRObjectVoxelsTests.cpp" />
     <ClCompile Include="MRDracoTests.cpp" />
     <ClCompile Include="MRLasTests.cpp" />
+    <ClCompile Include="MRParallelCompactTests.cpp" />
     <ClCompile Include="MRPdfTests.cpp" />
     <ClCompile Include="MRSvgTests.cpp" />
     <ClCompile Include="MRPointCloudRadiusTests.cpp" />
@@ -176,6 +178,7 @@
     <ClCompile Include="MRTupleBindingsTests.cpp" />
     <ClCompile Include="MRViewportIdTests.cpp" />
     <ClCompile Include="MRCommandLoopTests.cpp" />
+    <ClCompile Include="MRViewerEventQueueTests.cpp" />
     <ClCompile Include="MRViewportTests.cpp" />
     <ClCompile Include="MRVolumeIndexerTests.cpp" />
     <ClCompile Include="MRAtan2Tests.cpp" />

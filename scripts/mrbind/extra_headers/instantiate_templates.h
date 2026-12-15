@@ -2,6 +2,7 @@
 
 #ifdef MR_PARSING_FOR_ANY_BINDINGS
 
+#include "MRMesh/MRBitSet.h"
 #include "MRMesh/MRDistanceMap.h"
 #include "MRMesh/MRMesh.h"
 #include "MRMesh/MRObjectsAccess.h"
@@ -75,6 +76,8 @@ OBJTYPE(ObjectMeshHolder)
 OBJTYPE(ObjectDistanceMap)
 OBJTYPE(ObjectVoxels)
 #undef OBJTYPE
+
+template bool operator ==( const VertBitSet & a, const VertBitSet & b );
 
 
 // Here you can force type registration for certain standard templates and similar things.

@@ -1,6 +1,6 @@
 #pragma once // This is needed solely to make C bindings happy, as only they include this file directly.
 
-#include <vector>
+#include "MRVector.h"
 
 namespace MR
 {
@@ -73,7 +73,7 @@ std::vector<std::shared_ptr<ObjectT>> getTopmostObjects( Object* root, const Obj
     if ( !root )
         return res;
 
-    std::vector<Object*> todo; // not MR::Vector, which would get into Python bindings from here and break stub generation
+    Vector<Object*> todo;
     todo.push_back( root );
     while ( !todo.empty() )
     {
@@ -100,7 +100,7 @@ std::shared_ptr<ObjectT> getDepthFirstObject( Object* root, const ObjectSelectiv
     if ( !root )
         return {};
 
-    std::vector<Object*> todo; // not MR::Vector, which would get into Python bindings from here and break stub generation
+    Vector<Object*> todo;
     todo.push_back( root );
     while ( !todo.empty() )
     {

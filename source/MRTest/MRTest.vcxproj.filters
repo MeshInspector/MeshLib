@@ -211,6 +211,9 @@
     <ClCompile Include="MRCacheLinePriorityQueueTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRQueueTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRFillingSurface.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -449,6 +452,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MRCommandLoopTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MRViewerEventQueueTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MRViewportTests.cpp">

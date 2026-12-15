@@ -54,15 +54,36 @@ public:
     /// inserts element in the queue
     void push( T value );
 
+    /// the indices (as in operator[]) of the elements found on the way down from the top
+    struct TopPath
+    {
+        size_t child = 0;      ///< the greatest child of the top, which becomes the top after pop(); or size() if there are no children
+        size_t grandChild = 0; ///< the greatest child of the element (child), or size() if there are no children
+    };
+
+    /// finds the elements that will move up after removal of the top
+    TopPath topPath() const;
+
     /// removes the top element from the priority queue
     void pop();
 
-    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
+    /// the same, but reuses the result of topPath(), after which the queue was not modified
+    void pop( const TopPath & path );
+
+    /// replaces the top element with given value, reusing the result of topPath(), after which the queue was not modified;
+    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value remains close to the top
+    void replaceTop( T value, const TopPath & path );
+    void replaceTop( T value ) { replaceTop( std::move( value ), topPath() ); }
+
+    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method except keepFirst()
     std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
 
     /// removes all elements satisfying given predicate; then the user must call restoreHeap() before calling of any other method
     template <typename F>
     void eraseIf( F && f ) { if ( !empty() ) c_.erase( std::remove_if( c_.begin() + cPad, c_.end(), f ), c_.end() ); }
+
+    /// leaves only the first n elements of elements(), n <= size(); if they were modified, the user must call restoreHeap() after that
+    void keepFirst( size_t n ) { assert( n <= size() ); if ( !empty() ) c_.resize( cPad + n ); }
 
     /// restores the heap property of all elements; in parallel if there are at least cMinParallelRestoreSize of them
     void restoreHeap();
@@ -73,6 +94,12 @@ public:
 private:
     T & at_( size_t i ) { return c_[cPad + i]; }
     void siftDown_( size_t i, T x );
+
+    /// siftDown_( 0, x ) without searching for the greatest children already known from the path
+    void siftDownFromTop_( T x, const TopPath & path );
+
+    /// the index of the greatest child of i-th element, or size() if it has no children
+    size_t bestChild_( size_t i ) const;
 
     /// the index of the greatest among cArity elements starting from given one, found by a tournament without data-dependent branches
     size_t bestOfFullLine_( size_t first ) const;
@@ -132,6 +159,53 @@ void CacheLinePriorityQueue<T, P>::pop()
 }
 
 template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::pop( const TopPath & path )
+{
+    assert( !empty() );
+    T x = std::move( c_.back() );
+    c_.pop_back();
+    if ( !empty() )
+        siftDownFromTop_( std::move( x ), path );
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::replaceTop( T value, const TopPath & path )
+{
+    assert( !empty() );
+    siftDownFromTop_( std::move( value ), path );
+}
+
+template <typename T, typename P>
+auto CacheLinePriorityQueue<T, P>::topPath() const -> TopPath
+{
+    const auto child = bestChild_( 0 );
+    return { child, child < size() ? bestChild_( child ) : child };
+}
+
+template <typename T, typename P>
+void CacheLinePriorityQueue<T, P>::siftDownFromTop_( T x, const TopPath & path )
+{
+    // the elements of the path can be beyond the end only if they do not exist or were just removed from the end by pop(),
+    // then the search is repeated
+    const size_t n = size();
+    size_t i = 0;
+    for ( size_t best : { path.child, path.grandChild } )
+    {
+        if ( best >= n )
+            break;
+        assert( best == bestChild_( i ) );
+        if ( !pred_( x, at_( best ) ) )
+        {
+            at_( i ) = std::move( x );
+            return;
+        }
+        at_( i ) = std::move( at_( best ) );
+        i = best;
+    }
+    siftDown_( i, std::move( x ) );
+}
+
+template <typename T, typename P>
 void CacheLinePriorityQueue<T, P>::restoreHeap()
 {
     const auto n = size();
@@ -175,41 +249,45 @@ size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
 }
 
 template <typename T, typename P>
+inline size_t CacheLinePriorityQueue<T, P>::bestChild_( size_t i ) const
+{
+    const size_t n = size();
+    const size_t first = cArity * i + 1;
+    if ( first >= n )
+        return n;
+#ifdef __clang__
+    // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
+    if ( first + cArity <= n )
+        return bestOfFullLine_( first );
+#endif
+    size_t best = first;
+    const size_t last = std::min( first + cArity, n );
+#if defined( _MSC_VER ) && !defined( __clang__ )
+    // MSVC is faster if the greatest child found so far is kept by value, not read again by its index
+    T bestVal = (*this)[first];
+    for ( size_t k = first + 1; k < last; ++k )
+    {
+        const T v = (*this)[k];
+        const bool greater = pred_( bestVal, v );
+        bestVal = greater ? v : bestVal;
+        best = greater ? k : best;
+    }
+#else
+    for ( size_t k = first + 1; k < last; ++k )
+        if ( pred_( (*this)[best], (*this)[k] ) )
+            best = k;
+#endif
+    return best;
+}
+
+template <typename T, typename P>
 void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
 {
     const size_t n = size();
     for (;;)
     {
-        const size_t first = cArity * i + 1;
-        if ( first >= n )
-            break;
-        size_t best;
-#ifdef __clang__
-        // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
-        if ( first + cArity <= n )
-            best = bestOfFullLine_( first );
-        else
-#endif
-        {
-            best = first;
-            const size_t last = std::min( first + cArity, n );
-#if defined( _MSC_VER ) && !defined( __clang__ )
-            // MSVC is faster if the greatest child found so far is kept by value, not read again by its index
-            T bestVal = at_( first );
-            for ( size_t k = first + 1; k < last; ++k )
-            {
-                const T v = at_( k );
-                const bool greater = pred_( bestVal, v );
-                bestVal = greater ? v : bestVal;
-                best = greater ? k : best;
-            }
-#else
-            for ( size_t k = first + 1; k < last; ++k )
-                if ( pred_( at_( best ), at_( k ) ) )
-                    best = k;
-#endif
-        }
-        if ( !pred_( x, at_( best ) ) )
+        const size_t best = bestChild_( i );
+        if ( best >= n || !pred_( x, at_( best ) ) )
             break;
         at_( i ) = std::move( at_( best ) );
         i = best;

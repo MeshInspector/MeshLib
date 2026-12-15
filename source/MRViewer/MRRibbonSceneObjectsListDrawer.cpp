@@ -315,7 +315,7 @@ void RibbonSceneObjectsListDrawer::drawEyeButton_( Object& object, const std::st
 
     const float cFrameHeight = ImGui::GetFrameHeight();
     const float cImageHeight = 24 * UI::scale();
-    auto* imageIcon = RibbonIcons::findByName( isVisible ? "Ribbon Scene Show all" : "Ribbon Scene Hide all", cFrameHeight, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
+    auto* imageIcon = RibbonIcons::findByName( isVisible ? "Ribbon Scene Show all" : "Ribbon Scene Hide all", cImageHeight, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
     if ( !imageIcon )
     {
         drawObjectVisibilityCheckbox_( object, uniqueStr );

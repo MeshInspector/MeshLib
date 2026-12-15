@@ -1356,6 +1356,9 @@
     <ClInclude Include="MRPriorityQueue.h">
       <Filter>Source Files\Basic</Filter>
     </ClInclude>
+    <ClInclude Include="MRQueue.h">
+      <Filter>Source Files\Basic</Filter>
+    </ClInclude>
     <ClInclude Include="MRSurfaceLineOffset.h">
       <Filter>Source Files\Mesh</Filter>
     </ClInclude>

@@ -131,6 +131,86 @@ TEST( MRMesh, CacheLinePriorityQueueStorage )
     EXPECT_EQ( q.top().v, 5 );
 }
 
+TEST( MRMesh, CacheLinePriorityQueueKeepFirst )
+{
+    CacheLinePriorityQueue<Elem> q;
+    q.keepFirst( 0 );
+    EXPECT_TRUE( q.empty() );
+    for ( std::uint64_t i = 0; i < 100; ++i )
+        q.push( { i } );
+    // new values in the first 40 elements, the others are dropped
+    const auto elems = q.elements();
+    for ( std::uint64_t i = 0; i < 40; ++i )
+        elems[i].v = ( i * 7 ) % 40;
+    q.keepFirst( 40 );
+    q.restoreHeap();
+    EXPECT_EQ( q.size(), 40 );
+    for ( std::uint64_t i = 0; i < 40; ++i, q.pop() )
+        ASSERT_EQ( q.top().v, 39 - i );
+    EXPECT_TRUE( q.empty() );
+    q.push( { 1 } );
+    q.keepFirst( 0 );
+    EXPECT_TRUE( q.empty() );
+    q.push( { 2 } );
+    EXPECT_EQ( q.top().v, 2 );
+}
+
+TEST( MRMesh, CacheLinePriorityQueueReplaceTop )
+{
+    std::uint64_t seed = 1;
+    auto rnd = [&] { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return seed >> 44; };
+
+    // all sizes with incomplete last lines, including the queue with the top only
+    for ( size_t size : { 1, 2, 5, 9, 10, 73, 1000 } )
+    {
+        CacheLinePriorityQueue<Elem> q;
+        std::priority_queue<Elem> ref;
+        for ( size_t i = 0; i < size; ++i )
+        {
+            const Elem x{ rnd() };
+            q.push( x );
+            ref.push( x );
+        }
+        for ( int i = 0; i < 1000; ++i )
+        {
+            const auto top = q.top().v;
+            // the same value, small and large decreases, and an increase
+            const Elem x{ i % 4 == 0 ? top : i % 4 == 1 ? top - top / 64 : i % 4 == 2 ? rnd() % ( top + 1 ) : top + rnd() % 1000 };
+            if ( i % 8 < 4 )
+                q.replaceTop( x );
+            else
+            {
+                // the path is found beforehand, and used after reading the elements on it
+                const auto path = q.topPath();
+                ASSERT_EQ( path.child < q.size(), size > 1 );
+                if ( path.child < q.size() )
+                {
+                    ASSERT_LE( q[path.child].v, top );
+                }
+                q.replaceTop( x, path );
+            }
+            ref.pop();
+            ref.push( x );
+            ASSERT_EQ( q.size(), size );
+            ASSERT_EQ( q.top().v, ref.top().v );
+        }
+        for ( ; !ref.empty(); ref.pop() )
+        {
+            ASSERT_EQ( q.top().v, ref.top().v );
+            const auto path = q.topPath();
+            const auto next = path.child;
+            ASSERT_EQ( next < q.size(), q.size() > 1 );
+            const auto nextVal = next < q.size() ? q[next].v : 0;
+            q.pop( path );
+            if ( !q.empty() )
+            {
+                ASSERT_EQ( q.top().v, nextVal );
+            }
+        }
+        EXPECT_TRUE( q.empty() );
+    }
+}
+
 TEST( MRMesh, CacheLinePriorityQueueParallelRestore )
 {
     // enough elements for restoreHeap() to work in parallel, and the last line of children is not full

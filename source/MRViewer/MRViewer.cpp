@@ -290,6 +290,9 @@ static void glfw_window_focus( GLFWwindow* window, int focused )
         for ( int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button )
             if ( glfwGetMouseButton( window, button ) == GLFW_PRESS )
                 falseMouseReleases |= 1u << button;
+        // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
+        if ( falseMouseReleases )
+            return;
     }
 
     MR::getViewerInstance().postFocus( bool( focused ) );

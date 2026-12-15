@@ -653,8 +653,6 @@ private:
 
     // (Linux only) bit mask of the mouse buttons still held by the user, for which GLFW is about to report a release because of the focus loss
     unsigned falseMouseReleases_{ 0 };
-    // (Linux only) the number of OS windows created by ImGui for secondary viewports, as of the last focus change of the main window
-    int platformWindowsCreated_{ 0 };
 
     bool isInDraw_{ false };
     bool dirtyScene_{ false };

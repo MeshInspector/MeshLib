@@ -44,7 +44,6 @@
 #include "MROpenObjects.h"
 #include "MRI18n.h"
 #include "MRVoxels/MRDicom.h"
-#include <imgui_internal.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBox.h>
@@ -296,17 +295,13 @@ void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
     // On Linux a new window of a secondary viewport takes the focus, and GLFW releases all mouse buttons of the main window
     // right after this callback, which would stop dragging of an ImGui window out of the main one.
     // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
-    if ( const auto* ctx = ImGui::GetCurrentContext() )
+    auto& viewer = MR::getViewerInstance();
+    if ( const auto& menu = viewer.getMenuPlugin(); menu && menu->takeWindowCreated() )
     {
-        auto& viewer = MR::getViewerInstance();
-        if ( ctx->PlatformWindowsCreatedCount != viewer.platformWindowsCreated_ )
-        {
-            viewer.platformWindowsCreated_ = ctx->PlatformWindowsCreatedCount;
-            viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
-            // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
-            if ( viewer.falseMouseReleases_ )
-                return;
-        }
+        viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
+        // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
+        if ( viewer.falseMouseReleases_ )
+            return;
     }
 #endif
 

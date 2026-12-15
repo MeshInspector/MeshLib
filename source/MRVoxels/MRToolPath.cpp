@@ -19,6 +19,7 @@
 #include "MRMesh/MRDistanceMap.h"
 #include "MRMesh/MRMeshComponents.h"
 #include "MRMesh/MRPolylineProject.h"
+#include "MRMesh/MRQuaternion.h"
 #include "MRMesh/MRContoursCut.h"
 #include "MRMesh/MRFillContourByGraphCut.h"
 #include "MRMesh/MRInnerShell.h"
@@ -1546,14 +1547,46 @@ Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedra
         while ( refreshIndex * refreshStep < segEnd )
         {
             const auto t = float( ( refreshIndex * refreshStep - segStart ) / ( segEnd - segStart ) );
-            res.push_back( { lerp( path[i - 1], path[i], t ), true } );
+            res.push_back( { lerp( path[i - 1], path[i], t ), refreshIndex / double( refreshRate ), true } );
             ++refreshIndex;
         }
         const bool refresh = refreshIndex * refreshStep == segEnd;
         if ( refresh )
             ++refreshIndex;
-        res.push_back( { path[i], refresh } );
+        res.push_back( { path[i], segEnd * 60 / feedrate, refresh } );
         segStart = segEnd;
+    }
+    return res;
+}
+
+Vector<ToolPathSample> sampleGcodeByTime( const std::vector<GcodeProcessor::MoveAction>& actions, float refreshRate )
+{
+    Vector<ToolPathSample> res;
+    // in refresh periods, so that the refreshes are at whole numbers
+    double time = 0;
+    double nextRefresh = 0;
+    for ( const auto& action : actions )
+    {
+        const auto& path = action.action.path;
+        const auto& directions = action.toolDirection;
+        const bool continues = !res.empty() && !path.empty() && path.front() == res.back().point;
+        for ( size_t i = continues ? 1 : 0; i < path.size(); ++i )
+        {
+            const auto from = res.empty() ? path[i] : res.back().point;
+            const auto fromDirection = res.empty() ? directions[i] : res.back().toolDirection;
+            const Quaternionf turn( fromDirection, directions[i] );
+            const double end = time + distance( from, path[i] ) * 60.0 * refreshRate / action.feedrate;
+            for ( ; nextRefresh < end; ++nextRefresh )
+            {
+                const auto t = float( ( nextRefresh - time ) / ( end - time ) );
+                res.push_back( { lerp( from, path[i], t ), nextRefresh / refreshRate, true, Quaternionf::slerp( Quaternionf(), turn, t )( fromDirection ) } );
+            }
+            const bool refresh = nextRefresh == end;
+            if ( refresh )
+                ++nextRefresh;
+            res.push_back( { path[i], end / refreshRate, refresh, directions[i] } );
+            time = end;
+        }
     }
     return res;
 }

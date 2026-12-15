@@ -6,6 +6,7 @@
 #include "MRMesh/MRPolyline.h"
 #include "MRMesh/MRProgressCallback.h"
 #include "MRMesh/MRExpected.h"
+#include "MRMesh/MRGcodeProcessor.h"
 
 namespace MR
 {
@@ -146,8 +147,12 @@ struct ToolPathResult
 struct ToolPathSample
 {
     Vector3f point;
+    /// seconds since the start of the travel
+    double time = 0;
     /// whether the tool is at `point` at a refresh moment, or `point` is only a path vertex
     bool refresh = false;
+    /// the direction of the tool axis; +Z from sampleToolPathByTime
+    Vector3f toolDirection = Vector3f::plusZ();
 };
 
 /// Computes a Z-level (constant-Z) milling tool path for the given mesh.
@@ -199,6 +204,12 @@ MRVOXELS_API Expected<void> interpolateArcs( std::vector<GCommand>& commands, co
 /// \param feedrate positive speed in path length units per minute, as in the G-code F word
 /// \param refreshRate refreshes per second
 [[nodiscard]] MRVOXELS_API Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedrate, float refreshRate );
+
+/// Samples the tool moving along the paths of `actions`, idle ones included, each at its positive `feedrate`, as sampleToolPathByTime does,
+/// its direction turning along the great circle between the `toolDirection`s of consecutive path points;
+/// a path starting exactly where the previous one ends gives no second sample of that point.
+/// \param refreshRate refreshes per second
+[[nodiscard]] MRVOXELS_API Vector<ToolPathSample> sampleGcodeByTime( const std::vector<GcodeProcessor::MoveAction>& actions, float refreshRate );
 
 /// Smooths the given face selection by expanding the boundary outward and then shrinking it back.
 /// The input mesh is modified because new edges are cut along the new boundaries.

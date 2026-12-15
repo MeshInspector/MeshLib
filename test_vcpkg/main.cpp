@@ -1,11 +1,13 @@
-// a standard header first: it fixes _ITERATOR_DEBUG_LEVEL (2 in MSVC Debug) before MeshLib checks it
-#include <vector>
-
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
 
 #include <cmath>
 #include <iostream>
+
+// MeshLib's headers come first above, so they select the level
+#if defined _DEBUG && _ITERATOR_DEBUG_LEVEL != 2
+#error MeshLib must keep the default _ITERATOR_DEBUG_LEVEL of the triplet
+#endif
 
 int main()
 {

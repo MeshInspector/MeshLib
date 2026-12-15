@@ -1,10 +1,10 @@
 {
   "name": "meshlib",
-  "version-date": "2026-12-13",
+  "version-date": "2026-12-14",
   "description": "MeshLib 3D geometry processing library: MRMesh, its C++ core",
   "homepage": "https://meshlib.io",
   "license": null,
-  "supports": "windows & x64 & !uwp & !static",
+  "supports": "windows & x64 & !mingw & !uwp & !static",
   "dependencies": [
     "boost-algorithm",
     "boost-exception",

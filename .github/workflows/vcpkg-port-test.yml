@@ -8,6 +8,13 @@ on:
       - 'scripts/vcpkg/**'
       - 'test_vcpkg/**'
       - '.github/workflows/vcpkg-port-test.yml'
+  # pull requests can restore only the caches of their own and of master
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/vcpkg/**'
+      - 'test_vcpkg/**'
+      - '.github/workflows/vcpkg-port-test.yml'
   workflow_dispatch:
 
 concurrency:
@@ -54,14 +61,14 @@ jobs:
           ./bootstrap-vcpkg.bat -disableMetrics
           exit $LASTEXITCODE
 
-      # Only the dependencies are worth keeping between runs: the key does not change with the port
-      # itself, which is what the runs test.
+      # A cache is never overwritten, so each run saves its own and restores the latest one.
       - name: Restore vcpkg binary cache
         id: binary-cache
         uses: actions/cache/restore@v5
         with:
           path: vcpkg-binary-cache
-          key: vcpkg-port-test-${{ env.VCPKG_VERSION }}-${{ hashFiles('scripts/vcpkg/ports/meshlib/vcpkg.json') }}
+          key: vcpkg-port-test-${{ env.VCPKG_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-port-test-${{ env.VCPKG_VERSION }}-
 
       - name: Set vcpkg binary cache directory
         shell: pwsh
@@ -77,14 +84,14 @@ jobs:
 
       # Before the consumer, so that a failure in it does not cost the dependencies again
       - name: Save vcpkg binary cache
-        if: ${{ !cancelled() && steps.binary-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.binary-cache.outputs.cache-primary-key != '' }}
         uses: actions/cache/save@v5
         with:
           path: vcpkg-binary-cache
           key: ${{ steps.binary-cache.outputs.cache-primary-key }}
 
-      # One configuration per build directory: MeshLib's package finds some dependencies by Find modules,
-      # which choose between the debug and release libraries at configure time.
+      # Both a build directory per configuration and the default Visual Studio generator with both in one:
+      # MeshLib's package finds some dependencies by Find modules, which select the library at configure time.
       - name: Build and run the consumer
         shell: cmd
         run: |
@@ -93,6 +100,11 @@ jobs:
             cmake -S test_vcpkg -B build\%%c -GNinja -DCMAKE_BUILD_TYPE=%%c -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit 1
             cmake --build build\%%c || exit 1
             build\%%c\MeshLibVcpkgTest.exe || exit 1
+          )
+          cmake -S test_vcpkg -B build\VS -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit /b 1
+          for %%c in (Debug Release) do (
+            cmake --build build\VS --config %%c || exit 1
+            build\VS\%%c\MeshLibVcpkgTest.exe || exit 1
           )
 
       - name: Upload vcpkg logs

@@ -12,6 +12,9 @@ vcpkg_from_github(
         triplet-iterator-debug-level.patch
 )
 
+# MeshLib takes the version of its CMake package from the environment
+set(ENV{MR_VERSION} 3.2.0)
+
 # Only MRMesh is built. Its precompiled header stays on, as in every Windows build of MeshLib;
 # it includes gtest/gtest.h, hence the gtest dependency.
 vcpkg_cmake_configure(

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.18 FATAL_ERROR)
 
 project(MeshLibVcpkgTest CXX)
 
-find_package(MeshLib CONFIG REQUIRED)
+find_package(MeshLib 3.2.0 CONFIG REQUIRED)
 
 add_executable(MeshLibVcpkgTest main.cpp)
 target_compile_features(MeshLibVcpkgTest PRIVATE cxx_std_20)

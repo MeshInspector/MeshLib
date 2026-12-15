@@ -184,7 +184,8 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
         return;
     const auto & topology = mesh_.topology;
     // the next top will be replaced among the children of the heap's root by its best child;
-    // the records of the other children were requested when they moved there
+    // the records of the other children were mostly requested the same way before
+    // (except for the ones that came there by a push or after restoring of the heap)
     if ( path.grandChild < queue_.size() )
         topology.prefetchEdge( queue_[path.grandChild].uedgeId() );
 

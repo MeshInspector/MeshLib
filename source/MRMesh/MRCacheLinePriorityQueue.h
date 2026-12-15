@@ -70,8 +70,8 @@ public:
     /// the same, but reuses the result of topPath(), after which the queue was not modified
     void pop( const TopPath & path );
 
-    /// replaces the top element with given value, which must not be greater than the current top, reusing the result of topPath();
-    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value is close to the top
+    /// replaces the top element with given value, reusing the result of topPath(), after which the queue was not modified;
+    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value remains close to the top
     void replaceTop( T value, const TopPath & path );
     void replaceTop( T value ) { replaceTop( std::move( value ), topPath() ); }
 
@@ -172,7 +172,6 @@ template <typename T, typename P>
 void CacheLinePriorityQueue<T, P>::replaceTop( T value, const TopPath & path )
 {
     assert( !empty() );
-    assert( !pred_( top(), value ) );
     siftDownFromTop_( std::move( value ), path );
 }
 

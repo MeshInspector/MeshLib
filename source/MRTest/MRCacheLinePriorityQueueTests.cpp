@@ -174,9 +174,21 @@ TEST( MRMesh, CacheLinePriorityQueueReplaceTop )
         for ( int i = 0; i < 1000; ++i )
         {
             const auto top = q.top().v;
-            // small and large decreases, and the same value
-            const Elem x{ i % 3 == 0 ? top : i % 3 == 1 ? top - top / 64 : rnd() % ( top + 1 ) };
-            q.replaceTop( x );
+            // the same value, small and large decreases, and an increase
+            const Elem x{ i % 4 == 0 ? top : i % 4 == 1 ? top - top / 64 : i % 4 == 2 ? rnd() % ( top + 1 ) : top + rnd() % 1000 };
+            if ( i % 8 < 4 )
+                q.replaceTop( x );
+            else
+            {
+                // the path is found beforehand, and used after reading the elements on it
+                const auto path = q.topPath();
+                ASSERT_EQ( path.child < q.size(), size > 1 );
+                if ( path.child < q.size() )
+                {
+                    ASSERT_LE( q[path.child].v, top );
+                }
+                q.replaceTop( x, path );
+            }
             ref.pop();
             ref.push( x );
             ASSERT_EQ( q.size(), size );

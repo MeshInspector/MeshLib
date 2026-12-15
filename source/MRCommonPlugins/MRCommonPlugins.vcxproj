@@ -249,6 +249,7 @@
     <Image Include="resource\icons\X1\Ribbon Scene Select all.svg" />
     <Image Include="resource\icons\X1\Ribbon Scene Show only next.svg" />
     <Image Include="resource\icons\X1\Ribbon Scene Show only previous.svg" />
+    <Image Include="resource\icons\X1\Ribbon Scene Sort by name.svg" />
     <Image Include="resource\icons\X1\Ribbon Scene Unselect all.svg" />
     <Image Include="resource\icons\X1\Right View.svg" />
     <Image Include="resource\icons\X1\Save object.svg" />

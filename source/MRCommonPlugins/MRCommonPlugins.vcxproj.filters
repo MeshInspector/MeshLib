@@ -510,6 +510,9 @@
     <Image Include="resource\icons\X1\Ribbon Scene Show only previous.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
+    <Image Include="resource\icons\X1\Ribbon Scene Sort by name.svg">
+      <Filter>resource\icons\X1</Filter>
+    </Image>
     <Image Include="resource\icons\X1\Ribbon Scene Unselect all.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>

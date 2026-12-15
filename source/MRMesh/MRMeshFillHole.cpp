@@ -648,21 +648,10 @@ bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPla
     if ( plan.items.empty() )
         return true;
 
-    auto getVert = [&]( int code )
+    for ( const auto& item : plan.items )
     {
-        // makeNewEdge( a, b ) runs from org(a) to org(b), so the origin of a not yet created edge
-        // taken in the opposite direction is the origin of the second code of its item
-        while ( code < 0 )
-        {
-            const auto [item, sym] = FillHoleItemEdge::decode( code );
-            code = sym ? plan.items[item].edgeCode2 : plan.items[item].edgeCode1;
-        }
-        return topology.org( EdgeId( code ) );
-    };
-    for ( int i = 0; i < plan.items.size(); ++i )
-    {
-        auto v1 = getVert( plan.items[i].edgeCode1 );
-        auto v2 = getVert( plan.items[i].edgeCode2 );
+        const auto v1 = topology.org( holeEdgeWithSameOrg( plan, item.edgeCode1 ) );
+        const auto v2 = topology.org( holeEdgeWithSameOrg( plan, item.edgeCode2 ) );
         if ( topology.findEdge( v1, v2 ) )
             return false;
     }

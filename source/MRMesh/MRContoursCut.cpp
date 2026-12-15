@@ -1770,12 +1770,14 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     t.finish();
 
     // prepare in parallel the plan to fill every contour; negative numTris marks a plan that may add an edge of the mesh or of an earlier plan:
-    // one made by the swept line, or one with an edge between two vertices of an earlier hole (the faces of the holes are made in their order)
+    // one made by the swept line that adds an edge of the mesh, or one with an edge between two vertices of an earlier hole
+    // (the faces of the holes are made in their order)
     auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [&] ( size_t i, HoleFillPlan& plan, bool sweptLine )
     {
         if ( plan.items.empty() )
             return;
         const auto& tp = mesh.topology;
+        assert( sweptLine || isFillingMultipleEdgeFree( tp, plan ) );
         const auto holeFace = tp.left( holeRepresentativeEdges[i] );
         // an edge of the hole with the origin of an item's end, as in isFillingMultipleEdgeFree
         auto getEdge = [&] ( int code )
@@ -1804,7 +1806,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
             }
             return false;
         };
-        if ( sweptLine || joinsEarlierHoleVerts() )
+        if ( ( sweptLine && !isFillingMultipleEdgeFree( tp, plan ) ) || joinsEarlierHoleVerts() )
             plan.numTris = -plan.numTris;
     } );
 
@@ -1829,7 +1831,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     if ( params.new2OldMap )
         params.new2OldMap->reserve( expectedTotalTris );
 
-    // every plan gets the new edges and faces that the plans executed one after another make, so the plans with items are executed
+    // every plan gets the new edges and faces that the plans executed one after another make, so the unmarked plans with items are executed
     // in parallel; the valid faces are not updated till the end of the fill, which only adds faces and vertices
     mesh.topology.stopUpdatingValids();
     const auto firstEdge = mesh.topology.makeEdges( numEdges / 2 );

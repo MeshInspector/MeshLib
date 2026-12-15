@@ -424,17 +424,18 @@ TEST( MRMesh, HoleFillPlansWithCallback )
     const auto holes = mesh.topology.findHoleRepresentiveEdges();
     ASSERT_EQ( holes.size(), 2 );
 
-    std::atomic<int> numCalls{ 0 };
+    std::atomic<int> numCalls[2]{ 0, 0 }, swept[2]{ 0, 0 };
     const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan, bool sweptLine )
     {
-        ++numCalls;
-        EXPECT_EQ( sweptLine, mesh.topology.getLeftDegree( holes[i] ) == n );
+        ++numCalls[i];
+        swept[i] = sweptLine;
         plan.numTris = -plan.numTris; // the returned plan has the changes
     } );
-    EXPECT_EQ( numCalls.load(), 2 );
     const auto expected = getPlanarHoleFillPlans( mesh, holes );
     for ( size_t i = 0; i < holes.size(); ++i )
     {
+        EXPECT_EQ( numCalls[i].load(), 1 );
+        EXPECT_EQ( swept[i].load() != 0, mesh.topology.getLeftDegree( holes[i] ) == n );
         EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
         EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
     }

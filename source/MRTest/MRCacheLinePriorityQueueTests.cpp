@@ -131,6 +131,49 @@ TEST( MRMesh, CacheLinePriorityQueueStorage )
     EXPECT_EQ( q.top().v, 5 );
 }
 
+TEST( MRMesh, CacheLinePriorityQueueReplaceTop )
+{
+    std::uint64_t seed = 1;
+    auto rnd = [&] { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return seed >> 44; };
+
+    // all sizes with incomplete last lines, including the queue with the top only
+    for ( size_t size : { 1, 2, 5, 9, 10, 73, 1000 } )
+    {
+        CacheLinePriorityQueue<Elem> q;
+        std::priority_queue<Elem> ref;
+        for ( size_t i = 0; i < size; ++i )
+        {
+            const Elem x{ rnd() };
+            q.push( x );
+            ref.push( x );
+        }
+        for ( int i = 0; i < 1000; ++i )
+        {
+            const auto top = q.top().v;
+            // small and large decreases, and the same value
+            const Elem x{ i % 3 == 0 ? top : i % 3 == 1 ? top - top / 64 : rnd() % ( top + 1 ) };
+            q.replaceTop( x );
+            ref.pop();
+            ref.push( x );
+            ASSERT_EQ( q.size(), size );
+            ASSERT_EQ( q.top().v, ref.top().v );
+        }
+        for ( ; !ref.empty(); ref.pop() )
+        {
+            ASSERT_EQ( q.top().v, ref.top().v );
+            const auto next = q.bestChild( 0 );
+            ASSERT_EQ( next < q.size(), q.size() > 1 );
+            const auto nextVal = next < q.size() ? q[next].v : 0;
+            q.pop();
+            if ( !q.empty() )
+            {
+                ASSERT_EQ( q.top().v, nextVal );
+            }
+        }
+        EXPECT_TRUE( q.empty() );
+    }
+}
+
 TEST( MRMesh, CacheLinePriorityQueueParallelRestore )
 {
     // enough elements for restoreHeap() to work in parallel, and the last line of children is not full

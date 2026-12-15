@@ -166,7 +166,8 @@ private:
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
-    /// hints the processor to load the data that the next iterations of the main loop read first; to be called after the queue's pop
+    /// hints the processor to load the data that the next iterations of the main loop read first;
+    /// to be called while the current top is still in the queue
     void prefetchNextTops_() const;
 
     /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
@@ -175,15 +176,19 @@ private:
 
 void MeshDecimator::prefetchNextTops_() const
 {
-    if ( queue_.empty() )
+    // the current top is still in the queue
+    const auto next = queue_.bestChild( 0 );
+    if ( next >= queue_.size() )
         return;
     const auto & topology = mesh_.topology;
-    // the top after the next one is one of the children of the heap's root
+    // the top after the next one is either another child of the heap's root, or the best child of the next top, which will take its place
     for ( size_t i = 1; i <= queue_.cArity && i < queue_.size(); ++i )
         topology.prefetchEdge( queue_[i].uedgeId() );
+    if ( const auto n2 = queue_.bestChild( next ); n2 < queue_.size() )
+        topology.prefetchEdge( queue_[n2].uedgeId() );
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
-    const auto ue = queue_.top().uedgeId();
+    const auto ue = queue_[next].uedgeId();
     if ( !validInQueue_.test( ue ) )
         return;
     for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
@@ -1089,7 +1094,6 @@ DecimateResult MeshDecimator::run()
         }
         const auto topQE = queue_.top();
         auto ue = topQE.uedgeId();
-        queue_.pop();
         prefetchNextTops_();
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
@@ -1108,6 +1112,7 @@ DecimateResult MeshDecimator::run()
         {
             // edge has been deleted by this moment
             assert( mesh_.topology.isLoneEdge( ue ) );
+            queue_.pop();
             continue;
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
@@ -1117,18 +1122,20 @@ DecimateResult MeshDecimator::run()
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         if ( !qe )
         {
+            queue_.pop();
             validInQueue_.reset( ue );
             continue;
         }
 
         if ( qe->c() > topQE.c() )
         {
-            queue_.push( *qe );
+            queue_.replaceTop( *qe );
             if ( outdated_.test_set( ue, false ) )
                 --numOutdated_;
             continue;
         }
 
+        queue_.pop();
         validInQueue_.reset( ue );
 
         if ( qe->edgeOp() == EdgeOp::Flip )

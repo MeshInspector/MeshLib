@@ -57,6 +57,14 @@ public:
     /// removes the top element from the priority queue
     void pop();
 
+    /// replaces the top element with given value, which must not be greater than the current top;
+    /// the same as pop() and push( value ), but with only one pass over the heap, which is short if the value is close to the top
+    void replaceTop( T value ) { assert( !empty() ); assert( !pred_( top(), value ) ); siftDown_( 0, std::move( value ) ); }
+
+    /// returns the index (as in operator[]) of the greatest child of i-th element, or size() if it has no children;
+    /// bestChild( 0 ) will be the top after pop()
+    size_t bestChild( size_t i ) const;
+
     /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
     std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
 
@@ -175,41 +183,45 @@ size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
 }
 
 template <typename T, typename P>
+inline size_t CacheLinePriorityQueue<T, P>::bestChild( size_t i ) const
+{
+    const size_t n = size();
+    const size_t first = cArity * i + 1;
+    if ( first >= n )
+        return n;
+#ifdef __clang__
+    // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
+    if ( first + cArity <= n )
+        return bestOfFullLine_( first );
+#endif
+    size_t best = first;
+    const size_t last = std::min( first + cArity, n );
+#if defined( _MSC_VER ) && !defined( __clang__ )
+    // MSVC is faster if the greatest child found so far is kept by value, not read again by its index
+    T bestVal = (*this)[first];
+    for ( size_t k = first + 1; k < last; ++k )
+    {
+        const T v = (*this)[k];
+        const bool greater = pred_( bestVal, v );
+        bestVal = greater ? v : bestVal;
+        best = greater ? k : best;
+    }
+#else
+    for ( size_t k = first + 1; k < last; ++k )
+        if ( pred_( (*this)[best], (*this)[k] ) )
+            best = k;
+#endif
+    return best;
+}
+
+template <typename T, typename P>
 void CacheLinePriorityQueue<T, P>::siftDown_( size_t i, T x )
 {
     const size_t n = size();
     for (;;)
     {
-        const size_t first = cArity * i + 1;
-        if ( first >= n )
-            break;
-        size_t best;
-#ifdef __clang__
-        // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
-        if ( first + cArity <= n )
-            best = bestOfFullLine_( first );
-        else
-#endif
-        {
-            best = first;
-            const size_t last = std::min( first + cArity, n );
-#if defined( _MSC_VER ) && !defined( __clang__ )
-            // MSVC is faster if the greatest child found so far is kept by value, not read again by its index
-            T bestVal = at_( first );
-            for ( size_t k = first + 1; k < last; ++k )
-            {
-                const T v = at_( k );
-                const bool greater = pred_( bestVal, v );
-                bestVal = greater ? v : bestVal;
-                best = greater ? k : best;
-            }
-#else
-            for ( size_t k = first + 1; k < last; ++k )
-                if ( pred_( at_( best ), at_( k ) ) )
-                    best = k;
-#endif
-        }
-        if ( !pred_( x, at_( best ) ) )
+        const size_t best = bestChild( i );
+        if ( best >= n || !pred_( x, at_( best ) ) )
             break;
         at_( i ) = std::move( at_( best ) );
         i = best;

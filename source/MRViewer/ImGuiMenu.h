@@ -188,9 +188,6 @@ public:
   // inits glfw and glsl backend
   MRVIEWER_API virtual void initBackend();
 
-  // returns true if ImGui created an OS window for a secondary viewport since the previous call, always false not on Linux
-  bool takeViewportWindowCreated();
-
   // call this to validate imgui context in the begining of the frame
   MRVIEWER_API virtual void startFrame();
   // call this to draw valid imgui context at the end of the frame

@@ -101,6 +101,57 @@ template <std::size_t n, std::size_t m> // std::size_t and not int, to be deduci
     return res;
 }
 
+/// the lowest k words of the product of two two's-complement values given by their 64-bit words,
+/// which is the product itself if it fits in them; cheaper than mulWords for k < n + m
+template <std::size_t k, std::size_t n, std::size_t m>
+[[nodiscard]] constexpr std::array<std::uint64_t, k> mulWordsLow(
+    const std::array<std::uint64_t, n> & a, const std::array<std::uint64_t, m> & b ) noexcept
+{
+    std::array<std::uint64_t, k> res = {};
+    constexpr std::size_t nFull = k >= m ? ( k - m < n ? k - m : n ) : 0; // rows that fit with their carry word
+    for ( std::size_t i = 0; i < nFull; ++i )
+    {
+        if ( a[i] == 0 )
+            continue; // as in mulWords
+        std::uint64_t carry = 0;
+        for ( std::size_t j = 0; j < m; ++j )
+        {
+            const FastUInt128 t = FastUInt128( a[i] ) * FastUInt128( b[j] ) + FastUInt128( res[i + j] ) + FastUInt128( carry );
+            res[i + j] = std::uint64_t( t );
+            carry = highWord( t );
+        }
+        res[i + m] = carry;
+    }
+    for ( std::size_t i = nFull; i < n && i < k; ++i )
+    {
+        if ( a[i] == 0 )
+            continue;
+        std::uint64_t carry = 0;
+        for ( std::size_t j = 0; i + j + 1 < k; ++j )
+        {
+            const FastUInt128 t = FastUInt128( a[i] ) * FastUInt128( b[j] ) + FastUInt128( res[i + j] ) + FastUInt128( carry );
+            res[i + j] = std::uint64_t( t );
+            carry = highWord( t );
+        }
+        res[k - 1] += a[i] * b[k - 1 - i] + carry; // only the lower word of the last product is kept
+    }
+
+    // the same corrections for negative arguments as in mulWords, cut at the end of res
+    if ( std::int64_t( a[n - 1] ) < 0 )
+    {
+        std::uint64_t borrow = 0;
+        for ( std::size_t i = 0; i < m && n + i < k; ++i )
+            res[n + i] = subBorrow64( res[n + i], b[i], borrow );
+    }
+    if ( std::int64_t( b[m - 1] ) < 0 )
+    {
+        std::uint64_t borrow = 0;
+        for ( std::size_t i = 0; i < n && m + i < k; ++i )
+            res[m + i] = subBorrow64( res[m + i], a[i], borrow );
+    }
+    return res;
+}
+
 /// the number of bits a multiplier of FastInt occupies: 128 for FastInt128 and for an unsigned
 /// 64-bit integer, both of which need two words, and 64 for anything signed or narrower
 template <typename T>
@@ -288,6 +339,18 @@ requires detail::cFitsFastInt128<T>
 [[nodiscard]] MR_BIND_IGNORE constexpr FastInt<nBits + detail::cMulBits<T>> operator *( T a, const FastInt<nBits> & b ) noexcept
 {
     return b * a;
+}
+
+/// the product of two values in a type narrower than the sum of their widths, which must be enough
+/// to represent it exactly; faster than narrowing the full product
+template <int rBits, int nBits, int mBits>
+requires ( rBits < nBits + mBits )
+[[nodiscard]] MR_BIND_IGNORE constexpr FastInt<rBits> mulLow( const FastInt<nBits> & a, const FastInt<mBits> & b ) noexcept
+{
+    FastInt<rBits> res;
+    res.w = detail::mulWordsLow<std::size_t( rBits / 64 )>( a.w, b.w );
+    assert( ( FastInt<nBits + mBits>( res ) == a * b ) ); // the product does not fit in rBits bits
+    return res;
 }
 
 /// a 128-bit integer, which product with another one is an exact 256-bit integer;

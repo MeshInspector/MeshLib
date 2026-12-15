@@ -73,7 +73,9 @@ class MeshDecimator
 {
 public:
     /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes
-    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr );
+    /// recomputeOutdated enables parallel recomputation of all outdated elements of the queue during its update, which pays off only if there are free threads for it;
+    /// otherwise outdated elements are recomputed one by one when they reach the top of the queue
+    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool recomputeOutdated = true );
     DecimateResult run();
 
 private:
@@ -96,6 +98,8 @@ private:
     UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
+    size_t numDeletedInQueue_ = 0; // the number of elements in the queue with deleted edges
+    const bool recomputeOutdated_;
     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
     DecimateResult res_;
     Vector<VertId> originNeis_;
@@ -217,7 +221,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     }
 }
 
-MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges )
+MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, bool recomputeOutdated )
     : mesh_( mesh )
     , settings_( settings )
     , deloneSettings_{
@@ -229,6 +233,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
+    , recomputeOutdated_( recomputeOutdated )
 {
     onEdgeDel_ =
     [
@@ -239,7 +244,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         onEdgeDel = settings_.onEdgeDel
     ] ( EdgeId del, EdgeId rem )
     {
-        validInQueue_.reset( del );
+        if ( validInQueue_.test_set( del.undirected(), false ) )
+            ++numDeletedInQueue_;
         if ( outdated_.test_set( del, false ) )
             --numOutdated_;
 
@@ -455,14 +461,29 @@ void MeshDecimator::initializeQueue_()
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
     numOutdated_ = 0;
+    numDeletedInQueue_ = 0;
 }
 
 void MeshDecimator::updateQueue_()
 {
     MR_TIMER;
 
-    Timer t( "partition" );
     const auto vec = queue_.elements();
+    if ( !recomputeOutdated_ )
+    {
+        // only remove the elements of deleted edges
+        size_t keep = 0;
+        for ( const auto qe : vec )
+            if ( validInQueue_.test( qe.uedgeId() ) )
+                vec[keep++] = qe;
+        assert( keep + numDeletedInQueue_ == vec.size() );
+        queue_.keepFirst( keep );
+        queue_.restoreHeap();
+        numDeletedInQueue_ = 0;
+        return;
+    }
+
+    Timer t( "partition" );
     constexpr size_t B = BitSet::bits_per_block;
     // the ids of all outdated edges are in [lo, hi]; the range can be wider than necessary,
     // since an edge can stay in outdated_ after it left the queue
@@ -563,6 +584,7 @@ void MeshDecimator::updateQueue_()
             vec[w++] = vec[i];
     }
     queue_.keepFirst( w );
+    numDeletedInQueue_ = 0;
 
     t.restart( "restore heap" );
     // sort elements to restore heap property
@@ -1158,8 +1180,8 @@ DecimateResult MeshDecimator::run()
         settings_.region ? (int)settings_.region->count() : mesh_.topology.numValidFaces(), settings_.maxDeletedFaces );
     while ( !queue_.empty() )
     {
-        // update queue elements if there is significant portion of outdated edges there
-        if ( queue_.size() >= 1024 && queue_.size() < 5 * numOutdated_ )
+        // update queue elements if there is significant portion of outdated edges there (or of deleted edges if outdated ones are not recomputed)
+        if ( queue_.size() >= 1024 && queue_.size() < ( recomputeOutdated_ ? 5 * numOutdated_ : 10 * numDeletedInQueue_ ) )
         {
             updateQueue_();
             if ( queue_.empty() )
@@ -1186,6 +1208,8 @@ DecimateResult MeshDecimator::run()
         {
             // edge has been deleted by this moment
             assert( mesh_.topology.isLoneEdge( ue ) );
+            assert( numDeletedInQueue_ > 0 );
+            --numDeletedInQueue_;
             continue;
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
@@ -1294,7 +1318,7 @@ DecimateResult MeshDecimator::run()
     return res_;
 }
 
-static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr )
+static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool recomputeOutdated = true )
 {
     MR_TIMER;
     if ( settings.maxDeletedFaces <= 0 || settings.maxDeletedVertices <= 0 )
@@ -1303,7 +1327,7 @@ static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & 
         res.cancelled = false;
         return res;
     }
-    MeshDecimator md( mesh, settings, initialEdges );
+    MeshDecimator md( mesh, settings, initialEdges, recomputeOutdated );
     return md.run();
 }
 
@@ -1400,6 +1424,9 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         /// the links in the tree, -1 if absent
         int parent = -1, left = -1, right = -1;
 
+        /// the distance to the root in the tree
+        int depth = 0;
+
         /// the number of removable vertices in this node, which become removable only after the union of its children
         std::atomic<size_t> extraRemovableVerts{ 0 };
 
@@ -1440,6 +1467,8 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         };
         root = build( build, 0, sz );
         assert( root + 1 == parts.size() );
+        for ( int id = root - 1; id >= 0; --id )
+            parts[id].depth = parts[parts[id].parent].depth + 1;
     }
 
     // returns the smallest node containing all parts in [loPart, hiPart]
@@ -1611,9 +1640,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     {
         // the edge of a vertex can be deleted only in the node, where the vertex is not fixed anymore;
         // otherwise the edge of a vertex could change during decimation of one node, while another node reads it
-        Vector<int> depth( parts.size(), 0 );
-        for ( int id = root - 1; id >= 0; --id )
-            depth[id] = depth[parts[id].parent] + 1;
         // the depth of the node, where the edge or the vertex stops being fixed
         auto edgeDepth = [&]( EdgeId e )
         {
@@ -1623,12 +1649,12 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
             const int pr = facePart[r ? r : l];
             if ( pl < 0 || pr < 0 )
                 return 0;
-            return depth[smallestNode( std::min( pl, pr ), std::max( pl, pr ) )];
+            return parts[smallestNode( std::min( pl, pr ), std::max( pl, pr ) )].depth;
         };
         auto vertDepth = [&]( VertId v )
         {
             const auto r = vertRange[v];
-            return ( r.lo < 0 || r.hi >= sz ) ? 0 : depth[smallestNode( r.lo, r.hi )];
+            return ( r.lo < 0 || r.hi >= sz ) ? 0 : parts[smallestNode( r.lo, r.hi )].depth;
         };
         Vector<VertId> bdVerts;
         for ( auto & tv : threadBdVerts )
@@ -1677,6 +1703,18 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     std::atomic<bool> cancelled{ false };
     std::atomic<int> finishedParts{ 0 };
     const int numToDecimate = hierarchical ? root : sz; // all nodes except the root
+
+    // outdated queue elements are recomputed in parallel only if there are more threads than the nodes decimated at the same time:
+    // all subdivision parts or the internal nodes on one level of the tree
+    const int numThreads = std::min( (int)tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ), tbb::this_task_arena::max_concurrency() );
+    Vector<int> nodesOnLevel; // the number of internal nodes for each depth
+    for ( int id = sz; id < (int)parts.size(); ++id )
+        ++nodesOnLevel.autoResizeAt( parts[id].depth );
+    auto hasFreeThreads = [&]( const auto & node )
+    {
+        return ( node.left >= 0 ? nodesOnLevel[node.depth] : sz ) < numThreads;
+    };
+
     tbb::parallel_for( tbb::blocked_range<size_t>( 0, sz ), [&]( const tbb::blocked_range<size_t>& range )
     {
         const auto reporterLock = reporterMutex.tryLock();
@@ -1771,7 +1809,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 subSeqSettings.progressCallback = [&cancelled]( float ) { return !cancelled.load( std::memory_order_relaxed ); };
             // a part puts in its initial queue all its region edges, found by visiting only the set bits (and not by testing every edge of the mesh);
             // a united node only the edges near the former border between its children
-            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges );
+            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, hasFreeThreads( node ) );
             node.subtreeVertsDeleted += node.decimRes.vertsDeleted;
             node.subtreeFacesDeleted += node.decimRes.facesDeleted;
 

@@ -1,0 +1,4 @@
+#pragma once
+
+// Iterator ABI policy used to build the installed libraries.
+#cmakedefine01 MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL

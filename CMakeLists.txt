@@ -19,6 +19,16 @@ project(MeshLib CXX)
 set(MESHLIB_PROJECT_NAME "MeshLib" CACHE STRING "Project name")
 add_compile_definitions(MR_PROJECT_NAME=\"${MESHLIB_PROJECT_NAME}\")
 
+option(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL "Use the Microsoft STL's default iterator debug level for the active CRT" OFF)
+IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL)
+  IF(NOT MSVC)
+    message(FATAL_ERROR "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL requires the MSVC ABI.")
+  ENDIF()
+  IF(VCPKG_TARGET_TRIPLET MATCHES "iterator-debug" OR VCPKG_TARGET_TRIPLET MATCHES "^(arm64|x64)-windows(-vs2019|-vs2022)?-meshlib$")
+    message(FATAL_ERROR "Triplet ${VCPKG_TARGET_TRIPLET} forces _ITERATOR_DEBUG_LEVEL; use a compatible triplet such as x64-windows with MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL.")
+  ENDIF()
+ENDIF()
+
 include(CompilerOptions)
 include(ConfigurePch)
 
@@ -49,6 +59,12 @@ option(MESHLIB_BUILD_MCP "Enable MCP server" ON)
 option(MESHLIB_BUILD_GENERATED_C_BINDINGS "Build C bindings (assuming they are already generated)" OFF)
 option(MESHLIB_BUILD_WASM_MODULE "Build the headless WebAssembly module" OFF)
 option(MESHLIB_BUILD_JS_BINDINGS "Build the wasm module of the generated JS bindings (Emscripten only, needs the C and JS bindings already generated)" OFF)
+
+# vcpkg's python3 port ships pre-built Release (_ITERATOR_DEBUG_LEVEL=0) binaries that cannot
+# load .pyd modules built with a different _ITERATOR_DEBUG_LEVEL.
+IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL AND (MESHLIB_PYTHON_SUPPORT OR MESHLIB_BUILD_PYTHON_MODULES))
+  message(FATAL_ERROR "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON is incompatible with MESHLIB_PYTHON_SUPPORT/MESHLIB_BUILD_PYTHON_MODULES.")
+ENDIF()
 
 option(MESHLIB_BUILD_MRCUDA "Build MRCuda library" ON)
 option(MESHLIB_EXPERIMENTAL_HIP "(experimental) Use HIP toolkit for MRCuda library" OFF)

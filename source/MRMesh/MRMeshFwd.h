@@ -22,15 +22,31 @@
 // vcpkg/triplets/x64-windows-meshlib-iterator-debug.cmake does it for our own build.
 //
 #if defined _MSC_VER
-    #if !defined MR_ITERATOR_DEBUG_LEVEL
-        #define MR_ITERATOR_DEBUG_LEVEL 0
-    #endif
-    // no CRT header has fixed the level yet, so this translation unit can still join MeshLib
-    #if !defined _ITERATOR_DEBUG_LEVEL
-        #define _ITERATOR_DEBUG_LEVEL MR_ITERATOR_DEBUG_LEVEL
-    #endif
-    #if _ITERATOR_DEBUG_LEVEL != MR_ITERATOR_DEBUG_LEVEL
-        #error _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib
+    #if defined MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL && MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL
+        // Let the Microsoft STL set its default before checking for incompatible overrides.
+        #include <yvals.h>
+        #ifdef _DEBUG
+            #define MR_EXPECTED_ITERATOR_DEBUG_LEVEL 2
+        #else
+            #define MR_EXPECTED_ITERATOR_DEBUG_LEVEL 0
+        #endif
+        #if !defined MR_ITERATOR_DEBUG_LEVEL
+            #define MR_ITERATOR_DEBUG_LEVEL MR_EXPECTED_ITERATOR_DEBUG_LEVEL
+        #endif
+        #if _ITERATOR_DEBUG_LEVEL != MR_EXPECTED_ITERATOR_DEBUG_LEVEL || MR_ITERATOR_DEBUG_LEVEL != MR_EXPECTED_ITERATOR_DEBUG_LEVEL
+            #error _ITERATOR_DEBUG_LEVEL (or MR_ITERATOR_DEBUG_LEVEL) does not match the value expected for this configuration (2 in Debug builds, 0 otherwise)
+        #endif
+    #else
+        #if !defined MR_ITERATOR_DEBUG_LEVEL
+            #define MR_ITERATOR_DEBUG_LEVEL 0
+        #endif
+        // no CRT header has fixed the level yet, so this translation unit can still join MeshLib
+        #if !defined _ITERATOR_DEBUG_LEVEL
+            #define _ITERATOR_DEBUG_LEVEL MR_ITERATOR_DEBUG_LEVEL
+        #endif
+        #if _ITERATOR_DEBUG_LEVEL != MR_ITERATOR_DEBUG_LEVEL
+            #error _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib
+        #endif
     #endif
 #endif
 

@@ -10,6 +10,12 @@ add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 include(Mimalloc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h.in ${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h)
 
+IF(MSVC)
+  # Debug and Release install the same ABI policy header.
+  set(MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL ${MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_msvc_abi.h.in ${CMAKE_CURRENT_BINARY_DIR}/config_msvc_abi.h)
+ENDIF()
+
 # Emscripten's Boost package doesn't contain CMake config files
 IF(EMSCRIPTEN)
   IF(POLICY CMP0167)
@@ -108,6 +114,12 @@ install(
   FILES ${HEADERS} "config_cmake.h"
   DESTINATION "${MR_INCLUDE_DIR}/${PROJECT_NAME}"
 )
+IF(MSVC)
+  install(
+    FILES ${CMAKE_CURRENT_BINARY_DIR}/config_msvc_abi.h
+    DESTINATION "${MR_INCLUDE_DIR}/${PROJECT_NAME}"
+  )
+ENDIF()
 
 install(
   TARGETS ${PROJECT_NAME}

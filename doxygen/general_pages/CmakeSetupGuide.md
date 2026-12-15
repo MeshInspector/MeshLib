@@ -147,7 +147,7 @@ Finally, copy the runtime libraries next to your executable, as described in the
 
 ### Iterator debug level
 
-Building with a non-zero iterator debug level needs a different archive (`MeshLibDist_*-IteratorDebug.zip`), and the level your project compiles with has to agree with the one the archive was built with, or the build stops with `fatal error C1189: _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib`.
+For prebuilt releases, a non-zero iterator debug level needs a different archive (`MeshLibDist_*-IteratorDebug.zip`), and the level your project compiles with has to agree with the one the archive was built with, or the build stops with `fatal error C1189: _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib`.
 An archive shipping `install/include/MRMesh/config_dist.h` declares its own level, so a Debug build against `IteratorDebug` needs no flags at all; the form below also covers older archives, where `MR_ITERATOR_DEBUG_LEVEL` has to be named explicitly:
 
 ```cmd
@@ -174,3 +174,30 @@ The triplet must be the one the dependencies were actually installed with. `x64-
 
 > [!NOTE]
 > This builds MeshLib from source (~40 GB) and does install the CMake config files, so the [Quick Integration Guide](\ref CmakeQuickIntegration) above applies to the result. To consume a **pre-built** MeshLib in your own project instead, use *Prebuilt archive from GitHub Releases* above.
+
+#### Use the standard MSVC iterator ABI
+
+When building MeshLib with CMake, opt in with `-DMESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON`.
+Install the dependencies for a matching standard triplet, for example `x64-windows`, and pass
+`-DVCPKG_TARGET_TRIPLET=x64-windows`. Do not reuse dependencies installed for an iterator level
+forced by a MeshLib triplet. Add `-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF`.
+
+Build and consume the same configuration and CRT: Debug uses iterator level 2, while Release
+uses level 0. No iterator macros are required in the consumer. This option is off by default and
+does not change prebuilt release archives.
+
+To verify the installed headers, open a Developer Command Prompt and set `MR_INCLUDE` to the
+directory in the install prefix containing `MRMesh/`, and `VCPKG_INCLUDE` to the matching vcpkg
+triplet's include directory. Run these commands from the repository root:
+
+```cmd
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
+```
+
+The first four commands must pass; the last must fail with MeshLib's
+`does not match the value expected for this configuration` diagnostic.
+This checks the header contract, not linking or running the DLL.

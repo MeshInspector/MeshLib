@@ -405,7 +405,7 @@ TEST( MRMesh, HoleFillPlanWithIds )
 
 TEST( MRMesh, HoleFillPlansWithCallback )
 {
-    // a disc of 20 triangles with a hole of 20 edges around it (planned by the swept line), and a square with a hole of 4 edges
+    // a disc of 20 triangles with a hole of 20 edges around it, and a square with a hole of 4 edges
     constexpr int n = 20;
     Triangulation t;
     Mesh mesh;
@@ -424,18 +424,16 @@ TEST( MRMesh, HoleFillPlansWithCallback )
     const auto holes = mesh.topology.findHoleRepresentiveEdges();
     ASSERT_EQ( holes.size(), 2 );
 
-    std::atomic<int> numCalls[2]{ 0, 0 }, swept[2]{ 0, 0 };
-    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan, bool sweptLine )
+    std::atomic<int> numCalls[2]{ 0, 0 };
+    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan )
     {
         ++numCalls[i];
-        swept[i] = sweptLine;
         plan.numTris = -plan.numTris; // the returned plan has the changes
     } );
     const auto expected = getPlanarHoleFillPlans( mesh, holes );
     for ( size_t i = 0; i < holes.size(); ++i )
     {
         EXPECT_EQ( numCalls[i].load(), 1 );
-        EXPECT_EQ( swept[i].load() != 0, mesh.topology.getLeftDegree( holes[i] ) == n );
         EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
         EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
     }

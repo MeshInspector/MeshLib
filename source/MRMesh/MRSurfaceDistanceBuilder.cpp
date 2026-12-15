@@ -9,12 +9,6 @@
 #include "MRphmap.h"
 #include <algorithm>
 
-#ifdef _MSC_VER
-#define MR_SD_NOINLINE __declspec( noinline )
-#else
-#define MR_SD_NOINLINE __attribute__( ( noinline ) )
-#endif
-
 namespace MR
 {
 
@@ -462,7 +456,7 @@ double SurfaceDistanceBuilder::straightDistToStart_( const Vector3f & p, Surface
 }
 
 // not inlined: inlining it in considerLeftTriPath_ costs 1.5-2% even with no fronts meeting
-MR_SD_NOINLINE void SurfaceDistanceBuilder::considerTriBetweenGroups_( EdgeId e, VertId a, VertId b, VertId c, float va )
+MR_NO_INLINE void SurfaceDistanceBuilder::considerTriBetweenGroups_( EdgeId e, VertId a, VertId b, VertId c, float va )
 {
     // the straight path from a start to c can cross ab near the seam, where b already has smaller distance from another group;
     // the distance from the start of a to b is estimated in triangle abw on the other side of ab, and vice versa

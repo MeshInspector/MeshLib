@@ -73,19 +73,54 @@ TEST( MRMesh, QueueReusesMemory )
 
 TEST( MRMesh, QueuePushOwnElement )
 {
-    // the elements are copied correctly even if the memory is reallocated during the insertion
-    Queue<std::string> q;
-    q.push( std::string( 100, 'a' ) );
-    for ( int i = 0; i < 100; ++i )
+    // every element of a full queue is copied correctly to both ends, even though the memory is reallocated during the insertion
+    auto str = []( size_t i ) { return "a string number " + std::to_string( i ) + " with many symbols"; };
+    for ( bool atFront : { false, true } )
     {
-        if ( i % 2 )
-            q.push( q.front() );
-        else
-            q.pushFront( q.back() );
+        for ( size_t fullSize : { 8, 16, 32 } )
+        {
+            for ( size_t own = 0; own < fullSize; ++own )
+            {
+                Queue<std::string> q;
+                std::deque<std::string> ref;
+                for ( size_t i = 0; i < fullSize; ++i )
+                {
+                    q.push( str( i ) );
+                    ref.push_back( str( i ) );
+                }
+                // make the front element not the first one in the memory
+                for ( size_t i = 0; i < 3; ++i )
+                {
+                    q.pop();
+                    ref.pop_front();
+                    q.push( str( fullSize + i ) );
+                    ref.push_back( str( fullSize + i ) );
+                }
+                ASSERT_EQ( q.size(), fullSize );
+                ASSERT_EQ( q.capacity(), fullSize );
+
+                // the first insertion reallocates the memory, the second one does not
+                for ( int n = 0; n < 2; ++n )
+                {
+                    const std::string copy = ref[own];
+                    if ( atFront )
+                    {
+                        q.pushFront( q[own] );
+                        ref.push_front( copy );
+                    }
+                    else
+                    {
+                        q.push( q[own] );
+                        ref.push_back( copy );
+                    }
+                    ASSERT_EQ( q.capacity(), 2 * fullSize );
+                    ASSERT_EQ( q.size(), ref.size() );
+                    for ( size_t i = 0; i < ref.size(); ++i )
+                        ASSERT_EQ( q[i], ref[i] );
+                }
+            }
+        }
     }
-    EXPECT_EQ( q.size(), 101 );
-    for ( size_t i = 0; i < q.size(); ++i )
-        EXPECT_EQ( q[i], std::string( 100, 'a' ) );
 }
 
 TEST( MRMesh, QueueMoveOnly )

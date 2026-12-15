@@ -178,6 +178,7 @@
     <ClCompile Include="MRTupleBindingsTests.cpp" />
     <ClCompile Include="MRViewportIdTests.cpp" />
     <ClCompile Include="MRCommandLoopTests.cpp" />
+    <ClCompile Include="MRViewerEventQueueTests.cpp" />
     <ClCompile Include="MRViewportTests.cpp" />
     <ClCompile Include="MRVolumeIndexerTests.cpp" />
     <ClCompile Include="MRAtan2Tests.cpp" />

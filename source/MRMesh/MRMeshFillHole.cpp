@@ -675,8 +675,7 @@ class HoleFillPlanner
 {
 public:
     HoleFillPlan run( const Mesh& mesh, EdgeId e, const FillHoleParams& params = {} );
-    /// sets *sweptLine if the plan is made by the swept line
-    HoleFillPlan runPlanar( const Mesh& mesh, EdgeId e, bool allowSweptLine = true, bool* sweptLine = nullptr );
+    HoleFillPlan runPlanar( const Mesh& mesh, EdgeId e, bool allowSweptLine = true );
     unsigned concurrentSmallHoleSize = 0; ///< if hole size is smaller than this value preffer concurrent processing, sometimes it better than isolated parallelism overhead
 private:
     std::unique_ptr<IFillContours2DPlanCache> planCache_; ///< keeps the swept-line plan buffers alive between runPlanar() runs
@@ -862,7 +861,7 @@ HoleFillPlan HoleFillPlanner::run( const Mesh& mesh, EdgeId a0, const FillHolePa
     return res;
 }
 
-HoleFillPlan HoleFillPlanner::runPlanar( const Mesh& mesh, EdgeId e, bool allowSweptLine, bool* sweptLine )
+HoleFillPlan HoleFillPlanner::runPlanar( const Mesh& mesh, EdgeId e, bool allowSweptLine )
 {
     if ( allowSweptLine )
     {
@@ -878,11 +877,7 @@ HoleFillPlan HoleFillPlanner::runPlanar( const Mesh& mesh, EdgeId e, bool allowS
                 planCache_ = makeFillContours2DPlanCache();
             auto exRes = fillContours2DPlan( mesh, e, planCache_.get() );
             if ( exRes.has_value() )
-            {
-                if ( sweptLine )
-                    *sweptLine = true;
                 return *exRes;
-            }
         }
     }
 
@@ -926,11 +921,11 @@ HoleFillPlan getPlanarHoleFillPlan( const Mesh& mesh, EdgeId e, bool allowSwept 
 
 std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges )
 {
-    return getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan&, bool ) {} );
+    return getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
 }
 
 std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
-    FunctionRef<void( size_t i, HoleFillPlan& plan, bool sweptLine )> onPlan )
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
 {
     MR_TIMER;
     std::vector<HoleFillPlan> fillPlans( holeRepresentativeEdges.size() );
@@ -941,9 +936,8 @@ std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, 
         planner.concurrentSmallHoleSize = cMinSweptHoleSize;
         tbb::this_task_arena::isolate( [&]
         {
-            bool sweptLine = false;
-            fillPlans[i] = planner.runPlanar( mesh, holeRepresentativeEdges[i], true, &sweptLine );
-            onPlan( i, fillPlans[i], sweptLine );
+            fillPlans[i] = planner.runPlanar( mesh, holeRepresentativeEdges[i] );
+            onPlan( i, fillPlans[i] );
         } );
     } );
     // a planner holds buffers grown to the largest hole it saw (the plan cache, the metric-fill maps);

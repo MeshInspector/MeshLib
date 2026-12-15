@@ -4,6 +4,7 @@
 #include "MRRegionBoundary.h"
 #include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
+#include "MRParallelCompact.h"
 #include "MRRingIterator.h"
 #include "MRTriMath.h"
 #include "MRTimer.h"
@@ -23,6 +24,9 @@
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
 #include "MRBitCast.h"
+
+#include <atomic>
+#include <bit>
 
 namespace MR
 {
@@ -457,34 +461,108 @@ void MeshDecimator::updateQueue_()
 {
     MR_TIMER;
 
-    Timer t( "compute" );
-    auto vec = queue_.elements();
-    // recompute errors for outdated edges
-    BitSet del( vec.size(), false );
+    Timer t( "partition" );
+    const auto vec = queue_.elements();
+    constexpr size_t B = BitSet::bits_per_block;
+    // the ids of all outdated edges are in [lo, hi]; the range can be wider than necessary,
+    // since an edge can stay in outdated_ after it left the queue
+    const auto lo = outdated_.find_first();
+    assert( lo ); // this function is called only if there are many outdated edges
+    const auto hi = outdated_.find_last();
+    // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
+    BitSet ops( 2 * size_t( hi - lo + 1 ), false );
+    // the number of outdated elements dropped from the queue, counted only for the assert below
+    [[maybe_unused]] std::atomic<size_t> numDropped{ 0 };
+
+    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements in ops
+    size_t keep = 0;
+    // the tests of validInQueue_ and outdated_ are at random places; in a large queue they pay off in parallel,
+    // but in a small one (e.g. of a part, when parts are decimated in parallel) the overhead dominates
+    constexpr size_t cMinParallelSize = 1 << 22;
+    if ( vec.size() >= cMinParallelSize )
+    {
+        BitSet kept( vec.size(), false );
+        BitSetParallelForAll( kept, [&]( size_t i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                return;
+            if ( !outdated_.test( ue ) )
+            {
+                kept.set( i );
+                return;
+            }
+            assert( ++numDropped );
+            if ( const auto bits = (unsigned)qe.edgeOp() )
+                (void)ops.atomicTestSetBits( 2 * size_t( ue - lo ), bits );
+        } );
+        keep = parallelCompact( vec.data(), kept );
+    }
+    else
+    {
+        for ( size_t i = 0; i < vec.size(); ++i )
+        {
+            const auto qe = vec[i];
+            const auto ue = qe.uedgeId();
+            if ( !validInQueue_.test( ue ) )
+                continue;
+            if ( !outdated_.test( ue ) )
+            {
+                vec[keep++] = qe;
+                continue;
+            }
+            assert( ++numDropped );
+            ops.setBits( 2 * size_t( ue - lo ), (unsigned)qe.edgeOp() );
+        }
+    }
+
+    t.restart( "collect" );
+    // put outdated edges after the kept ones in the order of their ids: neighboring edges are close in memory, unlike in heap order;
+    // each valid edge has exactly one element in the queue, so they take exactly the place of the dropped outdated elements
+    size_t end = keep;
+    {
+        const auto & outBlocks = outdated_.bits();
+        const auto & validBlocks = validInQueue_.bits();
+        const auto & opBlocks = ops.bits();
+        for ( size_t b = lo / B; b <= hi / B; ++b )
+        {
+            for ( auto w = outBlocks[b] & validBlocks[b]; w; w &= w - 1 )
+            {
+                const UndirectedEdgeId ue( int( b * B + std::countr_zero( w ) ) );
+                const size_t opBit = 2 * size_t( ue - lo );
+                const auto op = EdgeOp( ( opBlocks[opBit / B] >> ( opBit % B ) ) & 3 );
+                assert( end < vec.size() );
+                vec[end++] = QueueElement( 0.0f, ue, op );
+            }
+        }
+    }
+    assert( end - keep == numDropped );
+
+    t.restart( "compute" );
+    BitSet del( end - keep, false );
     BitSetParallelForAll( del, [&]( size_t i )
     {
-        auto& qe = vec[i];
-        const auto ue = qe.uedgeId();
-        if ( !validInQueue_.test( ue ) )
-            return;
-        if ( !outdated_.test( ue ) )
-            return;
+        auto & qe = vec[keep + i];
         if ( auto n = computeQueueElement_( qe.uedgeId(), qe.edgeOp() ) )
             qe = *n;
         else
             del.set( i );
     } );
-    outdated_.reset( 0_ue, outdated_.size() );
+    outdated_.reset( lo, size_t( hi - lo + 1 ) );
     numOutdated_ = 0;
 
-    t.restart( "invalidate" );
-    // removed valid flag for outdated edges with failed computeQueueElement_
-    for ( auto i : del )
-        validInQueue_.reset( vec[i].uedgeId() );
-
     t.restart( "remove deleted" );
-    // remove invalid and deleted edges from the queue
-    queue_.eraseIf( [&]( const QueueElement & qe ) { return !validInQueue_.test( qe.uedgeId() ); } );
+    // remove the edges with failed computeQueueElement_ from the queue together with their valid flags
+    size_t w = keep;
+    for ( size_t i = keep; i < end; ++i )
+    {
+        if ( del.test( i - keep ) )
+            validInQueue_.reset( vec[i].uedgeId() );
+        else
+            vec[w++] = vec[i];
+    }
+    queue_.keepFirst( w );
 
     t.restart( "restore heap" );
     // sort elements to restore heap property

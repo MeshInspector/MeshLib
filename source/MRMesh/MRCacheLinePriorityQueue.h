@@ -57,12 +57,15 @@ public:
     /// removes the top element from the priority queue
     void pop();
 
-    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method
+    /// all elements in the heap order; after their modification, the user must call restoreHeap() before calling of any other method except keepFirst()
     std::span<T> elements() MR_LIFETIMEBOUND { return empty() ? std::span<T>{} : std::span<T>{ c_.data() + cPad, size() }; }
 
     /// removes all elements satisfying given predicate; then the user must call restoreHeap() before calling of any other method
     template <typename F>
     void eraseIf( F && f ) { if ( !empty() ) c_.erase( std::remove_if( c_.begin() + cPad, c_.end(), f ), c_.end() ); }
+
+    /// leaves only the first n elements of elements(), n <= size(); if they were modified, the user must call restoreHeap() after that
+    void keepFirst( size_t n ) { assert( n <= size() ); if ( !empty() ) c_.resize( cPad + n ); }
 
     /// restores the heap property of all elements; in parallel if there are at least cMinParallelRestoreSize of them
     void restoreHeap();

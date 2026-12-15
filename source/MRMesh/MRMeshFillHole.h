@@ -176,9 +176,9 @@ MRMESH_API void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const Fil
 /// the plans are prepared in parallel with minimal memory allocation compared to manual calling of several getPlanarHoleFillPlan(), but it can inefficient when some holes are very complex
 [[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges );
 
-/// same as getPlanarHoleFillPlans, and calls onPlan( i, plan, sweptLine ) for the plan of every hole right after making it in the same thread,
-/// while the hole is in the cache; sweptLine is true for a plan made by the swept line, which may add an edge that the mesh already has
-/// (the other plans never add such an edge)
+/// same as getPlanarHoleFillPlans, and calls onPlan( i, plan, sweptLine ) for every hole in the thread that made its plan, right after making it,
+/// while the hole is in the cache; the calls for different holes run concurrently, so onPlan must be thread-safe;
+/// sweptLine is true for a plan made by the swept line, which may add an edge that the mesh already has (the other plans never add such an edge)
 [[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan, bool sweptLine )> onPlan );
 
@@ -187,8 +187,8 @@ MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan
 
 /// triangulates the face or hole to the left of (a0) given the plan (plan.numTris > 0) as executeHoleFillPlan() does, but takes
 /// every new edge from newEdge() and every new face from newFace() in the order executeHoleFillPlan() makes them:
-/// plan.items.size() edges and plan.numTris - 1 faces (one more for a hole) if the plan has items, or for a trivial fill
-/// (with a new vertex added to the mesh) plan.numTris edges and plan.numTris - 1 faces (one more for a hole);
+/// plan.items.size() edges and plan.numTris - 1 faces (one more for a hole), which covers a triangle; a trivial fill
+/// (no items and plan.numTris > 1, with a new vertex added to the mesh) takes plan.numTris edges instead;
 /// e.g. the ids made in advance by MeshTopology::makeEdges and MeshTopology::faceResize let the plans with items of different faces
 /// be executed in parallel while the topology does not update its valid faces
 MRMESH_API void executeHoleFillPlanWithIds( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FunctionRef<EdgeId()> newEdge, FunctionRef<FaceId()> newFace );

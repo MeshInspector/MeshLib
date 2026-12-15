@@ -7,7 +7,9 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRColor.h>
+#include <MRMesh/MRConstants.h>
 #include <gtest/gtest.h>
+#include <atomic>
 
 namespace MR
 {
@@ -399,6 +401,43 @@ TEST( MRMesh, HoleFillPlanWithIds )
     };
     test( plan, int( plan.items.size() ) );
     test( HoleFillPlan{ .numTris = 6 }, 6 ); // trivial fill with a new vertex
+}
+
+TEST( MRMesh, HoleFillPlansWithCallback )
+{
+    // a disc of 20 triangles with a hole of 20 edges around it (planned by the swept line), and a square with a hole of 4 edges
+    constexpr int n = 20;
+    Triangulation t;
+    Mesh mesh;
+    mesh.points.emplace_back( 0.f, 0.f, 0.f );
+    for ( int k = 0; k < n; ++k )
+    {
+        const float a = 2 * PI_F * k / n;
+        mesh.points.emplace_back( std::cos( a ), std::sin( a ), 0.f );
+        t.push_back( { 0_v, VertId( 1 + k ), VertId( 1 + ( k + 1 ) % n ) } );
+    }
+    for ( auto p : { Vector3f( 3, 0, 0 ), Vector3f( 4, 0, 0 ), Vector3f( 4, 1, 0 ), Vector3f( 3, 1, 0 ) } )
+        mesh.points.push_back( p );
+    t.push_back( { VertId( n + 1 ), VertId( n + 2 ), VertId( n + 3 ) } );
+    t.push_back( { VertId( n + 1 ), VertId( n + 3 ), VertId( n + 4 ) } );
+    mesh.topology = MeshBuilder::fromTriangles( t );
+    const auto holes = mesh.topology.findHoleRepresentiveEdges();
+    ASSERT_EQ( holes.size(), 2 );
+
+    std::atomic<int> numCalls{ 0 };
+    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan, bool sweptLine )
+    {
+        ++numCalls;
+        EXPECT_EQ( sweptLine, mesh.topology.getLeftDegree( holes[i] ) == n );
+        plan.numTris = -plan.numTris; // the returned plan has the changes
+    } );
+    EXPECT_EQ( numCalls.load(), 2 );
+    const auto expected = getPlanarHoleFillPlans( mesh, holes );
+    for ( size_t i = 0; i < holes.size(); ++i )
+    {
+        EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
+        EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
+    }
 }
 
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )

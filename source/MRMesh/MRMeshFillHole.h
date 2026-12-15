@@ -176,6 +176,12 @@ MRMESH_API void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const Fil
 /// the plans are prepared in parallel with minimal memory allocation compared to manual calling of several getPlanarHoleFillPlan(), but it can inefficient when some holes are very complex
 [[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges );
 
+/// same as getPlanarHoleFillPlans, and calls onPlan( i, plan, sweptLine ) for the plan of every hole right after making it in the same thread,
+/// while the hole is in the cache; sweptLine is true for a plan made by the swept line, which may add an edge that the mesh already has
+/// (the other plans never add such an edge)
+[[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan, bool sweptLine )> onPlan );
+
 /// quickly triangulates the face or hole to the left of (e) given the plan (quickly compared to fillHole function)
 MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces = nullptr );
 

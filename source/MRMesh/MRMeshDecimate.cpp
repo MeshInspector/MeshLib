@@ -69,11 +69,17 @@ static_assert( sizeof( QueueElement ) == 8 );
 
 } // anonymous namespace
 
+/// MeshDecimator updates its queue when the percentage of outdated elements there exceeds one of these values;
+/// outdated elements are recomputed in parallel during the update, so it is done less often inside a part
+/// decimated in parallel with others, where there are usually no free threads for it
+constexpr size_t cMinOutdatedPercent = 15;
+constexpr size_t cMinOutdatedPercentInParallelPart = 30;
+
 class MeshDecimator
 {
 public:
     /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes
-    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool inParallelPart = false );
+    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, size_t minOutdatedPercent = cMinOutdatedPercent );
     DecimateResult run();
 
 private:
@@ -90,9 +96,7 @@ private:
     VertBitSet myBdVerts_;
     const VertBitSet * pBdVerts_ = nullptr;
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
-    // the queue is updated when its outdated elements exceed this percentage; the update is parallel,
-    // and inside a parallel part there are no free threads for it, so it is done less often there
-    const size_t minOutdatedPercent_;
+    const size_t minOutdatedPercent_; // the queue is updated when the percentage of outdated elements there exceeds this value
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
     CacheLinePriorityQueue<QueueElement> queue_;
@@ -223,7 +227,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     }
 }
 
-MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, bool inParallelPart )
+MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, size_t minOutdatedPercent )
     : mesh_( mesh )
     , settings_( settings )
     , deloneSettings_{
@@ -235,7 +239,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
-    , minOutdatedPercent_( inParallelPart ? 30 : 15 )
+    , minOutdatedPercent_( minOutdatedPercent )
 {
     onEdgeDel_ =
     [
@@ -1304,7 +1308,7 @@ DecimateResult MeshDecimator::run()
     return res_;
 }
 
-static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool inParallelPart = false )
+static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, size_t minOutdatedPercent = cMinOutdatedPercent )
 {
     MR_TIMER;
     if ( settings.maxDeletedFaces <= 0 || settings.maxDeletedVertices <= 0 )
@@ -1313,7 +1317,7 @@ static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & 
         res.cancelled = false;
         return res;
     }
-    MeshDecimator md( mesh, settings, initialEdges, inParallelPart );
+    MeshDecimator md( mesh, settings, initialEdges, minOutdatedPercent );
     return md.run();
 }
 
@@ -1781,7 +1785,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 subSeqSettings.progressCallback = [&cancelled]( float ) { return !cancelled.load( std::memory_order_relaxed ); };
             // a part puts in its initial queue all its region edges, found by visiting only the set bits (and not by testing every edge of the mesh);
             // a united node only the edges near the former border between its children
-            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, true );
+            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, cMinOutdatedPercentInParallelPart );
             node.subtreeVertsDeleted += node.decimRes.vertsDeleted;
             node.subtreeFacesDeleted += node.decimRes.facesDeleted;
 

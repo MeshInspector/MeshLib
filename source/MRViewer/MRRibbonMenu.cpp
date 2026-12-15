@@ -42,6 +42,7 @@
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTimer.h>
+#include <MRMesh/MRVector.h>
 #include <MRPch/MRJson.h>
 #include <MRPch/MRSpdlog.h>
 #include <MRPch/MRWasm.h>
@@ -1208,12 +1209,12 @@ bool RibbonMenu::drawSelectSubtreeButton( const std::vector<std::shared_ptr<Obje
     {
         for ( auto selectedObject : selected )
         {
-            std::stack<std::shared_ptr<Object>> objects;
-            objects.push( selectedObject );
+            Vector<std::shared_ptr<Object>> objects;
+            objects.push_back( selectedObject );
             while ( !objects.empty() )
             {
-                auto object = objects.top();
-                objects.pop();
+                auto object = objects.back();
+                objects.pop_back();
 
                 if ( !object )
                     continue;
@@ -1223,7 +1224,7 @@ bool RibbonMenu::drawSelectSubtreeButton( const std::vector<std::shared_ptr<Obje
                     object->setGlobalVisibility( true );
 
                 for ( auto child : object->children() )
-                    objects.push( child );
+                    objects.push_back( child );
             }
         }
         someChanges = true;

@@ -173,24 +173,27 @@ private:
     /// and the limits, region, fixed boundary vertices, not-flippable edges, edgesToCollapse and finally preCollapse permit; otherwise keeps it whole
     void removeTetrahedron_( EdgeId e );
 
-    /// hints the processor to load the data that the next iterations of the main loop read first; to be called after the queue's pop
-    void prefetchNextTops_() const;
+    /// hints the processor to load the data that the next iterations of the main loop read first;
+    /// to be called with the path from the current top, which is still in the queue
+    void prefetchNextTops_( const CacheLinePriorityQueue<QueueElement>::TopPath & path ) const;
 
     /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
     void prefetchRings_( EdgeId e ) const;
 };
 
-void MeshDecimator::prefetchNextTops_() const
+void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement>::TopPath & path ) const
 {
-    if ( queue_.empty() )
+    if ( path.child >= queue_.size() )
         return;
     const auto & topology = mesh_.topology;
-    // the top after the next one is one of the children of the heap's root
-    for ( size_t i = 1; i <= queue_.cArity && i < queue_.size(); ++i )
-        topology.prefetchEdge( queue_[i].uedgeId() );
+    // the next top will be replaced among the children of the heap's root by its best child;
+    // the records of the other children were mostly requested the same way before
+    // (except for the ones that came there by a push or after restoring of the heap)
+    if ( path.grandChild < queue_.size() )
+        topology.prefetchEdge( queue_[path.grandChild].uedgeId() );
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
-    const auto ue = queue_.top().uedgeId();
+    const auto ue = queue_[path.child].uedgeId();
     if ( !validInQueue_.test( ue ) )
         return;
     for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
@@ -1171,8 +1174,8 @@ DecimateResult MeshDecimator::run()
         }
         const auto topQE = queue_.top();
         auto ue = topQE.uedgeId();
-        queue_.pop();
-        prefetchNextTops_();
+        const auto path = queue_.topPath();
+        prefetchNextTops_( path );
         if ( res_.facesDeleted >= settings_.maxDeletedFaces || res_.vertsDeleted >= settings_.maxDeletedVertices )
         {
             res_.errorIntroduced = std::sqrt( std::max( topQE.c(), 0.f ) );
@@ -1190,6 +1193,7 @@ DecimateResult MeshDecimator::run()
         {
             // edge has been deleted by this moment
             assert( mesh_.topology.isLoneEdge( ue ) );
+            queue_.pop( path );
             continue;
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
@@ -1199,18 +1203,20 @@ DecimateResult MeshDecimator::run()
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         if ( !qe )
         {
+            queue_.pop( path );
             validInQueue_.reset( ue );
             continue;
         }
 
         if ( qe->c() > topQE.c() )
         {
-            queue_.push( *qe );
+            queue_.replaceTop( *qe, path );
             if ( outdated_.test_set( ue, false ) )
                 --numOutdated_;
             continue;
         }
 
+        queue_.pop( path );
         validInQueue_.reset( ue );
 
         if ( qe->edgeOp() == EdgeOp::Flip )

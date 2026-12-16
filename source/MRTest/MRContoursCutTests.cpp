@@ -1541,7 +1541,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
 }
 
 // under force fill, a contour crossing itself in triangle 0_f cuts it into overlapping pieces, so the plan of a piece adds an edge
-// of an earlier one and is made again in order; the maps are right, and one thread (filling without the first ids of the plans) cuts the same
+// of an earlier one and is made again in order; the maps are right, and one thread (filling the holes one after another) cuts the same
 TEST( MRMesh, CutMeshRemadePlanMaps )
 {
     const auto square = makeSquareOfTwoTriangles();

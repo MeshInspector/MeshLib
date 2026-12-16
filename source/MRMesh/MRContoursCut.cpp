@@ -25,7 +25,6 @@
 #include "MRTwoLineSegmDist.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
-#include <tbb/parallel_scan.h>
 #include <numeric>
 #include <span>
 
@@ -1489,7 +1488,8 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 }
 
 /// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, with the same new edges, faces and vertices
-/// as filling them one after another gives; the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i
+/// as filling them one after another gives, but for a plan made again as a trivial fill, whose extra edges and faces are made after all others;
+/// the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i
 void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
@@ -1530,10 +1530,15 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
         return Ids{ plan.items.empty() && numTris > 1 ? numTris : int( plan.items.size() ), numTris - 1 };
     };
     const UndirectedEdgeId firstEdge( tp.undirectedEdgeSize() );
+    // the first ids of every plan, to execute the plans in parallel; one thread executes them in order without this array
+    Vector<Ids, size_t> firstIds( tbb::this_task_arena::max_concurrency() > 1
+        && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1 ? fillPlans.size() : 0 );
     Ids total;
     size_t endMarked = 0;
     for ( size_t i = 0; i < fillPlans.size(); ++i )
     {
+        if ( !firstIds.empty() )
+            firstIds[i] = total;
         const auto end = total + planIds( fillPlans[i] );
         if ( fillPlans[i].numTris < 0 )
             endMarked = i + 1;
@@ -1566,20 +1571,25 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
             [&] { return f < firstFace + end.faces ? f++ : tp.addFaceId(); } );
         assert( ue == firstEdge + end.edges && f == firstFace + end.faces );
     };
-    tbb::parallel_scan( tbb::blocked_range<size_t>( 0, fillPlans.size() ), Ids{}, [&] ( const tbb::blocked_range<size_t>& r, Ids ids, bool final )
+    // executes plan i from (ids) if it is unmarked and has items, maps its faces, and returns the ids of the next plan
+    auto executeUnmarked = [&] ( size_t i, Ids ids )
     {
-        for ( auto i = r.begin(); i < r.end(); ++i )
-        {
-            const auto end = ids + planIds( fillPlans[i] );
-            if ( final && fillPlans[i].numTris > 1 ) // an unmarked plan with items
-                execute( i, ids, end );
-            if ( final && new2OldMap )
-                for ( auto f = firstFace + ids.faces; f < firstFace + end.faces; ++f )
-                    ( *new2OldMap )[f] = oldFaces[i];
-            ids = end;
-        }
-        return ids;
-    }, std::plus<>() );
+        const auto end = ids + planIds( fillPlans[i] );
+        if ( fillPlans[i].numTris > 1 )
+            execute( i, ids, end );
+        if ( new2OldMap )
+            for ( auto f = firstFace + ids.faces; f < firstFace + end.faces; ++f )
+                ( *new2OldMap )[f] = oldFaces[i];
+        return end;
+    };
+    if ( firstIds.empty() )
+    {
+        Ids ids;
+        for ( size_t i = 0; i < fillPlans.size(); ++i )
+            ids = executeUnmarked( i, ids );
+    }
+    else
+        ParallelFor( firstIds, [&] ( size_t i ) { executeUnmarked( i, firstIds[i] ); } );
 
     // in order till the last marked plan: remake a marked plan if it adds an existing edge, and execute it
     Ids ids;

@@ -7,7 +7,6 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRColor.h>
-#include <MRMesh/MRConstants.h>
 #include <gtest/gtest.h>
 #include <atomic>
 
@@ -384,17 +383,17 @@ TEST( MRMesh, HoleFillPlanWithIds )
     ASSERT_EQ( plan.numTris, 4 );
 
     // the same fill with the new edges and faces made in advance in the order executeHoleFillPlan makes them
-    auto test = [&] ( HoleFillPlan plan, int numEdges )
+    auto test = [&] ( HoleFillPlan p, int numEdges )
     {
         auto expected = mesh;
-        auto expectedPlan = plan;
+        auto expectedPlan = p;
         executeHoleFillPlan( expected, e, expectedPlan );
 
         auto m = mesh;
         auto newEdge = m.topology.makeEdges( numEdges );
         FaceId newFace( m.topology.faceSize() );
-        m.topology.faceResize( m.topology.faceSize() + plan.numTris - 1 );
-        executeHoleFillPlanWithIds( m, e, plan, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
+        m.topology.faceResize( m.topology.faceSize() + p.numTris - 1 );
+        executeHoleFillPlanWithIds( m, e, p, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
         EXPECT_EQ( m.topology, expected.topology );
         EXPECT_EQ( m.points, expected.points );
         EXPECT_TRUE( m.topology.checkValidity() );
@@ -405,24 +404,11 @@ TEST( MRMesh, HoleFillPlanWithIds )
 
 TEST( MRMesh, HoleFillPlansWithCallback )
 {
-    // a disc of 20 triangles with a hole of 20 edges around it, and a square with a hole of 4 edges
-    constexpr int n = 20;
-    Triangulation t;
-    Mesh mesh;
-    mesh.points.emplace_back( 0.f, 0.f, 0.f );
-    for ( int k = 0; k < n; ++k )
-    {
-        const float a = 2 * PI_F * k / n;
-        mesh.points.emplace_back( std::cos( a ), std::sin( a ), 0.f );
-        t.push_back( { 0_v, VertId( 1 + k ), VertId( 1 + ( k + 1 ) % n ) } );
-    }
-    for ( auto p : { Vector3f( 3, 0, 0 ), Vector3f( 4, 0, 0 ), Vector3f( 4, 1, 0 ), Vector3f( 3, 1, 0 ) } )
-        mesh.points.push_back( p );
-    t.push_back( { VertId( n + 1 ), VertId( n + 2 ), VertId( n + 3 ) } );
-    t.push_back( { VertId( n + 1 ), VertId( n + 3 ), VertId( n + 4 ) } );
-    mesh.topology = MeshBuilder::fromTriangles( t );
-    const auto holes = mesh.topology.findHoleRepresentiveEdges();
-    ASSERT_EQ( holes.size(), 2 );
+    // an edge loop without faces: a hole of 6 edges on each side
+    EdgeId e;
+    std::vector<EdgeId> he;
+    const auto mesh = makeHexagonHole( e, he );
+    const std::vector<EdgeId> holes{ e, e.sym() };
 
     std::atomic<int> numCalls[2]{ 0, 0 };
     const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan )

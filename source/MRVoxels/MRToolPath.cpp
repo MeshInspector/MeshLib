@@ -1539,6 +1539,7 @@ Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedra
 {
     const double refreshStep = feedrate / ( 60.0 * refreshRate );
     Vector<ToolPathSample> res;
+    res.reserve( path.size() );
     size_t refreshIndex = 0;
     double segStart = 0;
     for ( size_t i = 0; i < path.size(); ++i )
@@ -1562,6 +1563,8 @@ Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedra
 Vector<ToolPathSample> sampleGcodeByTime( const std::vector<GcodeProcessor::MoveAction>& actions, float refreshRate )
 {
     Vector<ToolPathSample> res;
+    const auto expectedSamplesPerAction = size_t( 4 + std::ceil( 0.25f * refreshRate ) );
+    res.reserve( actions.size() * expectedSamplesPerAction );
     // in refresh periods, so that the refreshes are at whole numbers
     double time = 0;
     double nextRefresh = 0;

@@ -238,22 +238,6 @@ void ImGuiMenu::initBackend()
     }
     ImGui_ImplOpenGL3_Init( glsl_version );
 
-#ifdef __linux__
-    // ImGui's GLFW backend ignores ImGuiViewport::ParentViewportId,
-    // so on X11 a click in the main window would raise it above the secondary ones
-    if ( getWindowSystem() == WindowSystem::X11 )
-    {
-        static void ( *sCreateWindow )( ImGuiViewport* ) = nullptr;
-        auto& createWindow = ImGui::GetPlatformIO().Platform_CreateWindow;
-        sCreateWindow = createWindow; // was just set by ImGui_ImplGlfw_InitForOpenGL
-        createWindow = [] ( ImGuiViewport* vp )
-        {
-            sCreateWindow( vp ); // the new window is still hidden
-            setX11ParentWindow( (GLFWwindow*)vp->PlatformHandle, getViewerInstance().window );
-        };
-    }
-#endif
-
     // init emscripten resize, fullscreen, mouse scroll callback
     // may duplicate an existing resize callback (resizeEmsCanvas in MRViewer.cpp)
 #ifdef __EMSCRIPTEN__

@@ -234,16 +234,26 @@
     <Image Include="resource\icons\X1\Top View.svg" />
     <Image Include="resource\icons\X1\Vertical Viewports.svg" />
     <Image Include="resource\icons\X1\Viewer settings.svg" />
-    <Image Include="resource\independent_icons\X1\Viewport basis off.png" />
-    <Image Include="resource\independent_icons\X1\Viewport basis.png" />
-    <Image Include="resource\independent_icons\X1\Viewport basis and grid.png" />
-    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.png" />
-    <Image Include="resource\independent_icons\X1\Viewport projection perspective.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis off.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis and grid.png" />
-    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.png" />
-    <Image Include="resource\independent_icons\X3\Viewport projection perspective.png" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport projection perspective.svg" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>15.0</VCProjectVersion>

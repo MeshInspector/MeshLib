@@ -190,6 +190,9 @@ public:
     /// subtracts b from this, considering that bits in b are shifted right on bShiftInBlocks*bits_per_block
     MRMESH_API BitSet & subtract( const BitSet & b, int bShiftInBlocks );
 
+    /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
+    MRMESH_API friend bool operator ==( const BitSet & a, const BitSet & b );
+
     /// returns true if all bits in this container are set
     [[nodiscard]] MRMESH_API bool all() const;
 
@@ -320,9 +323,6 @@ private:
     Blocks blocks_;
     size_type numBits_ = 0;
 };
-
-/// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
-[[nodiscard]] MRMESH_API bool operator == ( const BitSet & a, const BitSet & b );
 
 /// returns the number of set bits in given blocks; uses the popcnt instruction on x86-64 CPUs having it
 [[nodiscard]] MR_BIND_IGNORE MRMESH_API size_t countSetBits( const BitSet::block_type* blocks, size_t numBlocks ) noexcept;

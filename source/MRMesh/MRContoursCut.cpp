@@ -1534,6 +1534,7 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
     auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [&] ( size_t i, HoleFillPlan& plan )
     {
         const auto holeFace = tp.left( holeRepresentativeEdges[i] );
+        assert( i == 0 || tp.left( holeRepresentativeEdges[i - 1] ) < holeFace ); // the holes' faces are made in their order
         auto mayAddEarlierEdge = [&]
         {
             for ( const auto& item : plan.items )
@@ -1579,8 +1580,6 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
     const auto expectedTotalTris = tp.faceSize() + firstIds.back().faces;
     tp.faceReserve( expectedTotalTris );
     tp.edgeReserve( tp.edgeSize() + 2 * firstIds.back().edges );
-    if ( new2OldMap )
-        new2OldMap->reserve( expectedTotalTris );
 
     // the ids of all plans are made in their order, so the unmarked plans are executed in parallel; the valid faces are updated after the fill
     tp.stopUpdatingValids();
@@ -1623,7 +1622,7 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
             const auto fsz = tp.faceSize();
             const auto uesz = tp.undirectedEdgeSize();
             execute( i, firstIds[i], firstIds[i + 1] );
-            if ( new2OldMap && tp.faceSize() > fsz )
+            if ( new2OldMap )
                 new2OldMap->autoResizeSet( FaceId( fsz ), tp.faceSize() - fsz, oldFaces[i] );
             if ( new2oldEdgesMap )
                 for ( auto ue = uesz; ue < tp.undirectedEdgeSize(); ++ue )

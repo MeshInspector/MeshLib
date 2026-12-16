@@ -1562,6 +1562,7 @@ TEST( MRMesh, CutMeshRemadePlanMaps )
         checkSquareCutMaps( cut, new2Olds[oneThread], new2OldEdges[oneThread] );
     }
     EXPECT_TRUE( cuts[0] == cuts[1] );
+    EXPECT_TRUE( cuts[0].topology.edgePerFace() == cuts[1].topology.edgePerFace() && cuts[0].topology.edgePerVertex() == cuts[1].topology.edgePerVertex() );
     EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
     EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
 }

@@ -89,8 +89,8 @@ enum class WindowSystem
 /// On Windows and macOS usually returns WindowSystem::OsNative.
 MRVIEWER_API WindowSystem getWindowSystem();
 
-/// On X11, makes window managers keep \p window above \p parent (and usually minimize them together).
-/// Call it before \p window is shown. Does nothing on other window systems.
+/// (Linux only) On X11, makes window managers keep \p window above \p parent (and usually minimize them together).
+/// Call it before \p window is shown. Does nothing on other platforms and window systems.
 MRVIEWER_API void setX11ParentWindow( GLFWwindow* window, GLFWwindow* parent );
 
 } //namespace MR

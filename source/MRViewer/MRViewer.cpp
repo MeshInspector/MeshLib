@@ -266,9 +266,13 @@ static void glfw_cursor_enter_callback( GLFWwindow* /*window*/, int entered )
     } );
 }
 
-void glfw_window_create( GLFWwindow* /*window*/ )
+void glfw_window_create( GLFWwindow* window )
 {
-    MR::getViewerInstance().windowCreated_ = true;
+    auto& viewer = MR::getViewerInstance();
+    viewer.windowCreated_ = true;
+    // ImGui's GLFW backend ignores ImGuiViewport::ParentViewportId,
+    // so on X11 a click in the main window would raise it above the secondary ones
+    MR::setX11ParentWindow( window, viewer.window );
 }
 
 #ifndef __EMSCRIPTEN__

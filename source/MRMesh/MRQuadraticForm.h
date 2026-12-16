@@ -33,21 +33,22 @@ struct QuadraticForm
 };
 
 /// given two quadratic forms with points where they reach minima,
-/// computes sum quadratic form and the point where it reaches minimum
+/// computes only the minimal value of the sum quadratic form; faster than finding the point of the minimum and evaluating the sum there
 /// \related QuadraticForm
 template <typename V>
-[[nodiscard]] MRMESH_API std::pair< QuadraticForm<V>, V > sum(
+[[nodiscard]] MRMESH_API typename V::ValueType sumMinValue(
     const QuadraticForm<V> & q0, const V & x0,
-    const QuadraticForm<V> & q1, const V & x1, 
+    const QuadraticForm<V> & q1, const V & x1,
     bool minAmong01 = false ); ///< if true then the minimum is selected only between points x0 and x1
 
 /// given two quadratic forms with points where they reach minima,
-/// computes only the minimal value of the sum quadratic form, faster than sum( q0, x0, q1, x1 ).first.c
+/// computes only the point where the sum quadratic form reaches minimum; pass it in sumAt() to get the sum quadratic form
 /// \related QuadraticForm
-template <typename T>
-[[nodiscard]] MRMESH_API T sumMinValue(
-    const QuadraticForm3<T> & q0, const Vector3<T> & x0,
-    const QuadraticForm3<T> & q1, const Vector3<T> & x1 );
+template <typename V>
+[[nodiscard]] MRMESH_API V sumMinArg(
+    const QuadraticForm<V> & q0, const V & x0,
+    const QuadraticForm<V> & q1, const V & x1,
+    bool minAmong01 = false ); ///< if true then the minimum is selected only between points x0 and x1
 
 /// given two quadratic forms with points where they reach minima,
 /// computes sum quadratic form and the point (pos)
@@ -57,5 +58,14 @@ template <typename V>
     const QuadraticForm<V> & q0, const V & x0,
     const QuadraticForm<V> & q1, const V & x1,
     const V & pos );
+
+/// given two quadratic forms with points where they reach minima,
+/// computes sum quadratic form and the point where it reaches minimum
+/// \related QuadraticForm
+template <typename V>
+[[deprecated( "Use sumMinValue(), or sumMinArg() and sumAt()" )]] [[nodiscard]] MRMESH_API std::pair< QuadraticForm<V>, V > sum(
+    const QuadraticForm<V> & q0, const V & x0,
+    const QuadraticForm<V> & q1, const V & x1,
+    bool minAmong01 = false ); ///< if true then the minimum is selected only between points x0 and x1
 
 } // namespace MR

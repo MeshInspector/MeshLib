@@ -30,7 +30,8 @@ static void testSumTwoPlanes( T maxDist, T maxCost )
             QuadraticForm<V> q0, q1;
             q0.addDistToPlane( rot * V( 0, 0, 1 ) );
             q1.addDistToPlane( ( rot * V( std::sin( theta ), 0, std::cos( theta ) ) ).normalized() );
-            const auto [q2, x2] = sum( q0, x0, q1, x1 );
+            const auto x2 = sumMinArg( q0, x0, q1, x1 );
+            const auto q2 = sumAt( q0, x0, q1, x1, x2 );
             EXPECT_LT( ( x2 - x1 ).length(), maxDist );
             EXPECT_LT( q2.c, maxCost );
             EXPECT_LT( sumMinValue( q0, x0, q1, x1 ), maxCost );
@@ -69,9 +70,44 @@ static void testSumMinValue( T tolerance )
         q1.addDistToLine( rot * V( 0, T( 0.6 ), T( 0.8 ) ) );
         q1.addDistToOrigin( T( 0.02 ) );
         q1.c = T( 0.25 );
-        const auto c = sum( q0, x0, q1, x1 ).first.c;
-        EXPECT_GT( c, T( 0.76 ) ); // the minimum is not only q0.c + q1.c
-        EXPECT_NEAR( sumMinValue( q0, x0, q1, x1 ), c, tolerance );
+        for ( bool minAmong01 : { false, true } )
+        {
+            const auto c = sumAt( q0, x0, q1, x1, sumMinArg( q0, x0, q1, x1, minAmong01 ) ).c;
+            EXPECT_GT( c, T( 0.76 ) ); // the minimum is not only q0.c + q1.c
+            EXPECT_NEAR( sumMinValue( q0, x0, q1, x1, minAmong01 ), c, tolerance );
+        }
+    }
+}
+
+// the same in 2D: two parallel lines, then not-degenerate forms
+template <typename T>
+static void testSumMinValue2( T tolerance )
+{
+    using V = Vector2<T>;
+    for ( int k = 0; k < 50; ++k )
+    {
+        const T a = T( 0.37 ) * k;
+        const V dir( std::cos( a ), std::sin( a ) ), norm( -dir.y, dir.x );
+        const V x0 = V( T( 12.3 ), T( -45.6 ) ) + T( k ) * V( 1, 1 );
+        const V x1 = x0 + dir + T( 0.2 ) * norm;
+
+        QuadraticForm2<T> q0, q1;
+        EXPECT_EQ( sumMinValue( q0, x0, q1, x1 ), 0 );
+
+        q0.addDistToLine( dir );
+        q1.addDistToLine( dir );
+        EXPECT_NEAR( sumMinValue( q0, x0, q1, x1 ), 0.02, tolerance );
+
+        q0.addDistToLine( T( 0.6 ) * dir + T( 0.8 ) * norm );
+        q0.c = T( 0.5 );
+        q1.addDistToOrigin( T( 0.3 ) );
+        q1.c = T( 0.25 );
+        for ( bool minAmong01 : { false, true } )
+        {
+            const auto c = sumAt( q0, x0, q1, x1, sumMinArg( q0, x0, q1, x1, minAmong01 ) ).c;
+            EXPECT_GT( c, T( 0.76 ) );
+            EXPECT_NEAR( sumMinValue( q0, x0, q1, x1, minAmong01 ), c, tolerance );
+        }
     }
 }
 
@@ -79,6 +115,8 @@ TEST( MRMesh, QuadraticFormSumMinValue )
 {
     testSumMinValue<float>( 1e-5f );
     testSumMinValue<double>( 1e-12 );
+    testSumMinValue2<float>( 1e-5f );
+    testSumMinValue2<double>( 1e-12 );
 }
 
 } //namespace MR

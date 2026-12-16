@@ -26,9 +26,10 @@ TEST(MRMesh, QuadraticForm)
     QuadraticForm3f q0, q1;
     q0.addDistToOrigin( 1 );
     q1.addDistToOrigin( 1 );
-    auto r = sum( q0, Vector3f{0,0,0}, q1, Vector3f{2,0,0} );
+    const Vector3f x0{0,0,0}, x1{2,0,0};
 
-    EXPECT_EQ( r.second, (Vector3f{1,0,0}) );
+    EXPECT_EQ( sumMinArg( q0, x0, q1, x1 ), (Vector3f{1,0,0}) );
+    EXPECT_EQ( sumMinValue( q0, x0, q1, x1 ), 2 );
 }
 
 } //namespace MR

@@ -142,10 +142,15 @@ TEST( MRMesh, MeshDecimateTetrahedron )
         Mesh mesh = Mesh::fromTriangles( pts, { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 0_v, 3_v, 2_v }, { 1_v, 2_v, 3_v } } );
         const DecimateSettings settings{ .maxError = 0.03f * ( 1 + i % 10 ) };
         const auto forms = computeFormsAtVertices( mesh, settings.stabilizer, settings.angleWeightedDistToPlane );
-        auto collapse = [&]( int a, int b ) { return sum( forms[VertId( a )], pts[VertId( a )], forms[VertId( b )], pts[VertId( b )] ); };
+        auto collapse = [&]( int a, int b )
+        {
+            const VertId va( a ), vb( b );
+            const auto pos = sumMinArg( forms[va], pts[va], forms[vb], pts[vb] );
+            return std::make_pair( sumAt( forms[va], pts[va], forms[vb], pts[vb], pos ), pos );
+        };
         const auto [q01, p01] = collapse( 0, 1 );
         const auto [q23, p23] = collapse( 2, 3 );
-        const float errSq = sum( q01, p01, q23, p23 ).first.c, maxErrSq = sqr( settings.maxError );
+        const float errSq = sumMinValue( q01, p01, q23, p23 ), maxErrSq = sqr( settings.maxError );
         if ( std::abs( errSq - maxErrSq ) <= 1e-3f * maxErrSq )
             continue; // the decimator may sum the forms in another order, so the rounding can decide such case
         const bool small = errSq <= maxErrSq;

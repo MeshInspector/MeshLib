@@ -1,5 +1,5 @@
 #include "MRQuadraticForm.h"
-#include "MRPch/MRSuppressWarning.h"
+#include "MRMacros.h"
 #include <algorithm>
 #include <limits>
 #include <type_traits>
@@ -10,53 +10,99 @@ namespace MR
 namespace
 {
 
+// all computations are in double even for float forms
 template <typename V>
 using VectorD = std::conditional_t<V::elements == 3, Vector3d, Vector2d>;
 
-// computes b^T A^-1 b by the decomposition A = L D L^T as the sum of y_i^2 / d_i, where L y = b;
-// the pivots d_i not greater than minPivot are only rounding errors of a singular matrix, and b must be orthogonal to its null space
-double inverseEval( const SymMatrix2d & A, const Vector2d & b, double minPivot )
+template <typename V>
+struct SumMin
 {
-    double res = 0;
-    double yy = A.yy;
-    double y = b.y;
-    if ( A.xx > minPivot )
+    double value; // the minimum of the sum, without q0.c and q1.c
+    VectorD<V> shift; // the point of the minimum relative to the center of x0 and x1
+};
+
+// not inlined, so that sum, sumMinValue and sumMinArg execute the same instructions and return exactly equal numbers:
+// otherwise the compiler could fuse multiplications and additions differently in each of them
+template <typename V>
+MR_NO_INLINE SumMin<V> findSumMin( const QuadraticForm<V> & q0, const V & x0, const QuadraticForm<V> & q1, const V & x1 )
+{
+    using T = typename V::ValueType;
+    using VD = VectorD<V>;
+    using SMD = typename VD::SymMatrixType;
+    const auto A0 = SMD( q0.A );
+    const auto A1 = SMD( q1.A );
+    const auto A = A0 + A1;
+    const auto h = 0.5 * ( VD( x0 ) - VD( x1 ) );
+    const auto a0h = A0 * h;
+    const auto a1h = A1 * h;
+    const auto b = a0h - a1h;
+
+    // the minimum is ( h - shift )^T A0 ( h - shift ) + ( h + shift )^T A1 ( h + shift ) = h^T A h - 2 b^T shift + shift^T A shift
+    SumMin<V> res;
+    res.value = dot( h, a0h + a1h );
+    if constexpr ( std::is_same_v<T, float> )
     {
-        const auto r = 1 / A.xx;
-        const auto ly = A.xy * r;
-        res += b.x * b.x * r;
-        yy -= ly * A.xy;
-        y -= ly * b.x;
+        // b is orthogonal to the null space of A (the intersection of those of A0 and A1), so a small regularization
+        // does not move the point along it, but it stops the point from running away along directions whose eigenvalues are float rounding errors
+        const auto eps = 8 * double( std::numeric_limits<T>::epsilon() ) * A.trace();
+        const auto regA = A + SMD::diagonal( eps );
+        if ( const auto det = regA.det(); det > 0 )
+            res.shift = ( 1 / det ) * ( regA.inverse( 1 ) * b ); // faster than regA.inverse() * b
+        res.value -= dot( res.shift, b + eps * res.shift ); // since A shift = b - eps * shift
     }
-    if ( yy > minPivot )
-        res += y * y / yy;
+    else
+    {
+        res.shift = A.pseudoinverse() * b;
+        res.value += dot( res.shift, A * res.shift - 2.0 * b );
+    }
+    res.value = std::max( res.value, 0.0 );
     return res;
 }
 
-double inverseEval( const SymMatrix3d & A, const Vector3d & b, double minPivot )
+template <typename V>
+typename V::ValueType totalMinValue( const SumMin<V> & m, const QuadraticForm<V> & q0, const QuadraticForm<V> & q1 )
 {
-    double res = 0;
-    SymMatrix2d A1;
-    A1.xx = A.yy;
-    A1.xy = A.yz;
-    A1.yy = A.zz;
-    Vector2d b1( b.y, b.z );
-    if ( A.xx > minPivot )
-    {
-        const auto r = 1 / A.xx;
-        const auto ly = A.xy * r;
-        const auto lz = A.xz * r;
-        res += b.x * b.x * r;
-        A1.xx -= ly * A.xy;
-        A1.xy -= ly * A.xz;
-        A1.yy -= lz * A.xz;
-        b1.x -= ly * b.x;
-        b1.y -= lz * b.x;
-    }
-    return res + inverseEval( A1, b1, minPivot );
+    return typename V::ValueType( m.value + ( double( q0.c ) + double( q1.c ) ) );
+}
+
+template <typename V>
+V totalMinArg( const SumMin<V> & m, const V & x0, const V & x1 )
+{
+    using VD = VectorD<V>;
+    return V( 0.5 * ( VD( x0 ) + VD( x1 ) ) + m.shift );
+}
+
+// returns the values of the sum in x0 and in x1
+template <typename V>
+MR_NO_INLINE std::pair<typename V::ValueType, typename V::ValueType> sumIn01( const QuadraticForm<V> & q0, const V & x0, const QuadraticForm<V> & q1, const V & x1 )
+{
+    return { q0.c + q1.eval( x0 - x1 ), q0.eval( x0 - x1 ) + q1.c };
 }
 
 } // anonymous namespace
+
+template <typename V>
+std::pair< QuadraticForm<V>, V > sum(
+    const QuadraticForm<V> & q0, const V & x0,
+    const QuadraticForm<V> & q1, const V & x1,
+    bool minAmong01 )
+{
+    std::pair< QuadraticForm<V>, V > res;
+    res.first.A = q0.A + q1.A;
+    if ( minAmong01 )
+    {
+        const auto [c0, c1] = sumIn01( q0, x0, q1, x1 );
+        res.first.c = c0 <= c1 ? c0 : c1;
+        res.second = c0 <= c1 ? x0 : x1;
+    }
+    else
+    {
+        const auto m = findSumMin( q0, x0, q1, x1 );
+        res.first.c = totalMinValue( m, q0, q1 );
+        res.second = totalMinArg( m, x0, x1 );
+    }
+    return res;
+}
 
 template <typename V>
 typename V::ValueType sumMinValue(
@@ -64,23 +110,12 @@ typename V::ValueType sumMinValue(
     const QuadraticForm<V> & q1, const V & x1,
     bool minAmong01 )
 {
-    using T = typename V::ValueType;
     if ( minAmong01 )
-        return std::min( q0.c + q1.eval( x0 - x1 ), q0.eval( x0 - x1 ) + q1.c );
-
-    // with A = A0 + A1, h = ( x0 - x1 ) / 2, b = ( A0 - A1 ) * h, the minimum is c0 + c1 + h^T A h - b^T A^-1 b;
-    // in double even for float forms, since the last two terms nearly cancel each other if the minimum is small
-    using VD = VectorD<V>;
-    using SMD = typename VD::SymMatrixType;
-    const auto A0 = SMD( q0.A );
-    const auto A1 = SMD( q1.A );
-    const auto h = 0.5 * ( VD( x0 ) - VD( x1 ) );
-    const auto a0h = A0 * h;
-    const auto a1h = A1 * h;
-    const auto A = A0 + A1;
-    const auto minPivot = 8 * double( std::numeric_limits<T>::epsilon() ) * A.trace();
-    const auto res = dot( h, a0h + a1h ) - inverseEval( A, a0h - a1h, minPivot );
-    return T( std::max( res, 0.0 ) + double( q0.c ) + double( q1.c ) );
+    {
+        const auto [c0, c1] = sumIn01( q0, x0, q1, x1 );
+        return c0 <= c1 ? c0 : c1;
+    }
+    return totalMinValue( findSumMin( q0, x0, q1, x1 ), q0, q1 );
 }
 
 template <typename V>
@@ -89,26 +124,12 @@ V sumMinArg(
     const QuadraticForm<V> & q1, const V & x1,
     bool minAmong01 )
 {
-    using T = typename V::ValueType;
     if ( minAmong01 )
-        return q0.c + q1.eval( x0 - x1 ) <= q0.eval( x0 - x1 ) + q1.c ? x0 : x1;
-
-    const auto sumA = q0.A + q1.A;
-    const auto center = T(0.5) * ( x0 + x1 );
-    const auto b = q0.A * ( x0 - center ) + q1.A * ( x1 - center );
-    if constexpr ( std::is_same_v<T, float> )
     {
-        // b is orthogonal to the null space of sumA (the intersection of those of q0.A and q1.A), so a small regularization
-        // does not move the result along it, but it stops the result from running away along directions whose eigenvalues are float rounding errors;
-        // solved in double, since the regularized matrix is too ill-conditioned for a float inverse
-        using VD = VectorD<V>;
-        using SMD = typename VD::SymMatrixType;
-        auto A = SMD( sumA );
-        A += SMD::diagonal( 8 * std::numeric_limits<T>::epsilon() * A.trace() );
-        return V( A.inverse() * VD( b ) ) + center;
+        const auto [c0, c1] = sumIn01( q0, x0, q1, x1 );
+        return c0 <= c1 ? x0 : x1;
     }
-    else
-        return sumA.pseudoinverse() * b + center;
+    return totalMinArg( findSumMin( q0, x0, q1, x1 ), x0, x1 );
 }
 
 template <typename V>
@@ -123,15 +144,10 @@ QuadraticForm<V> sumAt(
     return q2;
 }
 
-template <typename V>
-std::pair< QuadraticForm<V>, V > sum(
-    const QuadraticForm<V> & q0, const V & x0,
-    const QuadraticForm<V> & q1, const V & x1,
-    bool minAmong01 )
-{
-    const auto pos = sumMinArg( q0, x0, q1, x1, minAmong01 );
-    return { sumAt( q0, x0, q1, x1, pos ), pos };
-}
+template MRMESH_API std::pair< QuadraticForm<Vector2<float>>, Vector2<float> > sum( const QuadraticForm<Vector2<float>> & q0, const Vector2<float> & x0, const QuadraticForm<Vector2<float>> & q1, const Vector2<float> & x1, bool minAmong01 );
+template MRMESH_API std::pair< QuadraticForm<Vector2<double>>, Vector2<double> > sum( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, bool minAmong01 );
+template MRMESH_API std::pair< QuadraticForm<Vector3<float>>, Vector3<float> > sum( const QuadraticForm<Vector3<float>> & q0, const Vector3<float> & x0, const QuadraticForm<Vector3<float>> & q1, const Vector3<float> & x1, bool minAmong01 );
+template MRMESH_API std::pair< QuadraticForm<Vector3<double>>, Vector3<double> > sum( const QuadraticForm<Vector3<double>> & q0, const Vector3<double> & x0, const QuadraticForm<Vector3<double>> & q1, const Vector3<double> & x1, bool minAmong01 );
 
 template MRMESH_API float sumMinValue( const QuadraticForm<Vector2<float>> & q0, const Vector2<float> & x0, const QuadraticForm<Vector2<float>> & q1, const Vector2<float> & x1, bool minAmong01 );
 template MRMESH_API double sumMinValue( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, bool minAmong01 );
@@ -147,13 +163,5 @@ template MRMESH_API QuadraticForm<Vector2<float>> sumAt( const QuadraticForm<Vec
 template MRMESH_API QuadraticForm<Vector2<double>> sumAt( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, const Vector2<double> & pos );
 template MRMESH_API QuadraticForm<Vector3<float>> sumAt( const QuadraticForm<Vector3<float>> & q0, const Vector3<float> & x0, const QuadraticForm<Vector3<float>> & q1, const Vector3<float> & x1, const Vector3<float> & pos );
 template MRMESH_API QuadraticForm<Vector3<double>> sumAt( const QuadraticForm<Vector3<double>> & q0, const Vector3<double> & x0, const QuadraticForm<Vector3<double>> & q1, const Vector3<double> & x1, const Vector3<double> & pos );
-
-MR_SUPPRESS_WARNING_PUSH
-MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
-template MRMESH_API std::pair< QuadraticForm<Vector2<float>>, Vector2<float> > sum( const QuadraticForm<Vector2<float>> & q0, const Vector2<float> & x0, const QuadraticForm<Vector2<float>> & q1, const Vector2<float> & x1, bool minAmong01 );
-template MRMESH_API std::pair< QuadraticForm<Vector2<double>>, Vector2<double> > sum( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, bool minAmong01 );
-template MRMESH_API std::pair< QuadraticForm<Vector3<float>>, Vector3<float> > sum( const QuadraticForm<Vector3<float>> & q0, const Vector3<float> & x0, const QuadraticForm<Vector3<float>> & q1, const Vector3<float> & x1, bool minAmong01 );
-template MRMESH_API std::pair< QuadraticForm<Vector3<double>>, Vector3<double> > sum( const QuadraticForm<Vector3<double>> & q0, const Vector3<double> & x0, const QuadraticForm<Vector3<double>> & q1, const Vector3<double> & x1, bool minAmong01 );
-MR_SUPPRESS_WARNING_POP
 
 } //namespace MR

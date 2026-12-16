@@ -75,8 +75,7 @@ private:
     class EdgeMetricCalc;
 
     void initializeQueue_();
-    std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue,
-        V * outCollapsePos = nullptr ) const; ///< receives the position from settings_.adjustCollapse, and not written without it
+    std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, QuadraticForm<V> * outCollapseForm = nullptr, V * outCollapsePos = nullptr ) const;
     void addInQueueIfMissing_( UndirectedEdgeId ue );
     VertId collapse_( EdgeId edgeToCollapse, const V & collapsePos );
 };
@@ -190,29 +189,40 @@ void PolylineDecimator<V>::initializeQueue_()
 }
 
 template<typename V>
-auto PolylineDecimator<V>::computeQueueElement_( UndirectedEdgeId ue, V * outCollapsePos ) const -> std::optional<QueueElement>
+auto PolylineDecimator<V>::computeQueueElement_( UndirectedEdgeId ue, QuadraticForm<V> * outCollapseForm, V * outCollapsePos ) const -> std::optional<QueueElement>
 {
     EdgeId e{ ue };
     const auto o = polyline_.topology.org( e );
     const auto d = polyline_.topology.org( e.sym() );
     const auto po = polyline_.points[o];
     const auto pd = polyline_.points[d];
+    QuadraticForm<V> qf; // without outputs and adjustCollapse only qf.c is computed
+    V pos;
+    if ( outCollapseForm || outCollapsePos || settings_.adjustCollapse )
+        std::tie( qf, pos ) = sum( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
+    else
+        qf.c = sumMinValue( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
 
     QueueElement res;
     res.uedgeId = ue;
+    res.c = qf.c;
+
     if ( settings_.adjustCollapse )
     {
-        auto pos = sumMinArg( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
-        res.c = sumAt( vertForms_[o], po, vertForms_[d], pd, pos ).c;
+        const auto pos0 = pos;
         settings_.adjustCollapse( ue, res.c, pos );
-        if ( outCollapsePos )
-            *outCollapsePos = pos;
+        if ( res.c > maxErrorSq_ )
+            return {};
+        if ( outCollapseForm && pos != pos0 )
+            qf.c = vertForms_[o].eval( po - pos ) + vertForms_[d].eval( pd - pos );
     }
-    else
-        res.c = sumMinValue( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
-
-    if ( res.c > maxErrorSq_ )
+    else if ( res.c > maxErrorSq_ )
         return {};
+
+    if ( outCollapseForm )
+        *outCollapseForm = qf;
+    if ( outCollapsePos )
+        *outCollapsePos = pos;
     return res;
 }
 
@@ -312,8 +322,9 @@ DecimatePolylineResult PolylineDecimator<V>::run()
             continue;
         }
 
+        QuadraticForm<V> collapseForm;
         V collapsePos;
-        auto qe = computeQueueElement_( topQE.uedgeId, &collapsePos );
+        auto qe = computeQueueElement_( topQE.uedgeId, &collapseForm, &collapsePos );
         if ( !qe )
         {
             presentInQueue_.reset( topQE.uedgeId );
@@ -327,13 +338,7 @@ DecimatePolylineResult PolylineDecimator<V>::run()
         }
 
         presentInQueue_.reset( topQE.uedgeId );
-        const EdgeId topEdge( topQE.uedgeId );
-        const auto o = polyline_.topology.org( topEdge );
-        const auto d = polyline_.topology.org( topEdge.sym() );
-        if ( !settings_.adjustCollapse )
-            collapsePos = sumMinArg( vertForms_[o], polyline_.points[o], vertForms_[d], polyline_.points[d], !settings_.optimizeVertexPos );
-        const auto collapseForm = sumAt( vertForms_[o], polyline_.points[o], vertForms_[d], polyline_.points[d], collapsePos );
-        VertId collapseVert = collapse_( topEdge, collapsePos );
+        VertId collapseVert = collapse_( topQE.uedgeId, collapsePos );
         if ( !collapseVert )
             continue;
 

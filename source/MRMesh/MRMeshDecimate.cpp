@@ -123,16 +123,8 @@ private:
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
-
-    /// returns whether the origin and the destination of the edge must keep their positions in its collapse
-    std::pair<bool, bool> fixedEnds_( UndirectedEdgeId ue ) const;
-
-    /// returns the position for the collapse of the edge by given operation, before settings_.adjustCollapse;
-    /// at least one end of the edge must be not fixed
-    Vector3f collapsePos_( UndirectedEdgeId ue, EdgeOp op ) const;
-
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
-        Vector3f * outCollapsePos = nullptr ) const; ///< receives the position from settings_.adjustCollapse, and not written without it
+        QuadraticForm3f * outCollapseForm = nullptr, Vector3f * outCollapsePos = nullptr ) const;
 
     /// adds given edge in the queue if it was missing there;
     /// returns true only if the edge was already in queue with probably outdated error
@@ -609,33 +601,8 @@ QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3
     return sumAt( vo, po, vd, pd, collapsePos );
 }
 
-std::pair<bool, bool> MeshDecimator::fixedEnds_( UndirectedEdgeId ue ) const
-{
-    if ( settings_.touchBdVerts // if boundary vertices can be moved ...
-        || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
-        return { false, false };
-    return { pBdVerts_->test( mesh_.topology.org( ue ) ), pBdVerts_->test( mesh_.topology.dest( ue ) ) };
-}
-
-Vector3f MeshDecimator::collapsePos_( UndirectedEdgeId ue, EdgeOp op ) const
-{
-    const auto o = mesh_.topology.org( ue );
-    const auto d = mesh_.topology.dest( ue );
-    const auto po = mesh_.points[o];
-    const auto pd = mesh_.points[d];
-    const auto [bdO, bdD] = fixedEnds_( ue );
-    assert( !( bdO && bdD ) );
-    if ( bdO )
-        return po;
-    if ( bdD )
-        return pd;
-    const auto pos = sumMinArg( (*pVertForms_)[o], po, (*pVertForms_)[d], pd, op != EdgeOp::CollapseOptPos );
-    if ( op == EdgeOp::CollapseOtherEnd )
-        return pos == po ? pd : po;
-    return pos;
-}
-
-auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op, Vector3f * outCollapsePos ) const -> std::optional<QueueElement>
+auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
+    QuadraticForm3f * outCollapseForm, Vector3f * outCollapsePos ) const -> std::optional<QueueElement>
 {
     EdgeId e{ ue };
     const auto o = mesh_.topology.org( e );
@@ -677,29 +644,45 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op, Vector
             return res();
     }
 
-    const auto fixedEnds = fixedEnds_( ue );
-    const bool bdO = fixedEnds.first, bdD = fixedEnds.second;
-    if ( ( bdO || bdD ) && op == EdgeOp::CollapseOtherEnd )
-        return {}; // only one end can be kept, and the collapse in it failed
-
-    auto errorSqAt = [&]( const Vector3f & x ) { return vo.eval( po - x ) + vd.eval( pd - x ); };
-    float collapseErrorSq = FLT_MAX;
-    Vector3f pos; // computed only if it is necessary, since sumMinValue is faster
-    if ( !( bdO && bdD ) )
+    QuadraticForm3f qf; // without outputs and adjustCollapse only qf.c is computed
+    Vector3f pos;
+    const bool onlyError = !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse && op != EdgeOp::CollapseOtherEnd;
+    auto computeSum = [&]
     {
-        if ( bdO || bdD || op == EdgeOp::CollapseOtherEnd || settings_.adjustCollapse )
-        {
-            pos = collapsePos_( ue, op );
-            collapseErrorSq = errorSqAt( pos );
-        }
+        const bool minAmongEnds = op != EdgeOp::CollapseOptPos;
+        if ( onlyError )
+            qf.c = sumMinValue( vo, po, vd, pd, minAmongEnds );
         else
-            collapseErrorSq = sumMinValue( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, minAmongEnds );
+    };
+    bool bdO = false, bdD = false; // fixed ends
+    if ( settings_.touchBdVerts // if boundary vertices can be moved ...
+        || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
+    {
+        computeSum();
     }
+    else
+    {
+        bdO = pBdVerts_->test( o );
+        bdD = pBdVerts_->test( d );
+        if ( ( bdO || bdD ) && op == EdgeOp::CollapseOtherEnd )
+            return {}; // only one end can be kept, and the collapse in it failed
+        if ( bdO && bdD )
+            qf.c = FLT_MAX;
+        else if ( bdO )
+            qf = sumAt( vo, po, vd, pd, pos = po );
+        else if ( bdD )
+            qf = sumAt( vo, po, vd, pd, pos = pd );
+        else
+            computeSum();
+    }
+    if ( op == EdgeOp::CollapseOtherEnd )
+        qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );
 
     if ( settings_.strategy == DecimateStrategy::MinimizeError )
     {
         const bool collapsible = ( po - pd ).lengthSq() <= maxCollapsibleEdgeLenSq_;
-        if ( earlyReturn( collapsible ? collapseErrorSq : FLT_MAX ) )
+        if ( earlyReturn( collapsible ? qf.c : FLT_MAX ) )
             return res();
         if ( !collapsible )
             return {}; // a too long edge can only be flipped
@@ -717,16 +700,19 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op, Vector
         if ( resC > maxKeySq_ )
             return {};
         if ( pos != pos0 )
-            collapseErrorSq = errorSqAt( pos );
-        if ( outCollapsePos )
-            *outCollapsePos = pos;
+            qf.c = vo.eval( po - pos ) + vd.eval( pd - pos );
     }
-    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && collapseErrorSq > maxErrorSq_ )
+    if ( settings_.strategy == DecimateStrategy::ShortestEdgeFirst && qf.c > maxErrorSq_ )
         return {};
 
     // without error (planar parts without stabilizer) shorter edges go first: their order by edge id makes many failing collapses
     if ( resC == 0 && settings_.strategy == DecimateStrategy::MinimizeError )
         resC = -1 / std::max( ( po - pd ).lengthSq(), FLT_MIN );
+
+    if ( outCollapseForm )
+        *outCollapseForm = qf;
+    if ( outCollapsePos )
+        *outCollapsePos = pos;
 
     return res();
 }
@@ -1080,13 +1066,10 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
     // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
     const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
-    const auto p01 = sumMinArg( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
-    const auto q01 = sumAt( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]], p01 );
-    const auto p23 = sumMinArg( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
-    const auto q23 = sumAt( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]], p23 );
-    const auto pos0 = sumMinArg( q01, p01, q23, p23 );
-    const auto q = sumAt( q01, p01, q23, p23, pos0 );
-    auto pos = pos0;
+    const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
+    const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
+    auto [q, pos] = sum( q01, p01, q23, p23 );
+    const auto pos0 = pos;
     float maxLenSq = 0;
     for ( EdgeId x : es )
         maxLenSq = std::max( maxLenSq, mesh_.edgeLengthSq( x ) );
@@ -1237,8 +1220,9 @@ DecimateResult MeshDecimator::run()
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
 
+        QuadraticForm3f collapseForm;
         Vector3f collapsePos;
-        auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapsePos );
+        auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         if ( !qe )
         {
             queue_.pop( path );
@@ -1267,9 +1251,6 @@ DecimateResult MeshDecimator::run()
         else
         {
             // edge collapse
-            if ( !settings_.adjustCollapse )
-                collapsePos = collapsePos_( ue, topQE.edgeOp() );
-            auto collapseForm = collapseForm_( ue, collapsePos );
             auto canCollapseRes = canCollapse_( ue, collapsePos );
             if ( canCollapseRes.status == CollapseStatus::Tetrahedron )
             {

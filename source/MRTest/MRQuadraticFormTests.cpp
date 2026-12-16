@@ -30,11 +30,11 @@ static void testSumTwoPlanes( T maxDist, T maxCost )
             QuadraticForm<V> q0, q1;
             q0.addDistToPlane( rot * V( 0, 0, 1 ) );
             q1.addDistToPlane( ( rot * V( std::sin( theta ), 0, std::cos( theta ) ) ).normalized() );
-            const auto x2 = sumMinArg( q0, x0, q1, x1 );
-            const auto q2 = sumAt( q0, x0, q1, x1, x2 );
+            const auto [q2, x2] = sum( q0, x0, q1, x1 );
             EXPECT_LT( ( x2 - x1 ).length(), maxDist );
             EXPECT_LT( q2.c, maxCost );
-            EXPECT_LT( sumMinValue( q0, x0, q1, x1 ), maxCost );
+            EXPECT_EQ( sumMinValue( q0, x0, q1, x1 ), q2.c );
+            EXPECT_EQ( sumMinArg( q0, x0, q1, x1 ), x2 );
         }
     }
 }
@@ -72,9 +72,13 @@ static void testSumMinValue( T tolerance )
         q1.c = T( 0.25 );
         for ( bool minAmong01 : { false, true } )
         {
-            const auto c = sumAt( q0, x0, q1, x1, sumMinArg( q0, x0, q1, x1, minAmong01 ) ).c;
+            const auto [q2, x2] = sum( q0, x0, q1, x1, minAmong01 );
+            const auto c = q2.c;
             EXPECT_GT( c, T( 0.76 ) ); // the minimum is not only q0.c + q1.c
-            EXPECT_NEAR( sumMinValue( q0, x0, q1, x1, minAmong01 ), c, tolerance );
+            EXPECT_NEAR( sumAt( q0, x0, q1, x1, x2 ).c, c, tolerance );
+            // exactly the same numbers
+            EXPECT_EQ( sumMinValue( q0, x0, q1, x1, minAmong01 ), c );
+            EXPECT_EQ( sumMinArg( q0, x0, q1, x1, minAmong01 ), x2 );
         }
     }
 }
@@ -104,9 +108,13 @@ static void testSumMinValue2( T tolerance )
         q1.c = T( 0.25 );
         for ( bool minAmong01 : { false, true } )
         {
-            const auto c = sumAt( q0, x0, q1, x1, sumMinArg( q0, x0, q1, x1, minAmong01 ) ).c;
+            const auto [q2, x2] = sum( q0, x0, q1, x1, minAmong01 );
+            const auto c = q2.c;
             EXPECT_GT( c, T( 0.76 ) );
-            EXPECT_NEAR( sumMinValue( q0, x0, q1, x1, minAmong01 ), c, tolerance );
+            EXPECT_NEAR( sumAt( q0, x0, q1, x1, x2 ).c, c, tolerance );
+            // exactly the same numbers
+            EXPECT_EQ( sumMinValue( q0, x0, q1, x1, minAmong01 ), c );
+            EXPECT_EQ( sumMinArg( q0, x0, q1, x1, minAmong01 ), x2 );
         }
     }
 }

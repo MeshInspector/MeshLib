@@ -28,8 +28,10 @@ TEST(MRMesh, QuadraticForm)
     q1.addDistToOrigin( 1 );
     const Vector3f x0{0,0,0}, x1{2,0,0};
 
-    EXPECT_EQ( sumMinArg( q0, x0, q1, x1 ), (Vector3f{1,0,0}) );
-    EXPECT_EQ( sumMinValue( q0, x0, q1, x1 ), 2 );
+    const auto [q, x] = sum( q0, x0, q1, x1 );
+
+    EXPECT_EQ( x, (Vector3f{1,0,0}) );
+    EXPECT_EQ( q.c, 2 );
 }
 
 } //namespace MR

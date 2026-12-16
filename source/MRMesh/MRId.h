@@ -44,12 +44,13 @@ public:
     friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
     friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
+    // U must differ from T: otherwise Clang 17 and older select these also to compare NoDefInit<Id> with Id
     template <typename U>
-    friend bool operator == ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator != ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator < ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -109,11 +110,11 @@ public:
     friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    friend bool operator == ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator != ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator < ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -152,11 +153,11 @@ public:
     friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    friend bool operator == ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator != ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    friend bool operator < ( Id a, Id<U> b ) = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }

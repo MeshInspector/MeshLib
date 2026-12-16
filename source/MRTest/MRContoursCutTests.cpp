@@ -20,6 +20,7 @@
 #include <MRMesh/MRRegularGridMesh.h>
 #include <MRMesh/MRFillContourByGraphCut.h>
 #include <MRMesh/MREdgeMetric.h>
+#include <tbb/global_control.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -925,20 +926,10 @@ OneMeshIntersection onSide( const Mesh& mesh, VertId a, VertId b, float t )
     return { e, mesh.edgePoint( e, t ) };
 }
 
-// cuts the square by the contours, which cross none of one another, and checks that the cut is valid without bad faces and keeps
-// the area, every island is connected, and the maps take every new face, and every new edge inside a triangle, to the triangle it is in
-void checkSquareCut( const Mesh& square, const OneMeshContours& contours )
+// checks that the maps of a cut of the square take every face, and every new edge inside a triangle, to the triangle it is in
+void checkSquareCutMaps( const Mesh& cut, const FaceMap& new2Old, const NewEdgesMap& new2OldEdges )
 {
-    Mesh cut = square;
-    FaceMap new2Old;
-    NewEdgesMap new2OldEdges;
-    const auto res = cutMesh( cut, contours, { .new2OldMap = &new2Old, .new2oldEdgesMap = &new2OldEdges } );
     const auto& tp = cut.topology;
-    EXPECT_TRUE( tp.checkValidity() );
-    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
-    EXPECT_EQ( tp.findNumHoles(), 1 ); // the border of the square
-    EXPECT_EQ( MeshComponents::getNumComponents( cut ), 1 ); // no island is left unconnected
-    EXPECT_NEAR( cut.area(), square.area(), 1e-5 * square.area() );
     auto triangleOf = [] ( const Vector3f& p ) { return p.y < p.x ? 0_f : 1_f; };
     for ( auto f : tp.getValidFaces() )
     {
@@ -952,6 +943,22 @@ void checkSquareCut( const Mesh& square, const OneMeshContours& contours )
             continue; // a part of an old edge, or on the diagonal
         EXPECT_EQ( FaceId( old ), triangleOf( mid ) ) << "edge " << e;
     }
+}
+
+// cuts the square by the contours, which cross none of one another, and checks that the cut is valid without bad faces and keeps
+// the area, every island is connected, and the maps are right
+void checkSquareCut( const Mesh& square, const OneMeshContours& contours )
+{
+    Mesh cut = square;
+    FaceMap new2Old;
+    NewEdgesMap new2OldEdges;
+    const auto res = cutMesh( cut, contours, { .new2OldMap = &new2Old, .new2oldEdgesMap = &new2OldEdges } );
+    EXPECT_TRUE( cut.topology.checkValidity() );
+    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+    EXPECT_EQ( cut.topology.findNumHoles(), 1 ); // the border of the square
+    EXPECT_EQ( MeshComponents::getNumComponents( cut ), 1 ); // no island is left unconnected
+    EXPECT_NEAR( cut.area(), square.area(), 1e-5 * square.area() );
+    checkSquareCutMaps( cut, new2Old, new2OldEdges );
 }
 
 // the box [c.x - hx, c.x + hx] x [c.y - hy, c.y + hy] x [z0, z1]
@@ -1531,6 +1538,31 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
     for ( bool cross : { true, false } )
         check( { viaCorner[0], viaCorner[1],
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
+}
+
+// under force fill, a contour crossing itself in triangle 0_f cuts it into overlapping pieces, so the plan of a piece adds an edge
+// of an earlier one and is made again in order; the maps are right, and one thread (filling without the first ids of the plans) cuts the same
+TEST( MRMesh, CutMeshRemadePlanMaps )
+{
+    const auto square = makeSquareOfTwoTriangles();
+    const OneMeshContours contours{ { .intersections = { onSquareSide( square, 0_v, 1_v, Vector3f( 3, 0, 0 ) ),
+        { 0_f, Vector3f( 5, 3, 0 ) }, { 0_f, Vector3f( 6, 2, 0 ) }, onSquareSide( square, 1_v, 0_v, Vector3f( 2, 0, 0 ) ) } } };
+    Mesh cuts[2];
+    FaceMap new2Olds[2];
+    for ( int oneThread = 0; oneThread < 2; ++oneThread )
+    {
+        std::optional<tbb::global_control> limit;
+        if ( oneThread )
+            limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
+        Mesh& cut = cuts[oneThread] = square;
+        NewEdgesMap new2OldEdges;
+        cutMesh( cut, contours, { .new2OldMap = &new2Olds[oneThread], .forceFillMode = CutMeshParameters::ForceFill::All,
+            .new2oldEdgesMap = &new2OldEdges } );
+        EXPECT_TRUE( cut.topology.checkValidity() );
+        checkSquareCutMaps( cut, new2Olds[oneThread], new2OldEdges );
+    }
+    EXPECT_TRUE( cuts[0] == cuts[1] );
+    EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
 }
 
 namespace

@@ -269,10 +269,14 @@ static void glfw_cursor_enter_callback( GLFWwindow* /*window*/, int entered )
 void glfw_window_create( GLFWwindow* window )
 {
     auto& viewer = MR::getViewerInstance();
-    viewer.windowCreated_ = true;
     // ImGui's GLFW backend ignores ImGuiViewport::ParentViewportId,
     // so on X11 a click in the main window would raise it above the secondary ones
     MR::setX11ParentWindow( window, viewer.window );
+    // tooltips, menus and other popups: otherwise X11 window managers give them the focus, taking it from the window below
+    if ( const auto* viewport = ImGui::FindViewportByPlatformHandle( window ); viewport && ( viewport->Flags & ImGuiViewportFlags_NoFocusOnClick ) )
+        MR::setX11UnmanagedWindow( window );
+    else
+        viewer.windowCreated_ = true; // it can take the focus from the main window
 }
 
 #ifndef __EMSCRIPTEN__
@@ -2076,11 +2080,7 @@ bool Viewer::isMultiViewportAvailable()
 #ifdef __EMSCRIPTEN__
     return false;
 #else
-    // ImGui multi-viewport has unresolved issues with tooltips on X11 (incorrect window class?)
-    // See also:
-    //  - https://github.com/ocornut/imgui/issues/7950
-    //  - https://github.com/ocornut/imgui/issues/8252
-    return !hasScaledFramebuffer_ && getWindowSystem() != WindowSystem::X11;
+    return !hasScaledFramebuffer_;
 #endif
 }
 

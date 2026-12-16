@@ -115,19 +115,39 @@ WindowSystem getWindowSystem()
 #endif
 }
 
+#ifdef __linux__
+// GLFW has already loaded this library; dlsym avoids linking with it
+static void* getX11Symbol( const char* name )
+{
+    static void* const lib = dlopen( "libX11.so.6", RTLD_LAZY | RTLD_LOCAL );
+    return lib ? dlsym( lib, name ) : nullptr;
+}
+// returns typed pointer to the given function of libX11, or nullptr
+#define MR_GET_X11_FUNCTION( func ) ( (decltype( &func ))getX11Symbol( #func ) )
+#endif
+
 void setX11ParentWindow( [[maybe_unused]] GLFWwindow* window, [[maybe_unused]] GLFWwindow* parent )
 {
 #ifdef __linux__
     if ( !window || !parent || getWindowSystem() != WindowSystem::X11 )
         return;
-    // GLFW has already loaded this library; dlsym avoids linking with it
-    static const auto setTransientForHint = [] () -> decltype( &XSetTransientForHint )
-    {
-        void* lib = dlopen( "libX11.so.6", RTLD_LAZY | RTLD_LOCAL );
-        return lib ? (decltype( &XSetTransientForHint ))dlsym( lib, "XSetTransientForHint" ) : nullptr;
-    }();
+    static const auto setTransientForHint = MR_GET_X11_FUNCTION( XSetTransientForHint );
     if ( setTransientForHint )
         setTransientForHint( glfwGetX11Display(), glfwGetX11Window( window ), glfwGetX11Window( parent ) );
+#endif
+}
+
+void setX11UnmanagedWindow( [[maybe_unused]] GLFWwindow* window )
+{
+#ifdef __linux__
+    if ( !window || getWindowSystem() != WindowSystem::X11 )
+        return;
+    static const auto changeWindowAttributes = MR_GET_X11_FUNCTION( XChangeWindowAttributes );
+    if ( !changeWindowAttributes )
+        return;
+    XSetWindowAttributes attributes{};
+    attributes.override_redirect = True;
+    changeWindowAttributes( glfwGetX11Display(), glfwGetX11Window( window ), CWOverrideRedirect, &attributes );
 #endif
 }
 

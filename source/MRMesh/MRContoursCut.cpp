@@ -1487,9 +1487,9 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
     return res;
 }
 
-/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads,
-/// in parallel with the same new edges, faces and vertices, but for a plan made again as a trivial fill, whose extra edges and faces are made
-/// after all others; the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i (none without maps)
+/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads in parallel
+/// with the same new edges, faces and vertices, except that a plan made again which needs more edges and faces (a trivial fill, or a pinched hole first
+/// planned by lobes) gets its extra ones after all others; the holes' faces are made in their order; oldFaces[i] is the old face of hole i (empty without maps)
 void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
@@ -1526,20 +1526,23 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
         assert( tp.faceSize() == expectedTotalTris );
         return;
     }
+    if ( holeRepresentativeEdges.empty() )
+        return;
 
+    const auto firstHoleFace = tp.left( holeRepresentativeEdges.front() );
     // negative numTris: execute in order (a trivial fill, or a plan that may add an edge of the mesh or between two vertices of an earlier hole)
     auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [&] ( size_t i, HoleFillPlan& plan )
     {
-        const auto firstHoleFace = tp.left( holeRepresentativeEdges.front() );
         const auto holeFace = tp.left( holeRepresentativeEdges[i] );
         auto mayAddEarlierEdge = [&]
         {
             for ( const auto& item : plan.items )
             {
                 const auto b = holeEdgeWithSameOrg( plan, item.edgeCode2 );
+                const auto bOrg = tp.org( b );
                 for ( auto x : orgRing( tp, holeEdgeWithSameOrg( plan, item.edgeCode1 ) ) )
                 {
-                    if ( tp.dest( x ) == tp.org( b ) )
+                    if ( tp.dest( x ) == bOrg )
                         return true;
                     const auto f = tp.left( x );
                     if ( f >= firstHoleFace && f < holeFace )
@@ -1562,34 +1565,32 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
         return Ids{ plan.items.empty() && numTris > 1 ? numTris : int( plan.items.size() ), numTris - 1 };
     };
     const UndirectedEdgeId firstEdge( tp.undirectedEdgeSize() );
-    Vector<Ids, size_t> firstIds( fillPlans.size() ); // of every plan
-    Ids total;
+    Vector<Ids, size_t> firstIds( fillPlans.size() + 1 ); // of every plan, and the totals after them
     size_t endMarked = 0;
     for ( size_t i = 0; i < fillPlans.size(); ++i )
     {
-        firstIds[i] = total;
-        const auto end = total + planIds( fillPlans[i] );
+        const auto end = firstIds[i + 1] = firstIds[i] + planIds( fillPlans[i] );
         if ( fillPlans[i].numTris < 0 )
             endMarked = i + 1;
         if ( new2oldEdgesMap )
-            for ( auto ue = firstEdge + total.edges; ue < firstEdge + end.edges; ++ue )
+            for ( auto ue = firstEdge + firstIds[i].edges; ue < firstEdge + end.edges; ++ue )
                 new2oldEdgesMap->map[ue] = oldFaces[i];
-        total = end;
     }
-    const auto expectedTotalTris = tp.faceSize() + total.faces;
+    const auto expectedTotalTris = tp.faceSize() + firstIds.back().faces;
     tp.faceReserve( expectedTotalTris );
-    tp.edgeReserve( tp.edgeSize() + 2 * total.edges );
+    tp.edgeReserve( tp.edgeSize() + 2 * firstIds.back().edges );
     if ( new2OldMap )
         new2OldMap->reserve( expectedTotalTris );
 
     // the ids of all plans are made in their order, so the unmarked plans are executed in parallel; the valid faces are updated after the fill
     tp.stopUpdatingValids();
-    [[maybe_unused]] const auto firstNewEdge = tp.makeEdges( total.edges );
+    [[maybe_unused]] const auto firstNewEdge = tp.makeEdges( firstIds.back().edges );
     assert( firstNewEdge == EdgeId( firstEdge ) );
     const FaceId firstFace( tp.faceSize() );
     tp.faceResize( expectedTotalTris );
-    if ( new2OldMap && total.faces > 0 )
-        new2OldMap->resize( expectedTotalTris );
+    assert( !new2OldMap || new2OldMap->endId() == firstFace ); // the holes' faces are mapped, so the loop below sets every new element
+    if ( new2OldMap )
+        new2OldMap->resizeNoInit( expectedTotalTris );
     // executes plan i with the ids from (ids) to (end), and with new ones after them if it needs more
     auto execute = [&] ( size_t i, Ids ids, Ids end )
     {
@@ -1600,9 +1601,9 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
             [&] { return f < firstFace + end.faces ? f++ : tp.addFaceId(); } );
         assert( ue == firstEdge + end.edges && f == firstFace + end.faces );
     };
-    ParallelFor( firstIds, [&] ( size_t i )
+    ParallelFor( fillPlans, [&] ( size_t i )
     {
-        const auto ids = firstIds[i], end = ids + planIds( fillPlans[i] );
+        const auto ids = firstIds[i], end = firstIds[i + 1];
         if ( fillPlans[i].numTris > 1 ) // an unmarked plan with items
             execute( i, ids, end );
         if ( new2OldMap )
@@ -1614,7 +1615,6 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
     for ( size_t i = 0; i < endMarked; ++i )
     {
         auto& plan = fillPlans[i];
-        const auto ids = firstIds[i], end = ids + planIds( plan );
         if ( plan.numTris < 0 )
         {
             plan.numTris = -plan.numTris;
@@ -1622,7 +1622,7 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
                 plan = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
             const auto fsz = tp.faceSize();
             const auto uesz = tp.undirectedEdgeSize();
-            execute( i, ids, end );
+            execute( i, firstIds[i], firstIds[i + 1] );
             if ( new2OldMap && tp.faceSize() > fsz )
                 new2OldMap->autoResizeSet( FaceId( fsz ), tp.faceSize() - fsz, oldFaces[i] );
             if ( new2oldEdgesMap )

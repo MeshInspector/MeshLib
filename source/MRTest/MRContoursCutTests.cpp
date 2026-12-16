@@ -1549,20 +1549,21 @@ TEST( MRMesh, CutMeshRemadePlanMaps )
         { 0_f, Vector3f( 5, 3, 0 ) }, { 0_f, Vector3f( 6, 2, 0 ) }, onSquareSide( square, 1_v, 0_v, Vector3f( 2, 0, 0 ) ) } } };
     Mesh cuts[2];
     FaceMap new2Olds[2];
+    NewEdgesMap new2OldEdges[2];
     for ( int oneThread = 0; oneThread < 2; ++oneThread )
     {
         std::optional<tbb::global_control> limit;
         if ( oneThread )
             limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
         Mesh& cut = cuts[oneThread] = square;
-        NewEdgesMap new2OldEdges;
         cutMesh( cut, contours, { .new2OldMap = &new2Olds[oneThread], .forceFillMode = CutMeshParameters::ForceFill::All,
-            .new2oldEdgesMap = &new2OldEdges } );
+            .new2oldEdgesMap = &new2OldEdges[oneThread] } );
         EXPECT_TRUE( cut.topology.checkValidity() );
-        checkSquareCutMaps( cut, new2Olds[oneThread], new2OldEdges );
+        checkSquareCutMaps( cut, new2Olds[oneThread], new2OldEdges[oneThread] );
     }
     EXPECT_TRUE( cuts[0] == cuts[1] );
     EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
+    EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
 }
 
 namespace

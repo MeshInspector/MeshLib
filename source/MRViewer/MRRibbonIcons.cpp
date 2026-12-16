@@ -177,7 +177,10 @@ const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name
     if ( inserted )
     {
         const auto& svg = icons.svg[sz];
-        if ( auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { px, px } ) )
+        // a drawing that is not square keeps its aspect ratio at the width
+        const auto size = ImageLoad::getSvgViewBoxSize( svg.data(), svg.size() );
+        const int height = size && size->x != size->y ? std::max( 1, int( std::lround( px * size->y / size->x ) ) ) : px;
+        if ( auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { px, height } ) )
         {
             auto textures = makeTextures_( data_[size_t( iconType )], sz, std::move( *image ) );
             // rasters are drawn at fractional widths too

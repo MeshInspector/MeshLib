@@ -944,6 +944,29 @@ public:
         collect( collect, svg_ );
         if ( styleSheet )
             return unexpected( "Unsupported SVG element style" );
+        const auto viewBox = this->viewBox();
+        if ( !viewBox )
+            return unexpected( viewBox.error() );
+        const auto size = viewBox->size();
+
+        // fit the view box in the center keeping its aspect ratio; flip Y axis since image rows go from bottom to top
+        const auto scale = std::min( float( resolution.x ) / size.x, float( resolution.y ) / size.y );
+        const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
+            * AffineXf2f::translation( -viewBox->center() );
+
+        if ( !freeType().stroker )
+            return unexpected( "Cannot initialize FreeType" );
+
+        auto image = transparentImage( resolution );
+        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
+            return unexpected( std::move( res.error() ) );
+        unpremultiply( image );
+        return image;
+    }
+
+    // the view box of the drawing, or its width and height if it has none; never empty
+    Expected<Box2f> viewBox() const
+    {
         // the view box is always fitted uniformly in the center
         if ( const char* aspect = svg_->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
             return unexpected( "Unsupported SVG attribute preserveAspectRatio" );
@@ -972,20 +995,7 @@ public:
         const auto size = viewBox.valid() ? viewBox.size() : Vector2f{};
         if ( !( size.x > 0.f && size.y > 0.f ) )
             return unexpected( "Empty SVG view box" );
-
-        // fit the view box in the center keeping its aspect ratio; flip Y axis since image rows go from bottom to top
-        const auto scale = std::min( float( resolution.x ) / size.x, float( resolution.y ) / size.y );
-        const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
-            * AffineXf2f::translation( -viewBox.center() );
-
-        if ( !freeType().stroker )
-            return unexpected( "Cannot initialize FreeType" );
-
-        auto image = transparentImage( resolution );
-        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
-            return unexpected( std::move( res.error() ) );
-        unpremultiply( image );
-        return image;
+        return viewBox;
     }
 
 private:
@@ -1510,6 +1520,14 @@ Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resoluti
     if ( !loader )
         return unexpected( loader.error() );
     return loader.rasterize( resolution );
+}
+
+Expected<Vector2f> getSvgViewBoxSize( const char* data, size_t size )
+{
+    LinesLoad::SvgLoader loader( data, size );
+    if ( !loader )
+        return unexpected( loader.error() );
+    return loader.viewBox().transform( [] ( const Box2f& box ) { return box.size(); } );
 }
 
 } // namespace MR::ImageLoad

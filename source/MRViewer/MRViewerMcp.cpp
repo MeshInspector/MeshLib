@@ -22,6 +22,7 @@
 #include "MRViewer/MRFitData.h"
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRMouse.h"
+#include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRShortcutManager.h"
 #include "MRViewer/MRUITestEngineControl.h"
 #include "MRViewer/MRUnitSettings.h"
@@ -592,6 +593,9 @@ static nlohmann::json mcpViewerShutdown( const nlohmann::json& args )
     const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
     runOnMainThread( [&]
     {
+        // a running operation may still use the scene objects
+        if ( ProgressBar::isOrdered() )
+            throw std::runtime_error( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
         if ( !savePath.empty() )
         {
             auto saved = ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
@@ -826,8 +830,10 @@ MR_ON_INIT{
         /*id*/  "viewer_shutdown",
         /*name*/"Close MeshInspector",
         /*desc*/"Cleanly stop MeshInspector's event loop and exit the process, without a save prompt. "
-                "`saveScenePath` is required: pass \"\" to discard unsaved changes, or a file path to save the whole scene "
-                "there first (the format follows the extension, e.g. `.mru`). If saving fails, the error is returned and "
+                "`saveScenePath` is required: pass \"\" to discard unsaved changes, or an absolute file path to save the whole "
+                "scene there first (a relative one is resolved against MeshInspector's working directory; an existing file is "
+                "overwritten; the format follows the extension, e.g. `.mru`). While an operation is in progress "
+                "(`ui_progressStatus`), the call fails. If saving fails, the error is returned and "
                 "MeshInspector keeps running. Otherwise returns right after the save (a large scene takes a while) so the MCP "
                 "response can flush before the server socket closes; the actual shutdown happens on the next frame. "
                 "Until the process has exited, other tools fail and the gateway's `status` still says `running`; once it "

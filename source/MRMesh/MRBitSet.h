@@ -190,6 +190,9 @@ public:
     /// subtracts b from this, considering that bits in b are shifted right on bShiftInBlocks*bits_per_block
     MRMESH_API BitSet & subtract( const BitSet & b, int bShiftInBlocks );
 
+    /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
+    MRMESH_API friend bool operator ==( const BitSet & a, const BitSet & b );
+
     /// returns true if all bits in this container are set
     [[nodiscard]] MRMESH_API bool all() const;
 
@@ -427,6 +430,9 @@ public:
     [[nodiscard]] static IndexType beginId() { return IndexType{ size_t( 0 ) }; }
     [[nodiscard]] IndexType endId() const { return IndexType{ size() }; }
 
+    /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
+    [[nodiscard]] friend bool operator ==( const TypedBitSet & a, const TypedBitSet & b ) { return static_cast<const BitSet &>( a ) == static_cast<const BitSet &>( b ); }
+
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto begin( const TypedBitSet & a ) { return SetBitIteratorT<TypedBitSet>(a); }
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto end( const TypedBitSet & ) { return SetBitIteratorT<TypedBitSet>(); }
 };
@@ -438,11 +444,6 @@ public:
     return bs.heapBytes();
 }
 
-/// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
-[[nodiscard]] MRMESH_API bool operator == ( const BitSet & a, const BitSet & b );
-template <typename I>
-[[nodiscard]] inline bool operator == ( const TypedBitSet<I> & a, const TypedBitSet<I> & b )
-    { return static_cast<const BitSet &>( a ) == static_cast<const BitSet &>( b ); }
 /// prohibit comparison of unrelated sets
 template <typename T, typename U>
 void operator == ( const TypedBitSet<T> & a, const TypedBitSet<U> & b ) = delete;

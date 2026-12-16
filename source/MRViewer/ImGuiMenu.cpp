@@ -315,6 +315,14 @@ static void restoreKeyModifiers( std::vector<std::pair<ImGuiKey, bool>>& realKey
     realKeyModifiers.clear();
 }
 
+bool ImGuiMenu::takeWindowCreated()
+{
+    if ( !context_ || context_->PlatformWindowsCreatedCount == platformWindowsCreated_ )
+        return false;
+    platformWindowsCreated_ = context_->PlatformWindowsCreatedCount;
+    return true;
+}
+
 void ImGuiMenu::startFrame()
 {
     MR_TIMER;

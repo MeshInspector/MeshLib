@@ -34,7 +34,7 @@ constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, Fast
 }
 
 // the two functions below are spelled via FastUInt128, where the carry-out is simply
-// the higher word, as in mulWords below
+// the higher word, as in mulWordsTo below
 
 /// returns a + b + carry modulo 2^64, and replaces carry with the carry-out (0 or 1)
 [[nodiscard]] inline constexpr std::uint64_t addCarry64( std::uint64_t a, std::uint64_t b, std::uint64_t & carry ) noexcept
@@ -58,14 +58,18 @@ constexpr bool cFitsFastInt128 = std::is_integral_v<T> || std::is_same_v<T, Fast
     return std::int64_t( hi ) < 0 ? ~std::uint64_t( 0 ) : 0;
 }
 
-/// the exact product of two two's-complement values given by their 64-bit words,
-/// which always fits in the sum of their word counts; the only multiplication of this file
-template <std::size_t n, std::size_t m> // std::size_t and not int, to be deducible from std::array
-[[nodiscard]] constexpr std::array<std::uint64_t, n + m> mulWords(
+/// the lowest k <= n + m words of the product of two two's-complement values given by their 64-bit words,
+/// which is the product itself if it fits in them, as it always does for k = n + m;
+/// the only multiplication of this file
+template <std::size_t k, std::size_t n, std::size_t m>
+[[nodiscard]] constexpr std::array<std::uint64_t, k> mulWordsTo(
     const std::array<std::uint64_t, n> & a, const std::array<std::uint64_t, m> & b ) noexcept
 {
-    std::array<std::uint64_t, n + m> res = {};
-    for ( std::size_t i = 0; i < n; ++i ) // schoolbook multiplication of unsigned values
+    static_assert( k <= n + m );
+    std::array<std::uint64_t, k> res = {};
+    // schoolbook multiplication of unsigned values; first the rows that fit in res with their carry word
+    constexpr std::size_t nFull = k >= m ? ( k - m < n ? k - m : n ) : 0;
+    for ( std::size_t i = 0; i < nFull; ++i )
     {
         if ( a[i] == 0 )
             continue; // this row adds nothing: 0 * b[j] leaves every res[i + j] unchanged, and
@@ -83,22 +87,45 @@ template <std::size_t n, std::size_t m> // std::size_t and not int, to be deduci
         }
         res[i + m] = carry; // never written before, since the loop above stops at i + m - 1
     }
+    // then the rows cut at the end of res, none if k = n + m
+    for ( std::size_t i = nFull; i < n && i < k; ++i )
+    {
+        if ( a[i] == 0 )
+            continue;
+        std::uint64_t carry = 0;
+        for ( std::size_t j = 0; i + j + 1 < k; ++j )
+        {
+            const FastUInt128 t = FastUInt128( a[i] ) * FastUInt128( b[j] ) + FastUInt128( res[i + j] ) + FastUInt128( carry );
+            res[i + j] = std::uint64_t( t );
+            carry = highWord( t );
+        }
+        res[k - 1] += a[i] * b[k - 1 - i] + carry; // only the lower word of the last product is kept
+    }
 
     // a negative argument was taken 2^(64*words) times larger than it is; both subtractions
-    // below end exactly at the end of res, so the borrow never leaves it
+    // below stop at the end of res, where for k = n + m they end exactly, so no borrow is lost
     if ( std::int64_t( a[n - 1] ) < 0 )
     {
         std::uint64_t borrow = 0;
-        for ( std::size_t i = 0; i < m; ++i )
+        for ( std::size_t i = 0; i < m && n + i < k; ++i )
             res[n + i] = subBorrow64( res[n + i], b[i], borrow );
     }
     if ( std::int64_t( b[m - 1] ) < 0 )
     {
         std::uint64_t borrow = 0;
-        for ( std::size_t i = 0; i < n; ++i )
+        for ( std::size_t i = 0; i < n && m + i < k; ++i )
             res[m + i] = subBorrow64( res[m + i], a[i], borrow );
     }
     return res;
+}
+
+/// the exact product of two two's-complement values given by their 64-bit words,
+/// which always fits in the sum of their word counts
+template <std::size_t n, std::size_t m> // std::size_t and not int, to be deducible from std::array
+[[nodiscard]] constexpr std::array<std::uint64_t, n + m> mulWords(
+    const std::array<std::uint64_t, n> & a, const std::array<std::uint64_t, m> & b ) noexcept
+{
+    return mulWordsTo<n + m>( a, b );
 }
 
 /// the number of bits a multiplier of FastInt occupies: 128 for FastInt128 and for an unsigned
@@ -266,12 +293,23 @@ using FastInt1024 = FastInt<1024>;
 /// the widths of its arguments; a value with a proven bound is brought back to a narrow type
 /// by the explicit narrowing constructor above
 
+/// the product of two values in a type of the given width, which must be enough to represent it exactly;
+/// for a width below the sum of the widths of the arguments it is faster than narrowing the full product
+template <int rBits, int nBits, int mBits>
+requires ( rBits <= nBits + mBits )
+[[nodiscard]] MR_BIND_IGNORE constexpr FastInt<rBits> mulTo( const FastInt<nBits> & a, const FastInt<mBits> & b ) noexcept
+{
+    FastInt<rBits> res;
+    res.w = detail::mulWordsTo<std::size_t( rBits / 64 )>( a.w, b.w );
+    if constexpr ( rBits < nBits + mBits )
+        assert( ( FastInt<nBits + mBits>( res ).w == detail::mulWords( a.w, b.w ) ) ); // the product does not fit in rBits bits
+    return res;
+}
+
 template <int nBits, int mBits>
 [[nodiscard]] MR_BIND_IGNORE constexpr FastInt<nBits + mBits> operator *( const FastInt<nBits> & a, const FastInt<mBits> & b ) noexcept
 {
-    FastInt<nBits + mBits> res;
-    res.w = detail::mulWords( a.w, b.w );
-    return res;
+    return mulTo<nBits + mBits>( a, b );
 }
 
 template <int nBits, typename T>

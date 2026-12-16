@@ -149,8 +149,18 @@ EMSCRIPTEN_KEEPALIVE void emsForceSettingsSave()
 }
 #endif
 
-static void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modifier )
+void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modifier )
 {
+    auto* viewer = &MR::getViewerInstance();
+
+#ifdef __linux__
+    if ( action == GLFW_RELEASE && ( viewer->falseMouseReleases_ & ( 1u << button ) ) )
+    {
+        viewer->falseMouseReleases_ &= ~( 1u << button );
+        return; // the real release will be reported later
+    }
+#endif
+
     MR::Viewer::MouseButton mb;
 
     if ( button == GLFW_MOUSE_BUTTON_1 )
@@ -160,7 +170,6 @@ static void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, in
     else //if (button == GLFW_MOUSE_BUTTON_3)
         mb = MR::Viewer::MouseButton::Middle;
 
-    auto* viewer = &MR::getViewerInstance();
     viewer->emplaceEvent( "Mouse press", [mb, action, modifier, viewer] ()
     {
         if ( action == GLFW_PRESS )
@@ -268,8 +277,34 @@ static void glfw_window_iconify( GLFWwindow* /*window*/, int iconified )
     MR::getViewerInstance().postSetIconified( bool( iconified ) );
 }
 
-static void glfw_window_focus( GLFWwindow* /*window*/, int focused )
+#ifdef __linux__
+// returns bit mask of the mouse buttons pressed in the window
+static unsigned getPressedMouseButtons( GLFWwindow* window )
 {
+    unsigned res = 0;
+    for ( int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button )
+        if ( glfwGetMouseButton( window, button ) == GLFW_PRESS )
+            res |= 1u << button;
+    return res;
+}
+#endif
+
+void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
+{
+#ifdef __linux__
+    // On Linux a new window of a secondary viewport takes the focus, and GLFW releases all mouse buttons of the main window
+    // right after this callback, which would stop dragging of an ImGui window out of the main one.
+    // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
+    auto& viewer = MR::getViewerInstance();
+    if ( const auto& menu = viewer.getMenuPlugin(); menu && menu->takeWindowCreated() )
+    {
+        viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
+        // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
+        if ( viewer.falseMouseReleases_ )
+            return;
+    }
+#endif
+
     MR::getViewerInstance().postFocus( bool( focused ) );
 }
 

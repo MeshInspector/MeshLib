@@ -266,6 +266,11 @@ static void glfw_cursor_enter_callback( GLFWwindow* /*window*/, int entered )
     } );
 }
 
+void glfw_window_create( GLFWwindow* /*window*/ )
+{
+    MR::getViewerInstance().windowCreated_ = true;
+}
+
 #ifndef __EMSCRIPTEN__
 static void glfw_window_maximize( GLFWwindow* /*window*/, int maximized )
 {
@@ -287,13 +292,6 @@ static unsigned getPressedMouseButtons( GLFWwindow* window )
             res |= 1u << button;
     return res;
 }
-
-static bool gWindowCreated = false;
-
-static void glfw_window_create( GLFWwindow* /*window*/ )
-{
-    gWindowCreated = true;
-}
 #endif
 
 void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
@@ -303,9 +301,9 @@ void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
     // right after this callback, which would stop dragging of an ImGui window out of the main one.
     // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
     auto& viewer = MR::getViewerInstance();
-    if ( gWindowCreated )
+    if ( viewer.windowCreated_ )
     {
-        gWindowCreated = false;
+        viewer.windowCreated_ = false;
         viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
         // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
         if ( viewer.falseMouseReleases_ )
@@ -933,13 +931,11 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     glfwSetWindowContentScaleCallback( window, glfw_window_scale );
     glfwSetWindowFocusCallback( window, glfw_window_focus );
     glfwSetWindowCloseCallback( window, glfw_window_close );
-#ifdef __linux__
-    setImGuiPlatformWindowCreateCallback( glfw_window_create );
-#endif
 #endif
     glfwSetMouseButtonCallback( window, glfw_mouse_press );
     glfwSetCharCallback( window, glfw_char_mods_callback );
     glfwSetDropCallback( window, glfw_drop_callback );
+    setImGuiPlatformWindowCreateCallback( glfw_window_create );
 
     // Handle retina displays (windows and mac)
     int width, height;

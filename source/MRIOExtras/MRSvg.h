@@ -31,6 +31,9 @@ namespace MR::ImageLoad
 MRIOEXTRAS_API Expected<Image> fromSvg( const std::filesystem::path& file, const Vector2i& resolution );
 MRIOEXTRAS_API Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resolution );
 
+/// returns the size of the view box of .SVG data, or its width and height without a view box; fromSvg fits it in the image keeping its aspect ratio
+MRIOEXTRAS_API Expected<Vector2f> getSvgViewBoxSize( const char* data, size_t size );
+
 } // namespace MR::ImageLoad
 #endif
 #endif

@@ -406,6 +406,15 @@ TEST( MRIOExtras, SvgRasterizeAspectRatio )
     }
 }
 
+TEST( MRIOExtras, SvgViewBoxSize )
+{
+    const auto size = [] ( const std::string& svg ) { return ImageLoad::getSvgViewBoxSize( svg.data(), svg.size() ); };
+    EXPECT_EQ( size( R"(<svg viewBox="1 2 30 6" width="4" height="4"/>)" ), Vector2f( 30, 6 ) );
+    EXPECT_EQ( size( R"(<svg width="4" height="3"/>)" ), Vector2f( 4, 3 ) );
+    EXPECT_FALSE( size( R"(<svg viewBox="0 0 0 6"/>)" ) );
+    EXPECT_FALSE( size( "<html/>" ) );
+}
+
 // currentColor is the color property of the drawn element even if it is inherited or set after it
 TEST( MRIOExtras, SvgRasterizeCurrentColor )
 {

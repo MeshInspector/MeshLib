@@ -479,6 +479,10 @@ TEST( MRIOExtras, SvgRasterizeGradients )
     EXPECT_EQ( row( R"svg(<svg viewBox="0 0 4 1"><defs><linearGradient id="g" x1="25%" x2="75%"><stop offset="0%" stop-color="#000"/><stop offset="100%" stop-color="#fff"/>)svg"
         R"svg(</linearGradient></defs><g transform="translate(-4)"><rect x="4" width="4" height="1" fill="url(#g)"/></g></svg>)svg", 4 ), std::vector<int>( { 0, 64, 191, 255 } ) );
 
+    // before the start is the first stop, even if more stops are at offset 0
+    EXPECT_EQ( row( R"svg(<svg viewBox="0 0 4 1"><linearGradient id="g" x1="0.5"><stop stop-color="#f00"/><stop stop-color="#00f"/><stop offset="1" stop-color="#0f0"/></linearGradient>)svg"
+        R"svg(<rect width="4" height="1" fill="url(#g)"/></svg>)svg", 4 ), std::vector<int>( { 255, 255, 0, 0 } ) );
+
     // top to bottom over a box twice as high as wide, in an image whose rows go from bottom to top
     const auto vertical = rasterize( R"svg(<svg viewBox="0 0 1 2"><linearGradient id="g" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>)svg"
         R"svg(<rect width="1" height="2" fill="url(#g)"/></svg>)svg", { 2, 4 } );
@@ -502,6 +506,14 @@ TEST( MRIOExtras, SvgRasterizeGradients )
     EXPECT_EQ( ( *solid )[Vector2i( 0, 0 )], Color( 255, 0, 0, 128 ) );
     EXPECT_EQ( ( *solid )[Vector2i( 1, 0 )], Color::blue() );
     EXPECT_EQ( ( *solid )[Vector2i( 2, 0 )], Color::green() );
+
+    // a length or radius so small that the inverse transform overflows has the last color too; sRGB interpolation overrides an inherited other one
+    const auto tiny = rasterize( R"svg(<svg viewBox="0 0 2 1"><g color-interpolation="linearRGB"><linearGradient id="l" x2="1e-20" color-interpolation="sRGB"><stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient></g>)svg"
+        R"svg(<radialGradient id="r" r="1e-20"><stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></radialGradient>)svg"
+        R"svg(<rect width="1" height="1" fill="url(#l)"/><rect x="1" width="1" height="1" fill="url(#r)"/></svg>)svg", { 2, 1 } );
+    ASSERT_TRUE( tiny ) << tiny.error();
+    EXPECT_EQ( ( *tiny )[Vector2i( 0, 0 )], Color::green() );
+    EXPECT_EQ( ( *tiny )[Vector2i( 1, 0 )], Color::green() );
 }
 
 // elements and attributes that would be drawn wrong give errors
@@ -527,6 +539,9 @@ TEST( MRIOExtras, SvgRasterizeUnsupported )
         { R"svg(<linearGradient id="g" href="#h"/><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported SVG attribute href" },
         { R"svg(<radialGradient id="g" fx="0"><stop/></radialGradient><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported SVG attribute fx" },
         { R"svg(<radialGradient id="g"><stop stop-color="currentColor"/></radialGradient><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported paint currentColor" },
+        { R"svg(<linearGradient id="g" color-interpolation="linearRGB"/><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported SVG attribute color-interpolation" },
+        { R"svg(<linearGradient id="g" color-interpolation="sRGB" style="color-interpolation: linearRGB"/><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported SVG attribute color-interpolation" },
+        { R"svg(<defs color-interpolation="linearRGB"><linearGradient id="g" color-interpolation="inherit"/></defs><rect width="1" height="1" fill="url(#g)"/>)svg", "Unsupported SVG attribute color-interpolation" },
         { R"svg(<rect width="1" height="1" mask="url(#m)"/>)svg", "Unsupported SVG attribute mask" },
         { R"svg(<g style="filter: url(#f)"/>)svg", "Unsupported SVG attribute filter" },
         { R"(<g stroke-dasharray="1 -1"/>)", "Invalid stroke-dasharray 1 -1" },

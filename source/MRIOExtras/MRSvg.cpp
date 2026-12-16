@@ -757,6 +757,8 @@ struct GradientPaint
     AffineXf2f xf;
     bool radial = false;
     std::array<std::uint32_t, 256> colors{};
+    // the color before the start, of the first stop, while colors[0] is of the last stop at offset 0
+    std::uint32_t before = 0;
 };
 
 void blendGradientSpans( int y, int count, const FT_Span* spans, void* user )
@@ -768,7 +770,8 @@ void blendGradientSpans( int y, int count, const FT_Span* spans, void* user )
         {
             const auto p = paint.xf( Vector2f( x + 0.5f, y + 0.5f ) );
             // the end colors spread beyond the ends
-            const auto c = paint.colors[std::lround( std::clamp( paint.radial ? p.length() : p.x, 0.f, 1.f ) * 255.f )];
+            const auto t = paint.radial ? p.length() : p.x;
+            const auto c = t < 0.f ? paint.before : paint.colors[std::lround( std::min( t, 1.f ) * 255.f )];
             const auto s = spans[i].coverage == 255 ? c : byteMul( c, spans[i].coverage );
             row[x] = bit_cast<Color>( over( s, bit_cast<std::uint32_t>( row[x] ) ) );
         }
@@ -1183,6 +1186,21 @@ private:
             if ( const char* value = gradient.Attribute( attr.data() ) )
                 if ( !( attr == "gradientUnits" && trim( value ) == "objectBoundingBox" ) && !( attr == "spreadMethod" && trim( value ) == "pad" ) )
                     return unexpected( "Unsupported SVG attribute " + std::string( attr ) );
+        // colors are interpolated in sRGB; the gradient inherits the property from its ancestors, and style declarations take precedence over attributes
+        for ( const XMLNode* node = &gradient; node && node->ToElement(); node = node->Parent() )
+        {
+            const auto* elem = node->ToElement();
+            std::string_view value = elem->Attribute( "color-interpolation" ) ? elem->Attribute( "color-interpolation" ) : "";
+            for ( const auto& [prop, v] : styleDeclarations( elem ) )
+                if ( prop == "color-interpolation" )
+                    value = v;
+            value = trim( value );
+            if ( value.empty() || value == "inherit" )
+                continue;
+            if ( value != "sRGB" && value != "auto" )
+                return unexpected( "Unsupported SVG attribute color-interpolation" );
+            break;
+        }
         // a number or a percentage
         const auto fraction = [] ( std::string_view value ) -> Expected<float>
         {
@@ -1245,13 +1263,16 @@ private:
             toBox = { Matrix2f::scale( *r ), Vector2f( *cx, *cy ) };
         }
         const auto toPixels = xf * AffineXf2f::translation( box.min ) * AffineXf2f::linear( Matrix2f::scale( box.size() ) ) * toBox;
-        // a gradient of zero length or radius has the last color
-        if ( toPixels.A.det() == 0.f )
+        // a gradient of zero length or radius has the last color, as one so small that the inverse transform overflows
+        const auto toGradient = toPixels.inverse();
+        const auto finite = [] ( const Vector2f& v ) { return std::isfinite( v.x ) && std::isfinite( v.y ); };
+        if ( toPixels.A.det() == 0.f || !finite( toGradient.A.x ) || !finite( toGradient.A.y ) || !finite( toGradient.b ) )
         {
             SpanPaint paint{ image, premultiplied( stops.back().color, style.fillOpacity, shapeOpacity ) };
             return fill( contours, style.evenOdd, image, blendSpans, &paint );
         }
-        GradientPaint paint{ image, toPixels.inverse(), name == "radialGradient" };
+        GradientPaint paint{ image, toGradient, name == "radialGradient" };
+        paint.before = premultiplied( stops.front().color, style.fillOpacity, shapeOpacity );
         for ( int i = 0; i < int( paint.colors.size() ); ++i )
         {
             // the last stop at or before t, interpolated to the next one

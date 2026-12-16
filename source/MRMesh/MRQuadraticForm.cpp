@@ -56,38 +56,48 @@ std::pair< QuadraticForm<V>, V > sum(
     return { q2, x2 };
 }
 
-float sumMinValue(
-    const QuadraticForm3f & q0, const Vector3f & x0,
-    const QuadraticForm3f & q1, const Vector3f & x1 )
+template <typename T>
+T sumMinValue(
+    const QuadraticForm3<T> & q0, const Vector3<T> & x0,
+    const QuadraticForm3<T> & q1, const Vector3<T> & x1 )
 {
     // with A = A0 + A1, h = ( x0 - x1 ) / 2, b = ( A0 - A1 ) * h, the minimum is c0 + c1 + h^T A h - b^T A^-1 b;
-    // in double, since the last two terms nearly cancel each other if the minimum is small
+    // in double even for float forms, since the last two terms nearly cancel each other if the minimum is small
     const auto A0 = SymMatrix3d( q0.A );
     const auto A1 = SymMatrix3d( q1.A );
     const auto h = 0.5 * ( Vector3d( x0 ) - Vector3d( x1 ) );
     const auto a0h = A0 * h;
     const auto a1h = A1 * h;
-    const auto b = a0h - a1h;
-    double res = double( q0.c ) + double( q1.c ) + dot( h, a0h + a1h );
+    auto b = a0h - a1h;
+    double res = dot( h, a0h + a1h );
 
-    // the same regularization as in sum()
+    // A = L D L^T, b^T A^-1 b = sum of y_i^2 / d_i, where L y = b;
+    // too small pivots d_i are only rounding errors of a singular matrix, and b is orthogonal to its null space
     auto A = A0 + A1;
-    A += SymMatrix3d::diagonal( 8 * std::numeric_limits<float>::epsilon() * A.trace() );
-
-    // b^T A^-1 b = b^T adj(A) b / det(A)
-    const auto cxx = A.yy * A.zz - A.yz * A.yz;
-    const auto cxy = A.xz * A.yz - A.xy * A.zz;
-    const auto cxz = A.xy * A.yz - A.xz * A.yy;
-    const auto cyy = A.xx * A.zz - A.xz * A.xz;
-    const auto cyz = A.xz * A.xy - A.xx * A.yz;
-    const auto czz = A.xx * A.yy - A.xy * A.xy;
-    const auto det = A.xx * cxx + A.xy * cxy + A.xz * cxz;
-    if ( det > 0 )
+    const auto minPivot = 8 * double( std::numeric_limits<T>::epsilon() ) * A.trace();
+    if ( A.xx > minPivot )
     {
-        res -= ( cxx * b.x * b.x + cyy * b.y * b.y + czz * b.z * b.z
-            + 2 * ( cxy * b.x * b.y + cxz * b.x * b.z + cyz * b.y * b.z ) ) / det;
+        const auto r = 1 / A.xx;
+        const auto ly = A.xy * r;
+        const auto lz = A.xz * r;
+        res -= b.x * b.x * r;
+        A.yy -= ly * A.xy;
+        A.yz -= ly * A.xz;
+        A.zz -= lz * A.xz;
+        b.y -= ly * b.x;
+        b.z -= lz * b.x;
     }
-    return float( std::max( res, 0.0 ) );
+    if ( A.yy > minPivot )
+    {
+        const auto r = 1 / A.yy;
+        const auto lz = A.yz * r;
+        res -= b.y * b.y * r;
+        A.zz -= lz * A.yz;
+        b.z -= lz * b.y;
+    }
+    if ( A.zz > minPivot )
+        res -= b.z * b.z / A.zz;
+    return T( std::max( res, 0.0 ) + double( q0.c ) + double( q1.c ) );
 }
 
 template <typename V>
@@ -106,6 +116,9 @@ template MRMESH_API std::pair< QuadraticForm<Vector2<float>>,  Vector2<float> > 
 template MRMESH_API std::pair< QuadraticForm<Vector2<double>>, Vector2<double> > sum( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, bool minAmong01 );
 template MRMESH_API std::pair< QuadraticForm<Vector3<float>>,  Vector3<float> >  sum( const QuadraticForm<Vector3<float>> & q0,  const Vector3<float> & x0,  const QuadraticForm<Vector3<float>> & q1,  const Vector3<float> & x1, bool minAmong01 );
 template MRMESH_API std::pair< QuadraticForm<Vector3<double>>, Vector3<double> > sum( const QuadraticForm<Vector3<double>> & q0, const Vector3<double> & x0, const QuadraticForm<Vector3<double>> & q1, const Vector3<double> & x1, bool minAmong01 );
+
+template MRMESH_API float  sumMinValue( const QuadraticForm3<float> & q0,  const Vector3<float> & x0,  const QuadraticForm3<float> & q1,  const Vector3<float> & x1 );
+template MRMESH_API double sumMinValue( const QuadraticForm3<double> & q0, const Vector3<double> & x0, const QuadraticForm3<double> & q1, const Vector3<double> & x1 );
 
 template MRMESH_API QuadraticForm<Vector2<float>>  sumAt( const QuadraticForm<Vector2<float>> & q0,  const Vector2<float> & x0,  const QuadraticForm<Vector2<float>> & q1,  const Vector2<float> & x1, const Vector2<float> & pos );
 template MRMESH_API QuadraticForm<Vector2<double>> sumAt( const QuadraticForm<Vector2<double>> & q0, const Vector2<double> & x0, const QuadraticForm<Vector2<double>> & q1, const Vector2<double> & x1, const Vector2<double> & pos );

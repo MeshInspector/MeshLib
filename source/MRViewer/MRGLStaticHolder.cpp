@@ -35,6 +35,8 @@ std::string getShaderName( MR::GLStaticHolder::ShaderType type )
         "Alpha-sort lines shader",
         "Depth-peel lines shader",
 
+        "Mesh edges shader",
+
         "Labels shader",
 
         "Viewport lines shader",
@@ -157,6 +159,11 @@ void GLStaticHolder::createShader_( ShaderType type )
             vertexShader = getLinesJointVertexShader();
             fragmentShader = getLinesJointFragmentShader();
         }
+    }
+    else if ( type == MeshEdges )
+    {
+        vertexShader = getMeshEdgesVertexShader();
+        fragmentShader = getMeshEdgesFragmentShader();
     }
     else if ( type == LinesPicker || type == LinesJointPicker )
     {

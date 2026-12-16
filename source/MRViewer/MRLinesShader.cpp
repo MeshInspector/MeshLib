@@ -251,6 +251,51 @@ std::string getLinesFragmentShader( ShaderTransparencyMode mode )
         getFragmentShaderEndBlock( mode );
 }
 
+std::string getMeshEdgesVertexShader()
+{
+    return MR_GLSL_VERSION_LINE R"(
+            precision highp float;
+            precision highp int;
+  uniform mat4 model;
+  uniform mat4 view;
+  uniform mat4 proj;
+
+  in vec3 position;      // (in from base) vert position
+  out vec3 world_pos;    // (out to fragment shader) vert transformed position
+
+  void main()
+  {
+    world_pos = vec3( model * vec4( position, 1.0 ) );
+    vec3 posEye = vec3( view * vec4( world_pos, 1.0 ) );
+    gl_Position = proj * vec4( posEye, 1.0 );
+  }
+)";
+}
+
+std::string getMeshEdgesFragmentShader()
+{
+    return
+        getFragmentShaderHeaderBlock( false, false ) +
+        R"(
+  uniform vec4 mainColor;            // (in from base) edges color
+  uniform float globalAlpha;         // (in from base) global transparency multiplier
+  uniform bool useClippingPlane;     // (in from base) clip primitive by plane if true
+  uniform vec4 clippingPlane;        // (in from base) clipping plane
+
+  in vec3 world_pos;                 // (in from vertex shader) vert transformed position
+
+  out vec4 outColor;                 // (out to render) fragment color
+)" +
+        getShaderMainBeginBlock( false ) +
+        getFragmentShaderClippingBlock() +
+        R"(
+    outColor = vec4( mainColor.rgb, mainColor.a * globalAlpha );
+    if (outColor.a == 0.0)
+      discard;
+)" +
+        getFragmentShaderEndBlock( ShaderTransparencyMode::None );
+}
+
 std::string getLinesJointVertexShader()
 {
     return 

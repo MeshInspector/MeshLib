@@ -14,6 +14,7 @@
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRQuadraticForm.h>
+#include <MRPch/MRTBB.h>
 #include <map>
 #include <random>
 #include <tuple>
@@ -100,6 +101,29 @@ TEST( MRMesh, MeshDecimateLargeQueue )
 #endif
 
 // a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
+// each part is large enough to update its queue, when many elements there are outdated
+TEST( MRMesh, MeshDecimatePartsUpdateQueue )
+{
+    const auto torus = makeTorus( 1, 0.3f, 256, 128 );
+    for ( int parts : { 5, 16 } )
+    {
+        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 50000, .subdivideParts = parts };
+        auto mesh1 = torus;
+        DecimateResult res1;
+        tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
+        auto mesh = torus;
+        const auto res = decimateMesh( mesh, settings );
+
+        EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        // the result does not depend on the number of threads
+        EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
+        EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
+        EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
 TEST( MRMesh, MeshDecimateTetrahedron )
 {
     std::mt19937 gen( 1 );

@@ -1423,7 +1423,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         /// the links in the tree, -1 if absent
         int parent = -1, left = -1, right = -1;
 
-        /// the distance from the root of the tree
+        /// the distance from the root of the tree, 0 if there is no tree
         int level = 0;
 
         /// the number of removable vertices in this node, which become removable only after the union of its children
@@ -1468,12 +1468,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         assert( root + 1 == parts.size() );
         for ( int id = root - 1; id >= 0; --id )
             parts[id].level = parts[parts[id].parent].level + 1;
-    }
-    else
-    {
-        // no tree, take the level of the leaves if there were one
-        for ( auto & part : parts )
-            part.level = std::bit_width( unsigned( sz - 1 ) );
     }
 
     // returns the smallest node containing all parts in [loPart, hiPart]
@@ -1645,11 +1639,8 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     {
         // the edge of a vertex can be deleted only in the node, where the vertex is not fixed anymore;
         // otherwise the edge of a vertex could change during decimation of one node, while another node reads it
-        Vector<int> depth( parts.size(), 0 );
-        for ( int id = root - 1; id >= 0; --id )
-            depth[id] = depth[parts[id].parent] + 1;
-        // the depth of the node, where the edge or the vertex stops being fixed
-        auto edgeDepth = [&]( EdgeId e )
+        // the level of the node, where the edge or the vertex stops being fixed
+        auto edgeLevel = [&]( EdgeId e )
         {
             const auto l = mesh.topology.left( e );
             const auto r = mesh.topology.right( e );
@@ -1657,12 +1648,12 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
             const int pr = facePart[r ? r : l];
             if ( pl < 0 || pr < 0 )
                 return 0;
-            return depth[smallestNode( std::min( pl, pr ), std::max( pl, pr ) )];
+            return parts[smallestNode( std::min( pl, pr ), std::max( pl, pr ) )].level;
         };
-        auto vertDepth = [&]( VertId v )
+        auto vertLevel = [&]( VertId v )
         {
             const auto r = vertRange[v];
-            return ( r.lo < 0 || r.hi >= sz ) ? 0 : depth[smallestNode( r.lo, r.hi )];
+            return ( r.lo < 0 || r.hi >= sz ) ? 0 : parts[smallestNode( r.lo, r.hi )].level;
         };
         Vector<VertId> bdVerts;
         for ( auto & tv : threadBdVerts )
@@ -1671,15 +1662,15 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         ParallelFor( bdVerts, [&]( size_t i )
         {
             const auto v = bdVerts[i];
-            const int vd = vertDepth( v );
-            int bestDepth = edgeDepth( mesh.topology.edgeWithOrg( v ) );
+            const int vl = vertLevel( v );
+            int bestLevel = edgeLevel( mesh.topology.edgeWithOrg( v ) );
             for ( auto e : orgRing( mesh.topology, v ) )
             {
-                if ( bestDepth <= vd )
+                if ( bestLevel <= vl )
                     break;
-                if ( const int d = edgeDepth( e ); d < bestDepth )
+                if ( const int l = edgeLevel( e ); l < bestLevel )
                 {
-                    bestDepth = d;
+                    bestLevel = l;
                     betterEdges[i] = e;
                 }
             }

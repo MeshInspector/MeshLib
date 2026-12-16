@@ -25,7 +25,7 @@ struct EdgeCurvature
     float metric = 0;
 
     std::pair<float, int> asSortablePair() const { return { metric, (int)edge }; }
-    bool operator < ( const EdgeCurvature & b ) const { return asSortablePair() < b.asSortablePair(); }
+    friend bool operator < ( const EdgeCurvature & a, const EdgeCurvature & b ) { return a.asSortablePair() < b.asSortablePair(); }
 };
 
 class BasisTunnelsDetector

@@ -1644,30 +1644,30 @@ void MeshTopology::addPart( const MeshTopology & from, const PartMapping & map, 
         *map.src2tgtEdges = std::move( emap );
 }
 
-bool MeshTopology::operator ==( const MeshTopology & b ) const
+bool operator ==( const MeshTopology & a, const MeshTopology & b )
 {
     MR_TIMER;
     // make fast comparisons first
-    if ( updateValids_ && b.updateValids_ )
+    if ( a.updateValids_ && b.updateValids_ )
     {
-        if ( numValidVerts_ != b.numValidVerts_
-            || numValidFaces_ != b.numValidFaces_
-            || validVerts_ != b.validVerts_
-            || validFaces_ != b.validFaces_ )
+        if ( a.numValidVerts_ != b.numValidVerts_
+            || a.numValidFaces_ != b.numValidFaces_
+            || a.validVerts_ != b.validVerts_
+            || a.validFaces_ != b.validFaces_ )
             return false;
 
         /* uncommenting this breaks MeshDiff unit test
-        for ( auto v : validVerts_ )
-            if ( edgePerVertex_[v] != b.edgePerVertex_[v] )
+        for ( auto v : a.validVerts_ )
+            if ( a.edgePerVertex_[v] != b.edgePerVertex_[v] )
                 return false;
 
-        for ( auto f : validFaces_ )
-            if ( edgePerFace_[f] != b.edgePerFace_[f] )
+        for ( auto f : a.validFaces_ )
+            if ( a.edgePerFace_[f] != b.edgePerFace_[f] )
                 return false;
         */
     }
 
-    return edges_ == b.edges_;
+    return a.edges_ == b.edges_;
 }
 
 void MeshTopology::resizeBeforeParallelAdd( size_t edgeSize, size_t vertSize, size_t faceSize )

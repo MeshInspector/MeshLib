@@ -29,13 +29,10 @@ struct VertDistance
 
     VertDistance() = default;
     VertDistance( VertId v, float d ) : vert( v ), distance( d ) { }
-};
 
-/// smaller distance to be the first
-inline bool operator <( const VertDistance & a, const VertDistance & b )
-{
-    return a.distance > b.distance;
-}
+    /// smaller distance to be the first
+    friend bool operator <( const VertDistance & a, const VertDistance & b ) { return a.distance > b.distance; }
+};
 
 /// this class is responsible for iterative construction of distance map along the surface
 class SurfaceDistanceBuilder

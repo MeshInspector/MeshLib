@@ -52,6 +52,9 @@ struct SymMatrix3
             return *this *= ( 1 / b );
     }
 
+    friend bool operator ==( const SymMatrix3 & a, const SymMatrix3 & b ) { return a.xx == b.xx && a.xy == b.xy && a.xz == b.xz && a.yy == b.yy && a.yz == b.yz && a.zz == b.zz; }
+    friend bool operator !=( const SymMatrix3 & a, const SymMatrix3 & b ) { return !( a == b ); }
+
     /// returns eigenvalues of the matrix in ascending order (diagonal matrix L), and
     /// optionally returns corresponding unit eigenvectors in the rows of orthogonal matrix V,
     /// M*V^T = V^T*L; M = V^T*L*V
@@ -127,14 +130,6 @@ inline SymMatrix3<T> crossSquare( const Vector3<T> & a )
     res.zz -= d;
     return res;
 }
-
-template <typename T>
-inline bool operator ==( const SymMatrix3<T> & a, const SymMatrix3<T> & b )
-    { return a.xx = b.xx && a.xy = b.xy && a.xz = b.xz && a.yy = b.yy && a.yz = b.yz && a.zz = b.zz; }
-
-template <typename T>
-inline bool operator !=( const SymMatrix3<T> & a, const SymMatrix3<T> & b )
-    { return !( a == b ); }
 
 template <typename T>
 inline SymMatrix3<T> operator +( const SymMatrix3<T> & a, const SymMatrix3<T> & b )

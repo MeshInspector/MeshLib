@@ -9,6 +9,27 @@
 namespace MR
 {
 
+TEST( MRMesh, SymMatrixEqual )
+{
+    auto check = []( auto m, auto... fields )
+    {
+        EXPECT_TRUE( m == decltype( m ){} );
+        auto checkField = [&]( auto field )
+        {
+            auto n = m;
+            n.*field = 1;
+            EXPECT_FALSE( m == n );
+            EXPECT_TRUE( m != n );
+            m.*field = 1;
+            EXPECT_TRUE( m == n );
+            EXPECT_FALSE( m != n );
+        };
+        ( checkField( fields ), ... );
+    };
+    check( SymMatrix2f{}, &SymMatrix2f::xx, &SymMatrix2f::xy, &SymMatrix2f::yy );
+    check( SymMatrix3f{}, &SymMatrix3f::xx, &SymMatrix3f::xy, &SymMatrix3f::xz, &SymMatrix3f::yy, &SymMatrix3f::yz, &SymMatrix3f::zz );
+}
+
 // pseudoinverse inverts a well-conditioned positive definite matrix directly, other matrices via eigendecomposition
 TEST( MRMesh, SymMatrix3Pseudoinverse )
 {

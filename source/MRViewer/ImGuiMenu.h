@@ -87,7 +87,7 @@ protected:
     unsigned int id = 0;
     Vector2f imgui;
     Vector2f os;
-    bool operator ==( const ViewportPositions& ) const = default;
+    friend bool operator ==( const ViewportPositions&, const ViewportPositions& ) = default;
   };
   std::vector<ViewportPositions> prevViewportPositions_;
   // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()

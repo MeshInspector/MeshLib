@@ -432,6 +432,9 @@ public:
 
     /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
     [[nodiscard]] friend bool operator ==( const TypedBitSet & a, const TypedBitSet & b ) { return static_cast<const BitSet &>( a ) == static_cast<const BitSet &>( b ); }
+    /// prohibit comparison of unrelated sets
+    template <typename U>
+    friend void operator ==( const TypedBitSet & a, const TypedBitSet<U> & b ) = delete;
 
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto begin( const TypedBitSet & a ) { return SetBitIteratorT<TypedBitSet>(a); }
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto end( const TypedBitSet & ) { return SetBitIteratorT<TypedBitSet>(); }
@@ -443,10 +446,6 @@ public:
 {
     return bs.heapBytes();
 }
-
-/// prohibit comparison of unrelated sets
-template <typename T, typename U>
-void operator == ( const TypedBitSet<T> & a, const TypedBitSet<U> & b ) = delete;
 
 template <typename I>
 [[nodiscard]] inline std::function<bool( I )> makePredicate( const TypedBitSet<I> * bitset )

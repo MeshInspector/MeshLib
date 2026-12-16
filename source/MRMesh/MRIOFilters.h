@@ -24,7 +24,7 @@ struct IOFilter
     std::string name;
     std::string extensions; // "*.ext" or "*.ext1;*.ext2;*.ext3"
 
-    std::partial_ordering operator <=>( const IOFilter& ) const = default;
+    friend std::partial_ordering operator <=>( const IOFilter&, const IOFilter& ) = default;
 
     [[nodiscard]] MRMESH_API bool isSupportedExtension( const std::string& ext ) const;
 };

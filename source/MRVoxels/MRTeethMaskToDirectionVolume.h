@@ -34,7 +34,7 @@ public:
     /// Returns FDI representation of the id
     MRVOXELS_API int fdi() const;
 
-    auto operator <=> ( const DentalId& other ) const = default;
+    friend auto operator <=> ( const DentalId& a, const DentalId& b ) = default;
 
 private:
     constexpr explicit DentalId( int fdi ):

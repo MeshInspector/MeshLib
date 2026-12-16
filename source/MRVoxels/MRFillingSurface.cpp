@@ -327,8 +327,8 @@ namespace
 struct AbsentTip
 {
     int dir = 1; int ax = 0;
-    bool operator==( const AbsentTip& ) const = default;
-    auto operator<=>( const AbsentTip& ) const = default;
+    friend bool operator==( const AbsentTip&, const AbsentTip& ) = default;
+    friend auto operator<=>( const AbsentTip&, const AbsentTip& ) = default;
 };
 using AbsentTips = std::vector<AbsentTip>;
 

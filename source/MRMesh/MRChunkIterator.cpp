@@ -3,10 +3,10 @@
 namespace MR
 {
 
-bool ChunkIterator::operator==( const ChunkIterator& other ) const
+bool operator ==( const ChunkIterator& a, const ChunkIterator& b )
 {
-    return std::tie( totalSize, chunkSize, overlap, index )
-        == std::tie( other.totalSize, other.chunkSize, other.overlap, other.index );
+    return std::tie( a.totalSize, a.chunkSize, a.overlap, a.index )
+        == std::tie( b.totalSize, b.chunkSize, b.overlap, b.index );
 }
 
 ChunkIterator& ChunkIterator::operator++()

@@ -62,7 +62,7 @@ struct QueueElement
     }
     UndirectedEdgeId uedgeId() const { return UndirectedEdgeId{ int( std::uint32_t( key ) >> 2 ) }; }
     EdgeOp edgeOp() const { return EdgeOp( key & 3 ); }
-    bool operator < ( const QueueElement & r ) const { return key < r.key; }
+    friend bool operator < ( const QueueElement & a, const QueueElement & b ) { return a.key < b.key; }
     static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
 };
 static_assert( sizeof( QueueElement ) == 8 );

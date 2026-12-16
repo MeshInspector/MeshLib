@@ -40,6 +40,12 @@
     <Filter Include="resource\independent_icons\X3">
       <UniqueIdentifier>{a8dc6e72-bdcc-437f-87ca-acf530c22c55}</UniqueIdentifier>
     </Filter>
+    <Filter Include="resource\independent_icons\X0_5">
+      <UniqueIdentifier>{ed186c4e-fc29-4c4c-9785-7140aa4c5985}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="resource\independent_icons\X0_75">
+      <UniqueIdentifier>{26085056-8245-400d-9b4b-ffeb3f6b9388}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Basic\MRMoveObjectByMouse.cpp">
@@ -516,90 +522,6 @@
     <Image Include="resource\icons\X1\Ribbon Scene Unselect all.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\BestFit Plane.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Circle.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Cone.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Cylinder.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Line.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Point.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\BestFit Sphere.png">
-      <Filter>resource\icons\X0_5</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Plane.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Circle.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Cone.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Cylinder.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Line.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Point.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_75\BestFit Sphere.png">
-      <Filter>resource\icons\X0_75</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Plane.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Circle.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Cone.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Cylinder.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Line.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Point.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X1\BestFit Sphere.png">
-      <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Plane.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Circle.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Cone.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Cylinder.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Line.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Point.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\BestFit Sphere.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
     <Image Include="resource\icons\X0_5\Active Plugins List.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
@@ -672,34 +594,64 @@
     <Image Include="resource\icons\X0_75\Binary Operations.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\Viewport basis off.png">
+    <Image Include="resource\independent_icons\X0_5\Viewport basis and grid.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Viewport basis off.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Viewport basis.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Viewport projection orthographic.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Viewport projection perspective.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Viewport basis and grid.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Viewport basis off.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Viewport basis.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Viewport projection orthographic.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Viewport projection perspective.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X1\Viewport basis and grid.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\Viewport basis.png">
+    <Image Include="resource\independent_icons\X1\Viewport basis off.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\Viewport basis and grid.png">
+    <Image Include="resource\independent_icons\X1\Viewport basis.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.png">
+    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\Viewport projection perspective.png">
+    <Image Include="resource\independent_icons\X1\Viewport projection perspective.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\Viewport basis off.png">
+    <Image Include="resource\independent_icons\X3\Viewport basis and grid.svg">
       <Filter>resource\independent_icons\X3</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\Viewport basis.png">
+    <Image Include="resource\independent_icons\X3\Viewport basis off.svg">
       <Filter>resource\independent_icons\X3</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\Viewport basis and grid.png">
+    <Image Include="resource\independent_icons\X3\Viewport basis.svg">
       <Filter>resource\independent_icons\X3</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.png">
+    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.svg">
       <Filter>resource\independent_icons\X3</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\Viewport projection perspective.png">
+    <Image Include="resource\independent_icons\X3\Viewport projection perspective.svg">
       <Filter>resource\independent_icons\X3</Filter>
     </Image>
   </ItemGroup>

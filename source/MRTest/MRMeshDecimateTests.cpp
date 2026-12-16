@@ -100,7 +100,6 @@ TEST( MRMesh, MeshDecimateLargeQueue )
 }
 #endif
 
-// a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
 // each part is large enough to update its queue, when many elements there are outdated
 TEST( MRMesh, MeshDecimatePartsUpdateQueue )
 {
@@ -124,6 +123,7 @@ TEST( MRMesh, MeshDecimatePartsUpdateQueue )
     }
 }
 
+// a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
 TEST( MRMesh, MeshDecimateTetrahedron )
 {
     std::mt19937 gen( 1 );

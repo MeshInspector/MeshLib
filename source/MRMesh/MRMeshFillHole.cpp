@@ -645,9 +645,6 @@ void executeHoleFillPlanWithIds( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, Fu
 
 bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan )
 {
-    if ( plan.items.empty() )
-        return true;
-
     for ( const auto& item : plan.items )
     {
         const auto v1 = topology.org( holeEdgeWithSameOrg( plan, item.edgeCode1 ) );

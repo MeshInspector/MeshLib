@@ -1487,14 +1487,46 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
     return res;
 }
 
-/// fills in parallel the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, with the same new edges, faces and vertices
-/// as filling them one after another gives, but for a plan made again as a trivial fill, whose extra edges and faces are made after all others;
-/// the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i
+/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads,
+/// in parallel with the same new edges, faces and vertices, but for a plan made again as a trivial fill, whose extra edges and faces are made
+/// after all others; the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i (none without maps)
 void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
     MR_TIMER;
     auto& tp = mesh.topology;
+    if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
+    {
+        auto fillPlans = getPlanarHoleFillPlans( mesh, holeRepresentativeEdges );
+        int numTris = 0; // besides the face of each hole
+        int numEdges = 0;
+        for ( const auto& plan : fillPlans )
+        {
+            numTris += plan.numTris - 1;
+            numEdges += 2 * int( plan.items.size() );
+        }
+        auto expectedTotalTris = tp.faceSize() + numTris;
+        tp.faceReserve( expectedTotalTris );
+        tp.edgeReserve( tp.edgeSize() + numEdges );
+        if ( new2OldMap )
+            new2OldMap->reserve( expectedTotalTris );
+        for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
+        {
+            // regenerate fill plan, if the execution of the old one (prepared before filling of other holes)
+            // leads to the appearance of multiple edges; the new plan can make another number of triangles (as a trivial fill)
+            if ( !isFillingMultipleEdgeFree( tp, fillPlans[i] ) )
+            {
+                const auto oldNumTris = fillPlans[i].numTris;
+                fillPlans[i] = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
+                expectedTotalTris += fillPlans[i].numTris - oldNumTris;
+            }
+            executeTriangulateContourPlan( mesh, holeRepresentativeEdges[i], fillPlans[i],
+                oldFaces.empty() ? FaceId{} : oldFaces[i], new2OldMap, new2oldEdgesMap );
+        }
+        assert( tp.faceSize() == expectedTotalTris );
+        return;
+    }
+
     // negative numTris: execute in order (a trivial fill, or a plan that may add an edge of the mesh or between two vertices of an earlier hole)
     auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [&] ( size_t i, HoleFillPlan& plan )
     {
@@ -1886,48 +1918,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     }
     t.finish();
 
-    if ( tbb::this_task_arena::max_concurrency() > 1 && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1 )
-        fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
-    else
-    {
-        // prepare in parallel the plan to fill every contour
-        auto fillPlans = getPlanarHoleFillPlans( mesh, holeRepresentativeEdges );
-
-        // fill contours
-        t.restart( "run TriangulateContourPlans" );
-        int numTris = 0; // besides the face of each hole
-        int numEdges = 0;
-        for ( const auto& plan : fillPlans )
-        {
-            numTris += plan.numTris - 1;
-            numEdges += 2 * int( plan.items.size() );
-        }
-        numNewFaces += numTris;
-        auto expectedTotalTris = mesh.topology.faceSize() + numTris;
-        const auto expectedTotalEdges = mesh.topology.edgeSize() + numEdges;
-
-        mesh.topology.faceReserve( expectedTotalTris );
-        mesh.topology.edgeReserve( expectedTotalEdges );
-        if ( params.new2OldMap )
-            params.new2OldMap->reserve( expectedTotalTris );
-
-        for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
-        {
-            // regenerate fill plan, if the execution of the old one (prepared before filling of other holes)
-            // leads to the appearance of multiple edges; the new plan can make another number of triangles (as a trivial fill)
-            if ( !isFillingMultipleEdgeFree( mesh.topology, fillPlans[i] ) )
-            {
-                const auto oldNumTris = fillPlans[i].numTris;
-                fillPlans[i] = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
-                expectedTotalTris += fillPlans[i].numTris - oldNumTris;
-            }
-
-            executeTriangulateContourPlan( mesh, holeRepresentativeEdges[i], fillPlans[i],
-                needOldFaces ? oldFaces[i] : FaceId{}, params.new2OldMap, params.new2oldEdgesMap );
-        }
-
-        assert( mesh.topology.faceSize() == expectedTotalTris );
-    }
+    fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == ( numNewFaces != 0 ? mesh.topology.faceSize() : mesh.topology.lastValidFace() + 1 ) );
 

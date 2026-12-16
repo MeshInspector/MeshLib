@@ -42,6 +42,8 @@ struct Line
     /// finds the closest point to the given one on this line
     [[nodiscard]] V project( const V & x ) const { return operator()( projectionParam( x ) ); }
 
+    [[nodiscard]] friend bool operator == ( const Line & a, const Line & b ) { return a.p == b.p && a.d == b.d; }
+
     friend std::ostream& operator<<( std::ostream& s, const Line& l )
     {
         return s << l.p << '\n' << l.d;
@@ -63,12 +65,6 @@ template <typename V>
 [[nodiscard]] inline Line<V> transformed( const Line<V> & l, const AffineXf<V> & xf )
 {
     return Line<V>{ xf( l.p ), xf.A * l.d };
-}
-
-template <typename V>
-[[nodiscard]] inline bool operator == ( const Line<V> & a, const Line<V> & b )
-{
-    return a.p == b.p && a.d == b.d;
 }
 
 /// \}

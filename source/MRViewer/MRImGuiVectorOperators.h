@@ -168,12 +168,12 @@ namespace MR::ImGuiMath
             return All;
         }
 
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator==( B other ) const { return compare( std::equal_to{}, other ); }
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator!=( B other ) const { return compare( std::not_equal_to{}, other ); }
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator< ( B other ) const { return compare( std::less{}, other ); }
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator> ( B other ) const { return compare( std::greater{}, other ); }
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator<=( B other ) const { return compare( std::less_equal{}, other ); }
-        template <detail::ValidOperands<A> B> [[nodiscard]] constexpr bool operator>=( B other ) const { return compare( std::greater_equal{}, other ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator==( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::equal_to{}, b ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator!=( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::not_equal_to{}, b ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator< ( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::less{}, b ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator> ( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::greater{}, b ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator<=( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::less_equal{}, b ); }
+        template <detail::ValidOperands<A> B> [[nodiscard]] friend constexpr bool operator>=( const BasicVectorCompareHelper& a, B b ) { return a.compare( std::greater_equal{}, b ); }
     };
 
     template <detail::VectorOrScalar A>

@@ -51,12 +51,9 @@ struct WeightedConn
     {
         return prevA != -1 && prevB != -1;
     }
-};
 
-bool operator<( const WeightedConn& left, const WeightedConn& right )
-{
-    return left.weight > right.weight;
-}
+    friend bool operator<( const WeightedConn& left, const WeightedConn& right ) { return left.weight > right.weight; }
+};
 
 typedef Vector<Vector<WeightedConn>> WeightedConnMap;
 

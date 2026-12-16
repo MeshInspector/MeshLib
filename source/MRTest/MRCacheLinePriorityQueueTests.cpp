@@ -15,7 +15,7 @@ namespace
 struct Elem
 {
     std::uint64_t v = 0;
-    bool operator <( const Elem & r ) const { return v < r.v; }
+    friend bool operator <( const Elem & a, const Elem & b ) { return a.v < b.v; }
     static constexpr std::size_t cAllocAlignment = 64;
 };
 

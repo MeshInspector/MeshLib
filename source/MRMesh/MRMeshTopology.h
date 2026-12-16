@@ -542,7 +542,7 @@ public:
     MRMESH_API Expected<void> read( std::istream& s, ProgressCallback callback = {} );
 
     /// compare that two topologies are exactly the same
-    [[nodiscard]] MRMESH_API bool operator ==( const MeshTopology & b ) const;
+    MRMESH_API friend bool operator ==( const MeshTopology & a, const MeshTopology & b );
 
     /// These function are for parallel mesh creation from different threads. If you are not sure, do not use them.
     /// \details resizes all internal vectors and sets the numbers of valid elements in preparation for addPackedPart;
@@ -624,9 +624,9 @@ private:
         VertId org;  ///< vertex at the origin of the edge
         FaceId left; ///< face at the left of the edge
 
-        bool operator ==( const HalfEdgeRecord& b ) const
+        friend bool operator ==( const HalfEdgeRecord& a, const HalfEdgeRecord& b )
         {
-            return next == b.next && prev == b.prev && org == b.org && left == b.left;
+            return a.next == b.next && a.prev == b.prev && a.org == b.org && a.left == b.left;
         }
         HalfEdgeRecord() noexcept = default;
         explicit HalfEdgeRecord( NoInit ) noexcept : next( noInit ), prev( noInit ), org( noInit ), left( noInit ) {}

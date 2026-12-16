@@ -40,16 +40,16 @@ public:
     explicit constexpr operator bool() const { return id_ >= 0; }
     constexpr ValueType & get() noexcept { return id_; }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend bool operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend bool operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend bool operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -104,16 +104,16 @@ public:
     constexpr UndirectedEdgeId undirected() const { assert( valid() ); return UndirectedEdgeId( id_ >> 1 ); }
     constexpr operator UndirectedEdgeId() const { return undirected(); }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend bool operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend bool operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend bool operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -147,16 +147,16 @@ public:
     explicit constexpr operator bool() const { return id_ != ~ValueType( 0 ); }
     constexpr ValueType& get() noexcept { return id_; }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend bool operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend bool operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend bool operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -218,15 +218,15 @@ struct ThreeVertIds
     [[nodiscard]] MR_BIND_IGNORE constexpr       VertId * end()       noexcept { return v + 3; }
     [[nodiscard]] MR_BIND_IGNORE constexpr const VertId * end() const noexcept { return v + 3; }
 
-    [[nodiscard]] constexpr bool operator ==( const ThreeVertIds & b ) const noexcept { return v[0] == b.v[0] && v[1] == b.v[1] && v[2] == b.v[2]; }
+    [[nodiscard]] friend constexpr bool operator ==( const ThreeVertIds & a, const ThreeVertIds & b ) noexcept { return a.v[0] == b.v[0] && a.v[1] == b.v[1] && a.v[2] == b.v[2]; }
     /// lexicographical order
-    [[nodiscard]] constexpr bool operator <( const ThreeVertIds & b ) const noexcept
+    [[nodiscard]] friend constexpr bool operator <( const ThreeVertIds & a, const ThreeVertIds & b ) noexcept
     {
-        if ( v[0] != b.v[0] )
-            return v[0] < b.v[0];
-        if ( v[1] != b.v[1] )
-            return v[1] < b.v[1];
-        return v[2] < b.v[2];
+        if ( a.v[0] != b.v[0] )
+            return a.v[0] < b.v[0];
+        if ( a.v[1] != b.v[1] )
+            return a.v[1] < b.v[1];
+        return a.v[2] < b.v[2];
     }
 };
 

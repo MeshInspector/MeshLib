@@ -49,6 +49,9 @@ struct SymMatrix2
             return *this *= ( 1 / b );
     }
 
+    friend bool operator ==( const SymMatrix2 & a, const SymMatrix2 & b ) { return a.xx == b.xx && a.xy == b.xy && a.yy == b.yy; }
+    friend bool operator !=( const SymMatrix2 & a, const SymMatrix2 & b ) { return !( a == b ); }
+
     /// returns eigenvalues of the matrix in ascending order (diagonal matrix L), and
     /// optionally returns corresponding unit eigenvectors in the rows of orthogonal matrix V,
     /// M*V^T = V^T*L; M = V^T*L*V
@@ -102,14 +105,6 @@ inline SymMatrix2<T> outerSquare( T k, const Vector2<T> & a )
     res.yy = ka.y * a.y;
     return res;
 }
-
-template <typename T>
-inline bool operator ==( const SymMatrix2<T> & a, const SymMatrix2<T> & b )
-    { return a.xx = b.xx && a.xy = b.xy && a.yy = b.yy; }
-
-template <typename T>
-inline bool operator !=( const SymMatrix2<T> & a, const SymMatrix2<T> & b )
-    { return !( a == b ); }
 
 template <typename T>
 inline SymMatrix2<T> operator +( const SymMatrix2<T> & a, const SymMatrix2<T> & b )

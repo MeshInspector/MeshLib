@@ -266,6 +266,19 @@ static void glfw_cursor_enter_callback( GLFWwindow* /*window*/, int entered )
     } );
 }
 
+void glfw_window_create( GLFWwindow* window )
+{
+    auto& viewer = MR::getViewerInstance();
+    // ImGui's GLFW backend ignores ImGuiViewport::ParentViewportId,
+    // so on X11 a click in the main window would raise it above the secondary ones
+    MR::setX11ParentWindow( window, viewer.window );
+    // tooltips, menus and other popups: otherwise X11 window managers give them the focus, taking it from the window below
+    if ( const auto* viewport = ImGui::FindViewportByPlatformHandle( window ); viewport && ( viewport->Flags & ImGuiViewportFlags_NoFocusOnClick ) )
+        MR::setX11UnmanagedWindow( window );
+    else
+        viewer.windowCreated_ = true; // it can take the focus from the main window
+}
+
 #ifndef __EMSCRIPTEN__
 static void glfw_window_maximize( GLFWwindow* /*window*/, int maximized )
 {
@@ -296,8 +309,9 @@ void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
     // right after this callback, which would stop dragging of an ImGui window out of the main one.
     // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
     auto& viewer = MR::getViewerInstance();
-    if ( const auto& menu = viewer.getMenuPlugin(); menu && menu->takeWindowCreated() )
+    if ( viewer.windowCreated_ )
     {
+        viewer.windowCreated_ = false;
         viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
         // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
         if ( viewer.falseMouseReleases_ )
@@ -929,6 +943,7 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     glfwSetMouseButtonCallback( window, glfw_mouse_press );
     glfwSetCharCallback( window, glfw_char_mods_callback );
     glfwSetDropCallback( window, glfw_drop_callback );
+    setImGuiPlatformWindowCreateCallback( glfw_window_create );
 
     // Handle retina displays (windows and mac)
     int width, height;

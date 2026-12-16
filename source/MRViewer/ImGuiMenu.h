@@ -17,6 +17,7 @@
 // Forward declarations
 struct ImGuiContext;
 struct ImGuiWindow;
+struct GLFWwindow;
 
 namespace MR
 {
@@ -91,9 +92,6 @@ protected:
   std::vector<ViewportPositions> prevViewportPositions_;
   // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
   void syncMovedViewports_();
-
-  // the number of OS windows created by ImGui, as of the last call of takeWindowCreated()
-  int platformWindowsCreated_ = 0;
 
   // if true, then pre_draw will start from polling glfw events
   bool pollEventsInPreDraw = false; // be careful here with true, this can cause infinite recurse
@@ -190,9 +188,6 @@ public:
 
   // inits glfw and glsl backend
   MRVIEWER_API virtual void initBackend();
-
-  // returns true if ImGui has created an OS window for a secondary viewport since the previous call
-  MRVIEWER_API bool takeWindowCreated();
 
   // call this to validate imgui context in the begining of the frame
   MRVIEWER_API virtual void startFrame();
@@ -491,6 +486,12 @@ MRVIEWER_API void reserveKeyEvent( ImGuiKey key );
 
 // returns true if reserveKeyEvent was called for this key in the last frame
 MRVIEWER_API bool isKeyEventReserved( ImGuiKey key );
+
+/// called right after ImGui creates the GLFW window of a secondary viewport and sets the window's GLFW callbacks, while the window is hidden and its OpenGL context is current
+using ImGuiPlatformWindowCreateFun = void ( * )( GLFWwindow* window );
+
+/// sets the function called for each GLFW window ImGui creates for a secondary viewport, nullptr removes it; returns the previously set function
+MRVIEWER_API ImGuiPlatformWindowCreateFun setImGuiPlatformWindowCreateCallback( ImGuiPlatformWindowCreateFun callback );
 
 
 } // end namespace

@@ -594,6 +594,30 @@ void executeItems( MeshTopology & topology, EdgeId a0, HoleFillPlan & plan, NewE
     }
 }
 
+// fills the hole as fillHoleTrivially() does, with the new edges and faces from the given functions
+template<typename NewEdge, typename NewFace>
+static VertId fillHoleTriviallyWithIds( Mesh& mesh, EdgeId a, NewEdge && newEdge, NewFace && newFace );
+
+// executes the plan as executeHoleFillPlanWithIds() does, without indirect calls
+template<typename NewEdge, typename NewFace>
+static void executePlanWithIds( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, NewEdge && newEdge, NewFace && newFace )
+{
+    assert( plan.numTris > 0 );
+    if ( !plan.items.empty() )
+        executeItems( mesh.topology, a0, plan, newEdge, newFace );
+    else if ( mesh.topology.isLeftTri( a0 ) )
+    {
+        assert( plan.numTris == 1 );
+        if ( !mesh.topology.left( a0 ) )
+            mesh.topology.setLeft( a0, newFace() );
+    }
+    else
+    {
+        assert( plan.numTris >= 2 );
+        fillHoleTriviallyWithIds( mesh, a0, newEdge, newFace );
+    }
+}
+
 void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces )
 {
     if ( plan.numTris == 0 )
@@ -602,68 +626,29 @@ void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSe
         return;
     }
     [[maybe_unused]] const auto fsz0 = mesh.topology.faceSize();
-    const FaceId f0 = mesh.topology.left( a0 );
-    if ( plan.items.empty() )
+    [[maybe_unused]] const FaceId f0 = mesh.topology.left( a0 );
+    executePlanWithIds( mesh, a0, plan, [&] { return mesh.topology.makeEdge(); }, [&]
     {
-        if ( mesh.topology.isLeftTri( a0 ) )
-        {
-            assert( plan.numTris == 1 );
-            if ( !f0 )
-            {
-                auto newFaceId = mesh.topology.addFaceId();
-                if ( outNewFaces )
-                    outNewFaces->autoResizeSet( newFaceId );
-                mesh.topology.setLeft( a0, newFaceId );
-            }
-        }
-        else
-        {
-            assert( plan.numTris >= 2 );
-            fillHoleTrivially( mesh, a0, outNewFaces );
-        }
-    }
-    else
-    {
-        executeItems( mesh.topology, a0, plan, [&] { return mesh.topology.makeEdge(); }, [&]
-        {
-            auto f = mesh.topology.addFaceId();
-            if ( outNewFaces )
-                outNewFaces->autoResizeSet( f );
-            return f;
-        } );
-    }
+        auto f = mesh.topology.addFaceId();
+        if ( outNewFaces )
+            outNewFaces->autoResizeSet( f );
+        return f;
+    } );
     [[maybe_unused]] const auto fsz = mesh.topology.faceSize();
     assert( plan.numTris == int( fsz - fsz0 + ( f0 ? 1 : 0 ) ) );
 }
 
-void executeHoleFillPlanWithIds( MeshTopology & topology, EdgeId a0, HoleFillPlan & plan, EdgeId firstNewEdge, FaceId firstNewFace )
+void executeHoleFillPlanWithIds( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FunctionRef<EdgeId()> newEdge, FunctionRef<FaceId()> newFace )
 {
-    assert( !plan.items.empty() && topology.left( a0 ) );
-    [[maybe_unused]] const auto f1 = firstNewFace + ( plan.numTris - 1 );
-    executeItems( topology, a0, plan, [&] { const auto e = firstNewEdge; firstNewEdge += 2; return e; }, [&] { return firstNewFace++; } );
-    assert( firstNewFace == f1 );
+    executePlanWithIds( mesh, a0, plan, newEdge, newFace );
 }
 
 bool isFillingMultipleEdgeFree( const MeshTopology & topology, const HoleFillPlan & plan )
 {
-    if ( plan.items.empty() )
-        return true;
-
-    auto getVert = [&]( int code )
+    for ( const auto& item : plan.items )
     {
-        // makeNewEdge( a, b ) runs from org(a) to org(b), so the origin of a not yet created edge
-        // taken in the opposite direction is the origin of the second code of its item
-        while ( code < 0 )
-        {
-            const auto [item, sym] = FillHoleItemEdge::decode( code );
-            code = sym ? plan.items[item].edgeCode2 : plan.items[item].edgeCode1;
-        }
-        return topology.org( EdgeId( code ) );
-    };
-    for ( int i = 0; i < plan.items.size(); ++i )
-    {
-        auto v1 = getVert( plan.items[i].edgeCode1 );
-        auto v2 = getVert( plan.items[i].edgeCode2 );
+        const auto v1 = topology.org( holeEdgeWithSameOrg( plan, item.edgeCode1 ) );
+        const auto v2 = topology.org( holeEdgeWithSameOrg( plan, item.edgeCode2 ) );
         if ( topology.findEdge( v1, v2 ) )
             return false;
     }
@@ -922,6 +907,12 @@ HoleFillPlan getPlanarHoleFillPlan( const Mesh& mesh, EdgeId e, bool allowSwept 
 
 std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges )
 {
+    return getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
+}
+
+std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
+{
     MR_TIMER;
     std::vector<HoleFillPlan> fillPlans( holeRepresentativeEdges.size() );
     tbb::enumerable_thread_specific<HoleFillPlanner> threadData_;
@@ -932,6 +923,7 @@ std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::v
         tbb::this_task_arena::isolate( [&]
         {
             fillPlans[i] = planner.runPlanar( mesh, holeRepresentativeEdges[i] );
+            onPlan( i, fillPlans[i] );
         } );
     } );
     // a planner holds buffers grown to the largest hole it saw (the plan cache, the metric-fill maps);
@@ -1028,18 +1020,22 @@ void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const FillHoleParams
 
 VertId fillHoleTrivially( Mesh& mesh, EdgeId a, FaceBitSet * outNewFaces /*= nullptr */ )
 {
-    mesh.invalidateCaches();
-    const FaceId f0 = mesh.topology.left( a );
-    if ( f0 )
-        mesh.topology.setLeft( a, {} );
-
-    auto addFaceId = [&]()
+    return fillHoleTriviallyWithIds( mesh, a, [&] { return mesh.topology.makeEdge(); }, [&]
     {
         auto res = mesh.topology.addFaceId();
         if ( outNewFaces )
             outNewFaces->autoResizeSet( res );
         return res;
-    };
+    } );
+}
+
+template<typename NewEdge, typename NewFace>
+static VertId fillHoleTriviallyWithIds( Mesh& mesh, EdgeId a, NewEdge && newEdge, NewFace && newFace )
+{
+    mesh.invalidateCaches();
+    const FaceId f0 = mesh.topology.left( a );
+    if ( f0 )
+        mesh.topology.setLeft( a, {} );
 
     Vector3d sum;
     int holeDegree = 0;
@@ -1052,7 +1048,7 @@ VertId fillHoleTrivially( Mesh& mesh, EdgeId a, FaceBitSet * outNewFaces /*= nul
     const VertId centerVert = mesh.addPoint( centerPos );
 
     // from boundary org( a ) to center point
-    const EdgeId e0 = mesh.topology.makeEdge();
+    const EdgeId e0 = newEdge();
     mesh.topology.splice( a, e0 );
 
     EdgeId elast = e0;
@@ -1060,17 +1056,17 @@ VertId fillHoleTrivially( Mesh& mesh, EdgeId a, FaceBitSet * outNewFaces /*= nul
     for ( int i = 1; i < holeDegree; ++i )
     {
         auto bdi1 = mesh.topology.prev( bdi.sym() );
-        EdgeId ei = mesh.topology.makeEdge();
+        EdgeId ei = newEdge();
         mesh.topology.splice( bdi, ei );
         mesh.topology.splice( elast.sym(), ei.sym() );
         assert( mesh.topology.isLeftTri( ei ) );
-        mesh.topology.setLeft( ei, addFaceId() );
+        mesh.topology.setLeft( ei, newFace() );
         elast = ei;
         bdi = bdi1;
     }
     // and last face
     assert( mesh.topology.isLeftTri( e0 ) );
-    mesh.topology.setLeft( e0, f0 ? f0 : addFaceId() );
+    mesh.topology.setLeft( e0, f0 ? f0 : newFace() );
 
     mesh.topology.setOrg( e0.sym(), centerVert );
 

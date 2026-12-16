@@ -72,13 +72,16 @@ static_assert( sizeof( QueueElement ) == 8 );
 /// MeshDecimator updates its queue when the percentage of outdated elements there exceeds this value
 constexpr int cMinOutdatedPercent = 20;
 
+/// the largest value of that percentage in deep nodes of the partition tree; above it the updates almost stop,
+/// since the share of outdated elements rarely grows to 50%
+constexpr int cMinOutdatedPercentLimit = 45;
+
 /// the same percentage for a node at given level of the partition tree (0 for the root);
 /// outdated elements are recomputed in parallel, and the more nodes are decimated simultaneously,
-/// the fewer threads are free for that, so deeper nodes update their queues less often;
-/// above 45% the updates almost stop, since the share of outdated elements rarely grows to 50%
+/// the fewer threads are free for that, so deeper nodes update their queues less often
 static int minOutdatedPercentAtLevel( int level )
 {
-    return std::clamp( 10 + 5 * level, cMinOutdatedPercent, 45 );
+    return std::clamp( 10 + 5 * level, cMinOutdatedPercent, cMinOutdatedPercentLimit );
 }
 
 class MeshDecimator

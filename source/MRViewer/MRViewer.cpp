@@ -2065,11 +2065,7 @@ bool Viewer::isMultiViewportAvailable()
 #ifdef __EMSCRIPTEN__
     return false;
 #else
-    // ImGui multi-viewport has unresolved issues with tooltips on X11 (incorrect window class?)
-    // See also:
-    //  - https://github.com/ocornut/imgui/issues/7950
-    //  - https://github.com/ocornut/imgui/issues/8252
-    return !hasScaledFramebuffer_ && getWindowSystem() != WindowSystem::X11;
+    return !hasScaledFramebuffer_;
 #endif
 }
 

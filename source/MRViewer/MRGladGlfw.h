@@ -93,4 +93,8 @@ MRVIEWER_API WindowSystem getWindowSystem();
 /// Call it before \p window is shown. Does nothing on other window systems.
 MRVIEWER_API void setX11ParentWindow( GLFWwindow* window, GLFWwindow* parent );
 
+/// On X11, makes window managers ignore \p window: they will not give it the focus, move or decorate it. Intended for tooltips and menus.
+/// Call it before \p window is shown. Does nothing on other window systems.
+MRVIEWER_API void setX11UnmanagedWindow( GLFWwindow* window );
+
 } //namespace MR

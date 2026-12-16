@@ -228,7 +228,11 @@ void ImGuiMenu::initBackend()
         createWindow = [] ( ImGuiViewport* vp )
         {
             sCreateWindow( vp ); // the new window is still hidden
-            setX11ParentWindow( (GLFWwindow*)vp->PlatformHandle, getViewerInstance().window );
+            auto* window = (GLFWwindow*)vp->PlatformHandle;
+            setX11ParentWindow( window, getViewerInstance().window );
+            // tooltips, menus and other popups: otherwise window managers give them the focus, taking it from the window below
+            if ( vp->Flags & ImGuiViewportFlags_NoFocusOnClick )
+                setX11UnmanagedWindow( window );
         };
     }
 #endif

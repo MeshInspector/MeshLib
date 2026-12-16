@@ -73,6 +73,9 @@ compile_commands.json
 /source/MRDotNet2Static/bin
 /source/MRDotNet2Static/obj
 /source/MRDotNet2Static/src
+/source/MRDotNet2Wasm/bin
+/source/MRDotNet2Wasm/obj
+/source/MRDotNet2Wasm/src
 /source/MRDotNet2Test/obj
 # `MRDotNet2Test` places binaries there on Linux: [
 /source/Debug

@@ -80,7 +80,7 @@ public:
     /// a segment in the plane of its triangle crosses it after the perturbation, at a point that tends to an end of the segment
     /// or to a point inside it, and two cuts parallel before the perturbation cross after it, at a point that tends to a point of both;
     /// setting a point again forgets the orders found for its old definition, but not a failure, and so does setting one with a wedge
-    /// after points defined alike were compared, since it may change their shifts;
+    /// after points defined alike were compared, since it may change their shifts, or a crossing of two cuts, since it may make a cut bulge;
     /// a vertex point that is not a corner of the triangle, repeated ids, a segment with an end on a vertex of its own triangle,
     /// a segment off the sides with a triangle other than this one (as one with a single end at a corner), a segment that does not
     /// cross the plane of its triangle, two cuts by the same triangle (with three common vertex ids, while distinct triangles in one plane
@@ -145,7 +145,11 @@ public:
     /// crossing of the edge of each of them, with the third vertex of that triangle in its wedge), three points defined alike with their shifts
     /// on one line but not on the line of a cut (see ccwByLines), two points defined alike on a known line (see ccwByLines)
     /// with a crossing of two cuts, among the points of the triangle or not, with the difference of their shifts along the line also after
-    /// the perturbation, unless it is a cut of a crossing at their common edge among them (see ccw), three points off the sides on one line
+    /// the perturbation, unless it is a cut of a crossing at their common edge among them (see ccw), a third point with a shift that is not
+    /// defined alike with two points defined alike on a known line, where its shift does not tell the triangle (off the line of a cut
+    /// of a crossing at a common edge, with a zero or unknown exact second-order term, on it with the difference of the shifts along the line
+    /// also after the perturbation, as at a vertex of valence 3, or with that point a crossing of two cuts at a common edge itself), three points
+    /// off the sides on one line
     /// also after the perturbation and without a crossing of two cuts among them (as three crossings of one cut by edges, while valid input
     /// has two at most, apart from points defined alike), or points whose expansion of the perturbation, also of the shifts of points
     /// defined alike, reaches a stage whose degrees do not fit in int64 (see ccwByPerturbation);

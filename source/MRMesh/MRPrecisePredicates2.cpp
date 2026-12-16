@@ -78,7 +78,7 @@ Poly<M> ccwPoly( const PointDegree & a, const PointDegree & b, const PointDegree
 
     // the determinant is m00*m11 - m01*m10, each product has up to 9 monomials;
     // the product of the last terms of two elements (eps^((db+1)*degC) with the sign of the permutation) is excluded, since the two of them cancel one another
-    std::vector<typename Poly<M>::Term> terms;
+    Vector<typename Poly<M>::Term> terms;
     terms.reserve( 2 * 8 );
     for ( int perm = 0; perm < 2; ++perm )
     {
@@ -106,8 +106,8 @@ std::int64_t area( const Vector2i & a, const Vector2i & b, const Vector2i & c )
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 given by exact coordinates,
-/// or nullopt if the intersection points coincide exactly
-std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs )
+/// or nullopt if the intersection points coincide exactly, then allAreasZero tells whether both ends of s are on the lines of sa and sb
+std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertCoords2, 6> & vs, bool & allAreasZero )
 {
     // res = ( ccw(sa,s[0])*ccw(sb,s[1])   -   ccw(sb,s[0])*ccw(sa,s[1]) ) /
     //       ( ccw(sa,s[0])-ccw(sa,s[1]) ) * ( ccw(sb,s[0])-ccw(sb,s[1]) )
@@ -121,7 +121,10 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 
     const auto nomSimple = Int64Mul128( areaSaOrg ) * Int64Mul128( areaSbDest ) - Int64Mul128( areaSbOrg ) * Int64Mul128( areaSaDest );
     if ( nomSimple == 0 )
+    {
+        allAreasZero = !areaSaOrg && !areaSaDest && !areaSbOrg && !areaSbDest;
         return {};
+    }
 
     bool res = nomSimple > 0;
     assert( areaSaOrg || areaSaDest );
@@ -134,8 +137,56 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
-/// resolved by simulation-of-simplicity; the caller must have checked that neither segment is on one side of the other's line
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords2, 6> & vs )
+/// resolved by simulation-of-simplicity from the terms of nom found one by one, which is fast if the leading term is among the first ones;
+/// all six points must have distinct ids
+bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
+{
+    // points in the order of increasing id, that is of decreasing perturbation
+    int order[6] = { 0, 1, 2, 3, 4, 5 };
+    for ( int i = 1; i < 6; ++i )
+        for ( int j = i; j > 0 && vs[order[j]].id < vs[order[j - 1]].id; --j )
+            std::swap( order[j], order[j - 1] );
+
+    // homogeneous coordinates, where area( a, b, c ) = mixed( a, b, c ), and its derivative by y or x of a point is the area with the point replaced by the axis
+    auto point = [&]( int n ) { return Vector3i64( vs[n].pt.x, vs[n].pt.y, 1 ); };
+    Vector3i64 h[6];
+    for ( int n = 0; n < 6; ++n )
+        h[n] = point( n );
+
+    // nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest is affine in every point, and the point of rank k gets eps^(9^k) in y and eps^(3*9^k) in x,
+    // so the coefficient of nom at every degree of eps is nom with some points replaced by the axes: by y for digit 1 and by x for digit 2
+    // of a ternary number, which grows together with the degree
+    int digits[6] = {};
+    for ( ;; )
+    {
+        int k = 0;
+        for ( ; k < 6 && digits[k] == 2; ++k )
+        {
+            digits[k] = 0;
+            h[order[k]] = point( order[k] );
+        }
+        if ( k == 6 )
+        {
+            assert( false );
+            return false;
+        }
+        h[order[k]] = ++digits[k] == 1 ? Vector3i64( 0, 1, 0 ) : Vector3i64( 1, 0, 0 );
+
+        const auto nom = Int64Mul128( mixed( h[2], h[3], h[0] ) ) * Int64Mul128( mixed( h[4], h[5], h[1] ) )
+                       - Int64Mul128( mixed( h[4], h[5], h[0] ) ) * Int64Mul128( mixed( h[2], h[3], h[1] ) );
+        if ( nom != 0 )
+        {
+            // the denominator is negative if s[0] is on different sides of sa and sb
+            const bool sameSide = ccw( { vs[2], vs[3], vs[0] } ) == ccw( { vs[4], vs[5], vs[0] } );
+            return ( nom > 0 ) == sameSide;
+        }
+    }
+}
+
+/// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
+/// resolved by simulation-of-simplicity from the polynomials of the perturbed areas;
+/// the caller must have checked that neither segment is on one side of the other's line, which is only needed if all four exact areas are zero
+bool segmentIntersectionOrderByPolynomials( const std::array<PreciseVertCoords2, 6> & vs )
 {
     const auto ds = getPointDegrees( vs );
 
@@ -239,10 +290,14 @@ Vector3i64 lift( const Vector2i & p )
 }
 
 /// the exact orientation determinant of three lifted differences; with all differences within +-0.99*2^31 as getToIntConverter
-/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.96 * 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99
+/// guarantees, its magnitude is at most 8 * (0.99*2^31)^4 = 0.9606 * 2^127 < 2^127 (attained at the corners), so it fits in 128 bits only thanks to the 0.99;
+/// it is computed on the transposed matrix, as the dot product of the lifted column with the cross product of the x- and y-columns:
+/// every lifted coordinate and every component of that cross product is within 2 * (0.99*2^31)^2 = 0.9801 * 2^63 by magnitude, so it is exact in 64 bits,
+/// each of the three terms is a single widening product within 0.9606 * 2^126, and the sum of the first two is within 0.9606 * 2^127
 FastInt128 orientParaboloid3dExact( const Vector3i64 & a, const Vector3i64 & b, const Vector3i64 & c )
 {
-    return mixed( Vector3i128fast( a ), Vector3i64mul( b ), Vector3i64mul( c ) );
+    const Vector3i64 x{ a.x, b.x, c.x }, y{ a.y, b.y, c.y }, z{ a.z, b.z, c.z };
+    return dot( Vector3i64mul{ z }, Vector3i64mul{ cross( x, y ) } );
 }
 
 /// orientation of the lifted points 0, a, b, c known to be exactly coplanar (the original four points are cocircular), resolved by simulation-of-simplicity
@@ -284,13 +339,7 @@ bool orientParaboloid3dDegenerate( const Vector3i64 & a, const Vector3i64 & b, c
     if ( auto v = - 2 * b.y * c.y + c.z )
         return v > 0;
 
-    // e**18
-    if ( auto v = -axy_cxy )
-        return v > 0;
-
-    // e**21
-    if ( auto v = -c.y )
-        return v > 0;
+    // e**18 and e**21 are zero, because the zeros above already give c = 0
     assert( c.x == 0 && c.y == 0 && c.z == 0 );
 
     // e**81
@@ -429,7 +478,8 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[2], vs[3] } ) );
     assert( doSegmentSegmentIntersect( { vs[0], vs[1], vs[4], vs[5] } ) );
 
-    if ( auto res = segmentIntersectionOrderExact( vs ) )
+    bool allAreasZero = false;
+    if ( auto res = segmentIntersectionOrderExact( vs, allAreasZero ) )
         return *res;
 
     // the intersection points coincide exactly, and the perturbation of the points decides;
@@ -452,27 +502,28 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
         assert( secondPointB.id != vs[2].id && secondPointB.id != vs[3].id ); // the case when both segments share all 2 points is not valid
         return ccw( { vs[2], vs[3], secondPointB } ) == ccw( { vs[2], vs[3], vs[1] } );
     }
-    else
+
+    // every term of nom with one moved point has an exact area as a factor, so the first terms decide only if an area is not zero
+    if ( !allAreasZero )
+        return segmentIntersectionOrderByTerms( vs );
+
+    // both ends of s are on the lines of sa and sb
+    const bool a1 = ccw( { vs[4], vs[5], vs[2] } );
+    if ( a1 == ccw( { vs[4], vs[5], vs[3] } ) )
     {
-        // segments sa and sb have no shared points
-        const bool a1 = ccw( { vs[4], vs[5], vs[2] } );
-        if ( a1 == ccw( { vs[4], vs[5], vs[3] } ) )
-        {
-            // all a-points are on one side of sb
-            return a1 == ccw( { vs[4], vs[5], vs[0] } );
-        }
-
-        const bool b1 = ccw( { vs[2], vs[3], vs[4] } );
-        if ( b1 == ccw( { vs[2], vs[3], vs[5] } ) )
-        {
-            // all b-points are on one side of sa
-            return b1 == ccw( { vs[2], vs[3], vs[1] } );
-        }
-
-        // segments sa and sb intersect one another, process it as general case
+        // all a-points are on one side of sb
+        return a1 == ccw( { vs[4], vs[5], vs[0] } );
     }
 
-    return segmentIntersectionOrderDegenerate( vs );
+    const bool b1 = ccw( { vs[2], vs[3], vs[4] } );
+    if ( b1 == ccw( { vs[2], vs[3], vs[5] } ) )
+    {
+        // all b-points are on one side of sa
+        return b1 == ccw( { vs[2], vs[3], vs[1] } );
+    }
+
+    // segments sa and sb intersect one another
+    return segmentIntersectionOrderByPolynomials( vs );
 }
 
 namespace
@@ -593,7 +644,7 @@ public:
         }
         if ( !p.isCrossing() )
             return { PerturbedPoly( p.vs[0].pt.x, deg[0].x, 1 ), PerturbedPoly( p.vs[0].pt.y, deg[0].y, 1 ),
-                PerturbedPoly( std::vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
+                PerturbedPoly( Vector<PerturbedPoly::Term>{ { 0, VarBigInt( std::int64_t( 1 ) ) } } ) };
 
         // the terms of area( a, b, q ) as all three points move by e: the exact area, the derivatives cross( e, next - prev ) in the cyclic order a, b, q,
         // and cross( e_m, e_n ) for every two points m, n in that order; built directly, since generic products of polynomials take most of the time
@@ -622,7 +673,7 @@ public:
         auto poly = [] ( RawTerm * begin, RawTerm * end )
         {
             std::sort( begin, end, [] ( const RawTerm & x, const RawTerm & y ) { return x.first < y.first; } );
-            std::vector<PerturbedPoly::Term> terms;
+            Vector<PerturbedPoly::Term> terms;
             terms.reserve( end - begin );
             for ( auto it = begin; it != end; )
             {
@@ -669,6 +720,39 @@ int perturbedSign( std::initializer_list<SignedProduct<PerturbedPoly, PerturbedP
     return s;
 }
 
+/// x of a point as the exact x0 plus the lowest term sign * eps^deg of its perturbation by PerturbedCoords
+struct PerturbedX
+{
+    Homogeneous<FastInt128> x0;
+    std::int64_t deg = 0;
+    int sign = 0;
+};
+
+/// x of a vertex, or of a crossing of two segments on one line (w = 0), given the rank of every id among the ids of the predicate;
+/// nullopt for other crossings, and for a line that is vertical or where the crossing is at an end of both segments
+template <typename RankOf>
+std::optional<PerturbedX> perturbedX( const PreciseSweepPoint2 & p, const Homogeneous<FastInt128> & e, const RankOf & rankOf )
+{
+    auto pow16 = [] ( int k ) { return std::int64_t( 1 ) << ( 4 * k ); };
+    if ( !p.isCrossing() )
+        return PerturbedX{ e, 4 * pow16( rankOf( p.vs[0].id ) ), 1 };
+    if ( e.w != 0 )
+        return {};
+    // the crossing is next to the far end b of segment ab with the smallest id a (see findSegmentSegmentIntersectionPrecise), strictly inside the
+    // other segment cd; x - b.x ~ t * ( a.x - b.x ), where t ~ -k * eps_n.y / eps_a.y with n the smallest id of b, c, d and k = 1 for b,
+    // k = ( b - c ) / ( d - c ) - 1 < 0 for c and k = -( b - c ) / ( d - c ) < 0 for d along the line, as the y perturbations lead on a non-vertical line
+    int m = 0;
+    for ( int i = 1; i < 4; ++i )
+        if ( p.vs[i].id < p.vs[m].id )
+            m = i;
+    const auto & a = p.vs[m], & b = p.vs[m ^ 1], & c = p.vs[m < 2 ? 2 : 0], & d = p.vs[m < 2 ? 3 : 1];
+    if ( a.pt.x == b.pt.x || b.pt.x <= std::min( c.pt.x, d.pt.x ) || b.pt.x >= std::max( c.pt.x, d.pt.x ) )
+        return {};
+    const VertId n = std::min( { b.id, c.id, d.id } );
+    return PerturbedX{ { FastInt128( b.pt.x ), FastInt128( b.pt.y ), FastInt128( 1 ) }, pow16( rankOf( n ) ) - pow16( rankOf( a.id ) ),
+        ( n == b.id ) == ( a.pt.x < b.pt.x ) ? 1 : -1 };
+}
+
 } // anonymous namespace
 
 bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
@@ -690,6 +774,28 @@ bool smallerX( const PreciseSweepPoint2 & l, const PreciseSweepPoint2 & r )
         return *res;
     if ( const auto res = smallerXOnSegment( r, l ) )
         return !*res;
+
+    // a crossing of two segments on one line (w = 0) next to a vertex or another such crossing: the lowest terms of their x decide
+    if ( el.w == 0 || er.w == 0 )
+    {
+        std::array<VertId, 8> ids;
+        ids.fill( VertId( std::numeric_limits<int>::max() ) ); // after every id once sorted, and sorting all keeps GCC's bounds check quiet
+        int numIds = 0;
+        for ( const auto * p : { &l, &r } )
+            for ( int i = 0; i < ( p->isCrossing() ? 4 : 1 ); ++i )
+                ids[numIds++] = p->vs[i].id;
+        std::sort( ids.begin(), ids.end() );
+        const auto idsEnd = std::unique( ids.begin(), ids.end() );
+        auto rankOf = [&] ( VertId id ) { return int( std::lower_bound( ids.begin(), idsEnd, id ) - ids.begin() ); };
+        const auto pl = perturbedX( l, el, rankOf ), pr = perturbedX( r, er, rankOf );
+        if ( pl && pr )
+        {
+            if ( const int s = ( mul( pl->x0.x, pr->x0.w ) - mul( pr->x0.x, pl->x0.w ) ).sign() )
+                return s < 0;
+            if ( pl->deg != pr->deg ) // equal only for two crossings with the same two smallest ids
+                return pl->deg < pr->deg ? pl->sign < 0 : pr->sign > 0;
+        }
+    }
 
     // the lowest terms of the perturbation are those of the point with the smallest id: in y, then in y^2 if it is in both l and r, then in x;
     // with w = 0 the perturbation decides the sign of w too

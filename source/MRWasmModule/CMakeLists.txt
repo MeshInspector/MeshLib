@@ -43,8 +43,10 @@ function(mr_add_wasm_module TARGET_NAME)
     "-sEXIT_RUNTIME=0"
     "-sINVOKE_RUN=0"
     "--closure=1"
+    "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js"
     ${ARG_LINK_OPTIONS}
   )
+  set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/startTbbWorkers.js")
 
   install(
     TARGETS ${TARGET_NAME}

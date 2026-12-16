@@ -981,6 +981,13 @@ TEST( MRMesh, sosInSphere )
     // the query point coincides with a triangle point (distinct ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 4,0,3 ), vc( 2_v, 0,3,4 ), vc( 3_v, 3,4,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, 3,4,0 ), vc( 2_v, 4,0,3 ), vc( 1_v, 0,3,4 ), vc( 0_v, 3,4,0 ) }, 25 ), Out );
+    // a triangle point whose perturbation alone keeps the query on the sphere comes first, and the query is level with
+    // the center in z: the products of its perturbation and the next one decide
+    EXPECT_EQ( inSphere( { vc( 1_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 2_v, -1,-1,1 ), vc( 3_v, 0,0,0 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 2_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 3_v, -1,-1,1 ), vc( 1_v, 0,0,0 ) }, 2 ), In );
+    // the same, not level with the center in z: the first-order term of the next point decides
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, -1,-1,-1 ), vc( 2_v, -1,-1,0 ), vc( 3_v, -1,-1,-1 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 2_v, -1,-1,-1 ), vc( 3_v, -1,-1,0 ), vc( 1_v, -1,-1,-1 ) }, 2 ), In );
 
     // the first derivative vanishes for the smallest-id point: query coplanar with the center and two others
     EXPECT_EQ( inSphere( { vc( 0_v, -5,0,0 ), vc( 1_v, -4,-3,0 ), vc( 2_v, -4,0,-3 ), vc( 3_v, 4,0,3 ) }, 25 ), Out );
@@ -993,8 +1000,8 @@ TEST( MRMesh, sosInSphere )
     EXPECT_EQ( inSphere( { vc( 0_v, -2,1,1 ), vc( 1_v, 2,-1,-1 ), vc( 2_v, 1,1,-2 ), vc( 3_v, -1,-1,2 ) }, 9 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, -2,1,1 ), vc( 2_v, 2,-1,-1 ), vc( 1_v, 1,1,-2 ), vc( 0_v, -1,-1,2 ) }, 9 ), Out );
 
-    // rSq exactly equal to the squared circumradius in the plane z = 0: any perturbation
-    // enlarges the circumradius, so the perturbed sphere does not exist
+    // rSq exactly equal to the squared circumradius in the plane z = 0: the leading perturbation lifts (3,4,0), the triangle point of
+    // the smallest id, out of the plane and enlarges the circumradius, so the perturbed sphere does not exist (lifting (5,0,0) shrinks it)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), InSphereResult::NoSphere );
 
     // no tie: same answers as the plain overload (rSq = 4 > squared circumradius 2)
@@ -1069,8 +1076,8 @@ TEST( MRMesh, sosInSphereDegenerate )
     EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 0_v, 4,0,0 ), vc( 1_v, 0,3,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, 0,0,0 ), vc( 2_v, 0,0,5 ), vc( 3_v, 0,3,0 ) }, 25 ), NoS ); // V along z: 4*rSq*(Vx^2+Vy^2) = 0 < |V|^4
 
-    // rSq exactly equal to the squared circumradius: the perturbation decides the existence;
-    // in the plane z = 0 any perturbation lifts a vertex and enlarges the circumradius
+    // rSq exactly equal to the squared circumradius: the perturbation decides the existence; in the plane z = 0 its leading
+    // part lifts the triangle point of the smallest id, which here enlarges the circumradius (in the right triangle for any ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 5,0,0 ), vc( 1_v, 0,5,0 ), vc( 2_v, -5,0,0 ), vc( 3_v, 0,0,0 ) }, 25 ), NoS ); // even for the center point
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), NoS );
 
@@ -1588,7 +1595,7 @@ TEST( MRMesh, segmentIntersectionOrder3c )
 TEST( MRMesh, signOfProductsDiff )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P onePlusX( 1, 1, 1 );
     const P oneMinusX( 1, 1, -1 );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
@@ -1609,7 +1616,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
     using S = SignedProduct<P, P>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
     const P b( 1, 1, 2, 2, 3 ); // 1 + 2x + 3x^2 = the first three terms of a*a
     const P c( 0, 3, 2 ); // 2x^3, the next term of a*a
@@ -1636,7 +1643,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // factors with different coefficient types, multiplied in different types: the other branches of the multiplication
     using Q = SparsePolynomial<FastInt128, int, 1000>;
-    const Q qOne( std::vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
+    const Q qOne( Vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
     const Q qa( FastInt128( 1 ), 1, FastInt128( 1 ), 2, FastInt128( 1 ) );
     const Q qb( FastInt128( 1 ), 1, FastInt128( 2 ), 2, FastInt128( 3 ) );
     const Q qc( FastInt128( 0 ), 3, FastInt128( 2 ) );
@@ -1650,7 +1657,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // `from` takes no part in deducing the type of degrees, so an int works with int64 degrees
     using P64 = SparsePolynomial<std::int64_t, std::int64_t, 1000>;
-    const P64 one64( std::vector<P64::Term>{ { 0, 1 } } );
+    const P64 one64( Vector<P64::Term>{ { 0, 1 } } );
     const P64 a64( 1, 1, 1, 2, 1 );
     const P64 d64( 1, 1, 1, 2, 2 );
     EXPECT_EQ( lowestTermOfProductsDiff<std::int64_t>( a64, one64, one64, d64, 2 ), ( std::pair<std::int64_t, int>( 2, -1 ) ) );
@@ -1668,7 +1675,7 @@ TEST( MRMesh, mulAsMaxDeg )
     for ( int maxDeg = 0; maxDeg <= 10; ++maxDeg )
     {
         auto terms = full.get();
-        std::erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
+        erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
         EXPECT_EQ( mulAs<std::int64_t>( a, b, maxDeg ).get(), terms );
     }
 }

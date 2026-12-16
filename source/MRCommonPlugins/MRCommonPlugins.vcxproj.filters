@@ -165,13 +165,16 @@
     <Image Include="resource\icons\X0_5\Bottom View.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Camera.png">
+    <Image Include="resource\icons\X0_5\Camera.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\Capture screenshot.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\Capture UI screenshot.svg">
+      <Filter>resource\icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\icons\X0_5\Feature Alignment.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\Fit data.svg">
@@ -261,13 +264,16 @@
     <Image Include="resource\icons\X0_75\Bottom View.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Camera.png">
+    <Image Include="resource\icons\X0_75\Camera.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
     <Image Include="resource\icons\X0_75\Capture screenshot.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
     <Image Include="resource\icons\X0_75\Capture UI screenshot.svg">
+      <Filter>resource\icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\icons\X0_75\Feature Alignment.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
     <Image Include="resource\icons\X0_75\Fit data.svg">
@@ -357,13 +363,16 @@
     <Image Include="resource\icons\X1\Bottom View.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Camera.png">
+    <Image Include="resource\icons\X1\Camera.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X1\Capture screenshot.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X1\Capture UI screenshot.svg">
+      <Filter>resource\icons\X1</Filter>
+    </Image>
+    <Image Include="resource\icons\X1\Feature Alignment.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X1\Fit data.svg">
@@ -444,92 +453,68 @@
     <Image Include="resource\icons\X1\Viewer settings.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X3\Camera.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Remove selected objects.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Remove selected objects.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Rename.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Rename.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Select all.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Select all.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Show only next.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Show only next.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Show only previous.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Show only previous.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Sort by name.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Sort by name.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Unselect all.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Unselect all.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Remove selected objects.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Remove selected objects.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Rename.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Rename.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Select all.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Select all.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Show only next.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Show only next.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Show only previous.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Show only previous.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Sort by name.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Sort by name.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Unselect all.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Unselect all.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Remove selected objects.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Remove selected objects.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Rename.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Rename.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Select all.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Select all.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Show only next.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Show only next.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Show only previous.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Show only previous.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Sort by name.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Sort by name.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Unselect all.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Unselect all.svg">
       <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Remove selected objects.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Rename.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Select all.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Show only next.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Show only previous.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Sort by name.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Unselect all.png">
-      <Filter>resource\icons\X3</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\BestFit Plane.png">
       <Filter>resource\icons\X0_5</Filter>
@@ -615,13 +600,13 @@
     <Image Include="resource\icons\X3\BestFit Sphere.png">
       <Filter>resource\icons\X3</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Active Plugins List.png">
+    <Image Include="resource\icons\X0_5\Active Plugins List.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Active Plugins List.png">
+    <Image Include="resource\icons\X0_75\Active Plugins List.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Active Plugins List.png">
+    <Image Include="resource\icons\X1\Active Plugins List.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\Show_Hide Global Basis.svg">
@@ -633,32 +618,23 @@
     <Image Include="resource\icons\X1\Show_Hide Global Basis.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X3\Active Plugins List.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Hide all.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Hide all.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_5\Ribbon Scene Show all.png">
+    <Image Include="resource\icons\X0_5\Ribbon Scene Show all.svg">
       <Filter>resource\icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Hide all.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Hide all.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X0_75\Ribbon Scene Show all.png">
+    <Image Include="resource\icons\X0_75\Ribbon Scene Show all.svg">
       <Filter>resource\icons\X0_75</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Hide all.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Hide all.svg">
       <Filter>resource\icons\X1</Filter>
     </Image>
-    <Image Include="resource\icons\X1\Ribbon Scene Show all.png">
+    <Image Include="resource\icons\X1\Ribbon Scene Show all.svg">
       <Filter>resource\icons\X1</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Hide all.png">
-      <Filter>resource\icons\X3</Filter>
-    </Image>
-    <Image Include="resource\icons\X3\Ribbon Scene Show all.png">
-      <Filter>resource\icons\X3</Filter>
     </Image>
     <Image Include="resource\icons\X0_5\Object Info.svg">
       <Filter>resource\icons\X0_5</Filter>

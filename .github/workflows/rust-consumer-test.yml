@@ -55,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_rust.zip" --repo ${{ github.repository }} --clobber
-          unzip -qo meshlib_*_rust.zip -d source
+          scripts/unzip.sh meshlib_*_rust.zip source
           ls source/MeshLibRust/native
 
       # No `MESHLIB_LIB_DIR`: everything must come from the crate.
@@ -77,7 +77,7 @@ jobs:
         run: |
           scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_rust_bindings.zip" --pattern "meshlib_*_native_${{ matrix.target }}.zip" --dir downloaded --repo ${{ github.repository }} --clobber
           rm -rf source/MeshLibRust/native
-          unzip -qo downloaded/meshlib_*_rust_bindings.zip -d source
+          scripts/unzip.sh downloaded/meshlib_*_rust_bindings.zip source
           cat source/MeshLibRust/native.txt
 
       - name: Run the tests with the downloaded libraries

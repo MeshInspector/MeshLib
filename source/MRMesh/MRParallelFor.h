@@ -23,6 +23,10 @@ MRMESH_API void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t
 MRMESH_API bool parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t, void* )> f, FunctionRef<void* ()> ctx,
     const ProgressCallback& cb, size_t reportProgressEvery = 1024 );
 
+/// starts all TBB worker threads and waits (at most a second) until each of them runs a task;
+/// Emscripten starts workers only while the main thread waits or returns to its event loop, so call it there before long synchronous calls
+MRMESH_API void startTbbWorkers();
+
 /// executes given function f for each span element [begin, end);
 /// optional parameters after f: ProgressCallback cb, size_t reportProgressEvery = 1024 for periodic progress report
 /// \return false if terminated by callback

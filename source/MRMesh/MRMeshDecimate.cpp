@@ -69,17 +69,23 @@ static_assert( sizeof( QueueElement ) == 8 );
 
 } // anonymous namespace
 
-/// MeshDecimator updates its queue when the percentage of outdated elements there exceeds one of these values;
-/// outdated elements are recomputed in parallel during the update, so it is done less often inside a part
-/// decimated in parallel with others, where there are usually no free threads for it
-constexpr size_t cMinOutdatedPercent = 15;
-constexpr size_t cMinOutdatedPercentInParallelPart = 30;
+/// MeshDecimator updates its queue when the percentage of outdated elements there exceeds this value
+constexpr int cMinOutdatedPercent = 20;
+
+/// the same percentage for a node at given level of the partition tree (0 for the root);
+/// outdated elements are recomputed in parallel, and the more nodes are decimated simultaneously,
+/// the fewer threads are free for that, so deeper nodes update their queues less often;
+/// above 45% the updates almost stop, since the share of outdated elements rarely grows to 50%
+static int minOutdatedPercentAtLevel( int level )
+{
+    return std::clamp( 10 + 5 * level, cMinOutdatedPercent, 45 );
+}
 
 class MeshDecimator
 {
 public:
     /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes
-    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, size_t minOutdatedPercent = cMinOutdatedPercent );
+    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent );
     DecimateResult run();
 
 private:
@@ -96,7 +102,7 @@ private:
     VertBitSet myBdVerts_;
     const VertBitSet * pBdVerts_ = nullptr;
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
-    const size_t minOutdatedPercent_ = cMinOutdatedPercent; // the queue is updated when the percentage of outdated elements there exceeds this value
+    const int minOutdatedPercent_ = cMinOutdatedPercent; // see cMinOutdatedPercent
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
     CacheLinePriorityQueue<QueueElement> queue_;
@@ -227,7 +233,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     }
 }
 
-MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, size_t minOutdatedPercent )
+MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, int minOutdatedPercent )
     : mesh_( mesh )
     , settings_( settings )
     , deloneSettings_{
@@ -1308,7 +1314,7 @@ DecimateResult MeshDecimator::run()
     return res_;
 }
 
-static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, size_t minOutdatedPercent = cMinOutdatedPercent )
+static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent )
 {
     MR_TIMER;
     if ( settings.maxDeletedFaces <= 0 || settings.maxDeletedVertices <= 0 )
@@ -1414,6 +1420,9 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         /// the links in the tree, -1 if absent
         int parent = -1, left = -1, right = -1;
 
+        /// the distance from the root of the tree
+        int level = 0;
+
         /// the number of removable vertices in this node, which become removable only after the union of its children
         std::atomic<size_t> extraRemovableVerts{ 0 };
 
@@ -1454,6 +1463,14 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         };
         root = build( build, 0, sz );
         assert( root + 1 == parts.size() );
+        for ( int id = root - 1; id >= 0; --id )
+            parts[id].level = parts[parts[id].parent].level + 1;
+    }
+    else
+    {
+        // no tree, take the level of the leaves if there were one
+        for ( auto & part : parts )
+            part.level = std::bit_width( unsigned( sz - 1 ) );
     }
 
     // returns the smallest node containing all parts in [loPart, hiPart]
@@ -1785,7 +1802,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 subSeqSettings.progressCallback = [&cancelled]( float ) { return !cancelled.load( std::memory_order_relaxed ); };
             // a part puts in its initial queue all its region edges, found by visiting only the set bits (and not by testing every edge of the mesh);
             // a united node only the edges near the former border between its children
-            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, cMinOutdatedPercentInParallelPart );
+            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, minOutdatedPercentAtLevel( node.level ) );
             node.subtreeVertsDeleted += node.decimRes.vertsDeleted;
             node.subtreeFacesDeleted += node.decimRes.facesDeleted;
 

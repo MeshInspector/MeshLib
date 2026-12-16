@@ -1489,17 +1489,16 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 }
 
 /// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, with the same new edges, faces and vertices
-/// as filling them one after another gives, where a plan is made again if it adds an edge of the mesh or of an earlier plan;
-/// the faces of the holes are made in their order from firstHoleFace on, and oldFaces[i] is the old face of hole i for the maps
-void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, FaceId firstHoleFace, const Vector<FaceId>& oldFaces,
+/// as filling them one after another gives; the faces of the holes are made in their order, and oldFaces[i] is the old face of hole i
+void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
     MR_TIMER;
     auto& tp = mesh.topology;
-    // the plans are made in parallel; negative numTris marks a plan to execute in order: a trivial fill (it adds a vertex),
-    // or one with an edge that the mesh has or between two vertices of an earlier hole
+    // negative numTris: execute in order (a trivial fill, or a plan that may add an edge of the mesh or between two vertices of an earlier hole)
     auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [&] ( size_t i, HoleFillPlan& plan )
     {
+        const auto firstHoleFace = tp.left( holeRepresentativeEdges.front() );
         const auto holeFace = tp.left( holeRepresentativeEdges[i] );
         auto mayAddEarlierEdge = [&]
         {
@@ -1530,14 +1529,20 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
         const int numTris = std::abs( plan.numTris );
         return Ids{ plan.items.empty() && numTris > 1 ? numTris : int( plan.items.size() ), numTris - 1 };
     };
+    const UndirectedEdgeId firstEdge( tp.undirectedEdgeSize() );
     Ids total;
-    int numMarked = 0;
-    for ( const auto& plan : fillPlans )
+    size_t endMarked = 0;
+    for ( size_t i = 0; i < fillPlans.size(); ++i )
     {
-        total = total + planIds( plan );
-        numMarked += plan.numTris < 0;
+        const auto end = total + planIds( fillPlans[i] );
+        if ( fillPlans[i].numTris < 0 )
+            endMarked = i + 1;
+        if ( new2oldEdgesMap )
+            for ( auto ue = firstEdge + total.edges; ue < firstEdge + end.edges; ++ue )
+                new2oldEdgesMap->map[ue] = oldFaces[i];
+        total = end;
     }
-    auto expectedTotalTris = tp.faceSize() + total.faces;
+    const auto expectedTotalTris = tp.faceSize() + total.faces;
     tp.faceReserve( expectedTotalTris );
     tp.edgeReserve( tp.edgeSize() + 2 * total.edges );
     if ( new2OldMap )
@@ -1545,7 +1550,8 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
 
     // the ids of all plans are made in their order, so the unmarked plans are executed in parallel; the valid faces are updated after the fill
     tp.stopUpdatingValids();
-    const auto firstEdge = tp.makeEdges( total.edges ).undirected();
+    [[maybe_unused]] const auto firstNewEdge = tp.makeEdges( total.edges );
+    assert( firstNewEdge == EdgeId( firstEdge ) );
     const FaceId firstFace( tp.faceSize() );
     tp.faceResize( expectedTotalTris );
     if ( new2OldMap && total.faces > 0 )
@@ -1575,35 +1581,25 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
         return ids;
     }, std::plus<>() );
 
-    // in order, till the last marked plan (or the last plan for the edges map): a marked plan is made again if it adds an edge of the mesh
-    // or of an earlier plan (the plans executed above have no edge between two vertices of its hole), and executed
+    // in order till the last marked plan: remake a marked plan if it adds an existing edge, and execute it
     Ids ids;
-    for ( size_t i = 0; i < fillPlans.size() && ( numMarked > 0 || new2oldEdgesMap ); ++i )
+    for ( size_t i = 0; i < endMarked; ++i )
     {
         auto& plan = fillPlans[i];
         const auto end = ids + planIds( plan );
-        const auto fsz = tp.faceSize();
-        const auto uesz = tp.undirectedEdgeSize();
         if ( plan.numTris < 0 )
         {
-            --numMarked;
             plan.numTris = -plan.numTris;
             if ( !isFillingMultipleEdgeFree( tp, plan ) )
-            {
-                const auto oldNumTris = plan.numTris;
                 plan = getPlanarHoleFillPlan( mesh, holeRepresentativeEdges[i], false );
-                expectedTotalTris += plan.numTris - oldNumTris;
-            }
+            const auto fsz = tp.faceSize();
+            const auto uesz = tp.undirectedEdgeSize();
             execute( i, ids, end );
-        }
-        if ( new2OldMap && tp.faceSize() > fsz )
-            new2OldMap->autoResizeSet( FaceId( fsz ), tp.faceSize() - fsz, oldFaces[i] );
-        if ( new2oldEdgesMap )
-        {
-            for ( auto ue = firstEdge + ids.edges; ue < firstEdge + end.edges; ++ue )
-                new2oldEdgesMap->map[ue] = oldFaces[i];
-            for ( auto ue = uesz; ue < tp.undirectedEdgeSize(); ++ue )
-                new2oldEdgesMap->map[UndirectedEdgeId( ue )] = oldFaces[i];
+            if ( new2OldMap && tp.faceSize() > fsz )
+                new2OldMap->autoResizeSet( FaceId( fsz ), tp.faceSize() - fsz, oldFaces[i] );
+            if ( new2oldEdgesMap )
+                for ( auto ue = uesz; ue < tp.undirectedEdgeSize(); ++ue )
+                    new2oldEdgesMap->map[UndirectedEdgeId( ue )] = oldFaces[i];
         }
         ids = end;
     }
@@ -1613,7 +1609,6 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
     {
         fillPlans[i] = {};
     } );
-    assert( tp.faceSize() == expectedTotalTris );
 }
 
 } //anonymous namespace
@@ -1843,7 +1838,6 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
         return res;
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
-    const FaceId firstHoleFace( mesh.topology.faceSize() );
     Timer t( "find edge per hole" );
     std::vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
@@ -1897,7 +1891,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     }
     t.finish();
 
-    fillCutHoles( mesh, holeRepresentativeEdges, firstHoleFace, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
+    fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == ( numNewFaces != 0 ? mesh.topology.faceSize() : mesh.topology.lastValidFace() + 1 ) );
 

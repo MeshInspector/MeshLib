@@ -7,6 +7,13 @@ list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/MRPchCreate.cpp")
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
+IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL)
+  # Parent projects using add_subdirectory() do not inherit our directory definitions.
+  # Installed consumers get the same policy from config_msvc_abi.h instead.
+  target_compile_definitions(${PROJECT_NAME} INTERFACE
+    $<BUILD_INTERFACE:MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=1>)
+ENDIF()
+
 include(Mimalloc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h.in ${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h)
 

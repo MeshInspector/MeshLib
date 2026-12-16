@@ -60,10 +60,11 @@ option(MESHLIB_BUILD_GENERATED_C_BINDINGS "Build C bindings (assuming they are a
 option(MESHLIB_BUILD_WASM_MODULE "Build the headless WebAssembly module" OFF)
 option(MESHLIB_BUILD_JS_BINDINGS "Build the wasm module of the generated JS bindings (Emscripten only, needs the C and JS bindings already generated)" OFF)
 
-# vcpkg's python3 port ships pre-built Release (_ITERATOR_DEBUG_LEVEL=0) binaries that cannot
-# load .pyd modules built with a different _ITERATOR_DEBUG_LEVEL.
+# The opt-in is supported with Python disabled in every configuration. Debug
+# can use a different CRT from vcpkg's Release Python, and multi-config
+# generators configure Debug and Release together.
 IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL AND (MESHLIB_PYTHON_SUPPORT OR MESHLIB_BUILD_PYTHON_MODULES))
-  message(FATAL_ERROR "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON is incompatible with MESHLIB_PYTHON_SUPPORT/MESHLIB_BUILD_PYTHON_MODULES.")
+  message(FATAL_ERROR "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON requires MESHLIB_PYTHON_SUPPORT=OFF and MESHLIB_BUILD_PYTHON_MODULES=OFF for all configurations.")
 ENDIF()
 
 option(MESHLIB_BUILD_MRCUDA "Build MRCuda library" ON)

@@ -180,24 +180,9 @@ The triplet must be the one the dependencies were actually installed with. `x64-
 When building MeshLib with CMake, opt in with `-DMESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON`.
 Install the dependencies for a matching standard triplet, for example `x64-windows`, and pass
 `-DVCPKG_TARGET_TRIPLET=x64-windows`. Do not reuse dependencies installed for an iterator level
-forced by a MeshLib triplet. Add `-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF`.
+forced by a MeshLib triplet. This opt-in requires Python to be disabled for all configurations,
+including Release: `-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF`.
 
 Build and consume the same configuration and CRT: Debug uses iterator level 2, while Release
 uses level 0. No iterator macros are required in the consumer. This option is off by default and
 does not change prebuilt release archives.
-
-To verify the installed headers, open a Developer Command Prompt and set `MR_INCLUDE` to the
-directory in the install prefix containing `MRMesh/`, and `VCPKG_INCLUDE` to the matching vcpkg
-triplet's include directory. Run these commands from the repository root:
-
-```cmd
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
-```
-
-The first four commands must pass; the last must fail with MeshLib's
-`does not match the value expected for this configuration` diagnostic.
-This checks the header contract, not linking or running the DLL.

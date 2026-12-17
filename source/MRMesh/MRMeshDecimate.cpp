@@ -620,7 +620,9 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     auto earlyReturn = [&]( float errSq )
     {
         EdgeOp edgeOp = op == EdgeOp::Flip ? EdgeOp::CollapseEnd : op;
-        if ( maxRemainingFlips_ > 0 && ( !settings_.notFlippable || !settings_.notFlippable->test( ue ) ) )
+        // CollapseOtherEnd is tried after CollapseEnd has failed; the flip had no smaller error than CollapseEnd,
+        // so it would become the same failed CollapseEnd again, possibly endlessly
+        if ( op != EdgeOp::CollapseOtherEnd && maxRemainingFlips_ > 0 && ( !settings_.notFlippable || !settings_.notFlippable->test( ue ) ) )
         {
             float deviationSqAfterFlip = FLT_MAX;
             if ( !checkDeloneQuadrangleInMesh( mesh_, ue, deloneSettings_, &deviationSqAfterFlip )
@@ -1250,8 +1252,7 @@ DecimateResult MeshDecimator::run()
             }
             if ( canCollapseRes.status != CollapseStatus::Ok )
             {
-                // a flip element that became a failed collapse is not retried: the retry can become the same flip again, endlessly
-                if ( ( topQE.edgeOp() == EdgeOp::CollapseOptPos || topQE.edgeOp() == EdgeOp::CollapseEnd ) && geomFail_( canCollapseRes.status ) )
+                if ( topQE.edgeOp() != EdgeOp::CollapseOtherEnd && geomFail_( canCollapseRes.status ) )
                 {
                     // after the optimal position try the end with smaller error, then the other end
                     addInQueue_( ue, topQE.edgeOp() == EdgeOp::CollapseOptPos ? EdgeOp::CollapseEnd : EdgeOp::CollapseOtherEnd );

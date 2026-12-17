@@ -469,6 +469,21 @@ TEST( MRMesh, MeshDecimateResolveDegen )
     );
 }
 
+// a flip element becomes a collapse with the cost increased by adjustCollapse and returns in the queue, then the collapse fails,
+// and the retry in the other end became the same flip again, endlessly
+TEST( MRMesh, MeshDecimateFlipRetryAdjusted )
+{
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 64, 32 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3,
+        .adjustCollapse = []( UndirectedEdgeId, float & errorSq, Vector3f & ) { errorSq *= 1.5f; } } );
+    EXPECT_GT( res.facesDeleted, 0 );
+}
+
 TEST( MRMesh, MeshDecimateOtherEnd )
 {
     // prism of height 2 whose side has a tiny stair step: wall b-c, strip c-a 0.014 wide, wall a-e;

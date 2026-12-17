@@ -1215,6 +1215,8 @@ DecimateResult MeshDecimator::run()
         if ( wasOutdated )
             --numOutdated_;
 
+        // the cost of an outdated collapse has most likely grown, so only the cost is computed here without the position;
+        // if the edge is still the best one, then it is on the top again, and not outdated any more
         if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
         {
             auto qe = computeQueueElement_( ue, topQE.edgeOp() );
@@ -1238,9 +1240,9 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
-        // the cost of a collapse depends only on the ends of the edge, and all edges around a changed vertex are marked outdated;
+        // the cost of a collapse depends only on the ends of the edge, and all edges around a changed vertex are marked outdated and processed above;
         // the cost of a flip depends on the opposite vertices as well, and adjustCollapse can return any cost
-        assert( !( qe->c() > topQE.c() ) || ( ( qe->c() > topQE.c() ) && ( wasOutdated || topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) ) );
+        assert( !( qe->c() > topQE.c() ) || topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse );
         if ( qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );

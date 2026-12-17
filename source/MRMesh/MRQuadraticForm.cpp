@@ -44,10 +44,9 @@ MR_NO_INLINE SumMin<V> findSumMin( const QuadraticForm<V> & q0, const V & x0, co
     {
         // b is orthogonal to the null space of A (the intersection of those of A0 and A1), so a small regularization
         // does not move the point along it, but it stops the point from running away along directions whose eigenvalues are float rounding errors
-        const auto eps = 8 * double( std::numeric_limits<T>::epsilon() ) * A.trace();
+        const auto eps = 8 * double( std::numeric_limits<T>::epsilon() ) * A.trace() + 1e-100; // 1e-100 makes det > 0 even for zero forms
         const auto regA = A + SMD::diagonal( eps );
-        if ( const auto det = regA.det(); det > 0 )
-            res.shift = ( 1 / det ) * ( regA.inverse( 1 ) * b ); // faster than regA.inverse() * b
+        res.shift = ( 1 / regA.det() ) * ( regA.adjugate() * b );
         res.value -= dot( res.shift, b + eps * res.shift ); // since A shift = b - eps * shift
     }
     else

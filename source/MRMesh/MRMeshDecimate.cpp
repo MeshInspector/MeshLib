@@ -484,8 +484,8 @@ void MeshDecimator::updateQueue_()
     Timer t( "partition" );
     const auto vec = queue_.elements();
     constexpr size_t B = BitSet::bits_per_block;
-    // the ids of all outdated edges are in [lo, hi]; the range can be wider than necessary,
-    // since an edge can stay in outdated_ after it left the queue
+    assert( ( outdated_ & validInQueue_ ).count() == numOutdated_ ); // every outdated edge is in the queue
+    // the ids of all outdated edges are in [lo, hi]
     const auto lo = outdated_.find_first();
     assert( lo ); // this function is called only if there are many outdated edges
     const auto hi = outdated_.find_last();
@@ -734,8 +734,7 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
     {
         queue_.push( *qe );
         validInQueue_.set( ue );
-        if ( outdated_.test_set( ue, false ) )
-            --numOutdated_;
+        assert( !outdated_.test( ue ) );
     }
 }
 
@@ -1223,6 +1222,9 @@ DecimateResult MeshDecimator::run()
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
+        // below the element either leaves the queue or gets its current cost
+        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
+            --numOutdated_;
         if ( !qe )
         {
             queue_.pop( path );
@@ -1233,8 +1235,6 @@ DecimateResult MeshDecimator::run()
         if ( qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );
-            if ( outdated_.test_set( ue, false ) )
-                --numOutdated_;
             continue;
         }
 
@@ -1897,10 +1897,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
             else if ( settings.packMesh )
                 packMesh( mesh, seqSettings );
         }
-    }
-    else if ( settings.decimateBetweenParts )
-    {
-        res = decimateMeshSerial( mesh, seqSettings );
     }
     else
     {

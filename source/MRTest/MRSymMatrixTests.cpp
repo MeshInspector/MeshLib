@@ -165,6 +165,37 @@ TEST( MRMesh, SymMatrix3EigensJacobi )
     EXPECT_NEAR( e[0] * e[1] * e[2], g.det(), 1e-12 * g.det() );
 }
 
+// adjugate() * A == det() * identity, also for degenerate matrices
+TEST( MRMesh, SymMatrixAdjugate )
+{
+    SymMatrix2i m2;
+    m2.xx = 4; m2.xy = 3;
+    for ( int yy : { 5, 0 } )
+    {
+        m2.yy = yy;
+        for ( const auto & v : { Vector2i( 1, 0 ), Vector2i( 0, 1 ) } )
+            EXPECT_EQ( m2.adjugate() * ( m2 * v ), m2.det() * v );
+    }
+
+    SymMatrix3i m3;
+    m3.xx = 2; m3.xy = -1; m3.xz = 3; m3.yy = 5; m3.yz = 4;
+    for ( int zz : { 7, 0 } )
+    {
+        m3.zz = zz;
+        EXPECT_NE( m3.det(), 0 );
+        for ( const auto & v : { Vector3i( 1, 0, 0 ), Vector3i( 0, 1, 0 ), Vector3i( 0, 0, 1 ) } )
+            EXPECT_EQ( m3.adjugate() * ( m3 * v ), m3.det() * v );
+    }
+
+    const auto deg = outerSquare( Vector3i( 1, 2, 3 ) ) + outerSquare( Vector3i( 2, -1, 1 ) );
+    EXPECT_EQ( deg.det(), 0 );
+    EXPECT_EQ( deg.adjugate(), outerSquare( cross( Vector3i( 1, 2, 3 ), Vector3i( 2, -1, 1 ) ) ) );
+
+    const SymMatrix3d d3( m3 );
+    const Vector3d b( 1, 2, -3 );
+    EXPECT_NEAR( ( ( 1 / d3.det() ) * ( d3.adjugate() * b ) - d3.inverse() * b ).length(), 0, 1e-14 );
+}
+
 // inverse of integer matrices divides each element by the determinant
 TEST( MRMesh, SymMatrixIntegerInverse )
 {

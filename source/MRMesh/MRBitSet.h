@@ -129,36 +129,41 @@ public:
         return * this;
     }
 
-    /// sets n-th bit and returns its previous value; does not write if the bit is already set; it is safe to call simultaneously from several threads for any bits of the same bitset,
+    /// sets n-th bit and returns its previous value; it is safe to call simultaneously from several threads for any bits of the same bitset,
     /// provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestSet( IndexType n )
     {
         assert( n < size() );
         const auto mask = bitMask_( n );
 #ifdef __cpp_lib_atomic_ref
-        std::atomic_ref<block_type> block( blocks_[blockIndex_( n )] );
-        return ( block.load( std::memory_order_relaxed ) & mask ) || ( block.fetch_or( mask, std::memory_order_relaxed ) & mask );
+        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_or( mask, std::memory_order_relaxed ) & mask;
 #else
-        auto * block = &blocks_[blockIndex_( n )];
-        return ( __atomic_load_n( block, __ATOMIC_RELAXED ) & mask ) || ( __atomic_fetch_or( block, mask, __ATOMIC_RELAXED ) & mask );
+        return __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED ) & mask;
 #endif
     }
 
-    /// resets n-th bit and returns its previous value (false if n is beyond the size, as in reset); does not write if the bit is not set;
-    /// it is safe to call simultaneously from several threads for any bits of the same bitset, also together with atomicTestSet, provided no other modification of the bitset (including resizing) is performed in parallel
+    /// resets n-th bit and returns its previous value (false if n is beyond the size, as in reset);
+    /// it is safe to call simultaneously from several threads for any bits of the same bitset, also together with atomicTestSet,
+    /// provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestReset( IndexType n )
     {
         if ( n >= size() )
             return false;
         const auto mask = bitMask_( n );
 #ifdef __cpp_lib_atomic_ref
-        std::atomic_ref<block_type> block( blocks_[blockIndex_( n )] );
-        return ( block.load( std::memory_order_relaxed ) & mask ) && ( block.fetch_and( ~mask, std::memory_order_relaxed ) & mask );
+        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_and( ~mask, std::memory_order_relaxed ) & mask;
 #else
-        auto * block = &blocks_[blockIndex_( n )];
-        return ( __atomic_load_n( block, __ATOMIC_RELAXED ) & mask ) && ( __atomic_fetch_and( block, ~mask, __ATOMIC_RELAXED ) & mask );
+        return __atomic_fetch_and( &blocks_[blockIndex_( n )], ~mask, __ATOMIC_RELAXED ) & mask;
 #endif
     }
+
+    /// same as atomicTestSet, but first reads the bit and does not write if it is already set;
+    /// faster if the bit is often set already, and slightly slower otherwise
+    bool atomicTestSetQuick( IndexType n ) { assert( n < size() ); return atomicTest_( n ) || atomicTestSet( n ); }
+
+    /// same as atomicTestReset, but first reads the bit and does not write if it is not set;
+    /// faster if the bit is often not set, and slightly slower otherwise
+    bool atomicTestResetQuick( IndexType n ) { return n < size() && atomicTest_( n ) && atomicTestReset( n ); }
 
     /// sets several bits located in one block by one atomic operation: bit (n+i) is set if i-th bit of \p bits is set;
     /// returns the previous values of these bits in the same form (i-th bit of the result is the previous value of bit (n+i));
@@ -305,6 +310,16 @@ private:
     /// block's mask with 1 at given bit's position and 0 at all other positions
     [[nodiscard]] static block_type bitMask_( IndexType n ) noexcept { return block_type( 1 ) << bitIndex_( n ); }
 
+    /// atomically reads n-th bit, which must be within the size
+    [[nodiscard]] bool atomicTest_( IndexType n ) noexcept
+    {
+#ifdef __cpp_lib_atomic_ref
+        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).load( std::memory_order_relaxed ) & bitMask_( n );
+#else
+        return __atomic_load_n( &blocks_[blockIndex_( n )], __ATOMIC_RELAXED ) & bitMask_( n );
+#endif
+    }
+
     /// block's mask with 1 at [firstBit, lastBit) positions and 0 at all other positions
     [[nodiscard]] static block_type bitMask_( IndexType firstBit, IndexType lastBit ) noexcept
     {
@@ -368,6 +383,8 @@ public:
     TypedBitSet & setBits( IndexType n, block_type bits ) { base::setBits( n, bits ); return * this; }
     bool atomicTestSet( IndexType n ) { return base::atomicTestSet( n ); }
     bool atomicTestReset( IndexType n ) { return base::atomicTestReset( n ); }
+    bool atomicTestSetQuick( IndexType n ) { return base::atomicTestSetQuick( n ); }
+    bool atomicTestResetQuick( IndexType n ) { return base::atomicTestResetQuick( n ); }
     block_type atomicTestSetBits( IndexType n, block_type bits ) { return base::atomicTestSetBits( n, bits ); }
     TypedBitSet & reset( IndexType n, size_type len ) { base::reset( n, len ); return * this; }
     TypedBitSet & reset( IndexType n ) { base::reset( n ); return * this; }

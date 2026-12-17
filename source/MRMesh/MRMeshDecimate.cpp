@@ -267,7 +267,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         // ordinary reads elsewhere are safe, because each part reads only the bits of its own edges, which other parts do not change
         auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
         {
-            if ( edges && edges->atomicTestReset( del.undirected() ) && rem )
+            if ( edges && edges->atomicTestResetQuick( del.undirected() ) && rem )
                 edges->atomicTestSet( rem.undirected() ); // the size is enough, see decimateMesh
         };
         replaceEdge( notFlippable );

@@ -1,4 +1,5 @@
 #include "MRPrecisePredicates2.h"
+#include "MRMacros.h"
 #include "MRHighPrecision.h"
 #include "MRFastInt.h"
 #include "MRInt64Mul128.h"
@@ -138,8 +139,8 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
 /// resolved by simulation-of-simplicity from the terms of nom found one by one, which is fast if the leading term is among the first ones;
-/// all six points must have distinct ids
-bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
+/// all six points must have distinct ids; not inlined, because it would enlarge the stack frame of the calls without ties
+MR_NO_INLINE bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
 {
     // points in the order of increasing id, that is of decreasing perturbation
     int order[6] = { 0, 1, 2, 3, 4, 5 };

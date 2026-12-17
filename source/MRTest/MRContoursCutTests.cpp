@@ -1567,6 +1567,40 @@ TEST( MRMesh, CutMeshRemadePlanMaps )
     EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
 }
 
+// the holes of the cut paths get the same faces from the search in parallel as from the loop over the paths with one thread: the Boolean
+// of two spheres (B rotated around Z by 8.4 degrees) has a hundred contours, some lone, and many faces crossed by several;
+// Union cuts mesh A with FillPart::Right and mesh B with FillPart::Left, Intersection the other way round
+TEST( MRMesh, CutMeshHolesInParallel )
+{
+    const Mesh sphere = makeSphere( { .radius = 1.0f, .numMeshVertices = 600 } );
+    const auto xf = AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), float( 8.4 * PI / 180 ) ) );
+    for ( auto op : { BooleanOperation::Union, BooleanOperation::Intersection } )
+    {
+        SCOPED_TRACE( op == BooleanOperation::Union ? "Union" : "Intersection" );
+        Mesh results[2];
+        BooleanResultMapper mappers[2];
+        for ( int oneThread = 0; oneThread < 2; ++oneThread )
+        {
+            std::optional<tbb::global_control> limit;
+            if ( oneThread )
+                limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
+            auto res = boolean( sphere, sphere, op, &xf, &mappers[oneThread] );
+            ASSERT_TRUE( res.valid() );
+            results[oneThread] = std::move( res.mesh );
+        }
+        EXPECT_TRUE( results[0] == results[1] );
+        EXPECT_TRUE( results[0].topology.edgePerFace() == results[1].topology.edgePerFace()
+            && results[0].topology.edgePerVertex() == results[1].topology.edgePerVertex() );
+        for ( int obj = 0; obj < 2; ++obj )
+        {
+            const auto& a = mappers[0].maps[obj];
+            const auto& b = mappers[1].maps[obj];
+            EXPECT_TRUE( a.cut2origin == b.cut2origin && a.cut2newFaces == b.cut2newFaces && a.old2newEdges == b.old2newEdges
+                && a.old2newVerts == b.old2newVerts ) << "mesh " << obj;
+        }
+    }
+}
+
 namespace
 {
 

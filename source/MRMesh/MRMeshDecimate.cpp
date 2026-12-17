@@ -1214,7 +1214,8 @@ DecimateResult MeshDecimator::run()
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         // below the element either leaves the queue or gets its current cost
-        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
+        const bool wasOutdated = outdated_.uncheckedTestSet( ue, false ); // validInQueue_ of the same size contains ue
+        if ( wasOutdated )
             --numOutdated_;
         if ( !qe )
         {
@@ -1223,6 +1224,9 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
+        // the cost of a collapse depends only on the ends of the edge, and all edges around a changed vertex are marked outdated;
+        // the cost of a flip depends on the opposite vertices as well, and adjustCollapse can return any cost
+        assert( !( qe->c() > topQE.c() ) || wasOutdated || topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse );
         if ( qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );

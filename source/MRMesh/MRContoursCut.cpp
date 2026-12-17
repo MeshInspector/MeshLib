@@ -1704,7 +1704,7 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
     const auto realMask = fillBoth ? ~BitSet::block_type{} : BitSet::block_type( 0x5555555555555555 );
     const auto& blocks = firstSides.bits();
     struct Counts { int holes = 0, realHoles = 0; };
-    Vector<Counts, size_t> before( blocks.size() + 1 );
+    Vector<Counts> before( blocks.size() + 1 );
     for ( size_t i = 0; i < blocks.size(); ++i )
         before[i + 1] = { before[i].holes + std::popcount( blocks[i] ), before[i].realHoles + std::popcount( blocks[i] & realMask ) };
     numNewFaces = before.back().holes;
@@ -1718,7 +1718,8 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
         oldFaces.resize( before.back().realHoles );
     if ( params.new2OldMap )
     {
-        // the faces of connectLoneContours before the holes' ones get the old face of the first hole, as its autoResizeSet in the loop gives them
+        // the entries of the trailing deleted faces of the input, past the map of prepareFacesMap, get the old face of the first hole,
+        // as its autoResizeSet in the loop gives them
         assert( params.new2OldMap->size() <= firstFace );
         params.new2OldMap->resize( firstFace + numNewFaces, preRes.oldEdgesInfo[firstSides.find_first() / 2].left );
     }
@@ -1736,6 +1737,7 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
             const auto earlier = blocks[i] & ( ( BitSet::block_type( 1 ) << n % BitSet::bits_per_block ) - 1 );
             const FaceId f( firstFace + before[i].holes + std::popcount( earlier ) );
             const auto oldf = preRes.oldEdgesInfo[k].left;
+            assert( oldf == preRes.oldEdgesInfo[k].right );
             tp.setLeft( x, f );
             if ( params.new2OldMap )
                 ( *params.new2OldMap )[f] = oldf;

@@ -43,4 +43,16 @@ TEST( MRMesh, QuadraticFormSumTwoPlanes )
     testSumTwoPlanes<double>( 1e-9, 1e-15 );
 }
 
+// the sum of zero forms is zero with the minimum in the middle of the given points
+TEST( MRMesh, QuadraticFormSumZeros )
+{
+    const auto [q3, x3] = sum( QuadraticForm3f{}, Vector3f( 1, 0, 0 ), QuadraticForm3f{}, Vector3f( 3, 0, 2 ) );
+    EXPECT_EQ( x3, Vector3f( 2, 0, 1 ) );
+    EXPECT_EQ( q3.c, 0 );
+
+    const auto [q2, x2] = sum( QuadraticForm2f{}, Vector2f( 1, 0 ), QuadraticForm2f{}, Vector2f( 3, 2 ) );
+    EXPECT_EQ( x2, Vector2f( 2, 1 ) );
+    EXPECT_EQ( q2.c, 0 );
+}
+
 } //namespace MR

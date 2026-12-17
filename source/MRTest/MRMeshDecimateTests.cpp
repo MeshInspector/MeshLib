@@ -517,7 +517,7 @@ TEST( MRMesh, MeshDecimatePartsFlips )
         for ( int i = 0; i < 3; ++i )
             p[i] += 0.3f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
 
-    const DecimateSettings settings{ .maxError = 1000000, .maxAngleChange = PI_F / 3, .maxDeletedFaces = 59000, .subdivideParts = 64 };
+    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 59000, .maxAngleChange = PI_F / 3, .subdivideParts = 64 };
     auto mesh1 = torus;
     tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
     for ( int i = 0; i < 3; ++i )

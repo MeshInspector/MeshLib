@@ -196,12 +196,7 @@ auto PolylineDecimator<V>::computeQueueElement_( UndirectedEdgeId ue, QuadraticF
     const auto d = polyline_.topology.org( e.sym() );
     const auto po = polyline_.points[o];
     const auto pd = polyline_.points[d];
-    QuadraticForm<V> qf; // without outputs and adjustCollapse only qf.c is computed
-    V pos;
-    if ( outCollapseForm || outCollapsePos || settings_.adjustCollapse )
-        std::tie( qf, pos ) = sum( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
-    else
-        qf.c = sumMinValue( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
+    auto [qf, pos] = sum( vertForms_[o], po, vertForms_[d], pd, !settings_.optimizeVertexPos );
 
     QueueElement res;
     res.uedgeId = ue;

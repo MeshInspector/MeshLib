@@ -644,22 +644,13 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
             return res();
     }
 
-    QuadraticForm3f qf; // without outputs and adjustCollapse only qf.c is computed
+    QuadraticForm3f qf;
     Vector3f pos;
-    const bool onlyError = !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse && op != EdgeOp::CollapseOtherEnd;
-    auto computeSum = [&]
-    {
-        const bool minAmongEnds = op != EdgeOp::CollapseOptPos;
-        if ( onlyError )
-            qf.c = sumMinValue( vo, po, vd, pd, minAmongEnds );
-        else
-            std::tie( qf, pos ) = sum( vo, po, vd, pd, minAmongEnds );
-    };
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
-        computeSum();
+        std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
     }
     else
     {
@@ -674,7 +665,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
-            computeSum();
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
     }
     if ( op == EdgeOp::CollapseOtherEnd )
         qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );

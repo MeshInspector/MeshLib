@@ -31,7 +31,6 @@
 
 #include <variant>
 #include <fstream>
-#include <sstream>
 #include <streambuf>
 
 namespace MR
@@ -190,9 +189,66 @@ struct DCMFileLoadResult
     AffineXf3f xf;
 };
 
+/// reads the given header from memory, then the file
+class HeaderedFileBuf : public std::streambuf
+{
+public:
+    HeaderedFileBuf( std::string header, std::unique_ptr<std::ifstream> file ) : header_( std::move( header ) ), file_( std::move( file ) )
+    {
+        setg( header_.data(), header_.data(), header_.data() + header_.size() );
+    }
+
+protected:
+    // the get area holds the header, after it every read goes to the file
+    virtual int_type underflow() override { return file_->rdbuf()->sgetc(); }
+    virtual int_type uflow() override { return file_->rdbuf()->sbumpc(); }
+
+    virtual std::streamsize xsgetn( char* s, std::streamsize n ) override
+    {
+        const auto fromHeader = std::min( n, std::streamsize( egptr() - gptr() ) );
+        std::copy_n( gptr(), fromHeader, s );
+        gbump( int( fromHeader ) );
+        return fromHeader < n ? fromHeader + file_->rdbuf()->sgetn( s + fromHeader, n - fromHeader ) : fromHeader;
+    }
+
+    virtual pos_type seekoff( off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which ) override
+    {
+        if ( dir == std::ios_base::cur && gptr() < egptr() )
+            off += gptr() - eback();
+        else if ( dir != std::ios_base::beg )
+            off += off_type( header_.size() ) + off_type( file_->rdbuf()->pubseekoff( 0, dir, which ) );
+        return seekpos( off, which );
+    }
+
+    virtual pos_type seekpos( pos_type pos, std::ios_base::openmode which ) override
+    {
+        const auto inHeader = std::min( off_type( pos ), off_type( header_.size() ) );
+        if ( inHeader < 0 || file_->rdbuf()->pubseekpos( off_type( pos ) - inHeader, which ) == pos_type( off_type( -1 ) ) )
+            return pos_type( off_type( -1 ) );
+        setg( header_.data(), header_.data() + inHeader, header_.data() + header_.size() );
+        return pos;
+    }
+
+private:
+    std::string header_;
+    std::unique_ptr<std::ifstream> file_;
+};
+
+class HeaderedFileStream : public std::istream
+{
+public:
+    HeaderedFileStream( std::string header, std::unique_ptr<std::ifstream> file ) : std::istream( nullptr ), buf_( std::move( header ), std::move( file ) )
+    {
+        rdbuf( &buf_ );
+    }
+
+private:
+    HeaderedFileBuf buf_;
+};
+
 /// opens DICOM file for GDCM, returns null if the file is not DICOM;
 /// we detect it by ourselves, since ImageReader::CanRead() reports false positives e.g. on some binary STL files with empty header;
-/// a data set without preamble and meta header (written by some CBCT scanners) gets them in memory,
+/// a data set without preamble and meta header (written by some CBCT scanners) gets them prepended in memory,
 /// since GDCM reads it by catching an exception, and exceptions are not caught in Wasm
 std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
 {
@@ -213,20 +269,19 @@ std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
 
     // Transfer Syntax UID with the terminating null as the padding to even length
     const std::string_view ts = explicitVr ? std::string_view( "1.2.840.10008.1.2.1", 20 ) : std::string_view( "1.2.840.10008.1.2", 18 );
-    std::string data( 128, '\0' );
-    data += "DICM";
+    std::string header( 128, '\0' );
+    header += "DICM";
     // meta header in Explicit VR Little Endian: group length and Transfer Syntax UID
-    data.append( "\2\0\0\0UL\4\0", 8 );
-    data += char( 8 + ts.size() );
-    data.append( 3, '\0' );
-    data.append( "\2\0\x10\0UI", 6 );
-    data += char( ts.size() );
-    data += '\0';
-    data += ts;
+    header.append( "\2\0\0\0UL\4\0", 8 );
+    header += char( 8 + ts.size() );
+    header.append( 3, '\0' );
+    header.append( "\2\0\x10\0UI", 6 );
+    header += char( ts.size() );
+    header += '\0';
+    header += ts;
     ifs->clear();
     ifs->seekg( 0 );
-    data.append( std::istreambuf_iterator<char>( *ifs ), std::istreambuf_iterator<char>() );
-    return std::make_unique<std::istringstream>( std::move( data ) );
+    return std::make_unique<HeaderedFileStream>( std::move( header ), std::move( ifs ) );
 }
 
 template <typename T>

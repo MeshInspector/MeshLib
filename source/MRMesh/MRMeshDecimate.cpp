@@ -87,8 +87,9 @@ static int minOutdatedPercentAtLevel( int level )
 class MeshDecimator
 {
 public:
-    /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes
-    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent );
+    /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes;
+    /// parallelPart means that other threads can change the mesh around the vertices from settings.bdVerts at the same time
+    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent, bool parallelPart = false );
     DecimateResult run();
 
 private:
@@ -106,6 +107,7 @@ private:
     const VertBitSet * pBdVerts_ = nullptr;
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
     const int minOutdatedPercent_ = cMinOutdatedPercent; // see cMinOutdatedPercent
+    const bool parallelPart_ = false;
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
     CacheLinePriorityQueue<QueueElement> queue_;
@@ -122,6 +124,8 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
+    /// returns false if the edge is not flippable or its flip would connect a vertex shared with another part processed in parallel
+    bool mayFlip_( UndirectedEdgeId ue ) const;
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         QuadraticForm3f * outCollapseForm = nullptr, Vector3f * outCollapsePos = nullptr ) const;
@@ -236,7 +240,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     }
 }
 
-MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, int minOutdatedPercent )
+MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, int minOutdatedPercent, bool parallelPart )
     : mesh_( mesh )
     , settings_( settings )
     , deloneSettings_{
@@ -249,6 +253,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , initialEdges_( initialEdges )
     , minOutdatedPercent_( minOutdatedPercent )
+    , parallelPart_( parallelPart )
 {
     onEdgeDel_ =
     [
@@ -589,6 +594,17 @@ void MeshDecimator::updateQueue_()
     queue_.restoreHeap();
 }
 
+bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
+{
+    if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) )
+        return false;
+    if ( !parallelPart_ )
+        return true;
+    const EdgeId e = ue;
+    const auto & topology = mesh_.topology;
+    return !pBdVerts_->test( topology.dest( topology.next( e ) ) ) && !pBdVerts_->test( topology.dest( topology.prev( e ) ) );
+}
+
 QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const
 {
     EdgeId e{ ue };
@@ -620,7 +636,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     auto earlyReturn = [&]( float errSq )
     {
         EdgeOp edgeOp = op == EdgeOp::Flip ? EdgeOp::CollapseEnd : op;
-        if ( maxRemainingFlips_ > 0 && ( !settings_.notFlippable || !settings_.notFlippable->test( ue ) ) )
+        if ( mayFlip_( ue ) )
         {
             float deviationSqAfterFlip = FLT_MAX;
             if ( !checkDeloneQuadrangleInMesh( mesh_, ue, deloneSettings_, &deviationSqAfterFlip )
@@ -1317,7 +1333,7 @@ DecimateResult MeshDecimator::run()
     return res_;
 }
 
-static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent )
+static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent, bool parallelPart = false )
 {
     MR_TIMER;
     if ( settings.maxDeletedFaces <= 0 || settings.maxDeletedVertices <= 0 )
@@ -1326,7 +1342,7 @@ static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & 
         res.cancelled = false;
         return res;
     }
-    MeshDecimator md( mesh, settings, initialEdges, minOutdatedPercent );
+    MeshDecimator md( mesh, settings, initialEdges, minOutdatedPercent, parallelPart );
     return md.run();
 }
 
@@ -1756,6 +1772,9 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                         if ( !node.bdVerts.test( mesh.topology.dest( e ) )
                             && ( contains( node.region, mesh.topology.left( e ) ) || contains( node.region, mesh.topology.right( e ) ) ) )
                             node.regionEdges.set( e.undirected() );
+                        // the flips of the edges opposite to freed vertices were prohibited in the children
+                        if ( settings.maxAngleChange >= 0 && mesh.topology.left( e ) )
+                            seamEdges.set( mesh.topology.prev( e.sym() ).undirected() );
                     }
                 }
                 node.numRemovableVerts = l.numRemovableVerts + r.numRemovableVerts + node.extraRemovableVerts.load( std::memory_order_relaxed );
@@ -1796,7 +1815,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 subSeqSettings.progressCallback = [&cancelled]( float ) { return !cancelled.load( std::memory_order_relaxed ); };
             // a part puts in its initial queue all its region edges, found by visiting only the set bits (and not by testing every edge of the mesh);
             // a united node only the edges near the former border between its children
-            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, minOutdatedPercentAtLevel( node.level ) );
+            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, minOutdatedPercentAtLevel( node.level ), true );
             node.subtreeVertsDeleted += node.decimRes.vertsDeleted;
             node.subtreeFacesDeleted += node.decimRes.facesDeleted;
 
@@ -1865,7 +1884,15 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         auto & rootNode = parts[root];
         auto seamVerts = std::exchange( parts[rootNode.left].bdVerts, {} );
         seamVerts |= parts[rootNode.right].bdVerts;
-        const auto seamEdges = getIncidentEdges( mesh.topology, seamVerts );
+        auto seamEdges = getIncidentEdges( mesh.topology, seamVerts );
+        if ( settings.maxAngleChange >= 0 )
+        {
+            // the flips of the edges opposite to these vertices were prohibited in the nodes
+            for ( auto v : seamVerts )
+                for ( auto e : orgRing( mesh.topology, v ) )
+                    if ( mesh.topology.left( e ) )
+                        seamEdges.set( mesh.topology.prev( e.sym() ).undirected() );
+        }
         seqSettings.packMesh = false;
         seqSettings.progressCallback = subprogress( settings.progressCallback, 0.9f, 0.95f );
         res = decimateMeshSerial( mesh, seqSettings, &seamEdges );

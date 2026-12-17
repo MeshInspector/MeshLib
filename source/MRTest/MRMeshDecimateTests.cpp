@@ -507,6 +507,28 @@ TEST( MRMesh, MeshDecimateFlipRetry )
     EXPECT_GT( res.facesDeleted, 0 );
 }
 
+// edge flips near the vertices shared by several parts must not depend on the changes made by other threads
+TEST( MRMesh, MeshDecimatePartsFlips )
+{
+    Mesh torus = makeTorus( 1.0f, 0.3f, 256, 128 );
+    std::mt19937 gen( 5 );
+    const float len = torus.averageEdgeLength();
+    for ( auto & p : torus.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.3f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+
+    const DecimateSettings settings{ .maxError = 1000000, .maxAngleChange = PI_F / 3, .maxDeletedFaces = 59000, .subdivideParts = 64 };
+    auto mesh1 = torus;
+    tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
+    for ( int i = 0; i < 3; ++i )
+    {
+        auto mesh = torus;
+        decimateMesh( mesh, settings );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
 TEST( MRMesh, DecimateFixedBoundary )
 {
     // half of a torus, whose two boundary circles shall stay unchanged

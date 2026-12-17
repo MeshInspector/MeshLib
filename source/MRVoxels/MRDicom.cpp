@@ -30,6 +30,7 @@
 #pragma warning(pop)
 
 #include <variant>
+#include <cstring>
 #include <fstream>
 #include <streambuf>
 
@@ -261,10 +262,21 @@ std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
         return ifs;
     }
     // the data set starts with a group 0008 element having VR (explicit) or short nonzero length (implicit) as GDCM checks it
-    const char vr[] = { head[4], head[5], '\0' };
-    const bool explicitVr = gdcm::VR::GetVRType( vr ) != gdcm::VR::VR_END;
+    const bool explicitVr = gdcm::VR::IsValid( &head[4] );
     const bool implicitVr = head[4] != 0 && head[4] != '\xff' && head[5] == 0 && head[6] == 0 && head[7] == 0;
     if ( head[0] != 0x08 || head[1] != 0x00 || !( explicitVr || implicitVr ) )
+        return {};
+    // and is followed by a later group 0008 element: an image has several, while other files hardly ever have these bytes there
+    const size_t lenSize = explicitVr ? gdcm::VR::GetLength( gdcm::VR::GetVRTypeFromFile( &head[4] ) ) : 4;
+    const size_t lenPos = explicitVr ? 4 + lenSize : 4;
+    uint16_t element = 0;
+    uint32_t len = 0;
+    std::memcpy( &element, &head[2], 2 );
+    std::memcpy( &len, &head[lenPos], lenSize );
+    std::array<uint16_t, 2> next{};
+    ifs->clear();
+    if ( !ifs->seekg( std::streamoff( lenPos + lenSize ) + len ) || !ifs->read( reinterpret_cast<char*>( next.data() ), 4 )
+        || next[0] != 0x0008 || next[1] <= element )
         return {};
 
     // Transfer Syntax UID with the terminating null as the padding to even length
@@ -279,7 +291,6 @@ std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
     header += char( ts.size() );
     header += '\0';
     header += ts;
-    ifs->clear();
     ifs->seekg( 0 );
     return std::make_unique<HeaderedFileStream>( std::move( header ), std::move( ifs ) );
 }

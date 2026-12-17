@@ -11,6 +11,7 @@ Below is a summary of all modules and their dependencies, so you can see what ea
 |MRMesh|Core geometry|-|No, Mandatory|
 |MRIOExtras|Input/Output|MRMesh|Yes|
 |MRSymbolMesh|Text-to-mesh|MRMesh|Yes|
+|MRCad|CAD models|MRMesh|Yes|
 |MRPython|Python|MRMesh|Yes|
 |MRVoxels|Volumetric|MRMesh|Yes|
 |MRCuda|GPU acceleration|MRMesh and MRVoxels|Yes|
@@ -64,6 +65,14 @@ Below is a summary of all modules and their dependencies, so you can see what ea
 |Name                                                       |Description                                                                  |License                                    |
 |-----------------------------------------------------------|-----------------------------------------------------------------------------|-------------------------------------------|
 |<a rel="nofollow" href="https://freetype.org">FreeType</a> |a freely available software library to render fonts                          |GPL-2.0, FTL(BSD like)                     |
+
+### MRCad
+
+**MRCad** keeps CAD models (boundary representations) and tessellates their faces. It requires MRMesh plus:
+
+|Name                                                                 |Description                                                                  |License                                    |
+|---------------------------------------------------------------------|-----------------------------------------------------------------------------|-------------------------------------------|
+|<a rel="nofollow" href="https://dev.opencascade.org">opencascade</a> |open-source full-scale 3D geometry library                                   |LGPL-2.1                                   |
 
 ### MRPython
 

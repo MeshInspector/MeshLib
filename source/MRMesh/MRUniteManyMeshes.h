@@ -102,4 +102,21 @@ MRMESH_API Expected<Mesh> uniteManyMeshesMutable( const std::vector<Mesh*>& mesh
 MRMESH_API Expected<Mesh> uniteComponents( const Mesh& mesh, 
     const UniteManyMeshesParams& params = {}, const UniteMeshNormalizationParams& normalizeParams = {} );
 
+/// Parameters of uniteByWinding
+struct UniteByWindingParams
+{
+    /// if set, receives for every valid face of the result the face of the input mesh that it is or is a part of
+    FaceMap* new2oldFaces = nullptr;
+
+    /// to report progress and cancel the operation if it returns false
+    ProgressCallback progressCb;
+};
+
+/// cuts the components of the mesh with one another by selfBoolean and keeps the boundary of the points with positive winding number:
+/// a component with negative volume is a cavity in the components around it, which other components can fill;
+/// parts without volume (e.g. where opposite surfaces coincide) are removed, as in a regularized union;
+/// where surfaces touch or coincide, the number of shells in the result (not its volume) can depend on the order of the components;
+/// every component must be closed and without self-intersections
+MRMESH_API Expected<Mesh> uniteByWinding( const Mesh& mesh, const UniteByWindingParams& params = {} );
+
 }

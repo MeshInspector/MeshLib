@@ -7,7 +7,13 @@
 #include "MRMeshFixer.h"
 #include "MRMeshDecimate.h"
 #include "MRMeshCollidePrecise.h"
+#include "MRMeshProject.h"
+#include "MRMeshIntersect.h"
+#include "MRLine3.h"
+#include "MRAABBTreePoints.h"
+#include "MRPointsInBox.h"
 #include "MRBox.h"
+#include "MRTriMath.h"
 #include "MRParallelFor.h"
 #include "MRMeshComponents.h"
 #include "MRMeshFillHole.h"
@@ -508,6 +514,150 @@ Expected<Mesh> uniteComponents( const Mesh& mesh,
                 src.fId = getAt( *comp2orig[src.objId].getMap(), src.fId );
         } );
     }
+    return res;
+}
+
+Expected<Mesh> uniteByWinding( const Mesh& inMesh, const UniteByWindingParams& params )
+{
+    MR_TIMER;
+    assert( inMesh.topology.isClosed() );
+    // double triangles bound nothing, but the inside tests near them depend on which is the closest; selfBoolean eliminates only crossing ones
+    Mesh mesh = inMesh;
+    for ( EdgeId e( 0 ); e < mesh.topology.edgeSize(); ++e )
+        eliminateDoubleTris( mesh.topology, e, nullptr, true );
+    if ( mesh.topology.numValidFaces() != inMesh.topology.numValidFaces() )
+        mesh.invalidateCaches();
+    mesh.getAABBTree(); // shared with the copy of the mesh in selfBoolean, and used by the inside tests below
+    FaceMap new2Old;
+    auto res = selfBoolean( mesh, &new2Old );
+    if ( !res )
+        return res;
+    const float cutProgress = 0.6f; // selfBoolean reports no progress
+    if ( !reportProgress( params.progressCb, cutProgress ) )
+        return unexpectedOperationCanceled();
+
+    // per part: its volume (from a vertex of it, for less cancellation), area, box and probe:
+    // an input face whose vertex 0 (the one isNonIntersectingInsidePrecise tests) is on the part, else its largest face
+    struct PartInfo
+    {
+        double volume6 = 0, area = 0;
+        Box3f box;
+        FaceId probeIn, probeOut;
+        float probeOutArea = -1;
+    };
+    const auto parts = MeshComponents::getAllComponentsFaces( *res );
+    Vector<PartInfo, RegionId> info( parts.offsets.size() - 1 );
+    VertCoords probePoints( info.size() ); // indexed by the parts
+    ParallelFor( info, [&] ( RegionId p )
+    {
+        const Vector3d origin( res->orgPnt( res->topology.edgeWithLeft( parts.faces[parts.offsets[p]] ) ) );
+        const auto& s = info[p] = tbb::parallel_deterministic_reduce( tbb::blocked_range( parts.offsets[p], parts.offsets[p + 1], 1024 ), PartInfo{},
+            [&] ( const tbb::blocked_range<int>& range, PartInfo s )
+            {
+                for ( int i = range.begin(); i < range.end(); ++i )
+                {
+                    const auto f = parts.faces[i];
+                    const auto [p0, p1, p2] = res->getTriPoints( f );
+                    s.volume6 += mixed( Vector3d( p0 ) - origin, Vector3d( p1 ) - origin, Vector3d( p2 ) - origin );
+                    const auto a = MR::area( p0, p1, p2 );
+                    s.area += a;
+                    s.box.include( p0 );
+                    s.box.include( p1 );
+                    s.box.include( p2 );
+                    if ( s.probeIn )
+                        continue;
+                    const auto v0 = mesh.topology.getTriVerts( new2Old[f] )[0];
+                    const auto vs = res->topology.getTriVerts( f );
+                    if ( v0 == vs[0] || v0 == vs[1] || v0 == vs[2] ) // selfBoolean keeps the ids of the input vertices
+                        s.probeIn = new2Old[f];
+                    else if ( a > s.probeOutArea )
+                    {
+                        s.probeOutArea = a;
+                        s.probeOut = f;
+                    }
+                }
+                return s;
+            },
+            [] ( PartInfo a, const PartInfo& b )
+            {
+                a.volume6 += b.volume6;
+                a.area += b.area;
+                a.box.include( b.box );
+                if ( !a.probeIn )
+                    a.probeIn = b.probeIn;
+                if ( b.probeOutArea > a.probeOutArea )
+                {
+                    a.probeOut = b.probeOut;
+                    a.probeOutArea = b.probeOutArea;
+                }
+                return a;
+            } );
+        if ( s.probeIn )
+            probePoints[VertId( int( p ) )] = mesh.points[mesh.topology.getTriVerts( s.probeIn )[0]];
+        else // in the middle between the face and the first surface behind it, so off every surface however thin the part is
+        {
+            const auto f = s.probeOut;
+            const auto center = res->triCenter( f );
+            const auto back = -res->normal( f );
+            const auto hit = rayMeshIntersect( *res, Line3f( center, back ), 0.0f, FLT_MAX, nullptr, true, [f] ( FaceId g ) { return g != f; } );
+            probePoints[VertId( int( p ) )] = center + 0.5f * hit.distanceAlongLine * back;
+        }
+    } );
+    const AABBTreePoints probeTree( probePoints ); // each component visits only the probes in its box
+
+    // the winding number behind each part (the same over it, as selfBoolean joins sheets consistently), summed over the components in parallel
+    const auto conv = getVectorConverters( mesh ); // the box of selfBoolean
+    const auto comps = MeshComponents::getAllComponentsFaces( mesh );
+    Vector<std::atomic<int>, RegionId> behind( info.size() );
+    tbb::enumerable_thread_specific<FaceBitSet> threadBits( mesh.topology.faceSize() ); // the faces of the component of each thread
+    const auto keepGoing = ParallelFor( RegionId( 0 ), comps.offsets.backId(), threadBits, [&] ( RegionId c, FaceBitSet& bits )
+    {
+        // a nested parallel loop below must not start another component in this thread, which would change its bits
+        tbb::this_task_arena::isolate( [&]
+        {
+            // from the faces of the component only, not scanning the whole mesh; the component is closed, so its volume has no hole term
+            double volume6 = 0;
+            Box3f compBox;
+            for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
+            {
+                const auto f = comps.faces[i];
+                bits.set( f );
+                const auto [p0, p1, p2] = mesh.getTriPoints( f );
+                volume6 += mixed( Vector3d( p0 ), Vector3d( p1 ), Vector3d( p2 ) );
+                compBox.include( p0 );
+                compBox.include( p1 );
+                compBox.include( p2 );
+            }
+            const MeshPart comp( mesh, &bits );
+            const bool negative = volume6 < 0;
+            // outside of its box, which contains the input vertices of its own parts, a component adds nothing for either sign
+            findPointsInBox( probeTree, compBox, [&] ( VertId v, const Vector3f& pt )
+            {
+                const auto p = RegionId( int( v ) );
+                const auto inF = info[p].probeIn;
+                // the own component of the part counts as behind it; a point behind a face is tested against every component, its own one too
+                const bool behindComp = inF ? bits.test( inF ) || isNonIntersectingInsidePrecise( mesh, inF, comp, conv, 0, 0 )
+                    : findSignedDistance( pt, comp )->dist < 0;
+                // behind the surface of a negative component is outside of its cavity
+                behind[p] += int( behindComp ) - negative;
+            } );
+            for ( int i = comps.offsets[c]; i < comps.offsets[c + 1]; ++i )
+                bits.reset( comps.faces[i] );
+        } );
+    }, subprogress( params.progressCb, cutProgress, 1.0f ), 1 );
+    if ( !keepGoing )
+        return unexpectedOperationCanceled();
+
+    // a part without volume (e.g. coincident opposite surfaces, or thinner than float precision at its size) is removed, as in a regularized union
+    FaceBitSet del( res->topology.faceSize() );
+    for ( auto p = info.beginId(); p < info.endId(); ++p )
+        if ( behind[p] != 1 || std::abs( info[p].volume6 ) <= 6 * FLT_EPSILON * info[p].area * info[p].box.diagonal() )
+            parts.setComponentBits( p, del );
+    res->deleteFaces( del );
+    if ( !reportProgress( params.progressCb, 1.0f ) )
+        return unexpectedOperationCanceled();
+    if ( params.new2oldFaces )
+        *params.new2oldFaces = std::move( new2Old );
     return res;
 }
 

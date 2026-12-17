@@ -33,6 +33,9 @@ struct SymMatrix2
     constexpr T normSq() const noexcept { return sqr( xx ) + 2 * sqr( xy ) + sqr( yy ); }
     /// computes determinant of the matrix
     constexpr T det() const noexcept;
+    /// computes adjugate matrix, which is equal to det() * inverse() for not-degenerate matrix, and exists for degenerate matrix as well;
+    /// to solve a linear system, ( 1 / det() ) * ( adjugate() * b ) is faster than inverse() * b
+    constexpr SymMatrix2<T> adjugate() const noexcept;
     /// computes inverse matrix
     constexpr SymMatrix2<T> inverse() const noexcept { return inverse( det() ); }
     /// computes inverse matrix given determinant of this
@@ -133,14 +136,21 @@ constexpr T SymMatrix2<T>::det() const noexcept
 }
 
 template <typename T>
-constexpr SymMatrix2<T> SymMatrix2<T>::inverse( T det ) const noexcept
+constexpr SymMatrix2<T> SymMatrix2<T>::adjugate() const noexcept
 {
-    if ( det == 0 )
-        return {};
     SymMatrix2<T> res;
     res.xx =  yy;
     res.xy = -xy;
     res.yy =  xx;
+    return res;
+}
+
+template <typename T>
+constexpr SymMatrix2<T> SymMatrix2<T>::inverse( T det ) const noexcept
+{
+    if ( det == 0 )
+        return {};
+    auto res = adjugate();
     res /= det; // one division for floating-point T
     return res;
 }

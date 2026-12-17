@@ -1214,7 +1214,7 @@ DecimateResult MeshDecimator::run()
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         // below the element either leaves the queue or gets its current cost
-        if ( outdated_.test_set( ue, false ) )
+        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
             --numOutdated_;
         if ( !qe )
         {

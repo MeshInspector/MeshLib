@@ -83,9 +83,15 @@ std::string dicomBinary( const T& v )
     return std::string( reinterpret_cast<const char*>( &v ), sizeof( T ) );
 }
 
+struct DicomSliceOptions
+{
+    std::string photometric = "MONOCHROME2";
+    bool header = true; // preamble and file meta information
+};
+
 // single-frame 16-bit slice of the given SOP class with spacing, position and rescale in the top-level elements
 void writeDicomSlice( const std::filesystem::path& path, const std::string& sopClass, int instance, double z,
-    int cols, int rows, const std::vector<uint16_t>& pixels, const std::string& photometric = "MONOCHROME2" )
+    int cols, int rows, const std::vector<uint16_t>& pixels, const DicomSliceOptions& options = {} )
 {
     const auto sopInstance = "1.2.3.4.5." + std::to_string( instance );
     const auto meta =
@@ -102,7 +108,7 @@ void writeDicomSlice( const std::filesystem::path& path, const std::string& sopC
         dicomElement( 0x0020, 0x0032, "DS", "-10\\-20\\" + std::to_string( z ) ) + // ImagePositionPatient
         dicomElement( 0x0020, 0x0037, "DS", "1\\0\\0\\0\\1\\0" ) + // ImageOrientationPatient
         dicomElement( 0x0028, 0x0002, "US", dicomBinary( uint16_t( 1 ) ) ) + // SamplesPerPixel
-        dicomElement( 0x0028, 0x0004, "CS", photometric ) +
+        dicomElement( 0x0028, 0x0004, "CS", options.photometric ) +
         dicomElement( 0x0028, 0x0010, "US", dicomBinary( uint16_t( rows ) ) ) +
         dicomElement( 0x0028, 0x0011, "US", dicomBinary( uint16_t( cols ) ) ) +
         dicomElement( 0x0028, 0x0030, "DS", "0.5\\0.25" ) + // PixelSpacing: between rows (y), between columns (x)
@@ -115,8 +121,10 @@ void writeDicomSlice( const std::filesystem::path& path, const std::string& sopC
         dicomElement( 0x7FE0, 0x0010, "OW", std::string( reinterpret_cast<const char*>( pixels.data() ), pixels.size() * sizeof( uint16_t ) ) );
 
     std::ofstream out( path, std::ios::binary );
-    out << std::string( 128, '\0' ) << "DICM"
-        << dicomElement( 0x0002, 0x0000, "UL", dicomBinary( uint32_t( meta.size() ) ) ) << meta << dataSet;
+    if ( options.header )
+        out << std::string( 128, '\0' ) << "DICM"
+            << dicomElement( 0x0002, 0x0000, "UL", dicomBinary( uint32_t( meta.size() ) ) ) << meta;
+    out << dataSet;
 }
 
 } // anonymous namespace
@@ -163,13 +171,30 @@ TEST( MRMesh, DicomLoadSlicesWithoutFunctionalGroups )
     }
 }
 
+#ifndef __EMSCRIPTEN__
+// slices without preamble and meta header must load as a series
+TEST( MRMesh, DicomLoadSlicesWithoutHeader )
+{
+    UniqueTemporaryFolder tmpFolder;
+    const std::vector<uint16_t> pixels = { 500, 1500, 2500, 3500 };
+    for ( int i = 0; i < 3; ++i )
+        writeDicomSlice( tmpFolder / ( "slice" + std::to_string( i ) + ".dcm" ), "1.2.840.10008.5.1.4.1.1.2", i + 1, i, 2, 2, pixels,
+            { .header = false } );
+
+    auto loadRes = VoxelsLoad::loadDicomsFolder( tmpFolder, 4 );
+    ASSERT_EQ( loadRes.size(), 1u );
+    ASSERT_TRUE( loadRes[0].has_value() ) << loadRes[0].error();
+    EXPECT_EQ( loadRes[0]->vol.dims, Vector3i( 2, 2, 3 ) );
+}
+#endif
+
 // an unsupported file (e.g. a color thumbnail) listed first must not block opening the folder
 TEST( MRMesh, DicomFolderWithUnsupportedFile )
 {
     UniqueTemporaryFolder tmpFolder;
     const std::string ct = "1.2.840.10008.5.1.4.1.1.2";
     const std::vector<uint16_t> pixels = { 500, 1500, 2500, 3500 };
-    writeDicomSlice( tmpFolder / "a.dcm", ct, 1, 0, 2, 2, pixels, "YBR_FULL" );
+    writeDicomSlice( tmpFolder / "a.dcm", ct, 1, 0, 2, 2, pixels, { .photometric = "YBR_FULL" } );
     for ( int i = 0; i < 3; ++i )
         writeDicomSlice( tmpFolder / ( "slice" + std::to_string( i ) + ".dcm" ), ct, i + 1, i, 2, 2, pixels );
 

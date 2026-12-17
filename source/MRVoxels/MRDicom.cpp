@@ -850,12 +850,20 @@ DicomStatus isDicomFile( const std::filesystem::path& path, std::string* seriesU
     // 2) ImageReader::CanRead() reports false positives e.g. on some bindary STL files with empty header
     constexpr auto cDicomMagicNumberOffset = 0x80;
     constexpr std::array cDicomMagicNumber { 'D', 'I', 'C', 'M' };
-    // NOTE: std::ifstream::get appends a null character
-    std::array<char, std::size( cDicomMagicNumber ) + 1> buf;
-    if ( !ifs.seekg( cDicomMagicNumberOffset, std::ios::beg ) || !ifs.get( buf.data(), buf.size(), '\0' ) )
-        return DicomStatusEnum::Invalid;
-    if ( std::strncmp( buf.data(), cDicomMagicNumber.data(), cDicomMagicNumber.size() ) != 0 )
-        return DicomStatusEnum::Invalid;
+    std::array<char, cDicomMagicNumber.size()> buf;
+    if ( !ifs.seekg( cDicomMagicNumberOffset, std::ios::beg ) || !ifs.read( buf.data(), buf.size() ) || buf != cDicomMagicNumber )
+    {
+#ifdef __EMSCRIPTEN__
+        return DicomStatusEnum::Invalid; // GDCM detects a missing preamble by catching an exception
+#else
+        // a data set without preamble and meta header (written by some CBCT scanners) starts with a group 0008 tag and nonzero VR/length
+        std::array<char, 8> head;
+        ifs.clear();
+        if ( !ifs.seekg( 0, std::ios::beg ) || !ifs.read( head.data(), head.size() )
+            || head[0] != 0x08 || head[1] != 0x00 || ( head[4] | head[5] | head[6] | head[7] ) == 0 )
+            return DicomStatusEnum::Invalid;
+#endif
+    }
     ifs.seekg( 0, std::ios::beg );
     assert( ifs );
 

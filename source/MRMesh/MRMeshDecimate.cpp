@@ -1226,7 +1226,7 @@ DecimateResult MeshDecimator::run()
 
         // the cost of a collapse depends only on the ends of the edge, and all edges around a changed vertex are marked outdated;
         // the cost of a flip depends on the opposite vertices as well, and adjustCollapse can return any cost
-        assert( !( qe->c() > topQE.c() ) || wasOutdated || topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse );
+        assert( !( qe->c() > topQE.c() ) || ( ( qe->c() > topQE.c() ) && ( wasOutdated || topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) ) );
         if ( qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );

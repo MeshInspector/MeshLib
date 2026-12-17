@@ -1680,14 +1680,22 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
         {
             if ( tp.left( x ) )
                 continue;
-            // walk the hole toward the earlier sides (back from e, forward from e.sym()) till one of them, or all around;
-            // an edge of the old mesh is no side, and a later edge has a larger key
-            auto y = x;
-            do
-                y = x.even() ? tp.next( y ).sym() : tp.prev( y.sym() );
-            while ( y != x && !( y >= firstPathEdge && key( y ) < key( x ) ) );
-            if ( y == x )
-                firstSides.atomicTestSet( bit( k, x ) );
+            // walk the hole both ways in turn, first toward the earlier sides (back from e, forward from e.sym()), till one of them,
+            // or till the walks meet: then x is the first side; an edge of the old mesh is no side, and a later edge has a larger key;
+            // one way only would pass whole runs of later contours (lone ones joined by chords) from every side at the start of a run
+            auto y = x, z = x; // y steps now, z next
+            for ( bool back = x.even();; back = !back )
+            {
+                y = back ? tp.next( y ).sym() : tp.prev( y.sym() );
+                if ( y == z )
+                {
+                    firstSides.atomicTestSet( bit( k, x ) );
+                    break;
+                }
+                if ( y >= firstPathEdge && key( y ) < key( x ) )
+                    break;
+                std::swap( y, z );
+            }
         }
     } );
 

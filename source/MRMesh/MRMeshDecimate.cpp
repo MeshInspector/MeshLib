@@ -263,11 +263,21 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         if ( outdated_.test_set( del, false ) )
             --numOutdated_;
 
-        if ( notFlippable && notFlippable->test_set( del.undirected(), false ) && rem )
-            notFlippable->autoResizeSet( rem.undirected() );
-
-        if ( edgesToCollapse && edgesToCollapse->test_set( del.undirected(), false ) && rem )
-            edgesToCollapse->autoResizeSet( rem.undirected() );
+        // the parts decimated in parallel share these bit sets, and their edges can be in the same block
+        auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
+        {
+            if ( !edges || !edges->test( del.undirected() ) )
+                return;
+            edges->atomicTestReset( del.undirected() );
+            if ( !rem )
+                return;
+            if ( rem.undirected() < edges->size() )
+                edges->atomicTestSet( rem.undirected() );
+            else
+                edges->autoResizeSet( rem.undirected() ); // never in parallel, see decimateMeshParallelInplace
+        };
+        replaceEdge( notFlippable );
+        replaceEdge( edgesToCollapse );
 
         if ( twinMap )
         {
@@ -1394,6 +1404,11 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
 
     if ( settings.progressCallback && !settings.progressCallback( 0 ) )
         return res;
+
+    // the parts cannot resize the bit sets shared among them
+    for ( auto edges : { settings.notFlippable, settings.edgesToCollapse } )
+        if ( edges && edges->size() < mesh.topology.undirectedEdgeSize() )
+            edges->resize( mesh.topology.undirectedEdgeSize() );
 
     // if decimateBetweenParts, then parts are the leaves of a binary tree, and as soon as two sibling nodes are decimated,
     // their union is decimated in parallel with other nodes; only the root (the whole mesh) is decimated at the end alone

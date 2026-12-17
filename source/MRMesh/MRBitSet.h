@@ -142,6 +142,19 @@ public:
 #endif
     }
 
+    /// resets n-th bit and returns its previous value; it is safe to call simultaneously from several threads for any bits of the same bitset,
+    /// also together with atomicTestSet, provided no other modification of the bitset (including resizing) is performed in parallel
+    bool atomicTestReset( IndexType n )
+    {
+        assert( n < size() );
+        const auto mask = bitMask_( n );
+#ifdef __cpp_lib_atomic_ref
+        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_and( ~mask, std::memory_order_relaxed ) & mask;
+#else
+        return __atomic_fetch_and( &blocks_[blockIndex_( n )], ~mask, __ATOMIC_RELAXED ) & mask;
+#endif
+    }
+
     /// sets several bits located in one block by one atomic operation: bit (n+i) is set if i-th bit of \p bits is set;
     /// returns the previous values of these bits in the same form (i-th bit of the result is the previous value of bit (n+i));
     /// all set bits of \p bits must correspond to the bits of the same block as n-th bit, and be within the size of the bitset;
@@ -349,6 +362,7 @@ public:
     MR_BIND_OVERLOAD_SUFFIX(all) TypedBitSet & set() { base::set(); return * this; }
     TypedBitSet & setBits( IndexType n, block_type bits ) { base::setBits( n, bits ); return * this; }
     bool atomicTestSet( IndexType n ) { return base::atomicTestSet( n ); }
+    bool atomicTestReset( IndexType n ) { return base::atomicTestReset( n ); }
     block_type atomicTestSetBits( IndexType n, block_type bits ) { return base::atomicTestSetBits( n, bits ); }
     TypedBitSet & reset( IndexType n, size_type len ) { base::reset( n, len ); return * this; }
     TypedBitSet & reset( IndexType n ) { base::reset( n ); return * this; }

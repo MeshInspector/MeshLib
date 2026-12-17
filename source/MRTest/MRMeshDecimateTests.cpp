@@ -123,6 +123,39 @@ TEST( MRMesh, MeshDecimatePartsUpdateQueue )
     }
 }
 
+// several parts change the bits of their edges in the same blocks of notFlippable and edgesToCollapse
+TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
+{
+    // with random order of triangles, the edges with close ids are in different parts
+    const auto torus = makeTorus( 1, 0.3f, 128, 64 );
+    auto tris = torus.topology.getTriangulation();
+    std::mt19937 gen( 5 );
+    std::shuffle( begin( tris ), end( tris ), gen );
+    const auto shuffled = Mesh::fromTriangles( torus.points, tris );
+
+    auto run = [&]( UndirectedEdgeBitSet & notFlippable, UndirectedEdgeBitSet & edgesToCollapse )
+    {
+        auto mesh = shuffled;
+        notFlippable = edgesToCollapse = mesh.topology.findNotLoneUndirectedEdges();
+        decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 14000, .notFlippable = &notFlippable, .edgesToCollapse = &edgesToCollapse,
+            .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
+        return mesh;
+    };
+    UndirectedEdgeBitSet notFlippable1, edgesToCollapse1;
+    Mesh mesh1;
+    tbb::task_arena( 1 ).execute( [&] { mesh1 = run( notFlippable1, edgesToCollapse1 ); } );
+    EXPECT_EQ( notFlippable1, mesh1.topology.findNotLoneUndirectedEdges() );
+    EXPECT_EQ( edgesToCollapse1, notFlippable1 );
+    for ( int i = 0; i < 10; ++i )
+    {
+        UndirectedEdgeBitSet notFlippable, edgesToCollapse;
+        const auto mesh = run( notFlippable, edgesToCollapse );
+        EXPECT_EQ( ( notFlippable ^ notFlippable1 ).count(), 0 );
+        EXPECT_EQ( ( edgesToCollapse ^ edgesToCollapse1 ).count(), 0 );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
 // a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
 TEST( MRMesh, MeshDecimateTetrahedron )
 {

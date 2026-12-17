@@ -73,6 +73,7 @@ struct PreCutResult
     const Vector<int>* offsets = nullptr; // of the contours, or of pathOffsets once insertPieces makes paths longer
     Vector<int> pathOffsets;
     HashMap<FaceId, std::array<EdgeId, 3>> vertFaces; // the old faces of path edges at mesh vertices, removed by doPreCutMesh, and their edges
+    bool orderedPathEdges = true; // every path edge is a new edge of doPreCutMesh with an old face, so their ids follow the paths
 
     // the old faces of the path edges of contour c
     const PathsEdgeIndex* oldFaces( int c ) const { return oldEdgesInfo.data() + ( *offsets )[c]; }
@@ -217,7 +218,9 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             else
                 oldFaces.left = oldFaces.right = ( va ? b : a ).face();
-            if ( oldFaces.left && ( va || vb ) )
+            if ( !oldFaces.left )
+                res.orderedPathEdges = false;
+            else if ( va || vb )
             {
                 auto [it, inserted] = vertFaces.try_emplace( oldFaces.left );
                 if ( inserted )
@@ -313,6 +316,8 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         for ( int i = 0; i + 1 < inContour.size(); ++i )
             if ( isNewPathEdge( contours[contourId], i ) )
                 ++newPathEdges;
+        if ( size_t( newPathEdges ) + 1 < inContour.size() )
+            res.orderedPathEdges = false;
         auto newEdge = topology.makeEdges( newPathEdges );
         const auto* faces = res.oldEdgesInfo.data() + contours.offsets[contourId];
         auto& path = res.paths[contourId];
@@ -777,6 +782,7 @@ void insertPieces( PreCutResult& preRes, const HashMap<UndirectedEdgeId, EdgePat
     preRes.oldEdgesInfo = std::move( oldEdgesInfo );
     preRes.pathOffsets = std::move( offsets );
     preRes.offsets = &preRes.pathOffsets;
+    preRes.orderedPathEdges = false;
 }
 
 // splits the path edges inside the given faces (where contours cross, see findCrossingFaces) at new vertices shared by the crossing paths,
@@ -1640,13 +1646,12 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
 
 /// gives every hole of the cut paths one new face, as the loop over the paths in cutMesh does, in parallel with the same faces in the same order;
 /// puts the first side of every real hole to holeRepresentativeEdges and, with maps, its old face to oldFaces; pseudo holes only get their faces;
-/// returns false and changes nothing with one thread (that loop is faster then), or unless every path edge is a new edge of doPreCutMesh
-/// with an old face (not an edge of the old mesh, nor a piece of a split crossing): then the holes are found by that loop
+/// returns false and changes nothing with one thread (that loop is faster then) or without preRes.orderedPathEdges: then the holes are found by that loop
 bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params,
     std::vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>& oldFaces, int& numNewFaces )
 {
-    if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1
-        || preRes.offsets == &preRes.pathOffsets ) // insertPieces put the pieces of split crossings in the paths
+    if ( !preRes.orderedPathEdges || tbb::this_task_arena::max_concurrency() <= 1
+        || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
         return false;
     const auto& offsets = *preRes.offsets;
     // calls f( k, e ) in parallel for every path edge e, from intersection k
@@ -1669,14 +1674,8 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
     auto bit = [&] ( int k, EdgeId x ) { return 2 * size_t( k ) + ( key( x ) & 1 ); };
 
     BitSet firstSides( 2 * size_t( offsets.back() ) ); // the first side of every hole
-    std::atomic<bool> newPathEdges{ true };
     forEachPathEdge( [&] ( int k, EdgeId e )
     {
-        if ( e.odd() || e < firstPathEdge || !preRes.oldEdgesInfo[k].left )
-        {
-            newPathEdges = false;
-            return;
-        }
         for ( auto x : { e, e.sym() } )
         {
             if ( tp.left( x ) )
@@ -1691,8 +1690,6 @@ bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
                 firstSides.atomicTestSet( bit( k, x ) );
         }
     } );
-    if ( !newPathEdges )
-        return false;
 
     // the numbers of all holes and of real ones before every block of 32 path edges; second sides are pseudo holes unless both parts are filled
     const bool fillBoth = params.fillPart == CutMeshParameters::FillPart::Both;

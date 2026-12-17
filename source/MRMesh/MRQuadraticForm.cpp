@@ -72,7 +72,7 @@ float sumMinValue(
 
     // the same regularization as in sum()
     auto A = A0 + A1;
-    A += SymMatrix3d::diagonal( 8 * std::numeric_limits<float>::epsilon() * A.trace() );
+    A += SymMatrix3d::diagonal( 8 * std::numeric_limits<float>::epsilon() * A.trace() + 1e-100 ); // 1e-100 makes det > 0 even for zero forms
 
     // b^T A^-1 b = b^T adj(A) b / det(A); faster than by adjugate() and det(), since the determinant reuses the cofactors
     const auto cxx = A.yy * A.zz - A.yz * A.yz;
@@ -82,11 +82,8 @@ float sumMinValue(
     const auto cyz = A.xz * A.xy - A.xx * A.yz;
     const auto czz = A.xx * A.yy - A.xy * A.xy;
     const auto det = A.xx * cxx + A.xy * cxy + A.xz * cxz;
-    if ( det > 0 )
-    {
-        res -= ( cxx * b.x * b.x + cyy * b.y * b.y + czz * b.z * b.z
-            + 2 * ( cxy * b.x * b.y + cxz * b.x * b.z + cyz * b.y * b.z ) ) / det;
-    }
+    res -= ( cxx * b.x * b.x + cyy * b.y * b.y + czz * b.z * b.z
+        + 2 * ( cxy * b.x * b.y + cxz * b.x * b.z + cyz * b.y * b.z ) ) / det;
     return float( std::max( res, 0.0 ) );
 }
 

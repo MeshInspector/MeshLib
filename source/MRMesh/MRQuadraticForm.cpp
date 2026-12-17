@@ -46,7 +46,7 @@ std::pair< QuadraticForm<V>, V > sum(
             auto A = SMD( q2.A );
             A += SMD::diagonal( 8 * std::numeric_limits<T>::epsilon() * A.trace() );
             const auto det = A.det();
-            x2 = V( ( det != 0 ? 1 / det : 0 ) * ( A.adjugate() * VD( b ) ) ) + center;
+            x2 = ( det != 0 ? V( ( 1 / det ) * ( A.adjugate() * VD( b ) ) ) : V() ) + center;
         }
         else
             x2 = q2.A.pseudoinverse() * b + center;

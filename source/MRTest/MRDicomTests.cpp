@@ -171,7 +171,6 @@ TEST( MRMesh, DicomLoadSlicesWithoutFunctionalGroups )
     }
 }
 
-#ifndef __EMSCRIPTEN__
 // slices without preamble and meta header must load as a series
 TEST( MRMesh, DicomLoadSlicesWithoutHeader )
 {
@@ -186,7 +185,6 @@ TEST( MRMesh, DicomLoadSlicesWithoutHeader )
     ASSERT_TRUE( loadRes[0].has_value() ) << loadRes[0].error();
     EXPECT_EQ( loadRes[0]->vol.dims, Vector3i( 2, 2, 3 ) );
 }
-#endif
 
 // an unsupported file (e.g. a color thumbnail) listed first must not block opening the folder
 TEST( MRMesh, DicomFolderWithUnsupportedFile )

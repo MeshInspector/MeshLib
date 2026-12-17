@@ -31,6 +31,7 @@
 
 #include <variant>
 #include <fstream>
+#include <sstream>
 #include <streambuf>
 
 namespace MR
@@ -189,15 +190,55 @@ struct DCMFileLoadResult
     AffineXf3f xf;
 };
 
+/// opens DICOM file for GDCM, returns null if the file is not DICOM;
+/// we detect it by ourselves, since ImageReader::CanRead() reports false positives e.g. on some binary STL files with empty header;
+/// a data set without preamble and meta header (written by some CBCT scanners) gets them in memory,
+/// since GDCM reads it by catching an exception, and exceptions are not caught in Wasm
+std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
+{
+    auto ifs = std::make_unique<std::ifstream>( path, std::ios::binary );
+    std::array<char, 132> head{};
+    ifs->read( head.data(), head.size() );
+    if ( std::string_view( head.data() + 128, 4 ) == "DICM" )
+    {
+        ifs->seekg( 0 );
+        return ifs;
+    }
+    // the data set starts with a group 0008 element having VR (explicit) or short nonzero length (implicit) as GDCM checks it
+    const char vr[] = { head[4], head[5], '\0' };
+    const bool explicitVr = gdcm::VR::GetVRType( vr ) != gdcm::VR::VR_END;
+    const bool implicitVr = head[4] != 0 && head[4] != '\xff' && head[5] == 0 && head[6] == 0 && head[7] == 0;
+    if ( head[0] != 0x08 || head[1] != 0x00 || !( explicitVr || implicitVr ) )
+        return {};
+
+    // Transfer Syntax UID with the terminating null as the padding to even length
+    const std::string_view ts = explicitVr ? std::string_view( "1.2.840.10008.1.2.1", 20 ) : std::string_view( "1.2.840.10008.1.2", 18 );
+    std::string data( 128, '\0' );
+    data += "DICM";
+    // meta header in Explicit VR Little Endian: group length and Transfer Syntax UID
+    data.append( "\2\0\0\0UL\4\0", 8 );
+    data += char( 8 + ts.size() );
+    data.append( 3, '\0' );
+    data.append( "\2\0\x10\0UI", 6 );
+    data += char( ts.size() );
+    data += '\0';
+    data += ts;
+    ifs->clear();
+    ifs->seekg( 0 );
+    data.append( std::istreambuf_iterator<char>( *ifs ), std::istreambuf_iterator<char>() );
+    return std::make_unique<std::istringstream>( std::move( data ) );
+}
+
 template <typename T>
 DCMFileLoadResult loadSingleFile( const std::filesystem::path& path, T& data, size_t offset )
 {
     MR_TIMER;
     DCMFileLoadResult res;
 
-    std::ifstream fstr( path, std::ifstream::binary );
+    auto stream = openDicom( path );
     gdcm::ImageReader ir;
-    ir.SetStream( fstr );
+    if ( stream )
+        ir.SetStream( *stream );
 
     if ( !ir.Read() )
     {
@@ -580,8 +621,9 @@ SeriesInfo sortDICOMFiles( std::vector<std::filesystem::path>& files, unsigned m
         ParallelFor( files, [&] ( size_t i )
         {
             gdcm::ImageReader ir;
-            std::ifstream ifs( files[i], std::ios_base::binary );
-            ir.SetStream( ifs );
+            auto stream = openDicom( files[i] );
+            if ( stream )
+                ir.SetStream( *stream );
             ir.ReadSelectedTags( {
                 gdcm::Keywords::InstanceNumber::GetTag(),
                 gdcm::Keywords::ImagePositionPatient::GetTag() } );
@@ -843,32 +885,12 @@ Expected<DicomVolumeT<T>> loadDicomFolder( const std::filesystem::path& path, un
 
 DicomStatus isDicomFile( const std::filesystem::path& path, std::string* seriesUid, Vector3i* outDims )
 {
-    std::ifstream ifs( path, std::ios_base::binary );
-
-    // try to detect by ourselves for the reasons as follows:
-    // 1) GDCM uses exceptions which causes problems in Wasm,
-    // 2) ImageReader::CanRead() reports false positives e.g. on some bindary STL files with empty header
-    constexpr auto cDicomMagicNumberOffset = 0x80;
-    constexpr std::array cDicomMagicNumber { 'D', 'I', 'C', 'M' };
-    std::array<char, cDicomMagicNumber.size()> buf;
-    if ( !ifs.seekg( cDicomMagicNumberOffset, std::ios::beg ) || !ifs.read( buf.data(), buf.size() ) || buf != cDicomMagicNumber )
-    {
-#ifdef __EMSCRIPTEN__
-        return DicomStatusEnum::Invalid; // GDCM detects a missing preamble by catching an exception
-#else
-        // a data set without preamble and meta header (written by some CBCT scanners) starts with a group 0008 tag and nonzero VR/length
-        std::array<char, 8> head;
-        ifs.clear();
-        if ( !ifs.seekg( 0, std::ios::beg ) || !ifs.read( head.data(), head.size() )
-            || head[0] != 0x08 || head[1] != 0x00 || ( head[4] | head[5] | head[6] | head[7] ) == 0 )
-            return DicomStatusEnum::Invalid;
-#endif
-    }
-    ifs.seekg( 0, std::ios::beg );
-    assert( ifs );
+    auto stream = openDicom( path );
+    if ( !stream )
+        return DicomStatusEnum::Invalid;
 
     gdcm::ImageReader ir;
-    ir.SetStream( ifs );
+    ir.SetStream( *stream );
     if ( !ir.CanRead() )
         return DicomStatusEnum::Invalid;
     // we read these tags to be able to determine whether this file is dicom dir or image

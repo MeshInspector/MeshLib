@@ -217,7 +217,12 @@ protected:
         if ( dir == std::ios_base::cur && gptr() < egptr() )
             off += gptr() - eback();
         else if ( dir != std::ios_base::beg )
-            off += off_type( header_.size() ) + off_type( file_->rdbuf()->pubseekoff( 0, dir, which ) );
+        {
+            const off_type filePos = file_->rdbuf()->pubseekoff( 0, dir, which );
+            if ( filePos < 0 )
+                return pos_type( off_type( -1 ) );
+            off += off_type( header_.size() ) + filePos;
+        }
         return seekpos( off, which );
     }
 

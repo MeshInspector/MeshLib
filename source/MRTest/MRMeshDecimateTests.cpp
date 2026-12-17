@@ -156,6 +156,33 @@ TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
     }
 }
 
+// the bit sets can be shorter than the number of edges in the mesh
+TEST( MRMesh, MeshDecimateShortEdgeSets )
+{
+    const auto torus = makeTorus( 1, 0.3f, 64, 32 );
+    const auto shortSize = torus.topology.undirectedEdgeSize() / 2;
+    for ( int parts : { 1, 8 } )
+    {
+        auto run = [&]( UndirectedEdgeBitSet & notFlippable )
+        {
+            auto mesh = torus;
+            decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 3000, .notFlippable = &notFlippable, .collapseNearNotFlippable = true, .subdivideParts = parts } );
+            return mesh;
+        };
+        UndirectedEdgeBitSet shortSet( shortSize );
+        shortSet.set();
+        auto fullSet = shortSet;
+        fullSet.resize( torus.topology.undirectedEdgeSize() );
+        EXPECT_TRUE( run( shortSet ) == run( fullSet ) );
+        EXPECT_EQ( shortSet, fullSet );
+        EXPECT_GT( shortSet.find_last(), UndirectedEdgeId( shortSize ) ); // some bits moved beyond the original size
+
+        UndirectedEdgeBitSet emptySet;
+        (void)run( emptySet );
+        EXPECT_EQ( emptySet.size(), 0 );
+    }
+}
+
 // a closed tetrahedron is removed completely if its four vertices can be collapsed in one point within maxError, otherwise it is kept whole
 TEST( MRMesh, MeshDecimateTetrahedron )
 {

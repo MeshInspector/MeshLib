@@ -266,12 +266,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         // the parts decimated in parallel share these bit sets, and their edges can be in the same block
         auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
         {
-            if ( !edges || !edges->atomicTestReset( del.undirected() ) || !rem )
-                return;
-            if ( rem.undirected() < edges->size() )
-                edges->atomicTestSet( rem.undirected() );
-            else
-                edges->autoResizeSet( rem.undirected() ); // never in parallel, see decimateMeshParallelInplace
+            if ( edges && edges->atomicTestReset( del.undirected() ) && rem )
+                edges->atomicTestSet( rem.undirected() ); // the size is enough, see decimateMesh
         };
         replaceEdge( notFlippable );
         replaceEdge( edgesToCollapse );
@@ -1402,11 +1398,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
     if ( settings.progressCallback && !settings.progressCallback( 0 ) )
         return res;
 
-    // the parts cannot resize the bit sets shared among them
-    for ( auto edges : { settings.notFlippable, settings.edgesToCollapse } )
-        if ( edges && edges->size() < mesh.topology.undirectedEdgeSize() )
-            edges->resize( mesh.topology.undirectedEdgeSize() );
-
     // if decimateBetweenParts, then parts are the leaves of a binary tree, and as soon as two sibling nodes are decimated,
     // their union is decimated in parallel with other nodes; only the root (the whole mesh) is decimated at the end alone
     const bool hierarchical = settings.decimateBetweenParts;
@@ -1939,6 +1930,11 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
     if ( !mesh.topology.checkValidity() )
         return res;
 #endif
+
+    // a set bit of a deleted edge can move to any remaining edge, and the sets cannot be resized then, since parallel parts share them
+    for ( auto edges : { settings.notFlippable, settings.edgesToCollapse } )
+        if ( edges && edges->size() < mesh.topology.undirectedEdgeSize() && edges->any() )
+            edges->resize( mesh.topology.undirectedEdgeSize() );
 
     Vector<FaceBitSet> treeParts;
     if ( settings.subdivideParts > 1 && !settings.partFaces && settings.partsMode == DecimatePartsMode::AABBTree )

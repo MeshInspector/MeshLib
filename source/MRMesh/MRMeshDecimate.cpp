@@ -1210,13 +1210,27 @@ DecimateResult MeshDecimator::run()
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
 
-        QuadraticForm3f collapseForm;
-        Vector3f collapsePos;
-        auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         // below the element either leaves the queue or gets its current cost
         const bool wasOutdated = outdated_.uncheckedTestSet( ue, false ); // validInQueue_ of the same size contains ue
         if ( wasOutdated )
             --numOutdated_;
+
+        if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
+        {
+            auto qe = computeQueueElement_( ue, topQE.edgeOp() );
+            if ( !qe )
+            {
+                queue_.pop( path );
+                validInQueue_.reset( ue );
+                continue;
+            }
+            queue_.replaceTop( *qe, path );
+            continue;
+        }
+
+        QuadraticForm3f collapseForm;
+        Vector3f collapsePos;
+        auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
         if ( !qe )
         {
             queue_.pop( path );

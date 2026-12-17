@@ -1215,8 +1215,8 @@ DecimateResult MeshDecimator::run()
         if ( wasOutdated )
             --numOutdated_;
 
-        // the cost of an outdated collapse has most likely grown, so only the cost is computed here without the position;
-        // if the edge is still the best one, then it is on the top again, and not outdated any more
+        // the cost of an outdated collapse has almost always grown, so it returns to the queue without comparing the costs:
+        // this is faster, because the branch does not wait for the new cost; if the edge is still the best one, then it is taken again at once
         if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
         {
             auto qe = computeQueueElement_( ue, topQE.edgeOp() );

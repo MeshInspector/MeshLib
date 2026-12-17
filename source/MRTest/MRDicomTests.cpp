@@ -57,8 +57,8 @@ TEST( MRMesh, DicomSaveLoad )
 namespace
 {
 
-// one data element in Explicit VR Little Endian
-std::string dicomElement( uint16_t group, uint16_t element, std::string_view vr, std::string value )
+// one data element in Explicit or Implicit VR Little Endian
+std::string dicomElement( uint16_t group, uint16_t element, std::string_view vr, std::string value, bool implicitVr = false )
 {
     if ( value.size() % 2 != 0 )
         value.push_back( vr == "UI" ? '\0' : ' ' );
@@ -66,6 +66,11 @@ std::string dicomElement( uint16_t group, uint16_t element, std::string_view vr,
     auto put = [&res] ( auto v ) { res.append( reinterpret_cast<const char*>( &v ), sizeof( v ) ); };
     put( group );
     put( element );
+    if ( implicitVr )
+    {
+        put( uint32_t( value.size() ) );
+        return res + value;
+    }
     res += vr;
     if ( vr == "OB" || vr == "OW" )
     {
@@ -87,6 +92,7 @@ struct DicomSliceOptions
 {
     std::string photometric = "MONOCHROME2";
     bool header = true; // preamble and file meta information
+    bool implicitVr = false; // transfer syntax of the data set
 };
 
 // single-frame 16-bit slice of the given SOP class with spacing, position and rescale in the top-level elements
@@ -94,31 +100,32 @@ void writeDicomSlice( const std::filesystem::path& path, const std::string& sopC
     int cols, int rows, const std::vector<uint16_t>& pixels, const DicomSliceOptions& options = {} )
 {
     const auto sopInstance = "1.2.3.4.5." + std::to_string( instance );
+    const bool implicitVr = options.implicitVr;
     const auto meta =
         dicomElement( 0x0002, 0x0001, "OB", std::string( "\0\1", 2 ) ) +
         dicomElement( 0x0002, 0x0002, "UI", sopClass ) +
         dicomElement( 0x0002, 0x0003, "UI", sopInstance ) +
-        dicomElement( 0x0002, 0x0010, "UI", "1.2.840.10008.1.2.1" ); // Explicit VR Little Endian
+        dicomElement( 0x0002, 0x0010, "UI", implicitVr ? "1.2.840.10008.1.2" : "1.2.840.10008.1.2.1" ); // Implicit or Explicit VR Little Endian
     const auto dataSet =
-        dicomElement( 0x0008, 0x0016, "UI", sopClass ) +
-        dicomElement( 0x0008, 0x0018, "UI", sopInstance ) +
-        dicomElement( 0x0008, 0x0060, "CS", "CT" ) +
-        dicomElement( 0x0020, 0x000E, "UI", "1.2.3.4.5" ) + // SeriesInstanceUID
-        dicomElement( 0x0020, 0x0013, "IS", std::to_string( instance ) ) +
-        dicomElement( 0x0020, 0x0032, "DS", "-10\\-20\\" + std::to_string( z ) ) + // ImagePositionPatient
-        dicomElement( 0x0020, 0x0037, "DS", "1\\0\\0\\0\\1\\0" ) + // ImageOrientationPatient
-        dicomElement( 0x0028, 0x0002, "US", dicomBinary( uint16_t( 1 ) ) ) + // SamplesPerPixel
-        dicomElement( 0x0028, 0x0004, "CS", options.photometric ) +
-        dicomElement( 0x0028, 0x0010, "US", dicomBinary( uint16_t( rows ) ) ) +
-        dicomElement( 0x0028, 0x0011, "US", dicomBinary( uint16_t( cols ) ) ) +
-        dicomElement( 0x0028, 0x0030, "DS", "0.5\\0.25" ) + // PixelSpacing: between rows (y), between columns (x)
-        dicomElement( 0x0028, 0x0100, "US", dicomBinary( uint16_t( 16 ) ) ) + // BitsAllocated
-        dicomElement( 0x0028, 0x0101, "US", dicomBinary( uint16_t( 16 ) ) ) + // BitsStored
-        dicomElement( 0x0028, 0x0102, "US", dicomBinary( uint16_t( 15 ) ) ) + // HighBit
-        dicomElement( 0x0028, 0x0103, "US", dicomBinary( uint16_t( 0 ) ) ) + // PixelRepresentation
-        dicomElement( 0x0028, 0x1052, "DS", "-1000" ) + // RescaleIntercept
-        dicomElement( 0x0028, 0x1053, "DS", "2" ) + // RescaleSlope
-        dicomElement( 0x7FE0, 0x0010, "OW", std::string( reinterpret_cast<const char*>( pixels.data() ), pixels.size() * sizeof( uint16_t ) ) );
+        dicomElement( 0x0008, 0x0016, "UI", sopClass, implicitVr ) +
+        dicomElement( 0x0008, 0x0018, "UI", sopInstance, implicitVr ) +
+        dicomElement( 0x0008, 0x0060, "CS", "CT", implicitVr ) +
+        dicomElement( 0x0020, 0x000E, "UI", "1.2.3.4.5", implicitVr ) + // SeriesInstanceUID
+        dicomElement( 0x0020, 0x0013, "IS", std::to_string( instance ), implicitVr ) +
+        dicomElement( 0x0020, 0x0032, "DS", "-10\\-20\\" + std::to_string( z ), implicitVr ) + // ImagePositionPatient
+        dicomElement( 0x0020, 0x0037, "DS", "1\\0\\0\\0\\1\\0", implicitVr ) + // ImageOrientationPatient
+        dicomElement( 0x0028, 0x0002, "US", dicomBinary( uint16_t( 1 ) ), implicitVr ) + // SamplesPerPixel
+        dicomElement( 0x0028, 0x0004, "CS", options.photometric, implicitVr ) +
+        dicomElement( 0x0028, 0x0010, "US", dicomBinary( uint16_t( rows ) ), implicitVr ) +
+        dicomElement( 0x0028, 0x0011, "US", dicomBinary( uint16_t( cols ) ), implicitVr ) +
+        dicomElement( 0x0028, 0x0030, "DS", "0.5\\0.25", implicitVr ) + // PixelSpacing: between rows (y), between columns (x)
+        dicomElement( 0x0028, 0x0100, "US", dicomBinary( uint16_t( 16 ) ), implicitVr ) + // BitsAllocated
+        dicomElement( 0x0028, 0x0101, "US", dicomBinary( uint16_t( 16 ) ), implicitVr ) + // BitsStored
+        dicomElement( 0x0028, 0x0102, "US", dicomBinary( uint16_t( 15 ) ), implicitVr ) + // HighBit
+        dicomElement( 0x0028, 0x0103, "US", dicomBinary( uint16_t( 0 ) ), implicitVr ) + // PixelRepresentation
+        dicomElement( 0x0028, 0x1052, "DS", "-1000", implicitVr ) + // RescaleIntercept
+        dicomElement( 0x0028, 0x1053, "DS", "2", implicitVr ) + // RescaleSlope
+        dicomElement( 0x7FE0, 0x0010, "OW", std::string( reinterpret_cast<const char*>( pixels.data() ), pixels.size() * sizeof( uint16_t ) ), implicitVr );
 
     std::ofstream out( path, std::ios::binary );
     if ( options.header )
@@ -171,19 +178,42 @@ TEST( MRMesh, DicomLoadSlicesWithoutFunctionalGroups )
     }
 }
 
-// slices without preamble and meta header must load as a series
+// slices without preamble and meta header must load as the same slices with them
 TEST( MRMesh, DicomLoadSlicesWithoutHeader )
 {
-    UniqueTemporaryFolder tmpFolder;
-    const std::vector<uint16_t> pixels = { 500, 1500, 2500, 3500 };
-    for ( int i = 0; i < 3; ++i )
-        writeDicomSlice( tmpFolder / ( "slice" + std::to_string( i ) + ".dcm" ), "1.2.840.10008.5.1.4.1.1.2", i + 1, i, 2, 2, pixels,
-            { .header = false } );
+    for ( const bool implicitVr : { false, true } )
+    {
+        SCOPED_TRACE( implicitVr ? "Implicit VR" : "Explicit VR" );
+        std::vector<VoxelsLoad::DicomVolume> vols; // with header, then without
+        for ( const bool header : { true, false } )
+        {
+            UniqueTemporaryFolder tmpFolder;
+            for ( int i = 0; i < 3; ++i )
+                writeDicomSlice( tmpFolder / ( "slice" + std::to_string( i ) + ".dcm" ), "1.2.840.10008.5.1.4.1.1.2", i + 1, i, 2, 2,
+                    { uint16_t( 500 + i ), 1500, 2500, 3500 }, { .header = header, .implicitVr = implicitVr } );
+            auto loadRes = VoxelsLoad::loadDicomsFolder( tmpFolder, 4 );
+            ASSERT_EQ( loadRes.size(), 1u );
+            ASSERT_TRUE( loadRes[0].has_value() ) << loadRes[0].error();
+            vols.push_back( std::move( *loadRes[0] ) );
+        }
+        EXPECT_EQ( vols[1].vol.dims, Vector3i( 2, 2, 3 ) );
+        EXPECT_EQ( vols[1].vol.dims, vols[0].vol.dims );
+        EXPECT_EQ( vols[1].vol.voxelSize, vols[0].vol.voxelSize );
+        EXPECT_EQ( vols[1].xf, vols[0].xf );
+        EXPECT_EQ( vols[1].vol.data, vols[0].vol.data );
+    }
 
-    auto loadRes = VoxelsLoad::loadDicomsFolder( tmpFolder, 4 );
-    ASSERT_EQ( loadRes.size(), 1u );
-    ASSERT_TRUE( loadRes[0].has_value() ) << loadRes[0].error();
-    EXPECT_EQ( loadRes[0]->vol.dims, Vector3i( 2, 2, 3 ) );
+    // files starting like a data set by chance are not DICOM
+    UniqueTemporaryFolder tmpFolder;
+    for ( const std::string& data : {
+        dicomBinary( std::array<uint16_t, 66>{ 8, 3, 5 } ), // raw values like an implicit VR element without the next one
+        std::string( "\x08\0\x01\0??\4\0abcd\x08\0\x02\0", 16 ) + std::string( 116, '\0' ), // invalid VR
+        dicomElement( 0x0008, 0x0016, "UI", "1.2.840.10008.5.1.4.1.1.2" ) } ) // too short for the next element
+    {
+        const auto path = tmpFolder / "a.dcm";
+        std::ofstream( path, std::ios::binary ) << data;
+        EXPECT_EQ( VoxelsLoad::isDicomFile( path ).status, VoxelsLoad::DicomStatusEnum::Invalid );
+    }
 }
 
 // an unsupported file (e.g. a color thumbnail) listed first must not block opening the folder

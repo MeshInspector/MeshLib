@@ -1640,11 +1640,13 @@ void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdge
 
 /// fills every hole of the cut paths with one new face, as the loop over the paths in cutMesh does, in parallel with the same faces in the same order;
 /// puts the first side of every real hole to holeRepresentativeEdges and its old face to oldFaces (if given), pseudo holes only get their faces;
-/// returns false and changes nothing unless every path edge is a new edge of doPreCutMesh with an old face (not an edge of the old mesh,
-/// nor a piece of a split crossing): then the holes are found by that loop
+/// returns false and changes nothing with one thread (that loop is faster then), or unless every path edge is a new edge of doPreCutMesh
+/// with an old face (not an edge of the old mesh, nor a piece of a split crossing): then the holes are found by that loop
 bool findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, CutMeshParameters::FillPart fillPart,
     std::vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>* oldFaces, FaceMap* new2OldMap, int& numNewFaces )
 {
+    if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
+        return false;
     if ( preRes.offsets == &preRes.pathOffsets ) // insertPieces put the pieces of split crossings in the paths
         return false;
     const auto& offsets = *preRes.offsets;

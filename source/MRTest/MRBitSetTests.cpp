@@ -232,7 +232,12 @@ TEST( MRMesh, BitSetAtomicTestReset )
         auto testReset = [&] ( VertId v ) { return quick ? bs.atomicTestResetQuick( v ) : bs.atomicTestReset( v ); };
 
         bs.set( 65_v );
+        EXPECT_TRUE( bs.atomicTest( 65_v ) );
+        EXPECT_FALSE( bs.atomicTest( 64_v ) );
+        EXPECT_FALSE( bs.atomicTest( 70_v ) );
+        EXPECT_FALSE( bs.atomicTest( 1000_v ) );
         EXPECT_TRUE( testReset( 65_v ) );
+        EXPECT_FALSE( bs.atomicTest( 65_v ) );
         EXPECT_FALSE( testReset( 65_v ) );
         // beyond the size, but within the last block
         EXPECT_FALSE( testReset( 70_v ) );

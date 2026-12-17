@@ -129,16 +129,18 @@ public:
         return * this;
     }
 
-    /// sets n-th bit and returns its previous value; it is safe to call simultaneously from several threads for any bits of the same bitset,
+    /// sets n-th bit and returns its previous value; does not write if the bit is already set; it is safe to call simultaneously from several threads for any bits of the same bitset,
     /// provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestSet( IndexType n )
     {
         assert( n < size() );
         const auto mask = bitMask_( n );
 #ifdef __cpp_lib_atomic_ref
-        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_or( mask, std::memory_order_relaxed ) & mask;
+        std::atomic_ref<block_type> block( blocks_[blockIndex_( n )] );
+        return ( block.load( std::memory_order_relaxed ) & mask ) || ( block.fetch_or( mask, std::memory_order_relaxed ) & mask );
 #else
-        return __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED ) & mask;
+        auto * block = &blocks_[blockIndex_( n )];
+        return ( __atomic_load_n( block, __ATOMIC_RELAXED ) & mask ) || ( __atomic_fetch_or( block, mask, __ATOMIC_RELAXED ) & mask );
 #endif
     }
 

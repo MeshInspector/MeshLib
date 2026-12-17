@@ -218,6 +218,31 @@ TEST( MRMesh, BitSetAtomicTestSet )
     EXPECT_EQ( firstSets, expected.count() );
 }
 
+TEST( MRMesh, BitSetAtomicTestReset )
+{
+    VertBitSet bs( 70 );
+    bs.set( 65_v );
+    EXPECT_TRUE( bs.atomicTestReset( 65_v ) );
+    EXPECT_FALSE( bs.atomicTestReset( 65_v ) );
+    // beyond the size, but within the last block
+    EXPECT_FALSE( bs.atomicTestReset( 70_v ) );
+    EXPECT_FALSE( bs.atomicTestReset( 1000_v ) );
+    EXPECT_EQ( bs, VertBitSet( 70 ) );
+
+    // every bit is reset twice (by i and i + n), and exactly one of the two calls must find it set
+    constexpr size_t n = 1 << 20;
+    bs = VertBitSet( n );
+    bs.set();
+    std::atomic<size_t> firstResets{ 0 };
+    ParallelFor( size_t( 0 ), 2 * n, [&] ( size_t i )
+    {
+        if ( bs.atomicTestReset( VertId( ( i % n * 7919 ) % n ) ) )
+            ++firstResets;
+    } );
+    EXPECT_TRUE( bs.none() );
+    EXPECT_EQ( firstResets, n );
+}
+
 TEST( MRMesh, BitSetCountRangeAndNthSetBit )
 {
     // several blocks, the last one is not full

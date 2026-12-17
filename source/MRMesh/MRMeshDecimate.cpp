@@ -1889,10 +1889,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 packMesh( mesh, seqSettings );
         }
     }
-    else if ( settings.decimateBetweenParts )
-    {
-        res = decimateMeshSerial( mesh, seqSettings );
-    }
     else
     {
         if ( seqSettings.packMesh )

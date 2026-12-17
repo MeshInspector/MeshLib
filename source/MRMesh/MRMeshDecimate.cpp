@@ -266,10 +266,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         // the parts decimated in parallel share these bit sets, and their edges can be in the same block
         auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
         {
-            if ( !edges || !edges->test( del.undirected() ) )
-                return;
-            edges->atomicTestReset( del.undirected() );
-            if ( !rem )
+            if ( !edges || !edges->atomicTestReset( del.undirected() ) || !rem )
                 return;
             if ( rem.undirected() < edges->size() )
                 edges->atomicTestSet( rem.undirected() );

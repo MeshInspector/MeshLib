@@ -142,17 +142,19 @@ public:
 #endif
     }
 
-    /// resets n-th bit and returns its previous value (false if n is beyond the size, as in reset); it is safe to call simultaneously from several threads for any bits of the same bitset,
-    /// also together with atomicTestSet, provided no other modification of the bitset (including resizing) is performed in parallel
+    /// resets n-th bit and returns its previous value (false if n is beyond the size, as in reset); does not write if the bit is not set;
+    /// it is safe to call simultaneously from several threads for any bits of the same bitset, also together with atomicTestSet, provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestReset( IndexType n )
     {
         if ( n >= size() )
             return false;
         const auto mask = bitMask_( n );
 #ifdef __cpp_lib_atomic_ref
-        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_and( ~mask, std::memory_order_relaxed ) & mask;
+        std::atomic_ref<block_type> block( blocks_[blockIndex_( n )] );
+        return ( block.load( std::memory_order_relaxed ) & mask ) && ( block.fetch_and( ~mask, std::memory_order_relaxed ) & mask );
 #else
-        return __atomic_fetch_and( &blocks_[blockIndex_( n )], ~mask, __ATOMIC_RELAXED ) & mask;
+        auto * block = &blocks_[blockIndex_( n )];
+        return ( __atomic_load_n( block, __ATOMIC_RELAXED ) & mask ) && ( __atomic_fetch_and( block, ~mask, __ATOMIC_RELAXED ) & mask );
 #endif
     }
 

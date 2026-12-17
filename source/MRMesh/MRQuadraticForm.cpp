@@ -61,7 +61,7 @@ float sumMinValue(
     const QuadraticForm3f & q1, const Vector3f & x1 )
 {
     // with A = A0 + A1, h = ( x0 - x1 ) / 2, b = ( A0 - A1 ) * h, the minimum is c0 + c1 + h^T A h - b^T A^-1 b;
-    // in double, since the last two terms nearly cancel each other if the minimum is small
+    // in double, since the cofactors and the determinant of nearly singular A are too imprecise in float
     const auto A0 = SymMatrix3d( q0.A );
     const auto A1 = SymMatrix3d( q1.A );
     const auto h = 0.5 * ( Vector3d( x0 ) - Vector3d( x1 ) );

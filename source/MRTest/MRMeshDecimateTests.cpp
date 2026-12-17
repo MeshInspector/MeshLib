@@ -7,6 +7,7 @@
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBuffer.h>
+#include <MRMesh/MRMeshDelone.h>
 #include <MRMesh/MRMeshLoad.h>
 #include <MRMesh/MRObjectMeshData.h>
 #include <MRMesh/MRMeshProject.h>
@@ -507,16 +508,21 @@ TEST( MRMesh, MeshDecimateFlipRetry )
     EXPECT_GT( res.facesDeleted, 0 );
 }
 
-// edge flips near the vertices shared by several parts must not depend on the changes made by other threads
-TEST( MRMesh, MeshDecimatePartsFlips )
+static Mesh makeNoisyTorus( float noise ) // in average edge lengths
 {
     Mesh torus = makeTorus( 1.0f, 0.3f, 256, 128 );
     std::mt19937 gen( 5 );
     const float len = torus.averageEdgeLength();
     for ( auto & p : torus.points )
         for ( int i = 0; i < 3; ++i )
-            p[i] += 0.3f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+            p[i] += noise * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    return torus;
+}
 
+// edge flips near the vertices shared by several parts must not depend on the changes made by other threads
+TEST( MRMesh, MeshDecimatePartsFlips )
+{
+    const auto torus = makeNoisyTorus( 0.3f );
     const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 59000, .maxAngleChange = PI_F / 3, .subdivideParts = 64 };
     auto mesh1 = torus;
     tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
@@ -526,6 +532,31 @@ TEST( MRMesh, MeshDecimatePartsFlips )
         decimateMesh( mesh, settings );
         EXPECT_TRUE( mesh.topology.checkValidity() );
         EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
+// the flips postponed in the parts are made after the parts are united
+TEST( MRMesh, MeshDecimatePartsAllFlips )
+{
+    const auto torus = makeNoisyTorus( 0.8f );
+    auto numEdgesToFlip = []( const Mesh & mesh, const DecimateSettings & settings )
+    {
+        const DeloneSettings ds{ .maxAngleChange = settings.maxAngleChange, .criticalTriAspectRatio = settings.criticalTriAspectRatio };
+        int res = 0;
+        for ( auto ue : undirectedEdges( mesh.topology ) )
+            if ( !checkDeloneQuadrangleInMesh( mesh, ue, ds ) )
+                ++res;
+        return res;
+    };
+    for ( int parts : { 1, 2, 64 } )
+    {
+        // no edge is short enough for a collapse, so there are only flips
+        const DecimateSettings settings{ .maxError = 1000000, .maxCollapsibleEdgeLen = 0, .maxAngleChange = PI_F / 3, .subdivideParts = parts };
+        auto mesh = torus;
+        EXPECT_GT( numEdgesToFlip( mesh, settings ), 1000 );
+        EXPECT_EQ( decimateMesh( mesh, settings ).facesDeleted, 0 );
+        // 0 on x64, the tolerance is for other floating-point arithmetic; more than 10 edges remain if the postponed flips are lost
+        EXPECT_LE( numEdgesToFlip( mesh, settings ), 3 ) << parts;
     }
 }
 

@@ -1886,15 +1886,10 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
         auto & rootNode = parts[root];
         auto seamVerts = std::exchange( parts[rootNode.left].bdVerts, {} );
         seamVerts |= parts[rootNode.right].bdVerts;
-        auto seamEdges = getIncidentEdges( mesh.topology, seamVerts );
-        if ( settings.maxAngleChange >= 0 )
-        {
-            // the flips of the edges opposite to these vertices were prohibited in the nodes
-            for ( auto v : seamVerts )
-                for ( auto e : orgRing( mesh.topology, v ) )
-                    if ( mesh.topology.left( e ) )
-                        seamEdges.set( mesh.topology.prev( e.sym() ).undirected() );
-        }
+        // with flips, also the edges opposite to seam vertices, whose flips were prohibited in the nodes
+        const auto seamEdges = settings.maxAngleChange >= 0
+            ? getIncidentEdges( mesh.topology, getIncidentFaces( mesh.topology, seamVerts ) )
+            : getIncidentEdges( mesh.topology, seamVerts );
         seqSettings.packMesh = false;
         seqSettings.progressCallback = subprogress( settings.progressCallback, 0.9f, 0.95f );
         res = decimateMeshSerial( mesh, seqSettings, &seamEdges );

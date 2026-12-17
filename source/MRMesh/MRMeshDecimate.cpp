@@ -263,7 +263,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         if ( outdated_.test_set( del, false ) )
             --numOutdated_;
 
-        // the parts decimated in parallel share these bit sets, and their edges can be in the same block
+        // the parts decimated in parallel share these bit sets, and their edges can be in the same block, so the bits are changed atomically;
+        // ordinary reads elsewhere are safe, because each part reads only the bits of its own edges, which other parts do not change
         auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
         {
             if ( edges && edges->atomicTestReset( del.undirected() ) && rem )

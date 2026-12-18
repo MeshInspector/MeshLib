@@ -1664,8 +1664,11 @@ int findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId
             const auto& path = preRes.paths[c];
             k1 = std::min( k1, offsets[c] + int( path.size() ) ); // the last intersection of a contour starts no path edge
             for ( int k = k0; k < k1; ++k )
-                for ( const auto e = path[k - offsets[c]]; auto x : { e, e.sym() } )
+            {
+                const auto e = path[k - offsets[c]];
+                for ( auto x : { e, e.sym() } )
                     f( 2 * size_t( k ) + ( key( x ) & 1 ), x );
+            }
         } );
     };
 

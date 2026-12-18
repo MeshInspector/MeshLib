@@ -24,6 +24,7 @@ struct UniteReducerBaseParams
     float maxError = 1e-5f;
     bool mergeMode = false;
     bool forceCut = false;
+    const CoordinateConverters* converters = nullptr;
 };
 
 struct UnitePairOfMehsesParams
@@ -46,6 +47,14 @@ Expected<Mesh> unitePairOfMeshes( Mesh&& a, Mesh&& b, const UnitePairOfMehsesPar
     params.rigidB2A = unitePairParams.shift ? &xf : nullptr;
     params.mapper = unitePairParams.commonParams.fixDegeneracies || unitePairParams.mapper ? &mapper_ : nullptr;
     params.mergeAllNonIntersectingComponents = unitePairParams.commonParams.mergeMode;
+    if ( const auto conv = unitePairParams.commonParams.converters )
+    {
+        Box3d box( a.computeBoundingBox() );
+        box.include( Box3d( b.computeBoundingBox( params.rigidB2A ) ) );
+        // the meshes moved out of the common box (e.g. by the degeneracy fix) get the converters of this pair
+        if ( isInIntRange( conv->toInt, box ) )
+            params.converters = conv;
+    }
     BooleanResult res;
     if ( !unitePairParams.commonParams.forceCut )
     {
@@ -402,6 +411,16 @@ Expected<Mesh> uniteManyMeshes(
     urParams.mergeOnFail = params.mergeOnFail;
     urParams.shifts = params.useRandomShifts ? &randomShifts : nullptr;
     urParams.new2oldFaces = params.new2oldFaces ? &mergedNew2Old : nullptr;
+
+    // all booleans round their results to one integer grid, so the vertices rounded by one boolean are not moved by the next ones
+    Box3d box;
+    for ( const auto& m : mergedMeshes )
+        box.include( Box3d( m.computeBoundingBox() ) );
+    if ( params.useRandomShifts || params.fixDegenerations )
+        box = box.expanded( Vector3d::diagonal( 4.0 * params.maxAllowedError ) );
+    const auto converters = getCoordinateConverters( box );
+    urParams.commonParams.converters = &converters;
+
     BooleanReduce reducer( mergedMeshes, urParams );
     tbb::parallel_deterministic_reduce( tbb::blocked_range<int>( 0, int( mergedMeshes.size() ), 1 ), reducer );
     if ( !reducer.error.empty() )

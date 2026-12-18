@@ -1263,4 +1263,52 @@ TEST( MRMesh, BooleanChainGivenConverters )
     EXPECT_FALSE( res.valid() );
 }
 
+
+// all booleans of uniteManyMeshes round to one integer grid, so a vertex far from all cuts is rounded once
+TEST( MRMesh, UniteManyMeshesOneGrid )
+{
+    std::vector<Mesh> spheres;
+    for ( int i = 0; i < 8; ++i )
+    {
+        spheres.push_back( makeUVSphere( 1, 32, 32 ) );
+        spheres.back().transform( AffineXf3f::translation( Vector3f( 1.5f * i, 0.1f * i, 0 ) ) );
+    }
+    std::vector<const Mesh*> meshes;
+    Box3d box;
+    for ( const auto& s : spheres )
+    {
+        meshes.push_back( &s );
+        box.include( Box3d( s.computeBoundingBox() ) );
+    }
+    const auto res = uniteManyMeshes( meshes, { .nestedComponentsMode = NestedComponenetsMode::Union } );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+
+    const auto less = [] ( const Vector3f& a, const Vector3f& b ) { return std::tie( a.x, a.y, a.z ) < std::tie( b.x, b.y, b.z ); };
+    std::vector<Vector3f> resPoints;
+    for ( auto v : res->topology.getValidVerts() )
+        resPoints.push_back( res->points[v] );
+    std::sort( resPoints.begin(), resPoints.end(), less );
+
+    const auto conv = getCoordinateConverters( box );
+    int numFar = 0, numMoved = 0;
+    for ( int i = 0; i < 8; ++i )
+    {
+        for ( auto v : spheres[i].topology.getValidVerts() )
+        {
+            const auto p = spheres[i].points[v];
+            bool far = true;
+            for ( int j = std::max( 0, i - 1 ); j <= std::min( 7, i + 1 ); ++j )
+                if ( j != i && ( p - Vector3f( 1.5f * j, 0.1f * j, 0 ) ).length() < 1.1f )
+                    far = false;
+            if ( !far )
+                continue;
+            ++numFar;
+            if ( !std::binary_search( resPoints.begin(), resPoints.end(), conv.toFloat( conv.toInt( p ) ), less ) )
+                ++numMoved;
+        }
+    }
+    EXPECT_GT( numFar, 3000 );
+    EXPECT_EQ( numMoved, 0 );
+}
+
 } //namespace MR

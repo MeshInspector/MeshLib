@@ -17,6 +17,8 @@
 #include <MRMesh/MRQuadraticForm.h>
 #include <MRPch/MRTBB.h>
 #include <map>
+#include <atomic>
+#include <cfloat>
 #include <random>
 #include <tuple>
 #include <sstream>
@@ -539,6 +541,25 @@ TEST( MRMesh, MeshDecimateResolveDegen )
         "3 4 2 3\n"
         "3 9 8 12\n", 3e-5f, 6, 12
     );
+}
+
+// a flip element becomes a collapse with the cost increased by adjustCollapse and returns in the queue, then the collapse fails,
+// and the retry in the other end became the same flip again, endlessly
+TEST( MRMesh, MeshDecimateFlipRetryAdjusted )
+{
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 64, 32 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    // an endless loop is stopped after many calls of adjustCollapse by too large cost, which drops the element
+    constexpr int maxCalls = 1'000'000;
+    std::atomic<int> numCalls{ 0 }; // adjustCollapse is called from several threads during queue updates
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3,
+        .adjustCollapse = [&]( UndirectedEdgeId, float & errorSq, Vector3f & ) { errorSq = ++numCalls < maxCalls ? 1.5f * errorSq : FLT_MAX; } } );
+    EXPECT_LT( numCalls.load(), maxCalls );
+    EXPECT_GT( res.facesDeleted, 0 );
 }
 
 TEST( MRMesh, MeshDecimateOtherEnd )

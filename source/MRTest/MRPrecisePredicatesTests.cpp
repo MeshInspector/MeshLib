@@ -1592,6 +1592,26 @@ TEST( MRMesh, segmentIntersectionOrder3c )
         PreciseVertCoords{  2_v, Vector3i( 1, 1,-1 ) }, PreciseVertCoords{  4_v, Vector3i(-1, 0, 1 ) }, PreciseVertCoords{ 14_v, Vector3i( 0, 0, 0 ) } }, false );
 }
 
+TEST( MRMesh, segmentIntersectionOrder3AboveCap )
+{
+    // all points on one line, and the leading term of nom has degree 15965352 = 27^5 + 3*27^4 + 27^3 + 3*27^2 + 9*27 + 9,
+    // above cMaxPolyDTriTri, so only the repetition with all terms decides the order
+    const std::array<PreciseVertCoords, 8> vs =
+    {
+        // s:
+        PreciseVertCoords{ 2_v, Vector3i( 2, 0, 0 ) }, PreciseVertCoords{ 6_v, Vector3i( 2, 0, 1 ) },
+        // ta:
+        PreciseVertCoords{ 0_v, Vector3i( 2, 0, 0 ) }, PreciseVertCoords{ 4_v, Vector3i( 2, 0, 0 ) }, PreciseVertCoords{ 5_v, Vector3i( 2, 0, 1 ) },
+        // tb:
+        PreciseVertCoords{ 1_v, Vector3i( 2, 0, 1 ) }, PreciseVertCoords{ 3_v, Vector3i( 2, 0, 1 ) }, PreciseVertCoords{ 7_v, Vector3i( 2, 0, 1 ) }
+    };
+    ASSERT_TRUE( doTriangleSegmentIntersect( { vs[2], vs[3], vs[4], vs[0], vs[1] } ) );
+    ASSERT_TRUE( doTriangleSegmentIntersect( { vs[5], vs[6], vs[7], vs[0], vs[1] } ) );
+    EXPECT_TRUE(  segmentIntersectionOrder( vs ) );
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[0], vs[1], vs[5], vs[6], vs[7], vs[2], vs[3], vs[4] } ) ); // ta and tb swapped
+    EXPECT_FALSE( segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5], vs[6], vs[7] } ) ); // s reversed
+}
+
 TEST( MRMesh, signOfProductsDiff )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;

@@ -211,8 +211,10 @@ private:
     EpsVec u_, v_, q_;
 };
 
-/// the terms below ladder^s involve only the points of the s smallest ranks, so the polynomials up to these degrees are much cheaper
-constexpr std::int64_t cStageCaps[] = { cSosLadder - 1, cSosLadder * cSosLadder - 1, cMaxEpsDeg };
+/// the terms below ladder^s involve only the points of the s smallest ranks, and the terms below m * ladder^s have
+/// small powers of the point of rank s, so the polynomials up to these degrees are much cheaper; the caps were chosen by timing
+constexpr std::int64_t cL = cSosLadder, cL2 = cSosLadder * cSosLadder;
+constexpr std::int64_t cStageCaps[] = { cL - 1, 8 * cL - 1, 32 * cL - 1, cL2 - 1, 2 * cL2 - 1, 3 * cL2 - 1, 4 * cL2 - 1, 5 * cL2 - 1, cMaxEpsDeg };
 
 /// f( k ) for the first stage cap k where it is not empty: then its lowest term is the one of the full polynomial
 template <typename F>

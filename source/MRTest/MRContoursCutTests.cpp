@@ -1601,6 +1601,51 @@ TEST( MRMesh, CutMeshHolesInParallel )
     }
 }
 
+// the same for open contours cut with FillPart::Both, with the maps of faces and edges or of edges only: six straight paths on 3x3 squares
+// from inside a triangle to inside another, two in every row; the bottom two end in one triangle from either side, so its hole holds
+// both sides of the last edges of both, the others go side by side (the top two in opposite directions) and start or end two in one triangle
+TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
+{
+    const auto mesh = makeSquares3x3();
+    const std::pair<Vector3f, Vector3f> lines[] = {
+        { Vector3f( 0.2f, 0.45f, 0 ), Vector3f( 1.3f, 0.6f, 0 ) }, { Vector3f( 2.8f, 0.55f, 0 ), Vector3f( 1.55f, 0.7f, 0 ) },
+        { Vector3f( 0.15f, 1.3f, 0 ), Vector3f( 2.75f, 1.55f, 0 ) }, { Vector3f( 0.3f, 1.55f, 0 ), Vector3f( 2.7f, 1.9f, 0 ) },
+        { Vector3f( 0.15f, 2.35f, 0 ), Vector3f( 2.75f, 2.45f, 0 ) }, { Vector3f( 2.9f, 2.75f, 0 ), Vector3f( 0.1f, 2.6f, 0 ) } };
+    OneMeshContours contours;
+    for ( const auto& [a, b] : lines )
+    {
+        const auto c = surfaceLineToMeshContour( mesh, { mesh.projectPoint( a ).mtp( mesh.topology ), mesh.projectPoint( b ).mtp( mesh.topology ) } );
+        ASSERT_TRUE( c.has_value() );
+        // a mesh vertex on the way would make the cut find the holes by the loop over the paths
+        const auto& in = c->intersections;
+        EXPECT_TRUE( in.front().isFace() && in.back().isFace()
+            && std::all_of( in.begin() + 1, in.end() - 1, [] ( const OneMeshIntersection& i ) { return i.isEdge(); } ) );
+        contours.push_back( *c );
+    }
+    for ( bool facesMap : { true, false } )
+    {
+        SCOPED_TRACE( facesMap ? "faces and edges maps" : "edges map only" );
+        Mesh cuts[2];
+        FaceMap new2Olds[2];
+        NewEdgesMap new2OldEdges[2];
+        for ( int oneThread = 0; oneThread < 2; ++oneThread )
+        {
+            std::optional<tbb::global_control> limit;
+            if ( oneThread )
+                limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
+            Mesh& cut = cuts[oneThread] = mesh;
+            const auto res = cutMesh( cut, contours, { .new2OldMap = facesMap ? &new2Olds[oneThread] : nullptr,
+                .fillPart = CutMeshParameters::FillPart::Both, .new2oldEdgesMap = &new2OldEdges[oneThread] } );
+            EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+            EXPECT_TRUE( cut.topology.checkValidity() );
+        }
+        EXPECT_TRUE( cuts[0] == cuts[1] );
+        EXPECT_TRUE( cuts[0].topology.edgePerFace() == cuts[1].topology.edgePerFace() && cuts[0].topology.edgePerVertex() == cuts[1].topology.edgePerVertex() );
+        EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
+        EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
+    }
+}
+
 namespace
 {
 

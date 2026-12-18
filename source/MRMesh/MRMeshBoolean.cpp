@@ -199,8 +199,6 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         while ( mesh.topology.hasVert( v ) && mesh.topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
         {
             const auto ep = eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
-            if ( !ep )
-                break; // a face that is not a triangle, left for the search
             v = mesh.topology.isOrgInnerAndHasDegree( ep, 2 ) ? mesh.topology.org( ep ) : mesh.topology.dest( ep );
         }
     if ( mesh.topology.numValidFaces() != numFaces )
@@ -218,8 +216,6 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
-    if ( contours.empty() && !intersections.empty() )
-        return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
     // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
     assert( contours.size() % 2 == 0 );
 #ifndef NDEBUG

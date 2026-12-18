@@ -150,7 +150,7 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
                                   const BooleanParameters& params = {} );
 
 
-/// performs boolean operation on mesh with itself, cutting its self-intersection contours and flipping their connectivity;
+/// performs boolean operation on a mesh of triangles with itself, cutting its self-intersection contours and flipping their connectivity;
 /// the contours may cross one another where three sheets of the mesh meet at a point (nested intersections);
 /// all parts without volume of two triangles with the same vertices glued along two edges (fins) or all three are eliminated first,
 /// also those that cross nothing (see eliminateDoubleTris), and fins with no faces beyond both third edges are deleted whole;

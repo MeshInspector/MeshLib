@@ -136,16 +136,27 @@ TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
     auto run = [&]( UndirectedEdgeBitSet & notFlippable, UndirectedEdgeBitSet & edgesToCollapse )
     {
         auto mesh = shuffled;
+        // partial sets: a deleted edge often passes its bit to a remaining edge without it
         notFlippable = edgesToCollapse = mesh.topology.findNotLoneUndirectedEdges();
-        decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 14000, .notFlippable = &notFlippable, .edgesToCollapse = &edgesToCollapse,
-            .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
+        for ( auto ue : notFlippable )
+        {
+            if ( ue % 3 != 0 )
+                notFlippable.reset( ue );
+            if ( ue % 5 == 0 )
+                edgesToCollapse.reset( ue );
+        }
+        decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 14000, .notFlippable = &notFlippable, .collapseNearNotFlippable = true,
+            .edgesToCollapse = &edgesToCollapse, .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
         return mesh;
     };
     UndirectedEdgeBitSet notFlippable1, edgesToCollapse1;
     Mesh mesh1;
     tbb::task_arena( 1 ).execute( [&] { mesh1 = run( notFlippable1, edgesToCollapse1 ); } );
-    EXPECT_EQ( notFlippable1, mesh1.topology.findNotLoneUndirectedEdges() );
-    EXPECT_EQ( edgesToCollapse1, notFlippable1 );
+    EXPECT_LE( mesh1.topology.numValidFaces(), shuffled.topology.numValidFaces() - 10000 );
+    const auto edges1 = mesh1.topology.findNotLoneUndirectedEdges();
+    // deleted edges are not in the sets
+    EXPECT_TRUE( ( notFlippable1 - edges1 ).none() );
+    EXPECT_TRUE( ( edgesToCollapse1 - edges1 ).none() );
     for ( int i = 0; i < 10; ++i )
     {
         UndirectedEdgeBitSet notFlippable, edgesToCollapse;
@@ -175,7 +186,7 @@ TEST( MRMesh, MeshDecimateShortEdgeSets )
         fullSet.resize( torus.topology.undirectedEdgeSize() );
         EXPECT_TRUE( run( shortSet ) == run( fullSet ) );
         EXPECT_EQ( shortSet, fullSet );
-        EXPECT_GT( shortSet.find_last(), UndirectedEdgeId( shortSize ) ); // some bits moved beyond the original size
+        EXPECT_GE( shortSet.find_last(), UndirectedEdgeId( shortSize ) ); // some bits moved beyond the original size
 
         UndirectedEdgeBitSet emptySet;
         (void)run( emptySet );

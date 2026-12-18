@@ -148,6 +148,12 @@ struct CoordinateConverters
 [[nodiscard]] MRMESH_API ConvertToIntVector getToIntConverter( const Box3d& box );
 /// creates converter from Vector3i to Vector3f in Box range (int diapason is mapped to box range)
 [[nodiscard]] MRMESH_API ConvertToFloatVector getToFloatConverter( const Box3d& box );
+/// creates both converters of getToIntConverter and getToFloatConverter for the box
+[[nodiscard]] MRMESH_API CoordinateConverters getCoordinateConverters( const Box3d& box );
+
+/// returns true if the converter maps all points of the box within the integer range of getToIntConverter,
+/// where the differences of any two integer points do not overflow
+[[nodiscard]] MRMESH_API bool isInIntRange( const ConvertToIntVector& conv, const Box3d& box );
 
 /// converts given points into integer coordinates in parallel
 /// \param valid if given then only valid points are converted, and the content of other elements in the returned vector is undefined

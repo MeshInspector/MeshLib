@@ -124,6 +124,12 @@ struct BooleanParameters
     /// \warning not recommended in most cases
     bool forceCut = false;
 
+    /// Optional float-to-int converters in the space of mesh `A`, see getCoordinateConverters;
+    /// by default they are made for the common box of both meshes; the vertices of the result are rounded to their integer grid,
+    /// so a chain of booleans with the same converters does not move the vertices already rounded by the previous booleans;
+    /// returns an error if a mesh is out of the integer range of the converters
+    const CoordinateConverters* converters = nullptr;
+
     ProgressCallback cb = {};
 };
 

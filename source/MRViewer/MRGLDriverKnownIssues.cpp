@@ -28,7 +28,7 @@ struct Version
         return fmt::format( "{}.{}.{}", major, minor, patch );
     }
 
-    auto operator <=>( const Version& ) const = default;
+    friend auto operator <=>( const Version&, const Version& ) = default;
 };
 
 } // namespace

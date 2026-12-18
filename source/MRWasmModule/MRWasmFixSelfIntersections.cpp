@@ -22,7 +22,8 @@ EMSCRIPTEN_BINDINGS( meshlib_fix_self_intersections )
 
     emscripten::enum_<SelfIntersections::Settings::Method>( "SelfIntersectionsMethod" )
         .value( "Relax", SelfIntersections::Settings::Method::Relax )
-        .value( "CutAndFill", SelfIntersections::Settings::Method::CutAndFill );
+        .value( "CutAndFill", SelfIntersections::Settings::Method::CutAndFill )
+        .value( "SelfBoolean", SelfIntersections::Settings::Method::SelfBoolean );
 
     emscripten::class_<SelfIntersections::Settings>( "SelfIntersectionsSettings" )
         .constructor<>()
@@ -32,6 +33,7 @@ EMSCRIPTEN_BINDINGS( meshlib_fix_self_intersections )
         .property( "maxExpand", &SelfIntersections::Settings::maxExpand )
         .property( "subdivideEdgeLen", &SelfIntersections::Settings::subdivideEdgeLen )
         .property( "mimicPatch", &SelfIntersections::Settings::mimicPatch )
+        .property( "perComponent", &SelfIntersections::Settings::perComponent )
         .property( "callback",
             +[]( const SelfIntersections::Settings& ) -> SelfIntersectionsCallbackVal { return SelfIntersectionsCallbackVal( emscripten::val::undefined() ); },
             +[]( SelfIntersections::Settings& s, SelfIntersectionsCallbackVal cb ) { s.callback = Wasm::jsToCppCallback( cb ); } );

@@ -452,16 +452,58 @@ bool input( const char* label, T& v, const U& vMin, const U& vMax, UnitToStringP
     return (drag<E>)( label, v, 0.f, vMin, vMax, std::move( unitParams ), flags, step, stepFast );
 }
 
-template <UnitEnum E, detail::VectorOrScalar T>
-void readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textColor, UnitToStringParams<E> unitParams, std::optional<ImVec4> labelColor )
+namespace detail
 {
+    // Converts the value to a string not wider than `width` if possible: first without the unit suffix, then with fewer digits of precision.
+    // `fullText` receives the full string if it does not fit, and is empty otherwise.
+    template <UnitEnum E, typename T>
+    std::string valueToFittedString( const T& v, UnitToStringParams<E> unitParams, float width, std::string& fullText )
+    {
+        fullText.clear();
+        std::string text = valueToString<E>( v, unitParams );
+        if ( textFits( text, width ) )
+            return text;
+
+        std::string shortText = text;
+        if ( unitParams.unitSuffix )
+        {
+            unitParams.unitSuffix = false;
+            shortText = valueToString<E>( v, unitParams );
+        }
+        while ( unitParams.precision > 0 && !textFits( shortText, width ) )
+        {
+            --unitParams.precision;
+            shortText = valueToString<E>( v, unitParams );
+        }
+        fullText = std::move( text );
+        return shortText;
+    }
+}
+
+template <UnitEnum E, detail::VectorOrScalar T>
+bool readOnlyValue( const char* label, const T& v, std::optional<ImVec4> textColor, UnitToStringParams<E> unitParams, std::optional<ImVec4> labelColor, bool fit )
+{
+    bool tooltipShown = false;
     (void)detail::unitWidget( label, const_cast<T&>( v ), unitParams,
         [&]( const char* elemLabel, auto& elemVal, int i )
         {
             (void)i;
-            inputTextCenteredReadOnly( elemLabel, valueToString<E>( elemVal, unitParams ), ImGui::CalcItemWidth(), textColor, labelColor );
+            const float width = ImGui::CalcItemWidth();
+            std::string fullText;
+            const std::string text = fit ? detail::valueToFittedString<E>( elemVal, unitParams, width, fullText ) : valueToString<E>( elemVal, unitParams );
+            if ( inputTextCenteredReadOnly( elemLabel, text, width, textColor, labelColor, true, fullText ) )
+                tooltipShown = true;
             return false;
         } );
+    return tooltipShown;
+}
+
+template <UnitEnum E, detail::Scalar T>
+bool readOnlyValueText( const T& v, UnitToStringParams<E> unitParams, bool fit )
+{
+    std::string fullText;
+    const std::string text = fit ? detail::valueToFittedString<E>( v, unitParams, ImGui::GetContentRegionAvail().x, fullText ) : valueToString<E>( v, unitParams );
+    return detail::rightAlignedText( text, fullText );
 }
 
 template <UnitEnum E, detail::Scalar T, typename F>

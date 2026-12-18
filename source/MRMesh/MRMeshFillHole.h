@@ -4,6 +4,7 @@
 #include "MRMeshMetrics.h"
 #include "MRId.h"
 #include "MRHoleFillPlan.h"
+#include "MRFunctional.h"
 #include <functional>
 #include <memory>
 
@@ -175,8 +176,21 @@ MRMESH_API void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const Fil
 /// the plans are prepared in parallel with minimal memory allocation compared to manual calling of several getPlanarHoleFillPlan(), but it can inefficient when some holes are very complex
 [[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges );
 
+/// same as getPlanarHoleFillPlans, and calls onPlan( i, plan ) for every hole in the thread that made its plan, right after making it,
+/// while the hole is in the cache; the calls for different holes run concurrently, so onPlan must be thread-safe
+[[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan );
+
 /// quickly triangulates the face or hole to the left of (e) given the plan (quickly compared to fillHole function)
 MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces = nullptr );
+
+/// triangulates the face or hole to the left of (a0) given the plan (plan.numTris > 0) as executeHoleFillPlan() does, but takes
+/// every new edge from newEdge() and every new face from newFace() in the order executeHoleFillPlan() makes them:
+/// plan.items.size() edges and plan.numTris - 1 faces (one more for a hole), which covers a triangle; a trivial fill
+/// (no items and plan.numTris > 1, with a new vertex added to the mesh) takes plan.numTris edges instead;
+/// e.g. the ids made in advance by MeshTopology::makeEdges and MeshTopology::faceResize let the plans with items of different faces
+/// be executed in parallel while the topology does not update its valid faces
+MRMESH_API void executeHoleFillPlanWithIds( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FunctionRef<EdgeId()> newEdge, FunctionRef<FaceId()> newFace );
 
 /// returns true if executeHoleFillPlan() with the same topology and plan
 /// does not introduce any edge with the same end-vertices as any existed edge in the mesh;

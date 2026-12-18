@@ -42,6 +42,7 @@ target_link_libraries(${PROJECT_NAME}
     ${CMAKE_DL_LIBS}
     zlib-ng::zlib
 )
+target_include_directories(${PROJECT_NAME} INTERFACE $<INSTALL_INTERFACE:${MR_INCLUDE_DIR}>)
 
 # libzip on Emscripten is unable to resolve its dependencies by itself
 IF(EMSCRIPTEN)

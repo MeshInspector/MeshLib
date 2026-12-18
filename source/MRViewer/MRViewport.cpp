@@ -383,6 +383,47 @@ std::vector<std::shared_ptr<MR::VisualObject>> Viewport::findObjectsInRect( cons
     return result;
 }
 
+std::optional<Vector3f> Viewport::findVisiblePointClosestToMouse_() const
+{
+    MR_TIMER;
+    const Vector2i size( int( width( viewportRect_ ) ), int( height( viewportRect_ ) ) );
+    if ( size.x <= 0 || size.y <= 0 )
+        return {};
+
+    VisualObjectTreeDataVector renderVector;
+    getPickerDataVector( SceneRoot::get(), id, renderVector );
+    ViewportGL::PickParameters params{ renderVector, getBaseRenderParams(), params_.clippingPlane };
+
+    auto& viewer = getViewerInstance();
+    bool needBindSceneTexture = viewer.isSceneTextureBound();
+    // downscaled rendering is precise enough for a rotation pivot
+    const auto [pickResult, rect] = viewportGL_->pickObjectsInRect( params, Box2i( {}, size - Vector2i::diagonal( 1 ) ), 512 );
+    if ( needBindSceneTexture )
+        viewer.bindSceneTexture( true );
+
+    const auto& mousePos = viewer.mouseController().getMousePos();
+    const auto mouse = to2dim( viewer.screenToViewport( Vector3f( float( mousePos.x ), float( mousePos.y ), 0.f ), id ) );
+    // pick results go row by row from the bottom of the rect
+    const Vector2i rectSize = rect.size() + Vector2i::diagonal( 1 );
+    const auto scale = div( Vector2f( size ), Vector2f( rectSize ) );
+    float minDistSq = FLT_MAX;
+    std::optional<Vector3f> res;
+    for ( int i = 0; i < pickResult.size(); ++i )
+    {
+        if ( pickResult[i].geomId == unsigned( -1 ) )
+            continue;
+        const auto p = mult( Vector2f( i % rectSize.x + 0.5f, rectSize.y - i / rectSize.x - 0.5f ), scale );
+        if ( const auto distSq = ( p - mouse ).lengthSq(); distSq < minDistSq )
+        {
+            minDistSq = distSq;
+            res = Vector3f( p.x, p.y, pickResult[i].zBuffer );
+        }
+    }
+    if ( res )
+        res = unprojectFromViewportSpace( *res );
+    return res;
+}
+
 std::unordered_map<std::shared_ptr<MR::ObjectMesh>, MR::FaceBitSet> Viewport::findVisibleFaces( const BitSet& includePixBs,
     int maxRenderResolutionSide /*= 512 */ ) const
 {

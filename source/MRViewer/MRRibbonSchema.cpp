@@ -17,6 +17,9 @@
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRJson.h"
+#include "imgui_internal.h"
+#include <algorithm>
+#include <cassert>
 
 namespace MR
 {
@@ -29,6 +32,7 @@ void RibbonSchema::eliminateEmptyGroups()
         if ( it->second.empty() )
         {
             spdlog::info( "Empty group {} eliminated", it->first );
+            groupsPriority.erase( it->first );
             it = groupsMap.erase( it );
         }
         else
@@ -48,6 +52,15 @@ void RibbonSchema::sortTabsByPriority()
     {
         return a.priority < b.priority;
     } );
+    for ( auto& [tabName, groups] : tabsMap )
+    {
+        auto priority = [this, &tabName = tabName] ( const std::string& group )
+        {
+            auto it = groupsPriority.find( tabName + group );
+            return it == groupsPriority.end() ? 0 : it->second;
+        };
+        std::stable_sort( groups.begin(), groups.end(), [&] ( const std::string& a, const std::string& b ) { return priority( a ) < priority( b ); } );
+    }
 }
 
 void RibbonSchema::updateCaptions()
@@ -67,13 +80,13 @@ RibbonSchema& RibbonSchemaHolder::schema()
     return schemaInst;
 }
 
-bool RibbonSchemaHolder::addItem( const std::shared_ptr<RibbonMenuItem>& item )
+bool RibbonSchemaHolder::addItem( const std::shared_ptr<RibbonMenuItem>& item, std::function<std::shared_ptr<RibbonMenuItem>()> factory )
 {
     auto& staticMap = schema().items;
     if ( !item )
         return false;
 
-    auto [it, inserted] = staticMap.insert( { item->name(), MenuItemInfo{ item } } );
+    auto [it, inserted] = staticMap.insert( { item->name(), MenuItemInfo{ item, std::move( factory ) } } );
     if ( !inserted )
     {
         spdlog::warn( "Attempt to register again ribbon item {}", item->name() );
@@ -376,6 +389,61 @@ MenuItemInfo * RibbonSchemaHolder::findItem( const std::string& name )
     auto& items = schema().items;
     const auto it = items.find( name );
     return it != items.end() ? &it->second : nullptr;
+}
+
+Expected<void> RibbonSchemaHolder::resetItem( const std::string& name )
+{
+    auto* info = findItem( name );
+    if ( !info || !info->item )
+        return unexpected( "not found" );
+    // keep the old instance alive till the end of this function
+    const auto old = info->item;
+    const auto oldPlugin = std::dynamic_pointer_cast<StateBasePlugin>( old );
+    if ( !oldPlugin || !info->factory )
+        return unexpected( "only a tool with a dialog, registered by MR_REGISTER_RIBBON_ITEM, can be reset" );
+    MenuItemsList oldDropNames;
+    if ( old->type() == RibbonItemType::ButtonWithDrop )
+    {
+        for ( const auto& dropItem : old->dropItems() )
+            if ( dropItem )
+                oldDropNames.push_back( dropItem->name() );
+    }
+    if ( old->isActive() )
+    {
+        old->action();
+        if ( old->isActive() )
+            return unexpected( "the tool refused to close" );
+    }
+
+    // ImGui keeps a closed window with the open states of its collapsing headers
+    if ( auto* ctx = ImGui::GetCurrentContext() )
+        if ( const auto* window = ImGui::FindWindowByName( oldPlugin->uiName().c_str() ) )
+            for ( auto* w : ctx->Windows )
+                if ( w->RootWindow == window )
+                    w->StateStorage.Clear();
+
+    info->item = info->factory();
+    assert( info->item && info->item->name() == name );
+    if ( !oldDropNames.empty() )
+        info->item->setDropItemsFromItemList( oldDropNames );
+    if ( auto loadListener = std::dynamic_pointer_cast<RibbonSchemaLoadListener>( info->item ) )
+        loadListener->onRibbonSchemaLoad_();
+
+    // drop lists of other items keep pointers on their items
+    for ( auto& [_, other] : schema().items )
+    {
+        if ( !other.item || other.item->type() != RibbonItemType::ButtonWithDrop )
+            continue;
+        const auto& dropItems = other.item->dropItems();
+        if ( std::find( dropItems.begin(), dropItems.end(), old ) == dropItems.end() )
+            continue;
+        MenuItemsList names;
+        for ( const auto& dropItem : dropItems )
+            if ( dropItem )
+                names.push_back( dropItem->name() );
+        other.item->setDropItemsFromItemList( names );
+    }
+    return {};
 }
 
 int RibbonSchemaHolder::findItemTab( const std::shared_ptr<RibbonMenuItem>& item )
@@ -868,6 +936,9 @@ void RibbonSchemaLoader::readUIJson_( const Json::Value& itemsStructure, LocaleD
             readMenuItemsList( list, items );
             auto [it, inserted] = RibbonSchemaHolder::schema().groupsMap.insert( { tabName.asString() + groupName.asString(), MenuItemsList{} } );
             auto& groupsMapRef = it->second;
+            const auto groupPriority = group["Priority"];
+            if ( inserted || groupPriority.isInt() )
+                RibbonSchemaHolder::schema().groupsPriority[it->first] = groupPriority.isInt() ? groupPriority.asInt() : 0;
             if ( inserted )
             {
                 groupsMapRef = std::move( items );
@@ -875,6 +946,8 @@ void RibbonSchemaLoader::readUIJson_( const Json::Value& itemsStructure, LocaleD
             }
             else
             {
+                // an item listed again in the same group takes its new position
+                std::erase_if( groupsMapRef, [&] ( const std::string& name ) { return std::find( items.begin(), items.end(), name ) != items.end(); } );
                 groupsMapRef.insert( groupsMapRef.end(), items.begin(), items.end() );
             }
         }

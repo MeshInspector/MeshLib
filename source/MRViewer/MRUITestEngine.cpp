@@ -145,6 +145,7 @@ std::optional<T> detail::createValueLow( std::string_view name, std::optional<Bo
         entry = &iter->second.value.emplace<ValueEntry>();
 
     entry->disabledReason = effectiveDisabledReason( attrs );
+    entry->caption = attrs.caption;
 
     std::optional<T> ret;
 
@@ -220,6 +221,7 @@ bool createButton( std::string_view name, const EntryAttributes& attrs )
         button = &iter->second.value.emplace<ButtonEntry>();
 
     button->disabledReason = effectiveDisabledReason( attrs );
+    button->caption = attrs.caption;
 
     iter->second.visitedOnThisFrame = true;
 

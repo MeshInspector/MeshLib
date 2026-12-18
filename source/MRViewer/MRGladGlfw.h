@@ -22,6 +22,9 @@ namespace MR {
 // Returns modifier id of SUPER on mac or wasm on macos, or CTRL otherwise
 MRVIEWER_API int getGlfwModPrimaryCtrl();
 
+// Returns the other one of CTRL and SUPER than getGlfwModPrimaryCtrl()
+MRVIEWER_API int getGlfwModPrimarySuper();
+
 // Returns GLFW key id for the "delete selection" shortcut:
 // macos / wasm-on-mac - GLFW_KEY_BACKSPACE (Mac keyboards lack a dedicated forward-Delete key)
 // otherwise           - GLFW_KEY_DELETE
@@ -72,5 +75,26 @@ inline int getMSAAPow( int msaa )
     }
     return i;
 }
+
+/// Type of window system
+enum class WindowSystem
+{
+    OsNative,
+    X11,
+    Wayland,
+    Unknown,
+};
+
+/// Returns the current type of window system.
+/// On Windows and macOS usually returns WindowSystem::OsNative.
+MRVIEWER_API WindowSystem getWindowSystem();
+
+/// (Linux only) On X11, makes window managers keep \p window above \p parent (and usually minimize them together).
+/// Call it before \p window is shown. Does nothing on other platforms and window systems.
+MRVIEWER_API void setX11ParentWindow( GLFWwindow* window, GLFWwindow* parent );
+
+/// (Linux only) On X11, makes window managers ignore \p window: they will not give it the focus, move or decorate it. Intended for tooltips and menus.
+/// Call it before \p window is shown. Does nothing on other platforms and window systems.
+MRVIEWER_API void setX11UnmanagedWindow( GLFWwindow* window );
 
 } //namespace MR

@@ -449,14 +449,12 @@ Expected<Mesh> gridToMesh( const FloatGrid& grid, const GridToMeshSettings & set
 
     auto s = settings;
     s.cb = subprogress( settings.cb, 0.0f, 0.2f );
-    auto expTriMesh = gridToTriMesh( *grid, s );
-    if ( !expTriMesh )
-        return unexpected( std::move( expTriMesh.error() ) );
+    MR_TRY_ASSIGN( triMesh, gridToTriMesh( *grid, s ) );
 
     if ( !reportProgress( settings.cb, 0.2f ) )
         return unexpectedOperationCanceled();
 
-    Mesh res = Mesh::fromTriMesh( std::move( *expTriMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
+    Mesh res = Mesh::fromTriMesh( std::move( triMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
     if ( !reportProgress( settings.cb, 1.0f ) )
         return unexpectedOperationCanceled();
     return res;
@@ -470,15 +468,13 @@ Expected<Mesh> gridToMesh( FloatGrid&& grid, const GridToMeshSettings & settings
 
     auto s = settings;
     s.cb = subprogress( settings.cb, 0.0f, 0.2f );
-    auto expTriMesh = gridToTriMesh( *grid, s );
-    if ( !expTriMesh )
-        return unexpected( std::move( expTriMesh.error() ) );
+    MR_TRY_ASSIGN( triMesh, gridToTriMesh( *grid, s ) );
     grid.reset(); // free grid's memory
 
     if ( !reportProgress( settings.cb, 0.2f ) )
         return unexpectedOperationCanceled();
 
-    Mesh res = Mesh::fromTriMesh( std::move( *expTriMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
+    Mesh res = Mesh::fromTriMesh( std::move( triMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
     if ( !reportProgress( settings.cb, 1.0f ) )
         return unexpectedOperationCanceled();
     return res;

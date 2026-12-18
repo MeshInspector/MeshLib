@@ -276,18 +276,7 @@ MR_CANONICAL_TYPEDEFS( (template <typename T> struct), SymMatrix4,
 using SymMatrix4ll [[deprecated("Use `SymMatrix4i64` instead.")]] = SymMatrix4<long long>;
 #endif
 
-namespace detail::AffineXf3f
-{
-    template <typename T>
-    struct VectorElemType {};
-    template <template <typename> typename T, typename U>
-    struct VectorElemType<T<U>> { using type = U; };
-
-    template <typename T>
-    static constexpr bool IsValidTemplateArg = std::is_floating_point_v<typename VectorElemType<T>::type>;
-}
-
-MR_CANONICAL_TYPEDEFS( (template <typename V> MR_REQUIRES_IF_SUPPORTED( detail::AffineXf3f::IsValidTemplateArg<V> ) struct), AffineXf,
+MR_CANONICAL_TYPEDEFS( (template <typename V> struct), AffineXf,
     ( AffineXf2f, AffineXf<Vector2<float>>  )
     ( AffineXf2d, AffineXf<Vector2<double>> )
     ( AffineXf3f, AffineXf<Vector3<float>>  )
@@ -295,15 +284,6 @@ MR_CANONICAL_TYPEDEFS( (template <typename V> MR_REQUIRES_IF_SUPPORTED( detail::
 )
 template <typename T> using AffineXf2 = AffineXf<Vector2<T>>;
 template <typename T> using AffineXf3 = AffineXf<Vector3<T>>;
-
-namespace detail::AffineXf3f
-{
-    template <typename T, typename = void> struct TypeOrPlaceholder { using type = std::nullptr_t; };
-    template <typename T> struct TypeOrPlaceholder<T, std::enable_if_t<IsValidTemplateArg<T>>> { using type = AffineXf<T>; };
-}
-
-template <typename T> using AffineXf2OrPlaceholder = typename detail::AffineXf3f::TypeOrPlaceholder<Vector2<T>>::type;
-template <typename T> using AffineXf3OrPlaceholder = typename detail::AffineXf3f::TypeOrPlaceholder<Vector3<T>>::type;
 
 MR_CANONICAL_TYPEDEFS( (template <typename T> struct), RigidXf3,
     ( RigidXf3f, RigidXf3<float>  )
@@ -363,6 +343,11 @@ MR_CANONICAL_TYPEDEFS( (template <typename T> class), Cylinder3,
 MR_CANONICAL_TYPEDEFS( (template <typename T> class), Cone3,
     ( Cone3f, Cone3<float>  )
     ( Cone3d, Cone3<double> )
+)
+
+MR_CANONICAL_TYPEDEFS( (template <typename T> struct), Torus3,
+    ( Torus3f, Torus3<float>  )
+    ( Torus3d, Torus3<double> )
 )
 
 // No canonical typedefs here, because those ultimately boil to `std::vector`, which isn't under our control.
@@ -533,8 +518,7 @@ using UVCoord = Vector2f;
 /// two vertex ids describing an edge with the ends in vertices given by their ids
 using TwoVertIds = std::array<VertId, 2>;
 
-/// three vertex ids describing a triangle with the corners in vertices given by their ids
-using ThreeVertIds = std::array<VertId, 3>;
+struct ThreeVertIds;
 
 /// three UV-coordinates describing texturing of a triangle
 using ThreeUVCoords = std::array<UVCoord, 3>;
@@ -667,6 +651,8 @@ struct GridSettings;
 struct FillHoleParams;
 struct FillHoleNicelySettings;
 struct TriMesh;
+struct TriMeshPart;
+struct FaceSoup;
 
 MR_CANONICAL_TYPEDEFS( ( template <typename T> struct ), MRMESH_CLASS MeshRegion,
     ( MeshPart, MeshRegion<FaceTag> )

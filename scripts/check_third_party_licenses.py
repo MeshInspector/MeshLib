@@ -49,7 +49,7 @@ ALLOWED_ENTRIES = {"manifest.json", "THIRD-PARTY-NOTICES.txt"}
 # Submodules that ship nothing in the SDK binaries, so they need no license folder.
 # Keep this list short and justified -- anything not here must appear in the manifest.
 EXCLUDED_SUBMODULES = {
-    "thirdparty/googletest",          # unit-test framework, not shipped
+    "thirdparty/googletest",          # not shipped; the shipped gtest is the vcpkg port
     "thirdparty/mrbind",              # build-time binding generator, not shipped
     "test_data",                      # test assets
 }

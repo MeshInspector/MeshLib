@@ -723,26 +723,47 @@ size_t ObjectMeshHolder::numUndirectedEdges() const
     return *numUndirectedEdges_;
 }
 
+const MeshPartBoundaryMetrics & ObjectMeshHolder::boundaryMetrics() const
+{
+    if ( !boundaryMetricsCache_ )
+        boundaryMetricsCache_ = data_.mesh ? computeBoundaryMetrics( data_.mesh->topology ) : MeshPartBoundaryMetrics{};
+    return *boundaryMetricsCache_;
+}
+
 size_t ObjectMeshHolder::numHoles() const
 {
-    if ( !numHoles_ )
-        numHoles_ = data_.mesh ? data_.mesh->topology.findNumHoles() : 0;
-    return *numHoles_;
+    return boundaryMetrics().numHoles;
+}
+
+void ObjectMeshHolder::computeNumComponents_() const
+{
+    if ( !data_.mesh )
+    {
+        numComponents_ = 0;
+        numHandles_ = 0;
+        return;
+    }
+    // components connected via edges for numComponents() and via vertices for numHandles() from one union-find structure
+    int numEdgeComps = 0;
+    const int numVertComps = computeNumComponents( *data_.mesh, boundaryMetrics(), &numEdgeComps );
+    numComponents_ = numEdgeComps;
+    const auto & topology = data_.mesh->topology;
+    const int eulerCharacteristic = topology.numValidVerts() - int( numUndirectedEdges() ) + topology.numValidFaces();
+    numHandles_ = size_t( std::max( 0, computeNumHandles( numVertComps, eulerCharacteristic, int( numHoles() ) ) ) );
 }
 
 size_t ObjectMeshHolder::numComponents() const
 {
     if ( !numComponents_ )
-        numComponents_ = data_.mesh ? MeshComponents::getNumComponents( *data_.mesh ) : 0;
+        computeNumComponents_();
     return *numComponents_;
 }
 
 size_t ObjectMeshHolder::numHandles() const
 {
-    if ( !data_.mesh )
-        return 0;
-    int EulerCharacteristic = data_.mesh->topology.numValidFaces() + (int)numHoles() + data_.mesh->topology.numValidVerts() - (int)numUndirectedEdges();
-    return numComponents() - EulerCharacteristic / 2;
+    if ( !numHandles_ )
+        computeNumComponents_();
+    return *numHandles_;
 }
 
 void ObjectMeshHolder::setDirtyFlags( uint32_t mask, bool invalidateCaches )
@@ -768,7 +789,7 @@ void ObjectMeshHolder::invalidateMetricsCache( uint32_t mask )
     VisualObject::invalidateMetricsCache_( mask );
     if ( mask & DIRTY_FACE )
     {
-        numHoles_.reset();
+        boundaryMetricsCache_.reset();
         numComponents_.reset();
         numUndirectedEdges_.reset();
         numHandles_.reset();

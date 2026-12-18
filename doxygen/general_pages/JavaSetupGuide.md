@@ -12,7 +12,7 @@ The bindings are a plain jar, `meshlib.jar`, with no native code of its own: it 
 
 ## Installation from Maven Central
 
-The bindings are the artifact `com.meshinspector:meshlib`. On the first use they download the MeshLib libraries of the current platform (Windows, Linux or macOS; x86_64 or aarch64) from the [GitHub release](https://github.com/MeshInspector/MeshLib/releases) of the same version, check them against the SHA-256 stored in the jar, and keep them in the user's cache directory (`%LOCALAPPDATA%\meshlib`, `~/Library/Caches/meshlib` or `~/.cache/meshlib`), where later runs and the MeshLib Rust crate find them. Nothing else needs to be installed.
+The bindings are the artifact `com.meshinspector:meshlib`. On the first use they download the MeshLib libraries of the current platform (Windows, Linux or macOS; x86_64 or aarch64) from the [GitHub release](https://github.com/MeshInspector/MeshLib/releases) of the same version, check them against the SHA-256 stored in the jar, and keep them in the user's cache directory (`%%LOCALAPPDATA%\meshlib`, `~/Library/Caches/meshlib` or `~/.cache/meshlib`), where later runs and the MeshLib Rust crate find them. Nothing else needs to be installed.
 
 **Gradle** (`build.gradle.kts`):
 ```kotlin

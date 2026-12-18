@@ -81,7 +81,7 @@ bool ResetSceneMenuItem::action()
 void ResetSceneMenuItem::preDraw_()
 {
     const auto& globalHistory = getViewerInstance().getGlobalHistoryStore();
-    if ( !globalHistory )
+    if ( !globalHistory || !ImGui::GetCurrentContext() )
         return;
 
     if ( openPopup_ )

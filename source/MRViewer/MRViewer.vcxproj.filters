@@ -59,6 +59,9 @@
     <Filter Include="resource\object_icons\X3">
       <UniqueIdentifier>{65aa8698-acd3-4ead-9a9b-a1ba50ce1b69}</UniqueIdentifier>
     </Filter>
+    <Filter Include="resource\object_icons\X0_5">
+      <UniqueIdentifier>{36d9caff-aa89-44ac-b553-00804090ff71}</UniqueIdentifier>
+    </Filter>
     <Filter Include="IO">
       <UniqueIdentifier>{d5a52afb-6078-4698-ac58-593be7f5ec9f}</UniqueIdentifier>
     </Filter>
@@ -80,6 +83,12 @@
     <Filter Include="resource\independent_icons\X3">
       <UniqueIdentifier>{45fcdb0a-41ef-49c2-9cbf-10737e61ba27}</UniqueIdentifier>
     </Filter>
+    <Filter Include="resource\independent_icons\X0_5">
+      <UniqueIdentifier>{0eefc7a1-abee-47b2-ab74-f9dd8bc84ddd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="resource\independent_icons\X0_75">
+      <UniqueIdentifier>{2ddb2062-c8e3-4b7e-aeae-2bb2a8792399}</UniqueIdentifier>
+    </Filter>
     <Filter Include="resource\textures">
       <UniqueIdentifier>{6bd35111-e84a-4284-9b50-7898d961d1fa}</UniqueIdentifier>
     </Filter>
@@ -94,6 +103,9 @@
     </Filter>
     <Filter Include="MCP">
       <UniqueIdentifier>{e4e7b2c1-6e0d-4a6d-9a7a-2a7e35a0a4a1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Scanner">
+      <UniqueIdentifier>{9e0360d1-edb1-4fed-acf9-6bafb52879fb}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
@@ -328,6 +340,21 @@
     <ClCompile Include="MRDirectionWidget.cpp">
       <Filter>Helpers</Filter>
     </ClCompile>
+    <ClCompile Include="MRICPDialog.cpp">
+      <Filter>Helpers</Filter>
+    </ClCompile>
+    <ClCompile Include="MRBestView.cpp">
+      <Filter>Helpers</Filter>
+    </ClCompile>
+    <ClCompile Include="MRRayWidget.cpp">
+      <Filter>Helpers</Filter>
+    </ClCompile>
+    <ClCompile Include="MRScannerSchemaUi.cpp">
+      <Filter>Scanner</Filter>
+    </ClCompile>
+    <ClCompile Include="MRScannerBackend.cpp">
+      <Filter>Scanner</Filter>
+    </ClCompile>
     <ClCompile Include="MRRibbonNotification.cpp">
       <Filter>RibbonMenu</Filter>
     </ClCompile>
@@ -548,6 +575,9 @@
       <Filter>Localization</Filter>
     </ClCompile>
     <ClCompile Include="MRI18n.cpp">
+      <Filter>Localization</Filter>
+    </ClCompile>
+    <ClCompile Include="MRTranslationFormat.cpp">
       <Filter>Localization</Filter>
     </ClCompile>
     <ClCompile Include="MRViewerMcp.cpp">
@@ -836,6 +866,21 @@
     <ClInclude Include="MRDirectionWidget.h">
       <Filter>Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="MRICPDialog.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="MRBestView.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="MRRayWidget.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="MRScannerSchemaUi.h">
+      <Filter>Scanner</Filter>
+    </ClInclude>
+    <ClInclude Include="MRScannerBackend.h">
+      <Filter>Scanner</Filter>
+    </ClInclude>
     <ClInclude Include="MRRibbonNotification.h">
       <Filter>RibbonMenu</Filter>
     </ClInclude>
@@ -1067,6 +1112,9 @@
     <ClInclude Include="MRI18n.h">
       <Filter>Localization</Filter>
     </ClInclude>
+    <ClInclude Include="MRTranslationFormat.h">
+      <Filter>Localization</Filter>
+    </ClInclude>
     <ClInclude Include="MRLocale.h">
       <Filter>Localization</Filter>
     </ClInclude>
@@ -1152,143 +1200,62 @@
     </CopyFileToFolders>
   </ItemGroup>
   <ItemGroup>
-    <Image Include="resource\object_icons\X1\Object.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\AngleMeasurementObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectDistanceMap.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\CircleObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectLines.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\ConeObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectMesh.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\CylinderObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectPoints.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\DistanceMeasurementObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectVoxels.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\LineObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\Object.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\Object.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectDistanceMap.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectDistanceMap.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectLines.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectGcode.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectMesh.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectLabel.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectPoints.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectLines.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectVoxels.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectMesh.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectGcode.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectPoints.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectGcode.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\ObjectVoxels.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ObjectLabel.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\Object_open.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X3\ObjectLabel.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\PlaneObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\CircleObject.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\PointObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\ConeObject.png">
-      <Filter>resource\object_icons\X1</Filter>
+    <Image Include="resource\object_icons\X0_5\RadiusMeasurementObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
-    <Image Include="resource\object_icons\X1\CylinderObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\LineObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\PlaneObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\PointObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\SphereObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\CircleObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\ConeObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\CylinderObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\LineObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\PlaneObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\PointObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\SphereObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\AngleMeasurementObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\DistanceMeasurementObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\RadiusMeasurementObject.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\AngleMeasurementObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\DistanceMeasurementObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\RadiusMeasurementObject.png">
-      <Filter>resource\object_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X1\Plane Import.png">
-      <Filter>resource\independent_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X1\Plane XY.png">
-      <Filter>resource\independent_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X1\Plane XZ.png">
-      <Filter>resource\independent_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X1\Plane YZ.png">
-      <Filter>resource\independent_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\Plane Import.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\Plane XY.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\Plane XZ.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\Plane YZ.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X1\Object_open.png">
-      <Filter>resource\object_icons\X1</Filter>
-    </Image>
-    <Image Include="resource\object_icons\X3\Object_open.png">
-      <Filter>resource\object_icons\X3</Filter>
+    <Image Include="resource\object_icons\X0_5\SphereObject.svg">
+      <Filter>resource\object_icons\X0_5</Filter>
     </Image>
     <Image Include="resource\textures\controller_cube_default.png">
       <Filter>resource\textures</Filter>
@@ -1299,23 +1266,50 @@
     <Image Include="resource\textures\controller_cube_sides.png">
       <Filter>resource\textures</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\mouse left.png">
+    <Image Include="resource\independent_icons\X0_5\Plane Import.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Plane XY.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Plane XZ.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_5\Plane YZ.svg">
+      <Filter>resource\independent_icons\X0_5</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Plane Import.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Plane XY.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Plane XZ.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\Plane YZ.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\mouse left.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\mouse right.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X0_75\mouse scroll.svg">
+      <Filter>resource\independent_icons\X0_75</Filter>
+    </Image>
+    <Image Include="resource\independent_icons\X1\Plane Import.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\mouse right.png">
+    <Image Include="resource\independent_icons\X1\Plane XY.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X1\mouse scroll.png">
+    <Image Include="resource\independent_icons\X1\Plane XZ.svg">
       <Filter>resource\independent_icons\X1</Filter>
     </Image>
-    <Image Include="resource\independent_icons\X3\mouse left.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\mouse right.png">
-      <Filter>resource\independent_icons\X3</Filter>
-    </Image>
-    <Image Include="resource\independent_icons\X3\mouse scroll.png">
-      <Filter>resource\independent_icons\X3</Filter>
+    <Image Include="resource\independent_icons\X1\Plane YZ.svg">
+      <Filter>resource\independent_icons\X1</Filter>
     </Image>
   </ItemGroup>
 </Project>

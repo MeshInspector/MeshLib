@@ -149,8 +149,18 @@ EMSCRIPTEN_KEEPALIVE void emsForceSettingsSave()
 }
 #endif
 
-static void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modifier )
+void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modifier )
 {
+    auto* viewer = &MR::getViewerInstance();
+
+#ifdef __linux__
+    if ( action == GLFW_RELEASE && ( viewer->falseMouseReleases_ & ( 1u << button ) ) )
+    {
+        viewer->falseMouseReleases_ &= ~( 1u << button );
+        return; // the real release will be reported later
+    }
+#endif
+
     MR::Viewer::MouseButton mb;
 
     if ( button == GLFW_MOUSE_BUTTON_1 )
@@ -160,7 +170,6 @@ static void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, in
     else //if (button == GLFW_MOUSE_BUTTON_3)
         mb = MR::Viewer::MouseButton::Middle;
 
-    auto* viewer = &MR::getViewerInstance();
     viewer->emplaceEvent( "Mouse press", [mb, action, modifier, viewer] ()
     {
         if ( action == GLFW_PRESS )
@@ -257,6 +266,19 @@ static void glfw_cursor_enter_callback( GLFWwindow* /*window*/, int entered )
     } );
 }
 
+void glfw_window_create( GLFWwindow* window )
+{
+    auto& viewer = MR::getViewerInstance();
+    // ImGui's GLFW backend ignores ImGuiViewport::ParentViewportId,
+    // so on X11 a click in the main window would raise it above the secondary ones
+    MR::setX11ParentWindow( window, viewer.window );
+    // tooltips, menus and other popups: otherwise X11 window managers give them the focus, taking it from the window below
+    if ( const auto* viewport = ImGui::FindViewportByPlatformHandle( window ); viewport && ( viewport->Flags & ImGuiViewportFlags_NoFocusOnClick ) )
+        MR::setX11UnmanagedWindow( window );
+    else
+        viewer.windowCreated_ = true; // it can take the focus from the main window
+}
+
 #ifndef __EMSCRIPTEN__
 static void glfw_window_maximize( GLFWwindow* /*window*/, int maximized )
 {
@@ -268,8 +290,35 @@ static void glfw_window_iconify( GLFWwindow* /*window*/, int iconified )
     MR::getViewerInstance().postSetIconified( bool( iconified ) );
 }
 
-static void glfw_window_focus( GLFWwindow* /*window*/, int focused )
+#ifdef __linux__
+// returns bit mask of the mouse buttons pressed in the window
+static unsigned getPressedMouseButtons( GLFWwindow* window )
 {
+    unsigned res = 0;
+    for ( int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button )
+        if ( glfwGetMouseButton( window, button ) == GLFW_PRESS )
+            res |= 1u << button;
+    return res;
+}
+#endif
+
+void glfw_window_focus( [[maybe_unused]] GLFWwindow* window, int focused )
+{
+#ifdef __linux__
+    // On Linux a new window of a secondary viewport takes the focus, and GLFW releases all mouse buttons of the main window
+    // right after this callback, which would stop dragging of an ImGui window out of the main one.
+    // ImGui's GLFW backend ignores such releases only till the next focus event, but our mouse events are queued and reach it later
+    auto& viewer = MR::getViewerInstance();
+    if ( viewer.windowCreated_ )
+    {
+        viewer.windowCreated_ = false;
+        viewer.falseMouseReleases_ = focused ? 0 : getPressedMouseButtons( window );
+        // the new window can get the focus several frames later, and ImGui would release the mouse in a frame without the focus
+        if ( viewer.falseMouseReleases_ )
+            return;
+    }
+#endif
+
     MR::getViewerInstance().postFocus( bool( focused ) );
 }
 
@@ -620,13 +669,32 @@ void Viewer::parseLaunchParams( LaunchParams& params )
 
 #ifdef __EMSCRIPTEN__
 #ifndef MR_EMSCRIPTEN_ASYNCIFY
+static double sLastEmsTickMs = 0;
+
+// called once per animation frame, draws only when something has changed (as the Asyncify loop does)
 void Viewer::emsMainInfiniteLoop()
 {
     auto& viewer = getViewerInstance();
-    viewer.draw( true );
+    static bool keepDrawing = true;
+    static double lastAnimationMs = 0;
+    const double nowMs = sLastEmsTickMs = emscripten_get_now();
+    bool needDraw = keepDrawing || viewer.forceRedrawFrames_ > 0 || ( viewer.eventQueue_ && !viewer.eventQueue_->empty() );
+    if ( viewer.isAnimating && nowMs - lastAnimationMs >= 1e3 / viewer.animationMaxFps - 1 ) // 1 ms for animation frame jitter
+    {
+        lastAnimationMs = nowMs;
+        needDraw = true;
+    }
+    if ( !needDraw )
+        return; // no GL calls, so the canvas keeps showing the last frame
+
+    // draw before executing the events as the Asyncify loop does: ImGui reads the cursor position only in a new frame,
+    // and a click can come without any mouse move before it
+    while ( !viewer.draw_( true ) );
     if ( viewer.eventQueue_ )
         viewer.eventQueue_->execute();
     CommandLoop::processCommands();
+    keepDrawing = viewer.forceRedrawFrames_ > 0 || viewer.needRedraw_();
+    sLastEmsTickMs = emscripten_get_now(); // a tick longer than 100 ms must not make the interval run another one right away
 }
 #else
 void Viewer::emsMainInfiniteLoop()
@@ -659,6 +727,8 @@ void Viewer::mainLoopFunc_()
         } while ( forceRedrawFrames_ > 0 || needRedraw_() );
     }
 #else
+    // animation frames stop in hidden tabs and off-screen iframes, keep executing events and commands from worker threads there
+    emscripten_set_interval( [] ( void* ) { if ( emscripten_get_now() - sLastEmsTickMs > 100 ) emsMainInfiniteLoop(); }, 100, nullptr );
     emscripten_set_main_loop( emsMainInfiniteLoop, 0, true );
 #endif
 }
@@ -873,6 +943,7 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     glfwSetMouseButtonCallback( window, glfw_mouse_press );
     glfwSetCharCallback( window, glfw_char_mods_callback );
     glfwSetDropCallback( window, glfw_drop_callback );
+    setImGuiPlatformWindowCreateCallback( glfw_window_create );
 
     // Handle retina displays (windows and mac)
     int width, height;
@@ -964,7 +1035,7 @@ int Viewer::launchInit_( const LaunchParams& params )
     hasScaledFramebuffer_ = true;
 #else
 #if GLFW_VERSION_MAJOR > 3 || ( GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4 )
-    if ( glfwGetPlatform() == GLFW_PLATFORM_WAYLAND )
+    if ( getWindowSystem() == WindowSystem::Wayland )
     {
         glfwWindowHintString( GLFW_WAYLAND_APP_ID, MR_PROJECT_NAME );
         glfwWindowHint( GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE );
@@ -976,6 +1047,7 @@ int Viewer::launchInit_( const LaunchParams& params )
 #ifndef __EMSCRIPTEN__
     glfwWindowHint( GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE );
     glfwWindowHint( GLFW_FOCUS_ON_SHOW, GLFW_TRUE );
+    glfwWindowHint( GLFW_CENTER_CURSOR, GLFW_FALSE ); // a new full screen window must not move the mouse cursor to its center
     glfwWindowHint( GLFW_TRANSPARENT_FRAMEBUFFER, params.enableTransparentBackground );
 #endif
 
@@ -1008,7 +1080,9 @@ int Viewer::launchInit_( const LaunchParams& params )
 
     // current time plus minimum delay splash screen to stay present
     decltype( std::chrono::steady_clock::now() + std::chrono::duration<float>( 0 ) ) continueTime;
-    if ( windowMode && params.windowMode != LaunchParams::Hide && params.splashWindow )
+    const bool showSplash = windowMode && params.windowMode != LaunchParams::Hide && params.splashWindow
+        && Config::instance().getBool( cShowSplashScreenKey, true );
+    if ( showSplash )
     {
         params.splashWindow->start();
         continueTime = std::chrono::steady_clock::now() + std::chrono::duration<float>( params.splashWindow->minimumTimeSec() );
@@ -1036,7 +1110,7 @@ int Viewer::launchInit_( const LaunchParams& params )
     CommandLoop::setState( CommandLoop::StartPosition::AfterPluginInit );
     CommandLoop::processCommands();
 
-    if ( windowMode && params.windowMode != LaunchParams::Hide && params.splashWindow )
+    if ( showSplash )
     {
         spdlog::info( "Waiting for minimal splash screen time..." );
         std::this_thread::sleep_until( continueTime );
@@ -1063,8 +1137,22 @@ void Viewer::launchEventLoop()
     spdlog::info( "Launching event loop" );
 
     // Rendering loop
-    while ( !windowShouldClose() )
-        runEventLoopIteration();
+    try
+    {
+        while ( !windowShouldClose() )
+            runEventLoopIteration();
+    }
+    // the loop is over: the threads waiting in CommandLoop, e.g. MCP calls, get the reason instead of a bare stop
+    catch ( const std::exception& e )
+    {
+        CommandLoop::removeCommands( true, fmt::format( "exception in the event loop: {}", e.what() ) );
+        throw;
+    }
+    catch ( ... )
+    {
+        CommandLoop::removeCommands( true, "unknown exception in the event loop" );
+        throw;
+    }
 }
 
 void Viewer::runEventLoopIteration( double maxWaitSec )
@@ -1991,12 +2079,6 @@ bool Viewer::isMultiViewportAvailable()
 {
 #ifdef __EMSCRIPTEN__
     return false;
-#elif GLFW_VERSION_MAJOR > 3 || ( GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4 )
-    // ImGui multi-viewport has unresolved issues with tooltips on X11 (incorrect window class?)
-    // See also:
-    //  - https://github.com/ocornut/imgui/issues/7950
-    //  - https://github.com/ocornut/imgui/issues/8252
-    return !hasScaledFramebuffer_ && glfwGetPlatform() != GLFW_PLATFORM_X11;
 #else
     return !hasScaledFramebuffer_;
 #endif
@@ -2168,13 +2250,11 @@ void Viewer::postResize( int w, int h )
     if ( depthPeeler_ )
         depthPeeler_->reset( framebufferSize );
 
-#if !defined(__EMSCRIPTEN__) || defined(MR_EMSCRIPTEN_ASYNCIFY)
     if ( isLaunched_ && !isInDraw_ )
     {
         incrementForceRedrawFrames( forceRedrawMinimumIncrementAfterEvents, true );
         while ( !draw_( true ) );
     }
-#endif
 
     if ( hasScaledFramebuffer_ )
         updatePixelRatio_();

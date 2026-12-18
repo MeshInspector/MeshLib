@@ -160,7 +160,8 @@ struct CoordinateConverters
     const Vector<Vector3i, VertId>& intCoords, const VertBitSet* valid = nullptr );
 
 /// given two line segments AB and CD located in one plane,
-/// finds whether they intersect and if yes, computes their common point using integer-only arithmetic
+/// finds whether they intersect and if yes, computes their common point using integer-only arithmetic:
+/// the middle of the common part for collinear overlapping segments, and A itself for AB of zero length
 [[nodiscard]] MRMESH_API std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const Vector3i& bi, const Vector3i& ci, const Vector3i& di );
 
 /// finds intersection precise, using high precision int inside

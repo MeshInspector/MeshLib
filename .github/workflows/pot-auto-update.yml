@@ -47,7 +47,7 @@ jobs:
 
       - name: Update translation templates
         run: |
-          scripts/gettext/update_translations.py --package-name=MeshLib locale/MeshLib.pot source/
+          scripts/gettext/update_translations.py --package-name=MeshLib --exclude=source/MRTest locale/MeshLib.pot source/
           scripts/gettext/update_json_translations.py --package-name=MeshLib locale/MRRibbonCommonMenuStructure.pot source/MRCommonPlugins/MRRibbonCommonMenuStructure.items.json
 
       - name: Check for changes

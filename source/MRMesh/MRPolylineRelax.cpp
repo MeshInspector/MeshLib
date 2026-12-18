@@ -3,7 +3,6 @@
 #include "MRPolyline.h"
 #include "MRTimer.h"
 #include "MRVector2.h"
-#include "MRWriter.h"
 
 namespace MR
 {
@@ -19,7 +18,7 @@ bool relax( Polyline<V> &polyline, const RelaxParams &params, ProgressCallback c
     const auto maxInitialDistSq = sqr( params.maxInitialDist );
     if ( params.limitNearInitial )
         initialPos = polyline.points;
-    MR_WRITER(polyline)
+    polyline.invalidateCaches();
 
     Vector<V, VertId> newPoints;
     const auto& zone = polyline.topology.getVertIds( params.region );
@@ -72,7 +71,7 @@ bool relaxKeepArea( Polyline<V> &polyline, const RelaxParams &params, ProgressCa
     const auto maxInitialDistSq = sqr( params.maxInitialDist );
     if ( params.limitNearInitial )
         initialPos = polyline.points;
-    MR_WRITER(polyline)
+    polyline.invalidateCaches();
 
     Vector<V, VertId> newPoints;
     const auto& zone = polyline.topology.getVertIds( params.region );

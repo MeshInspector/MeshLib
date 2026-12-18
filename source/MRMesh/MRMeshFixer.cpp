@@ -189,7 +189,7 @@ static void splitNotFlippableLongEdges( Mesh& mesh, FaceBitSet& region, Undirect
     float criticalAspectRatio, float shortEdgeLength, const std::function<void( EdgeId e1, EdgeId e, float t )>& onEdgeSplit )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const auto shortEdgeLengthSq = sqr( double( shortEdgeLength ) );
     const auto degenerateFaces = findDegenerateFaces( { mesh, &region }, criticalAspectRatio ).value();
     for ( auto f : degenerateFaces )
@@ -305,7 +305,7 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxError = params.maxDeviation,
+        .maxCollapsibleEdgeLen = params.maxDeviation,
         .criticalTriAspectRatio = maxSteps > 1 ? FLT_MAX : params.criticalTriAspectRatio, // no need to bypass checks in decimation if subdivision is on
         .tinyEdgeLength = params.tinyEdgeLength,
         .stabilizer = params.stabilizer,
@@ -482,9 +482,9 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
             {
                 const auto a = refToVert[v0], b = refToVert[v1], c = refToVert[v2];
                 if ( auto uv = attributes.uvCoords )
-                    ( *uv )[v] = res.mtp.bary.interpolate( ( *uv )[a], ( *uv )[b], ( *uv )[c] );
+                    ( *uv )[v] = res.tp.interpolate( ( *uv )[a], ( *uv )[b], ( *uv )[c] );
                 if ( auto colors = attributes.colorMap )
-                    ( *colors )[v] = res.mtp.bary.interpolate( ( *colors )[a], ( *colors )[b], ( *colors )[c] );
+                    ( *colors )[v] = res.tp.interpolate( ( *colors )[a], ( *colors )[b], ( *colors )[c] );
             } );
         }
     }
@@ -608,7 +608,7 @@ void fixMultipleEdges( Mesh & mesh, const std::vector<MultipleEdge> & multipleEd
     if ( multipleEdges.empty() )
         return;
     MR_TIMER;
-    MR_WRITER( mesh )
+    mesh.invalidateCaches();
 
     for ( const auto & mE : multipleEdges )
     {
@@ -731,9 +731,9 @@ EdgeId eliminateDoubleTris( MeshTopology& topology, EdgeId e, FaceBitSet * regio
     const EdgeId en = topology.next( e );
     if ( ex != topology.prev( e.sym() ) || !topology.isLeftTri( e ) || !topology.isLeftTri( e.sym() ) )
         return {};
-    if ( ep == en )
+    if ( ep == en || ( eliminatePillows && !topology.left( en ) && !topology.right( ep ) ) )
     {
-        // a pillow: both triangles have the same three edges, so nothing of them stays
+        // a pillow: both triangles have the same three edges, or no faces beyond both third edges, which merged would have none: nothing stays
         const auto l = topology.left( e ), r = topology.right( e );
         if ( !eliminatePillows || !l || !r )
             return {};

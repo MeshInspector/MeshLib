@@ -66,17 +66,12 @@ public:
         }
 
         const auto prevObjectCount = loadedObjects_.size();
+        const auto s = convertUnits( res->lengthUnit, targetUnit_, 1.f );
         for ( auto& obj : res->objs )
             if ( obj )
             {
-                if ( targetUnit_ && res->lengthUnit && *targetUnit_ != *res->lengthUnit )
-                {
-                    const auto s = getUnitInfo( *res->lengthUnit ).conversionFactor / getUnitInfo( *targetUnit_ ).conversionFactor;
-                    auto xf = obj->xf();
-                    xf.A *= s;
-                    xf.b *= s;
-                    obj->setXf( xf );
-                }
+                if ( s != 1 )
+                    obj->changeLengthUnits( s );
                 loadedObjects_.emplace_back( std::move( obj ) );
             }
         if ( prevObjectCount != loadedObjects_.size() )

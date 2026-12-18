@@ -5,7 +5,6 @@
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRConvexHull.h"
 #include "MRMesh/MREndMill.h"
-#include "MRMesh/MRExtractIsolines.h"
 #include "MRMesh/MRInplaceStack.h"
 #include "MRMesh/MRMesh.h"
 #include "MRMesh/MRMovementBuildBody.h"
@@ -25,11 +24,6 @@ namespace
 {
 
 using namespace MR;
-
-bool fuzzyEqual( const Vector3f& a, const Vector3f& b, float eps )
-{
-    return ( a - b ).lengthSq() <= sqr( eps );
-}
 
 // https://stackoverflow.com/a/28139075
 template <typename T>
@@ -71,28 +65,6 @@ Contour2f makeToolOutline( const MeshPart& tool )
         outline.emplace_back( outline.front() );
 
     return outline;
-}
-
-Contours3f makeToolProfile( const MeshPart& tool )
-{
-    Contours3f results;
-    for ( const auto& section : extractPlaneSections( tool, { Vector3f::minusX(), 0.f } ) )
-    {
-        Contour3f contour;
-        contour.reserve( section.size() );
-
-        Vector3f prevP;
-        for ( const auto& ep : section )
-        {
-            const auto p = tool.mesh.edgePoint( ep );
-            if ( contour.empty() || !fuzzyEqual( p, prevP, 1e-6f ) )
-                contour.emplace_back( p );
-            prevP = p;
-        }
-
-        results.emplace_back( std::move( contour ) );
-    }
-    return results;
 }
 
 float getBoundarySignedDistanceSq( const Box2f& box, const Vector2f& p )

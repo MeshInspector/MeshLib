@@ -42,6 +42,14 @@ template <typename V>
     bool minAmong01 = false ); ///< if true then the minimum is selected only between points x0 and x1
 
 /// given two quadratic forms with points where they reach minima,
+/// computes only the minimal value of the sum quadratic form, faster than sum( q0, x0, q1, x1 ).first.c;
+/// for a nearly singular sum the result can be slightly larger than that of sum() due to regularization
+/// \related QuadraticForm
+[[nodiscard]] MRMESH_API float sumMinValue(
+    const QuadraticForm3f & q0, const Vector3f & x0,
+    const QuadraticForm3f & q1, const Vector3f & x1 );
+
+/// given two quadratic forms with points where they reach minima,
 /// computes sum quadratic form and the point (pos)
 /// \related QuadraticForm
 template <typename V>

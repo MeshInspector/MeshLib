@@ -40,16 +40,17 @@ public:
     explicit constexpr operator bool() const { return id_ >= 0; }
     constexpr ValueType & get() noexcept { return id_; }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
+    // U must differ from T: otherwise Clang 17 and older select these also to compare NoDefInit<Id> with Id
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<T, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -104,16 +105,16 @@ public:
     constexpr UndirectedEdgeId undirected() const { assert( valid() ); return UndirectedEdgeId( id_ >> 1 ); }
     constexpr operator UndirectedEdgeId() const { return undirected(); }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<EdgeTag, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -147,16 +148,16 @@ public:
     explicit constexpr operator bool() const { return id_ != ~ValueType( 0 ); }
     constexpr ValueType& get() noexcept { return id_; }
 
-    constexpr bool operator == (Id b) const { return id_ == b.id_; }
-    constexpr bool operator != (Id b) const { return id_ != b.id_; }
-    constexpr bool operator <  (Id b) const { return id_ <  b.id_; }
+    friend constexpr bool operator == ( Id a, Id b ) { return a.id_ == b.id_; }
+    friend constexpr bool operator != ( Id a, Id b ) { return a.id_ != b.id_; }
+    friend constexpr bool operator <  ( Id a, Id b ) { return a.id_ <  b.id_; }
 
     template <typename U>
-    bool operator == (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator == ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator != (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator != ( Id a, Id<U> b ) = delete;
     template <typename U>
-    bool operator < (Id<U> b) const = delete;
+    friend std::enable_if_t<!std::is_same_v<VoxelTag, U>, bool> operator < ( Id a, Id<U> b ) = delete;
 
     constexpr Id & operator --() { --id_; return * this; }
     constexpr Id & operator ++() { ++id_; return * this; }
@@ -195,7 +196,54 @@ inline constexpr EdgeId operator ""_e( unsigned long long i ) noexcept { return 
 inline constexpr UndirectedEdgeId operator ""_ue( unsigned long long i ) noexcept { return UndirectedEdgeId{ (int)i }; }
 inline constexpr VoxelId operator ""_vox( unsigned long long i ) noexcept { return VoxelId{ size_t( i ) }; }
 
+/// three vertex ids describing a triangle with the corners in vertices given by their ids
+struct ThreeVertIds
+{
+    using value_type = VertId;
+
+    VertId v[3];
+
+    constexpr ThreeVertIds() noexcept = default;
+    constexpr ThreeVertIds( VertId a, VertId b, VertId c ) noexcept : v{ a, b, c } {}
+    /// leaves the ids not initialized, e.g. for resizeNoInit
+    explicit ThreeVertIds( NoInit ) noexcept : v{ VertId( noInit ), VertId( noInit ), VertId( noInit ) } {}
+
+    [[nodiscard]] constexpr       VertId & operator[]( size_t i )       noexcept { assert( i < 3 ); return v[i]; }
+    [[nodiscard]] constexpr const VertId & operator[]( size_t i ) const noexcept { assert( i < 3 ); return v[i]; }
+
+    [[nodiscard]] static constexpr size_t size() noexcept { return 3; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr       VertId * data()       noexcept { return v; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr const VertId * data() const noexcept { return v; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr       VertId * begin()       noexcept { return v; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr const VertId * begin() const noexcept { return v; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr       VertId * end()       noexcept { return v + 3; }
+    [[nodiscard]] MR_BIND_IGNORE constexpr const VertId * end() const noexcept { return v + 3; }
+
+    [[nodiscard]] friend constexpr bool operator ==( const ThreeVertIds & a, const ThreeVertIds & b ) noexcept { return a.v[0] == b.v[0] && a.v[1] == b.v[1] && a.v[2] == b.v[2]; }
+    /// lexicographical order
+    [[nodiscard]] friend constexpr bool operator <( const ThreeVertIds & a, const ThreeVertIds & b ) noexcept
+    {
+        if ( a.v[0] != b.v[0] )
+            return a.v[0] < b.v[0];
+        if ( a.v[1] != b.v[1] )
+            return a.v[1] < b.v[1];
+        return a.v[2] < b.v[2];
+    }
+};
+
+/// for structured bindings: auto [a, b, c] = topology.getTriVerts( f );
+template <size_t I>
+MR_BIND_IGNORE constexpr const VertId & get( const ThreeVertIds & t ) noexcept { return t.v[I]; }
+template <size_t I>
+MR_BIND_IGNORE constexpr VertId & get( ThreeVertIds & t ) noexcept { return t.v[I]; }
+
 } //namespace MR
+
+template <>
+struct std::tuple_size<MR::ThreeVertIds> : std::integral_constant<size_t, 3> {};
+
+template <size_t I>
+struct std::tuple_element<I, MR::ThreeVertIds> { using type = MR::VertId; };
 
 template <typename T>
 struct std::hash<MR::Id<T>>

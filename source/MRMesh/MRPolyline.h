@@ -63,7 +63,7 @@ public:
     [[nodiscard]] V destPnt( EdgeId e ) const { return points[ topology.dest( e ) ]; }
 
     /// returns a point on the edge: origin point for f=0 and destination point for f=1
-    [[nodiscard]] V edgePoint( EdgeId e, float f ) const { return f * destPnt( e ) + ( 1 - f ) * orgPnt( e ); }
+    [[nodiscard]] V edgePoint( EdgeId e, float f ) const { return lerp( orgPnt( e ), destPnt( e ), f ); }
 
     /// computes coordinates of point given as edge and relative position on it
     [[nodiscard]] V edgePoint( const EdgePoint & ep ) const { return edgePoint( ep.e, ep.a ); }

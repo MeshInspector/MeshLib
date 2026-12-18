@@ -8,6 +8,7 @@
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRColor.h>
 #include <gtest/gtest.h>
+#include <atomic>
 
 namespace MR
 {
@@ -369,6 +370,59 @@ TEST( MRMesh, HoleFillPlanEdgesOnly )
     EXPECT_TRUE( mesh.topology.findEdge( v[0], v[4] ).valid() );
     // without the sym bit the second chord would have started at the other end of the first one
     EXPECT_FALSE( mesh.topology.findEdge( v[2], v[4] ).valid() );
+}
+
+TEST( MRMesh, HoleFillPlanWithIds )
+{
+    EdgeId e;
+    std::vector<EdgeId> he;
+    auto mesh = makeHexagonHole( e, he );
+    mesh.topology.setLeft( e, mesh.topology.addFaceId() );
+    auto plan = getPlanarHoleFillPlan( mesh, e );
+    ASSERT_EQ( plan.items.size(), 3 );
+    ASSERT_EQ( plan.numTris, 4 );
+
+    // the same fill with the new edges and faces made in advance in the order executeHoleFillPlan makes them
+    auto test = [&] ( HoleFillPlan p, int numEdges )
+    {
+        auto expected = mesh;
+        auto expectedPlan = p;
+        executeHoleFillPlan( expected, e, expectedPlan );
+
+        auto m = mesh;
+        auto newEdge = m.topology.makeEdges( numEdges );
+        FaceId newFace( m.topology.faceSize() );
+        m.topology.faceResize( m.topology.faceSize() + p.numTris - 1 );
+        executeHoleFillPlanWithIds( m, e, p, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
+        EXPECT_EQ( m.topology, expected.topology );
+        EXPECT_EQ( m.points, expected.points );
+        EXPECT_TRUE( m.topology.checkValidity() );
+    };
+    test( plan, int( plan.items.size() ) );
+    test( HoleFillPlan{ .numTris = 6 }, 6 ); // trivial fill with a new vertex
+}
+
+TEST( MRMesh, HoleFillPlansWithCallback )
+{
+    // an edge loop without faces: a hole of 6 edges on each side
+    EdgeId e;
+    std::vector<EdgeId> he;
+    const auto mesh = makeHexagonHole( e, he );
+    const std::vector<EdgeId> holes{ e, e.sym() };
+
+    std::atomic<int> numCalls[2]{ 0, 0 };
+    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan )
+    {
+        ++numCalls[i];
+        plan.numTris = -plan.numTris; // the returned plan has the changes
+    } );
+    const auto expected = getPlanarHoleFillPlans( mesh, holes );
+    for ( size_t i = 0; i < holes.size(); ++i )
+    {
+        EXPECT_EQ( numCalls[i].load(), 1 );
+        EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
+        EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
+    }
 }
 
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )

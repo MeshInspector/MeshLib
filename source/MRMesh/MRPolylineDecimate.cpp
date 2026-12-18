@@ -67,7 +67,7 @@ private:
         float c = 0;
         UndirectedEdgeId uedgeId;
         std::pair<float, UndirectedEdgeId> asPair() const { return { -c, uedgeId }; }
-        bool operator < ( const QueueElement & r ) const { return asPair() < r.asPair(); }
+        friend bool operator < ( const QueueElement & a, const QueueElement & b ) { return a.asPair() < b.asPair(); }
     };
     std::priority_queue<QueueElement> queue_;
     UndirectedEdgeBitSet presentInQueue_;

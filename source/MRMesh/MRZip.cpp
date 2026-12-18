@@ -153,6 +153,16 @@ zip_int64_t deflatedSourceCallback( void* user, void* data, zip_uint64_t len, zi
     }
 }
 
+// returns the text of libzip error with the given code, as returned by zip_open
+std::string zipErrorString( int code )
+{
+    zip_error_t error;
+    zip_error_init_with_code( &error, code );
+    std::string res = zip_error_strerror( &error );
+    zip_error_fini( &error );
+    return res;
+}
+
 // this object stores a handle on open zip-archive, and automatically closes it in the destructor
 class AutoCloseZip
 {
@@ -169,21 +179,28 @@ public:
     }
     ~AutoCloseZip()
     {
-        close();
+        (void)close();
     }
     operator zip_t *() const { return handle_; }
     explicit operator bool() const { return handle_ != nullptr; }
-    int close()
+    Expected<void> close()
     {
         if ( !handle_ )
-            return 0;
+            return {};
         zip_register_progress_callback_with_state( handle_, 0.001f, zipProgressCallback, nullptr, &pd_ );
 #if (defined(LIBZIP_VERSION_MINOR) && LIBZIP_VERSION_MINOR >= 6 )
         zip_register_cancel_callback_with_state( handle_, zipCancelCallback, nullptr, &pd_ );
 #endif
-        int res = zip_close( handle_ );
+        if ( zip_close( handle_ ) == 0 )
+        {
+            handle_ = nullptr;
+            return {};
+        }
+        std::string error = zip_strerror( handle_ );
+        // a failed zip_close leaves the archive open
+        zip_discard( handle_ );
         handle_ = nullptr;
-        return res;
+        return unexpected( std::move( error ) );
     }
 
     /// Takes ownership of pre-deflated entries and registers them in the archive in order.
@@ -307,7 +324,20 @@ zip_int64_t istreamZipSourceCallback( void *istream, void *data, zip_uint64_t le
     return -1;
 }
 
-/// calls onFolder for each folder entry and onFile for each file entry of the archive, skipping macOS metadata
+/// fails for an entry name that is absolute or has .. components, so it can point outside of the target folder
+Expected<void> checkZipEntryName( const std::string& name )
+{
+    const auto path = pathFromUtf8( name );
+    if ( path.has_root_name() || path.has_root_directory() )
+        return unexpected( "Absolute path in zip archive: " + name );
+    for ( const auto& part : path )
+        if ( part == ".." )
+            return unexpected( "Path with .. in zip archive: " + name );
+    return {};
+}
+
+/// calls onFolder for each folder entry and onFile for each file entry of the archive, skipping macOS metadata;
+/// fails on any entry with absolute path or .. components
 Expected<void> forEachZipEntry_( zip_t * zip, const char * password,
     const std::function<Expected<void>( const std::string& )>& onFolder, const ZipFileCallback& onFile )
 {
@@ -329,6 +359,8 @@ Expected<void> forEachZipEntry_( zip_t * zip, const char * password,
         // macOS Finder adds AppleDouble metadata (resource forks, extended attributes) of each file there
         if ( nameFixed.starts_with( "__MACOSX/" ) )
             continue;
+        if ( auto res = checkZipEntryName( nameFixed ); !res )
+            return res;
         if ( !nameFixed.empty() && nameFixed.back() == '/' )
         {
             if ( onFolder )
@@ -414,7 +446,7 @@ Expected<void> compressZip( const std::filesystem::path& zipFile, const std::fil
     int err;
     AutoCloseZip zip( utf8string( zipFile ).c_str(), ZIP_CREATE | ZIP_TRUNCATE, &err, subprogress( settings.cb, 0.8f, 1.0f ) );
     if ( !zip )
-        return unexpected( "Cannot create zip, error code: " + std::to_string( err ) );
+        return unexpected( "Cannot create " + utf8string( zipFile ) + ": " + zipErrorString( err ) );
 
     auto goodFile = [&]( const std::filesystem::path & path )
     {
@@ -505,13 +537,14 @@ Expected<void> compressZip( const std::filesystem::path& zipFile, const std::fil
         return res;
 
     auto closeRes = zip.close();
-    spdlog::info( "Compressed {} files into {}", files.size(), utf8string( zipFile ) );
 
     if ( !reportProgress( settings.cb, 1.0f ) )
         return unexpectedOperationCanceled();
 
-    if ( closeRes == -1 )
-        return unexpected( "Cannot close zip" );
+    if ( !closeRes )
+        return unexpected( "Cannot write " + utf8string( zipFile ) + ": " + closeRes.error() );
+
+    spdlog::info( "Compressed {} files into {}", files.size(), utf8string( zipFile ) );
 
     return {};
 }
@@ -528,7 +561,7 @@ Expected<void> decompressZip( const std::filesystem::path& zipFile, const std::f
     int err;
     AutoCloseZip zip( utf8string( zipFile ).c_str(), ZIP_RDONLY, &err );
     if ( !zip )
-        return unexpected( "Cannot open zip, error code: " + std::to_string( err ) );
+        return unexpected( "Cannot open " + utf8string( zipFile ) + ": " + zipErrorString( err ) );
 
     return decompressZip_( zip, targetFolder, password );
 }
@@ -554,7 +587,7 @@ Expected<void> decompressZip( const std::filesystem::path& zipFile, const ZipFil
     int err;
     AutoCloseZip zip( utf8string( zipFile ).c_str(), ZIP_RDONLY, &err );
     if ( !zip )
-        return unexpected( "Cannot open zip, error code: " + std::to_string( err ) );
+        return unexpected( "Cannot open " + utf8string( zipFile ) + ": " + zipErrorString( err ) );
 
     return forEachZipEntry_( zip, password, {}, callback );
 }

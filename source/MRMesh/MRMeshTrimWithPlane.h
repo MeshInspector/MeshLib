@@ -45,7 +45,8 @@ struct TrimWithPlaneParams
 {
     // Input plane to cut mesh with
     Plane3f plane;
-    // if existing vertex is within eps distance from the plane, then move the vertex not introducing new ones
+    // if existing vertex is within eps distance from the plane, then move the vertex not introducing new ones;
+    // a vertex within float rounding noise of the plane is moved on it for any eps
     float eps = 0;
     // is invoked each time when an edge is split. Receives edge ID before split, edge ID after split, and weight of the origin vertex
     std::function<void( EdgeId, EdgeId, float )> onEdgeSplitCallback;

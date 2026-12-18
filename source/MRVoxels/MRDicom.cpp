@@ -26,13 +26,92 @@
 #include <gdcmImageReader.h>
 #include <gdcmImageWriter.h>
 #include <gdcmTagKeywords.h>
+#include <gdcmTrace.h>
 #pragma warning(pop)
 
 #include <variant>
+#include <cstring>
 #include <fstream>
+#include <streambuf>
 
 namespace MR
 {
+
+namespace
+{
+
+/// logs every multi-line GDCM diagnostic as one line of the given level instead of printing it in stderr
+class GdcmLogBuf : public std::streambuf
+{
+public:
+    explicit GdcmLogBuf( spdlog::level::level_enum level ) : level_( level ) {}
+
+protected:
+    virtual std::streamsize xsputn( const char* s, std::streamsize n ) override
+    {
+        append_( std::string_view( s, size_t( n ) ) );
+        return n;
+    }
+
+    virtual int_type overflow( int_type c ) override
+    {
+        if ( !traits_type::eq_int_type( c, traits_type::eof() ) )
+        {
+            const char ch = traits_type::to_char_type( c );
+            append_( std::string_view( &ch, 1 ) );
+        }
+        return traits_type::not_eof( c );
+    }
+
+private:
+    void append_( std::string_view s )
+    {
+        // files are read in parallel, and GDCM passes a whole message ending with an empty line in one call
+        thread_local std::string buf;
+        buf += s;
+        if ( !buf.ends_with( '\n' ) )
+            return;
+
+        // "Warning: In <full path>, line N, function F\n<text>\n\n" -> "Warning: In <file name>, line N, function F: <text>"
+        std::string msg;
+        for ( size_t pos = 0; pos < buf.size(); )
+        {
+            const auto end = buf.find( '\n', pos );
+            auto line = buf.substr( pos, end - pos );
+            pos = end + 1;
+            if ( line.empty() )
+                continue;
+            if ( msg.empty() )
+            {
+                const auto in = line.find( "In " );
+                const auto comma = in != std::string::npos ? line.find( ", line ", in ) : std::string::npos;
+                const auto slash = comma != std::string::npos ? line.find_last_of( "/\\", comma ) : std::string::npos;
+                if ( slash != std::string::npos && slash > in )
+                    line.erase( in + 3, slash - in - 2 );
+            }
+            else
+                msg += msg.ends_with( ':' ) ? " " : ": ";
+            msg += line;
+        }
+        buf.clear();
+        if ( !msg.empty() )
+            spdlog::log( level_, "GDCM {}", msg );
+    }
+
+    spdlog::level::level_enum level_;
+};
+
+[[maybe_unused]] const bool sGdcmTraceRedirected = []
+{
+    // never destroyed, since GDCM keeps the pointers
+    static auto* warningStream = new std::ostream( new GdcmLogBuf( spdlog::level::warn ) );
+    static auto* errorStream = new std::ostream( new GdcmLogBuf( spdlog::level::err ) );
+    gdcm::Trace::SetWarningStream( *warningStream );
+    gdcm::Trace::SetErrorStream( *errorStream );
+    return true;
+}();
+
+} // anonymous namespace
 
 template <>
 struct VoxelTraits<openvdb::FloatGrid::Accessor>
@@ -111,15 +190,126 @@ struct DCMFileLoadResult
     AffineXf3f xf;
 };
 
+/// reads the given header from memory, then the file
+class HeaderedFileBuf : public std::streambuf
+{
+public:
+    HeaderedFileBuf( std::string header, std::unique_ptr<std::ifstream> file ) : header_( std::move( header ) ), file_( std::move( file ) )
+    {
+        setg( header_.data(), header_.data(), header_.data() + header_.size() );
+    }
+
+protected:
+    // the get area holds the header, after it every read goes to the file
+    virtual int_type underflow() override { return file_->rdbuf()->sgetc(); }
+    virtual int_type uflow() override { return file_->rdbuf()->sbumpc(); }
+
+    virtual std::streamsize xsgetn( char* s, std::streamsize n ) override
+    {
+        const auto fromHeader = std::min( n, std::streamsize( egptr() - gptr() ) );
+        std::copy_n( gptr(), fromHeader, s );
+        gbump( int( fromHeader ) );
+        return fromHeader < n ? fromHeader + file_->rdbuf()->sgetn( s + fromHeader, n - fromHeader ) : fromHeader;
+    }
+
+    virtual pos_type seekoff( off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which ) override
+    {
+        if ( dir == std::ios_base::cur && gptr() < egptr() )
+            off += gptr() - eback();
+        else if ( dir != std::ios_base::beg )
+        {
+            const off_type filePos = file_->rdbuf()->pubseekoff( 0, dir, which );
+            if ( filePos < 0 )
+                return pos_type( off_type( -1 ) );
+            off += off_type( header_.size() ) + filePos;
+        }
+        return seekpos( off, which );
+    }
+
+    virtual pos_type seekpos( pos_type pos, std::ios_base::openmode which ) override
+    {
+        const auto inHeader = std::min( off_type( pos ), off_type( header_.size() ) );
+        if ( inHeader < 0 || file_->rdbuf()->pubseekpos( off_type( pos ) - inHeader, which ) == pos_type( off_type( -1 ) ) )
+            return pos_type( off_type( -1 ) );
+        setg( header_.data(), header_.data() + inHeader, header_.data() + header_.size() );
+        return pos;
+    }
+
+private:
+    std::string header_;
+    std::unique_ptr<std::ifstream> file_;
+};
+
+class HeaderedFileStream : public std::istream
+{
+public:
+    HeaderedFileStream( std::string header, std::unique_ptr<std::ifstream> file ) : std::istream( nullptr ), buf_( std::move( header ), std::move( file ) )
+    {
+        rdbuf( &buf_ );
+    }
+
+private:
+    HeaderedFileBuf buf_;
+};
+
+/// opens DICOM file for GDCM, returns null if the file is not DICOM;
+/// we detect it by ourselves, since ImageReader::CanRead() reports false positives e.g. on some binary STL files with empty header;
+/// a data set without preamble and meta header (written by some CBCT scanners) gets them prepended in memory,
+/// since GDCM reads it by catching an exception, and exceptions are not caught in Wasm
+std::unique_ptr<std::istream> openDicom( const std::filesystem::path& path )
+{
+    auto ifs = std::make_unique<std::ifstream>( path, std::ios::binary );
+    std::array<char, 132> head{};
+    ifs->read( head.data(), head.size() );
+    if ( std::string_view( head.data() + 128, 4 ) == "DICM" )
+    {
+        ifs->seekg( 0 );
+        return ifs;
+    }
+    // the data set starts with a group 0008 element having VR (explicit) or short nonzero length (implicit) as GDCM checks it
+    const bool explicitVr = gdcm::VR::IsValid( &head[4] );
+    const bool implicitVr = head[4] != 0 && head[4] != '\xff' && head[5] == 0 && head[6] == 0 && head[7] == 0;
+    if ( head[0] != 0x08 || head[1] != 0x00 || !( explicitVr || implicitVr ) )
+        return {};
+    // and is followed by a later group 0008 element: an image has several, while other files hardly ever have these bytes there
+    const size_t lenSize = explicitVr ? gdcm::VR::GetLength( gdcm::VR::GetVRTypeFromFile( &head[4] ) ) : 4;
+    const size_t lenPos = explicitVr ? 4 + lenSize : 4;
+    uint16_t element = 0;
+    uint32_t len = 0;
+    std::memcpy( &element, &head[2], 2 );
+    std::memcpy( &len, &head[lenPos], lenSize );
+    std::array<uint16_t, 2> next{};
+    ifs->clear();
+    if ( !ifs->seekg( std::streamoff( lenPos + lenSize ) + len ) || !ifs->read( reinterpret_cast<char*>( next.data() ), 4 )
+        || next[0] != 0x0008 || next[1] <= element )
+        return {};
+
+    // Transfer Syntax UID with the terminating null as the padding to even length
+    const std::string_view ts = explicitVr ? std::string_view( "1.2.840.10008.1.2.1", 20 ) : std::string_view( "1.2.840.10008.1.2", 18 );
+    std::string header( 128, '\0' );
+    header += "DICM";
+    // meta header in Explicit VR Little Endian: group length and Transfer Syntax UID
+    header.append( "\2\0\0\0UL\4\0", 8 );
+    header += char( 8 + ts.size() );
+    header.append( 3, '\0' );
+    header.append( "\2\0\x10\0UI", 6 );
+    header += char( ts.size() );
+    header += '\0';
+    header += ts;
+    ifs->seekg( 0 );
+    return std::make_unique<HeaderedFileStream>( std::move( header ), std::move( ifs ) );
+}
+
 template <typename T>
 DCMFileLoadResult loadSingleFile( const std::filesystem::path& path, T& data, size_t offset )
 {
     MR_TIMER;
     DCMFileLoadResult res;
 
-    std::ifstream fstr( path, std::ifstream::binary );
+    auto stream = openDicom( path );
     gdcm::ImageReader ir;
-    ir.SetStream( fstr );
+    if ( stream )
+        ir.SetStream( *stream );
 
     if ( !ir.Read() )
     {
@@ -502,8 +692,9 @@ SeriesInfo sortDICOMFiles( std::vector<std::filesystem::path>& files, unsigned m
         ParallelFor( files, [&] ( size_t i )
         {
             gdcm::ImageReader ir;
-            std::ifstream ifs( files[i], std::ios_base::binary );
-            ir.SetStream( ifs );
+            auto stream = openDicom( files[i] );
+            if ( stream )
+                ir.SetStream( *stream );
             ir.ReadSelectedTags( {
                 gdcm::Keywords::InstanceNumber::GetTag(),
                 gdcm::Keywords::ImagePositionPatient::GetTag() } );
@@ -765,24 +956,12 @@ Expected<DicomVolumeT<T>> loadDicomFolder( const std::filesystem::path& path, un
 
 DicomStatus isDicomFile( const std::filesystem::path& path, std::string* seriesUid, Vector3i* outDims )
 {
-    std::ifstream ifs( path, std::ios_base::binary );
-
-    // try to detect by ourselves for the reasons as follows:
-    // 1) GDCM uses exceptions which causes problems in Wasm,
-    // 2) ImageReader::CanRead() reports false positives e.g. on some bindary STL files with empty header
-    constexpr auto cDicomMagicNumberOffset = 0x80;
-    constexpr std::array cDicomMagicNumber { 'D', 'I', 'C', 'M' };
-    // NOTE: std::ifstream::get appends a null character
-    std::array<char, std::size( cDicomMagicNumber ) + 1> buf;
-    if ( !ifs.seekg( cDicomMagicNumberOffset, std::ios::beg ) || !ifs.get( buf.data(), buf.size(), '\0' ) )
+    auto stream = openDicom( path );
+    if ( !stream )
         return DicomStatusEnum::Invalid;
-    if ( std::strncmp( buf.data(), cDicomMagicNumber.data(), cDicomMagicNumber.size() ) != 0 )
-        return DicomStatusEnum::Invalid;
-    ifs.seekg( 0, std::ios::beg );
-    assert( ifs );
 
     gdcm::ImageReader ir;
-    ir.SetStream( ifs );
+    ir.SetStream( *stream );
     if ( !ir.CanRead() )
         return DicomStatusEnum::Invalid;
     // we read these tags to be able to determine whether this file is dicom dir or image
@@ -922,7 +1101,9 @@ Expected<std::shared_ptr<ObjectVoxels>> createObjectVoxels( const DicomVolumeAsV
         return unexpected( std::move( isoRes.error() ) );
 
     obj->select( true );
-    obj->setXf( dcm.xf );
+    auto xf = dcm.xf;
+    xf.b /= 1000.f; // image position is in millimeters, convert it in meters as voxel size
+    obj->setXf( xf );
 
     reportProgress( cb, 1.f );
 
@@ -942,8 +1123,18 @@ Expected<LoadedObjects> makeObjectVoxelsFromDicomFolder( const std::filesystem::
         else
             res.warnings += fmt::format( "Failed to load some voxel objects: {}\n", obj.error() );
     }
+    res.lengthUnit = LengthUnit::meters;
 
     return res;
+}
+
+static Expected<LoadedObjects> makeObjectVoxelsFromDicomFile( const std::filesystem::path& file, const ProgressCallback& callback )
+{
+    return makeObjectFromVoxelsFile( file, callback ).transform( [] ( LoadedObjects&& res )
+    {
+        res.lengthUnit = LengthUnit::meters;
+        return std::move( res );
+    } );
 }
 
 Expected<DicomVolume> loadDicomFolder( const std::filesystem::path& path, unsigned maxNumThreads, const ProgressCallback& cb )
@@ -992,7 +1183,7 @@ MR_ON_INIT
             );
         }
     );
-    ObjectLoad::setObjectLoader( cDicomFilter, makeObjectFromVoxelsFile );
+    ObjectLoad::setObjectLoader( cDicomFilter, makeObjectVoxelsFromDicomFile );
 };
 
 } // namespace VoxelsLoad

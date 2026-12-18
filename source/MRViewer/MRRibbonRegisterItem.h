@@ -3,6 +3,7 @@
 #include "exports.h"
 #include "MRRibbonMenuItem.h"
 #include <MRMesh/MRTimer.h>
+#include <functional>
 
 namespace MR
 {
@@ -10,8 +11,13 @@ namespace MR
 class RibbonMenuItemAdder
 {
 public:
+    using Factory = std::function<std::shared_ptr<RibbonMenuItem>()>;
+
     /// calls RibbonSchemaHolder::addItem( item_ = item );
     MRVIEWER_API RibbonMenuItemAdder( std::shared_ptr<RibbonMenuItem> item );
+
+    /// calls RibbonSchemaHolder::addItem( item_ = factory(), ... ), and keeps the factory for RibbonSchemaHolder::resetItem
+    MRVIEWER_API RibbonMenuItemAdder( Factory factory );
 
     /// calls RibbonSchemaHolder::delItem( item_ );
     MRVIEWER_API ~RibbonMenuItemAdder();
@@ -27,15 +33,18 @@ public:
     static_assert( std::is_base_of_v<RibbonMenuItem, T> );
 
     template<typename... Args>
-    RibbonMenuItemAdderT( Args&&... args ) : RibbonMenuItemAdder( makeT_( std::forward<Args>( args )... ) )
+    RibbonMenuItemAdderT( Args&&... args ) : RibbonMenuItemAdder( makeFactory_( std::forward<Args>( args )... ) )
     {
     }
 private:
     template<typename... Args>
-    static auto makeT_( Args&&... args )
+    static Factory makeFactory_( Args&&... args )
     {
-        MR_TIMER;
-        return std::make_shared<T>( std::forward<Args>( args )... );
+        return [...args = std::decay_t<Args>( std::forward<Args>( args ) )] () -> std::shared_ptr<RibbonMenuItem>
+        {
+            MR_TIMER;
+            return std::make_shared<T>( args... );
+        };
     }
 };
 

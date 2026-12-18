@@ -1,6 +1,8 @@
 #include "MRClipboard.h"
 
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    #include "MRPch/MRWasm.h"
+#else
     #ifdef _WIN32
         #include <MRMesh/MRFinally.h>
         #include "MRPch/MRWinapi.h"
@@ -15,7 +17,11 @@ namespace MR
 Expected<std::string> GetClipboardText()
 {
 #if defined( __EMSCRIPTEN__ )
-    return "";
+    // clipboardText from wasm/reset_events.js: the browser gives its clipboard to the page only in a paste event
+    char* jsText = ( char* )EM_ASM_PTR( return stringToNewUTF8( clipboardText ) );
+    std::string text( jsText );
+    free( jsText );
+    return text;
 #elif defined( _WIN32 )
     // Try opening the clipboard
     if ( !OpenClipboard( nullptr ) )
@@ -48,7 +54,11 @@ Expected<std::string> GetClipboardText()
 Expected<void> SetClipboardText( const std::string& text )
 {
 #if defined( __EMSCRIPTEN__ )
-    ( void )text;
+    // navigator.clipboard exists only on https and localhost
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdollar-in-identifier-extension"
+    EM_ASM( clipboardText = UTF8ToString( $0 ); if ( navigator.clipboard ) navigator.clipboard.writeText( clipboardText ).catch( console.warn ), text.c_str() );
+#pragma clang diagnostic pop
 #elif defined( _WIN32 )
     HGLOBAL hMem = GlobalAlloc( GMEM_MOVEABLE, text.size() + 1 );
     memcpy( GlobalLock( hMem ), text.c_str(), text.size() + 1 );

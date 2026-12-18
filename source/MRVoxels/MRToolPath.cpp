@@ -19,6 +19,7 @@
 #include "MRMesh/MRDistanceMap.h"
 #include "MRMesh/MRMeshComponents.h"
 #include "MRMesh/MRPolylineProject.h"
+#include "MRMesh/MRQuaternion.h"
 #include "MRMesh/MRContoursCut.h"
 #include "MRMesh/MRFillContourByGraphCut.h"
 #include "MRMesh/MRInnerShell.h"
@@ -104,7 +105,7 @@ Expected<Mesh> preprocessMesh( const Mesh& inputMesh, const ToolPathParams& para
 
     if ( needToDecimate )
     {
-        const auto decimateResult = decimateMesh( meshCopy, { .progressCallback = subprogress( params.cb, 0.20f, 0.25f ) } );
+        const auto decimateResult = decimateMesh( meshCopy, { .stabilizer = 1e-3f, .progressCallback = subprogress( params.cb, 0.20f, 0.25f ) } );
         if ( decimateResult.cancelled )
             return unexpectedOperationCanceled();
     }
@@ -371,7 +372,7 @@ Intervals getIntervals( const MeshPart& mp, const MeshPart* offset, const V3fIt 
 
         if ( isInsideSelection )
         {
-            const auto faceId = offset ? offset->mesh.topology.left( mpr.mtp.e ) : mp.mesh.topology.left( mpr.mtp.e );
+            const auto faceId = mpr.proj.face;
 
             isInsideSelection = offset ?
                 ( !offset->region || ( mpr && offset->region->test( faceId ) ) ) :
@@ -1532,6 +1533,65 @@ Expected<void> interpolateArcs( std::vector<GCommand>& commands, const ArcInterp
         return unexpectedOperationCanceled();
 
     return {};
+}
+
+Vector<ToolPathSample> sampleToolPathByTime( const Contour3f& path, float feedrate, float refreshRate )
+{
+    const double refreshStep = feedrate / ( 60.0 * refreshRate );
+    Vector<ToolPathSample> res;
+    res.reserve( path.size() );
+    size_t refreshIndex = 0;
+    double segStart = 0;
+    for ( size_t i = 0; i < path.size(); ++i )
+    {
+        const double segEnd = segStart + ( i ? distance( path[i - 1], path[i] ) : 0.f );
+        while ( refreshIndex * refreshStep < segEnd )
+        {
+            const auto t = float( ( refreshIndex * refreshStep - segStart ) / ( segEnd - segStart ) );
+            res.push_back( { lerp( path[i - 1], path[i], t ), refreshIndex / double( refreshRate ), true } );
+            ++refreshIndex;
+        }
+        const bool refresh = refreshIndex * refreshStep == segEnd;
+        if ( refresh )
+            ++refreshIndex;
+        res.push_back( { path[i], segEnd * 60 / feedrate, refresh } );
+        segStart = segEnd;
+    }
+    return res;
+}
+
+Vector<ToolPathSample> sampleGcodeByTime( const std::vector<GcodeProcessor::MoveAction>& actions, float refreshRate )
+{
+    Vector<ToolPathSample> res;
+    const auto expectedSamplesPerAction = size_t( 4 + std::ceil( 0.25f * refreshRate ) );
+    res.reserve( actions.size() * expectedSamplesPerAction );
+    // in refresh periods, so that the refreshes are at whole numbers
+    double time = 0;
+    double nextRefresh = 0;
+    for ( const auto& action : actions )
+    {
+        const auto& path = action.action.path;
+        const auto& directions = action.toolDirection;
+        const bool continues = !res.empty() && !path.empty() && path.front() == res.back().point;
+        for ( size_t i = continues ? 1 : 0; i < path.size(); ++i )
+        {
+            const auto from = res.empty() ? path[i] : res.back().point;
+            const auto fromDirection = res.empty() ? directions[i] : res.back().toolDirection;
+            const Quaternionf turn( fromDirection, directions[i] );
+            const double end = time + distance( from, path[i] ) * 60.0 * refreshRate / action.feedrate;
+            for ( ; nextRefresh < end; ++nextRefresh )
+            {
+                const auto t = float( ( nextRefresh - time ) / ( end - time ) );
+                res.push_back( { lerp( from, path[i], t ), nextRefresh / refreshRate, true, Quaternionf::slerp( Quaternionf(), turn, t )( fromDirection ) } );
+            }
+            const bool refresh = nextRefresh == end;
+            if ( refresh )
+                ++nextRefresh;
+            res.push_back( { path[i], end / refreshRate, refresh, directions[i] } );
+            time = end;
+        }
+    }
+    return res;
 }
 
 std::shared_ptr<ObjectGcode> exportToolPathToGCode( const std::vector<GCommand>& commands )

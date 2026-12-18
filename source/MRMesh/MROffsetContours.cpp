@@ -1,4 +1,5 @@
 #include "MROffsetContours.h"
+#include "MRAtan2.h"
 #include "MRVector2.h"
 #include "MRTimer.h"
 #include "MRAffineXf.h"
@@ -159,7 +160,7 @@ float findAngle( const Vector2f& prev, const Vector2f& org, const Vector2f& next
     if ( crossRes == 0.0f )
         return dotRes >= 0.0f ? 0.0f : PI_F;
     else
-        return std::atan2( crossRes, dotRes );
+        return MR::atan2( crossRes, dotRes );
 }
 
 struct CornerParameters

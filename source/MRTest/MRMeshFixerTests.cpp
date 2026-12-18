@@ -265,6 +265,29 @@ TEST( MRMesh, FixMultipleEdgesNew2Old )
     }
 }
 
+// a vertex with more than 32 greater neighbors, which findMultipleEdges checks by sorting them
+TEST( MRMesh, FindMultipleEdgesHighDegree )
+{
+    const int n = 100;
+    Triangulation t;
+    VertCoords points( n + 1 );
+    for ( int i = 0; i < n; ++i )
+    {
+        t.push_back( { 0_v, VertId( 1 + i ), VertId( 1 + ( i + 1 ) % n ) } );
+        points[VertId( 1 + i )] = Vector3f( std::cos( 2 * PI_F * i / n ), std::sin( 2 * PI_F * i / n ), 0 );
+    }
+    Mesh mesh = Mesh::fromTriangles( std::move( points ), t );
+    // a double edge 0-10 and a triple edge 0-50
+    for ( VertId x : { 10_v, 50_v, 50_v } )
+        for ( auto e : orgRing( mesh.topology, 0_v ) )
+            if ( mesh.topology.dest( e ) == x )
+            {
+                addMultipleEdge( mesh, e );
+                break;
+            }
+    EXPECT_EQ( findMultipleEdges( mesh.topology ).value(), std::vector<MultipleEdge>( { { 0_v, 10_v }, { 0_v, 50_v } } ) );
+}
+
 TEST( MRMesh, FixMeshDataDegeneraciesWithoutProtection )
 {
     const auto c = makeDefectCase();

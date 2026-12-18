@@ -102,8 +102,13 @@ int duplicateMultiHoleVertices( Mesh & mesh )
 Expected<std::vector<MultipleEdge>> findMultipleEdges( const MeshTopology& topology, ProgressCallback cb )
 {
     MR_TIMER;
-    tbb::enumerable_thread_specific<Vector<MultipleEdge>> threadData;
-    if ( !BitSetParallelFor( topology.getValidVerts(), threadData, [&] ( VertId v, Vector<MultipleEdge>& tls )
+    struct ThreadData
+    {
+        Vector<MultipleEdge> edges;
+        Vector<VertId> neis; // scratch for a vertex with a repeated neighbor
+    };
+    tbb::enumerable_thread_specific<ThreadData> threadData;
+    if ( !BitSetParallelFor( topology.getValidVerts(), threadData, [&] ( VertId v, ThreadData& tls )
     {
         // the greater neighbors on the stack until the first repeated one
         constexpr int cap = 32;
@@ -124,20 +129,25 @@ Expected<std::vector<MultipleEdge>> findMultipleEdges( const MeshTopology& topol
         }
         if ( !repeated )
             return;
-        Vector<VertId> neis;
+        auto & neis = tls.neis;
+        neis.clear();
         for ( auto e : orgRing( topology, v ) )
             if ( auto nv = topology.dest( e ); nv > v )
                 neis.push_back( nv );
         std::sort( neis.begin(), neis.end() );
         for ( size_t i = 1; i < neis.size(); ++i )
             if ( neis[i] == neis[i - 1] && ( i < 2 || neis[i] != neis[i - 2] ) )
-                tls.emplace_back( v, neis[i] );
+                tls.edges.emplace_back( v, neis[i] );
     }, cb ) )
         return unexpectedOperationCanceled();
 
+    size_t num = 0;
+    for ( const auto & t : threadData )
+        num += t.edges.size();
     std::vector<MultipleEdge> res;
-    for ( const auto & ns : threadData )
-        res.insert( res.end(), ns.begin(), ns.end() );
+    res.reserve( num );
+    for ( const auto & t : threadData )
+        res.insert( res.end(), t.edges.begin(), t.edges.end() );
     // sort the result to make it independent of mesh distribution among threads
     tbb::parallel_sort( res.begin(), res.end() );
 

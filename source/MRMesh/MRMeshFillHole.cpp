@@ -19,6 +19,7 @@
 #include <memory>
 #include <queue>
 #include <functional>
+#include <span>
 
 namespace
 {
@@ -902,18 +903,13 @@ HoleFillPlan getPlanarHoleFillPlan( const Mesh& mesh, EdgeId e, bool allowSwept 
     return HoleFillPlanner{}.runPlanar( mesh, e, allowSwept );
 }
 
-std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges )
-{
-    return getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
-}
-
-std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
+static std::vector<HoleFillPlan> planarHoleFillPlans( const Mesh& mesh, std::span<const EdgeId> holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
 {
     MR_TIMER;
     std::vector<HoleFillPlan> fillPlans( holeRepresentativeEdges.size() );
     tbb::enumerable_thread_specific<HoleFillPlanner> threadData_;
-    ParallelFor( holeRepresentativeEdges, threadData_, [&]( size_t i, HoleFillPlanner& planner )
+    ParallelFor( size_t( 0 ), holeRepresentativeEdges.size(), threadData_, [&]( size_t i, HoleFillPlanner& planner )
     {
         // isolate keeps run()'s nested ParallelFor from stealing this thread onto another i-index
         planner.concurrentSmallHoleSize = cMinSweptHoleSize;
@@ -931,6 +927,23 @@ std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, 
         [[maybe_unused]] const auto dead = std::move( planner ); // takes the buffers away and frees them here
     } );
     return fillPlans;
+}
+
+std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges )
+{
+    return planarHoleFillPlans( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
+}
+
+std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
+{
+    return planarHoleFillPlans( mesh, holeRepresentativeEdges, onPlan );
+}
+
+std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
+{
+    return planarHoleFillPlans( mesh, { holeRepresentativeEdges.data(), holeRepresentativeEdges.size() }, onPlan );
 }
 
 bool isHoleBd( const MeshTopology & topology, const EdgeLoop & loop )

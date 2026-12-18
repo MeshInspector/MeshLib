@@ -1295,11 +1295,11 @@ TEST( MRMesh, UniteManyMeshesOneGrid )
         for ( auto v : spheres[i].topology.getValidVerts() )
         {
             const auto p = spheres[i].points[v];
-            bool far = true;
+            bool isFar = true;
             for ( int j = std::max( 0, i - 1 ); j <= std::min( 7, i + 1 ); ++j )
                 if ( j != i && ( p - Vector3f( 1.5f * j, 0.1f * j, 0 ) ).length() < 1.1f )
-                    far = false;
-            if ( !far )
+                    isFar = false;
+            if ( !isFar )
                 continue;
             ++numFar;
             if ( !std::binary_search( resPoints.begin(), resPoints.end(), conv.toFloat( conv.toInt( p ) ), less ) )

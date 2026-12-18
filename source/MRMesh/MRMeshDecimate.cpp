@@ -214,8 +214,11 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
         topology.prefetchEdge( topology.next( e ).undirected() );
         topology.prefetchEdge( topology.prev( e ).undirected() );
         const auto v = topology.org( e );
+        // an element can span two cache lines, then both are requested
         MR_PREFETCH( &mesh_.points[v] );
+        MR_PREFETCH( (const char *)( &mesh_.points[v] + 1 ) - 1 );
         MR_PREFETCH( &(*pVertForms_)[v] );
+        MR_PREFETCH( (const char *)( &(*pVertForms_)[v] + 1 ) - 1 );
     }
 }
 

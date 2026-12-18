@@ -903,11 +903,12 @@ HoleFillPlan getPlanarHoleFillPlan( const Mesh& mesh, EdgeId e, bool allowSwept 
     return HoleFillPlanner{}.runPlanar( mesh, e, allowSwept );
 }
 
-static std::vector<HoleFillPlan> planarHoleFillPlans( const Mesh& mesh, std::span<const EdgeId> holeRepresentativeEdges,
+template <typename Plans>
+static Plans planarHoleFillPlans( const Mesh& mesh, std::span<const EdgeId> holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
 {
     MR_TIMER;
-    std::vector<HoleFillPlan> fillPlans( holeRepresentativeEdges.size() );
+    Plans fillPlans( holeRepresentativeEdges.size() );
     tbb::enumerable_thread_specific<HoleFillPlanner> threadData_;
     ParallelFor( size_t( 0 ), holeRepresentativeEdges.size(), threadData_, [&]( size_t i, HoleFillPlanner& planner )
     {
@@ -931,19 +932,19 @@ static std::vector<HoleFillPlan> planarHoleFillPlans( const Mesh& mesh, std::spa
 
 std::vector<HoleFillPlan> getPlanarHoleFillPlans( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges )
 {
-    return planarHoleFillPlans( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
+    return planarHoleFillPlans<std::vector<HoleFillPlan>>( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
 }
 
 std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
 {
-    return planarHoleFillPlans( mesh, holeRepresentativeEdges, onPlan );
+    return planarHoleFillPlans<std::vector<HoleFillPlan>>( mesh, holeRepresentativeEdges, onPlan );
 }
 
-std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges,
+Vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan )
 {
-    return planarHoleFillPlans( mesh, { holeRepresentativeEdges.data(), holeRepresentativeEdges.size() }, onPlan );
+    return planarHoleFillPlans<Vector<HoleFillPlan>>( mesh, { holeRepresentativeEdges.data(), holeRepresentativeEdges.size() }, onPlan );
 }
 
 bool isHoleBd( const MeshTopology & topology, const EdgeLoop & loop )

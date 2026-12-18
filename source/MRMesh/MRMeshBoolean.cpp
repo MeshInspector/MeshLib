@@ -548,7 +548,16 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     bool needCutMeshA = operation != BooleanOperation::InsideB && operation != BooleanOperation::OutsideB;
     bool needCutMeshB = operation != BooleanOperation::InsideA && operation != BooleanOperation::OutsideA;
 
-    converters = getVectorConverters( srcA, srcB, params.rigidB2A );
+    if ( params.converters )
+    {
+        Box3d bb( srcA.computeBoundingBox() );
+        bb.include( Box3d( srcB.computeBoundingBox( params.rigidB2A ) ) );
+        if ( !isInIntRange( params.converters->toInt, bb ) )
+            return { .errorString = "Boolean: the meshes are out of the integer range of the given coordinate converters" };
+        converters = *params.converters;
+    }
+    else
+        converters = getVectorConverters( srcA, srcB, params.rigidB2A );
     const size_t meshAVertsNum = srcA.topology.vertSize(); // before any cut of A
 
     // find and order intersections

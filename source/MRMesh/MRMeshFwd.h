@@ -8,11 +8,11 @@
 
 // Not-zero _ITERATOR_DEBUG_LEVEL in Microsoft STL greatly reduces the performance of STL containers.
 //
-// Pre-build binaries from MeshLib distribution are prepared with _ITERATOR_DEBUG_LEVEL=0
-// (except MeshLibDist-IteratorDebug, which uses 2 and states so in MRMesh/config_dist.h),
-// and if you build MeshLib by yourself then _ITERATOR_DEBUG_LEVEL=0 is also selected see
-// 1) vcpkg/triplets/x64-windows-meshlib.cmake and
-// 2) MeshLib/source/common.props
+// Prebuilt MeshLib binaries normally use _ITERATOR_DEBUG_LEVEL=0 (except
+// MeshLibDist-IteratorDebug, which uses 2 and records it in MRMesh/config_dist.h).
+// Source builds default to the legacy policy. The CMake option
+// MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL opts into the MSVC STL defaults:
+// 2 in Debug and 0 in Release.
 // Please note that all other modules (.exe, .dll, .lib) with MS STL calls in your application also need
 // to define exactly the same value of _ITERATOR_DEBUG_LEVEL to be operational after linking.
 //
@@ -22,15 +22,31 @@
 // vcpkg/triplets/x64-windows-meshlib-iterator-debug.cmake does it for our own build.
 //
 #if defined _MSC_VER
-    #if !defined MR_ITERATOR_DEBUG_LEVEL
-        #define MR_ITERATOR_DEBUG_LEVEL 0
-    #endif
-    // no CRT header has fixed the level yet, so this translation unit can still join MeshLib
-    #if !defined _ITERATOR_DEBUG_LEVEL
-        #define _ITERATOR_DEBUG_LEVEL MR_ITERATOR_DEBUG_LEVEL
-    #endif
-    #if _ITERATOR_DEBUG_LEVEL != MR_ITERATOR_DEBUG_LEVEL
-        #error _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib
+    #if defined MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL && MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL
+        // Let the Microsoft STL set its default before checking for incompatible overrides.
+        #include <yvals.h>
+        #ifdef _DEBUG
+            #define MR_EXPECTED_ITERATOR_DEBUG_LEVEL 2
+        #else
+            #define MR_EXPECTED_ITERATOR_DEBUG_LEVEL 0
+        #endif
+        #if !defined MR_ITERATOR_DEBUG_LEVEL
+            #define MR_ITERATOR_DEBUG_LEVEL MR_EXPECTED_ITERATOR_DEBUG_LEVEL
+        #endif
+        #if _ITERATOR_DEBUG_LEVEL != MR_EXPECTED_ITERATOR_DEBUG_LEVEL || MR_ITERATOR_DEBUG_LEVEL != MR_EXPECTED_ITERATOR_DEBUG_LEVEL
+            #error _ITERATOR_DEBUG_LEVEL (or MR_ITERATOR_DEBUG_LEVEL) does not match the value expected for this configuration (2 in Debug builds, 0 otherwise)
+        #endif
+    #else
+        #if !defined MR_ITERATOR_DEBUG_LEVEL
+            #define MR_ITERATOR_DEBUG_LEVEL 0
+        #endif
+        // no CRT header has fixed the level yet, so this translation unit can still join MeshLib
+        #if !defined _ITERATOR_DEBUG_LEVEL
+            #define _ITERATOR_DEBUG_LEVEL MR_ITERATOR_DEBUG_LEVEL
+        #endif
+        #if _ITERATOR_DEBUG_LEVEL != MR_ITERATOR_DEBUG_LEVEL
+            #error _ITERATOR_DEBUG_LEVEL is inconsistent with MeshLib
+        #endif
     #endif
 #endif
 

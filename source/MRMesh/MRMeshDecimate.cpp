@@ -124,9 +124,11 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
-    /// returns false if the edge is not flippable, or if in a parallel part its flip would connect a vertex from bdVerts, which can be shared with another part;
-    /// bdVerts also has the vertices fixed for other reasons (holes, region boundary, settings.bdVerts): the flips towards them are safe,
-    /// but they are postponed till the final pass as well, and never happen if decimateBetweenParts = false
+    /// returns false if the edge is not flippable, or if its flip would connect a vertex from bdVerts in one of two cases:
+    /// 1) touchNearBdEdges = false: the flipped edge would touch the boundary, but stay in regionEdges_ and be collapsed later, moving or deleting a boundary vertex;
+    /// 2) in a parallel part, where the vertex can be shared with another part; there bdVerts also has the vertices fixed for other reasons
+    ///    (holes, region boundary, settings.bdVerts): the flips towards them are race-free, but they are postponed till the final pass as well,
+    ///    and never happen if decimateBetweenParts = false
     bool mayFlip_( UndirectedEdgeId ue ) const;
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
@@ -603,7 +605,7 @@ bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
 {
     if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) )
         return false;
-    if ( !parallelPart_ )
+    if ( !parallelPart_ && settings_.touchNearBdEdges )
         return true;
     const EdgeId e = ue;
     const auto & topology = mesh_.topology;

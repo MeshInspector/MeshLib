@@ -690,6 +690,23 @@ TEST( MRMesh, DecimateFixedBoundary )
                     expectFixed( mesh, bdVerts );
                 }
 
+    // an edge flip must not connect a boundary vertex, otherwise the flipped edge is collapsed later, moving or deleting that vertex
+    Mesh noisy = mesh0;
+    std::mt19937 gen( 1 );
+    for ( auto v : noisy.topology.getValidVerts() )
+        if ( !bdVerts.test( v ) )
+            for ( int i = 0; i < 3; ++i )
+                noisy.points[v][i] += 0.6f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    for ( int parts : { 1, 8 } )
+    {
+        SCOPED_TRACE( testing::Message() << "flips, parts " << parts );
+        mesh = noisy;
+        const auto res = decimateMesh( mesh, { .maxError = FLT_MAX, .maxDeletedFaces = mesh0.topology.numValidFaces() * 9 / 10,
+            .touchNearBdEdges = false, .maxAngleChange = PI_F / 3, .subdivideParts = parts } );
+        EXPECT_GT( res.vertsDeleted, 0 );
+        expectFixed( mesh, bdVerts );
+    }
+
     // adjustCollapse does not move a fixed vertex
     mesh = mesh0;
     decimateMesh( mesh, { .maxError = FLT_MAX, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2, .touchBdVerts = false,

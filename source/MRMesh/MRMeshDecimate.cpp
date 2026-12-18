@@ -762,7 +762,7 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
     assert( mesh_.topology.right( e ) );
     // if the edges touching the boundary cannot be collapsed or flipped, then the same is true for the edge that touches the boundary after its flip;
     // otherwise it would be collapsed later, moving or deleting a boundary vertex
-    if ( !settings_.touchNearBdEdges && ( pBdVerts_->test( mesh_.topology.org( e ) ) || pBdVerts_->test( mesh_.topology.dest( e ) ) ) )
+    if ( !settings_.touchNearBdEdges && ( pBdVerts_->uncheckedTest( mesh_.topology.org( e ) ) || pBdVerts_->uncheckedTest( mesh_.topology.dest( e ) ) ) )
     {
         regionEdges_.reset( ue );
         // the main flipped edge is out of the queue already, but its twin can be there
@@ -1242,7 +1242,7 @@ DecimateResult MeshDecimator::run()
         if ( !validInQueue_.uncheckedTest( ue ) )
         {
             // edge has been deleted by this moment, or excluded from regionEdges_ after its flip
-            assert( mesh_.topology.isLoneEdge( ue ) || ( !regionEdges_.empty() && !regionEdges_.test( ue ) ) );
+            assert( mesh_.topology.isLoneEdge( ue ) || ( !regionEdges_.empty() && !regionEdges_.uncheckedTest( ue ) ) );
             queue_.pop( path );
             continue;
         }

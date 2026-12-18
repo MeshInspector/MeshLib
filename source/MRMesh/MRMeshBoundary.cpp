@@ -1,6 +1,7 @@
 #include "MRMeshBoundary.h"
 #include "MRMesh.h"
 #include "MREdgeIterator.h"
+#include "MRVector.h"
 #include "MRTriMath.h"
 #include "MRTimer.h"
 #include <algorithm>
@@ -69,7 +70,7 @@ bool sameBoundary( const Mesh & a, const Mesh & b )
     using Segm = std::array<float, 6>;
     auto getSegms = []( const Mesh & m )
     {
-        std::vector<Segm> res;
+        Vector<Segm> res;
         for ( EdgeId e : undirectedEdges( m.topology ) )
         {
             const bool hasLeft = m.topology.left( e ).valid();
@@ -81,7 +82,7 @@ bool sameBoundary( const Mesh & a, const Mesh & b )
             const auto d = m.destPnt( e );
             res.push_back( { o.x, o.y, o.z, d.x, d.y, d.z } );
         }
-        std::sort( res.begin(), res.end() );
+        std::sort( begin( res ), end( res ) );
         return res;
     };
 

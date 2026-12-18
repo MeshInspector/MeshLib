@@ -55,4 +55,33 @@ TEST( MRMesh, QuadraticFormSumZeros )
     EXPECT_EQ( q2.c, 0 );
 }
 
+TEST( MRMesh, QuadraticFormSumMinValue )
+{
+    for ( int k = 0; k < 50; ++k )
+    {
+        const auto rot = Matrix3f::rotation( Vector3f( 1, 2, 3 + 0.1f * k ).normalized(), 0.37f * k );
+        const auto x0 = Vector3f( 12.3f, -45.6f, 78.9f ) + float( k ) * Vector3f( 1, 1, 1 );
+        const auto x1 = x0 + rot * Vector3f( 1, 0.5f, 0.2f );
+
+        QuadraticForm3f q0, q1;
+        EXPECT_EQ( sumMinValue( q0, x0, q1, x1 ), 0 ); // zero forms
+
+        // two parallel planes: the minimum is in the middle, 0.1 from each of them
+        q0.addDistToPlane( rot * Vector3f( 0, 0, 1 ) );
+        q1.addDistToPlane( rot * Vector3f( 0, 0, 1 ) );
+        EXPECT_NEAR( sumMinValue( q0, x0, q1, x1 ), 0.02f, 1e-5f );
+
+        // not-degenerate forms
+        q0.addDistToPlane( rot * Vector3f( 0.6f, 0, 0.8f ) );
+        q0.addDistToOrigin( 0.01f );
+        q0.c = 0.5f;
+        q1.addDistToLine( rot * Vector3f( 0, 0.6f, 0.8f ) );
+        q1.addDistToOrigin( 0.02f );
+        q1.c = 0.25f;
+        const auto c = sum( q0, x0, q1, x1 ).first.c;
+        EXPECT_GT( c, 0.76f ); // the minimum is not only q0.c + q1.c
+        EXPECT_NEAR( sumMinValue( q0, x0, q1, x1 ), c, 1e-5f );
+    }
+}
+
 } //namespace MR

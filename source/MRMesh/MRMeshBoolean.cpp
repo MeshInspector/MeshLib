@@ -206,6 +206,15 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     if ( mesh.topology.numValidFaces() != numFaces )
         mesh.invalidateCaches(); // the search tree of the input
 
+    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours
+    // cross there: all but one edge of every multiple edge are split, and the cut sorts by the triangles of the split mesh, kept in a copy
+    FaceHashMap split2Old;
+    const auto multipleEdges = findMultipleEdges( mesh.topology ).value();
+    fixMultipleEdges( mesh, multipleEdges, outNew2Old ? &split2Old : nullptr );
+    std::optional<Mesh> splitMesh;
+    if ( !multipleEdges.empty() )
+        splitMesh = mesh;
+
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
@@ -318,7 +327,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     }
 
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices
-    const SortIntersectionsData sortData{ inMesh, contours, converters.toInt, nullptr, 0, false };
+    const SortIntersectionsData sortData{ splitMesh ? *splitMesh : inMesh, contours, converters.toInt, nullptr, 0, false };
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
@@ -416,6 +425,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     if ( outNew2Old )
     {
         new2Old.resize( mesh.topology.faceSize() );
+        if ( !split2Old.empty() )
+            ParallelFor( new2Old, [&] ( FaceId f ) { new2Old[f] = getAt( split2Old, new2Old[f], new2Old[f] ); } );
         *outNew2Old = std::move( new2Old );
     }
     return mesh;

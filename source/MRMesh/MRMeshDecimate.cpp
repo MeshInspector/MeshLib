@@ -124,11 +124,9 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
-    /// returns false if the edge is not flippable, or if its flip would connect a vertex from bdVerts in one of two cases:
-    /// 1) touchNearBdEdges = false: the flipped edge would touch the boundary, but stay in regionEdges_ and be collapsed later, moving or deleting a boundary vertex;
-    /// 2) in a parallel part, where the vertex can be shared with another part; there bdVerts also has the vertices fixed for other reasons
-    ///    (holes, region boundary, settings.bdVerts): the flips towards them are race-free, but they are postponed till the final pass as well,
-    ///    and never happen if decimateBetweenParts = false
+    /// returns false if the edge is not flippable, or if in a parallel part its flip would connect a vertex from bdVerts, which can be shared with another part;
+    /// bdVerts also has the vertices fixed for other reasons (holes, region boundary, settings.bdVerts): the flips towards them are race-free,
+    /// but they are postponed till the final pass as well, and never happen if decimateBetweenParts = false
     bool mayFlip_( UndirectedEdgeId ue ) const;
     QuadraticForm3f collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const;
     std::optional<QueueElement> computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
@@ -605,7 +603,7 @@ bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
 {
     if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) )
         return false;
-    if ( !parallelPart_ && settings_.touchNearBdEdges )
+    if ( !parallelPart_ )
         return true;
     const EdgeId e = ue;
     const auto & topology = mesh_.topology;
@@ -758,6 +756,15 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
     mesh_.topology.flipEdge( e );
     assert( mesh_.topology.left( e ) );
     assert( mesh_.topology.right( e ) );
+    // if the edges touching the boundary cannot be collapsed or flipped, then the same is true for the edge that touches the boundary after its flip;
+    // otherwise it would be collapsed later, moving or deleting a boundary vertex
+    if ( !settings_.touchNearBdEdges && ( pBdVerts_->test( mesh_.topology.org( e ) ) || pBdVerts_->test( mesh_.topology.dest( e ) ) ) )
+    {
+        regionEdges_.reset( ue );
+        // the main flipped edge is out of the queue already, but its twin can be there
+        if ( validInQueue_.test_set( ue, false ) && outdated_.test_set( ue, false ) )
+            --numOutdated_;
+    }
     addInQueueIfMissing_( e.undirected() );
     for ( auto oe : orgRing0( mesh_.topology, e ) )
         addInQueueIfMissing_( oe.undirected() );
@@ -1226,8 +1233,8 @@ DecimateResult MeshDecimator::run()
 
         if ( !validInQueue_.test( ue ) )
         {
-            // edge has been deleted by this moment
-            assert( mesh_.topology.isLoneEdge( ue ) );
+            // edge has been deleted by this moment, or excluded from regionEdges_ after its flip
+            assert( mesh_.topology.isLoneEdge( ue ) || ( !regionEdges_.empty() && !regionEdges_.test( ue ) ) );
             queue_.pop( path );
             continue;
         }

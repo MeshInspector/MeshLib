@@ -690,7 +690,7 @@ TEST( MRMesh, DecimateFixedBoundary )
                     expectFixed( mesh, bdVerts );
                 }
 
-    // an edge flip must not connect a boundary vertex, otherwise the flipped edge is collapsed later, moving or deleting that vertex
+    // an edge that touches the boundary after its flip must not be collapsed later, moving or deleting a boundary vertex
     Mesh noisy = mesh0;
     std::mt19937 gen( 1 );
     for ( auto v : noisy.topology.getValidVerts() )

@@ -1263,7 +1263,6 @@ TEST( MRMesh, BooleanChainGivenConverters )
     EXPECT_FALSE( res.valid() );
 }
 
-
 // all booleans of uniteManyMeshes round to one integer grid, so a vertex far from all cuts is rounded once
 TEST( MRMesh, UniteManyMeshesOneGrid )
 {

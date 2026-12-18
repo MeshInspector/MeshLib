@@ -652,7 +652,8 @@ TEST( MRMesh, SelfBooleanTwinTriangles )
             expectSelfBooleanFaceMap( mesh, *res, new2Old );
             EXPECT_EQ( res->topology.numValidFaces(), 12 );
             EXPECT_EQ( res->topology.findNumHoles(), 0 );
-            EXPECT_NEAR( res->volume(), ( flip ? -8. : 8. ) * zScale, 1e-6 * 8 * zScale );
+            // rounding of z = +-zScale to the integer grid of the mesh box (step 2^-27) changes the volume by up to 3e-8
+            EXPECT_NEAR( res->volume(), ( flip ? -8. : 8. ) * zScale, 1e-5 * 8 * zScale );
         }
     }
 }

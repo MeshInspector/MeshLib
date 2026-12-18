@@ -102,66 +102,44 @@ int duplicateMultiHoleVertices( Mesh & mesh )
 Expected<std::vector<MultipleEdge>> findMultipleEdges( const MeshTopology& topology, ProgressCallback cb )
 {
     MR_TIMER;
-    tbb::enumerable_thread_specific<std::vector<MultipleEdge>> threadData;
-    const VertId lastValidVert = topology.lastValidVert();
-
-    auto mainThreadId = std::this_thread::get_id();
-    std::atomic<bool> keepGoing{ true };
-    std::atomic<size_t> numDone{ 0 };
-    tbb::parallel_for( tbb::blocked_range<size_t>( size_t{ 0 },  size_t( lastValidVert ) + 1 ), [&] ( const tbb::blocked_range<size_t>& range )
+    tbb::enumerable_thread_specific<Vector<MultipleEdge>> threadData;
+    if ( !BitSetParallelFor( topology.getValidVerts(), threadData, [&] ( VertId v, Vector<MultipleEdge>& tls )
     {
-        auto & tls = threadData.local();
-        std::vector<VertId> neis;
-        for ( VertId v = VertId( range.begin() ); v < VertId( range.end() ); ++v )
+        // the greater neighbors on the stack until the first repeated one
+        constexpr int cap = 32;
+        VertId buf[cap];
+        int n = 0;
+        bool repeated = false; // or too many to tell
+        for ( auto e : orgRing( topology, v ) )
         {
-            if ( cb && !keepGoing.load( std::memory_order_relaxed ) )
-                break;
-
-            if ( !topology.hasVert( v ) )
+            const auto nv = topology.dest( e );
+            if ( nv <= v )
                 continue;
-            neis.clear();
-            for ( auto e : orgRing( topology, v ) )
+            if ( n == cap || std::find( buf, buf + n, nv ) != buf + n )
             {
-                auto nv = topology.dest( e );
-                if ( nv > v )
-                    neis.push_back( nv );
+                repeated = true;
+                break;
             }
-            std::sort( neis.begin(), neis.end() );
-            auto it = neis.begin();
-            for (;;)
-            {
-                it = std::adjacent_find( it, neis.end() );
-                if ( it == neis.end() )
-                    break;
-                auto nv = *it;
-                tls.emplace_back( v, nv );
-                assert( nv == *( it + 1 ) );
-                ++++it;
-                while ( it != neis.end() && *it == nv )
-                    ++it;
-                if ( it == neis.end() )
-                    break;
-            }
+            buf[n++] = nv;
         }
-
-        if ( cb )
-            numDone += range.size();
-
-        if ( cb && std::this_thread::get_id() == mainThreadId )
-        {
-            if ( !cb( float( numDone ) / float( lastValidVert + 1 ) ) )
-                keepGoing.store( false, std::memory_order_relaxed );
-        }
-    } );
-
-    if ( !keepGoing.load( std::memory_order_relaxed ) || ( cb && !cb( 1.0f ) ) )
+        if ( !repeated )
+            return;
+        Vector<VertId> neis;
+        for ( auto e : orgRing( topology, v ) )
+            if ( auto nv = topology.dest( e ); nv > v )
+                neis.push_back( nv );
+        std::sort( neis.begin(), neis.end() );
+        for ( size_t i = 1; i < neis.size(); ++i )
+            if ( neis[i] == neis[i - 1] && ( i < 2 || neis[i] != neis[i - 2] ) )
+                tls.emplace_back( v, neis[i] );
+    }, cb ) )
         return unexpectedOperationCanceled();
 
     std::vector<MultipleEdge> res;
     for ( const auto & ns : threadData )
         res.insert( res.end(), ns.begin(), ns.end() );
     // sort the result to make it independent of mesh distribution among threads
-    std::sort( res.begin(), res.end() );
+    tbb::parallel_sort( res.begin(), res.end() );
 
     return res;
 }

@@ -157,7 +157,8 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
 /// then all edges but one of every multiple edge are split at their middles (see fixMultipleEdges)
 /// this function is experimental and likely to change signature and/or behavior in future 
 /// \param new2Old optional output, set on success: for every valid face of the result, the face of the input mesh that it is or is a part of;
-/// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces
+/// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces,
+/// or of those split at the multiple edges, which keep their ids for one part
 MRMESH_API Expected<Mesh> selfBoolean( const Mesh& mesh, FaceMap* new2Old = nullptr );
 
 /// returns intersection contours of given meshes

@@ -13,6 +13,7 @@
 #include <MRMesh/MRMeshCollide.h>
 #include <MRMesh/MRMeshCollidePrecise.h>
 #include <MRMesh/MRMeshFixer.h>
+#include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRIntersectionContour.h>
 #include <MRMesh/MRAABBTree.h>
@@ -452,12 +453,21 @@ TEST( MRMesh, BooleanPreCutExactCut )
 static void expectSelfBooleanFaceMap( const Mesh& mesh, const Mesh& res, const FaceMap& new2Old )
 {
     ASSERT_EQ( new2Old.size(), res.topology.faceSize() );
+    // the faces of the multiple edges, which selfBoolean may split, keeping the id of a face for one of its parts
+    FaceBitSet split( mesh.topology.faceSize() );
+    const auto multipleEdges = findMultipleEdges( mesh.topology ).value();
+    for ( const auto& [u, v] : multipleEdges )
+        for ( auto e : orgRing( mesh.topology, u ) )
+            if ( mesh.topology.dest( e ) == v )
+                for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
+                    if ( f )
+                        split.set( f );
     Vector<double, FaceId> partsArea( mesh.topology.faceSize(), 0. );
     for ( auto f : res.topology.getValidFaces() )
     {
         const auto old = new2Old[f];
         ASSERT_TRUE( mesh.topology.hasFace( old ) );
-        EXPECT_TRUE( f < mesh.topology.faceSize() ? old == f : !res.topology.hasFace( old ) );
+        EXPECT_TRUE( f < mesh.topology.faceSize() ? old == f : !res.topology.hasFace( old ) || split.test( old ) );
         partsArea[old] += res.area( f );
     }
     for ( auto f : mesh.topology.getValidFaces() )
@@ -758,6 +768,39 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
     ASSERT_TRUE( res.has_value() ) << res.error();
     EXPECT_TRUE( res->topology.checkValidity() );
     EXPECT_EQ( res->topology.findNumHoles(), 0 );
+}
+
+// two tetrahedra on the segment 0_v-1_v, joined crosswise along it into one closed sheet: each of its two edges there has a face of both,
+// and the small tetrahedron is in the dihedral angle of the big one, so the sheets cross along the double edge, where the search sees
+// no crossing until selfBoolean splits one of the edges; also with a slab crossing the double edge, where the contours of the slab
+// with both sheets cross
+TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
+{
+    auto at = [] ( float degrees, float r ) { return Vector3f( r * std::cos( degrees * PI_F / 180 ), r * std::sin( degrees * PI_F / 180 ), 1.f ); };
+    const Mesh tetrahedra = Mesh::fromTriangles( { { 0, 0, 0 }, { 0, 0, 2 }, at( 0, 1 ), at( 40, 0.3f ), at( 80, 0.3f ), at( 120, 1 ) },
+        { { 0_v, 2_v, 1_v }, { 1_v, 4_v, 0_v }, { 0_v, 3_v, 1_v }, { 1_v, 5_v, 0_v }, { 0_v, 5_v, 2_v }, { 1_v, 2_v, 5_v }, { 0_v, 4_v, 3_v }, { 1_v, 3_v, 4_v } } );
+    ASSERT_EQ( findMultipleEdges( tetrahedra.topology )->size(), 1 );
+    Mesh pierced = tetrahedra;
+    pierced.addMesh( makeCube( Vector3f( 2.f, 2.f, 0.2f ), Vector3f( -1.f, -1.f, 0.6f ) ) );
+    for ( const Mesh& mesh : { tetrahedra, pierced } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
+    // the tetrahedra apart: 0.3^2 * sin( 40 degrees ) / 3 and sqrt( 3 ) / 6
+    const auto res = selfBoolean( tetrahedra );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    std::vector<double> volumes;
+    for ( const auto& component : MeshComponents::getAllComponents( *res ) )
+        volumes.push_back( res->volume( &component ) );
+    std::sort( volumes.begin(), volumes.end() );
+    ASSERT_EQ( volumes.size(), 2 );
+    EXPECT_NEAR( volumes[0], 0.03 * std::sin( 40 * PI / 180 ), 1e-6 );
+    EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:

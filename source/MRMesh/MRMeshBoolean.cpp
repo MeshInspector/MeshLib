@@ -216,6 +216,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
+    if ( contours.empty() && !intersections.empty() )
+        return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
     // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
     assert( contours.size() % 2 == 0 );
 #ifndef NDEBUG

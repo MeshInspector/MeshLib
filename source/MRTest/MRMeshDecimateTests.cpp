@@ -170,6 +170,24 @@ TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
     }
 }
 
+// an empty edgesToCollapse permits no collapses
+TEST( MRMesh, MeshDecimateEmptyEdgesToCollapse )
+{
+    const auto torus = makeTorus( 1, 0.3f, 64, 32 );
+    for ( int parts : { 1, 8 } )
+    {
+        for ( size_t size : { size_t( 0 ), torus.topology.undirectedEdgeSize() } )
+        {
+            UndirectedEdgeBitSet edgesToCollapse( size );
+            auto mesh = torus;
+            const auto res = decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 3000, .edgesToCollapse = &edgesToCollapse, .subdivideParts = parts } );
+            EXPECT_EQ( res.vertsDeleted, 0 );
+            EXPECT_FALSE( res.cancelled );
+            EXPECT_TRUE( mesh == torus );
+        }
+    }
+}
+
 // the bit sets can be shorter than the number of edges in the mesh
 TEST( MRMesh, MeshDecimateShortEdgeSets )
 {

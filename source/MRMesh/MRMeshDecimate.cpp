@@ -1956,6 +1956,13 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
         return res;
 #endif
 
+    if ( settings.edgesToCollapse && settings.edgesToCollapse->none() )
+    {
+        // no edge can be collapsed; and an empty edgesToCollapse would become an empty regionEdges_, which means all edges
+        res.cancelled = false;
+        return res;
+    }
+
     // a set bit of a deleted edge can move to any remaining edge, and the sets cannot be resized then, since parallel parts share them
     for ( auto edges : { settings.notFlippable, settings.edgesToCollapse } )
         if ( edges && edges->size() < mesh.topology.undirectedEdgeSize() && edges->any() )

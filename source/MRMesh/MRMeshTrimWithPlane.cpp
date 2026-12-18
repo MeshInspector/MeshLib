@@ -6,6 +6,7 @@
 #include "MRRingIterator.h"
 #include "MRRegionBoundary.h"
 #include "MRTimer.h"
+#include <cfloat>
 
 namespace MR
 {
@@ -59,7 +60,7 @@ FaceBitSet subdivideWithPlane( Mesh & mesh, const Plane3f & plane, FaceHashMap *
             positiveFaces.set( f );
     } );
 
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const VertId firstNewVert( mesh.topology.vertSize() );
     auto isNewVert = [firstNewVert]( VertId v )
         { return v >= firstNewVert; };
@@ -81,12 +82,16 @@ FaceBitSet subdivideWithPlane( Mesh & mesh, const Plane3f & plane, FaceHashMap *
             std::swap(  o,  d );
         }
         assert( o > 0 && d < 0 );
-        if ( o <= eps )
+        // a vertex within float noise of the plane is moved on it even for eps = 0:
+        // a split point there would round to (almost) the same coordinates and give a degenerate cut contour
+        auto tol = [eps]( const Vector3f& p )
+            { return std::max( eps, 8 * FLT_EPSILON * std::max( { std::abs( p.x ), std::abs( p.y ), std::abs( p.z ) } ) ); };
+        if ( o <= tol( po ) )
         {
             // project existing positive vertex on plane if it was close
             mesh.points[vo] = plane.project( mesh.points[vo] );
         }
-        else if ( d >= -eps )
+        else if ( d >= -tol( pd ) )
         {
             // project existing negative vertex on plane if it was close
             mesh.points[vd] = plane.project( mesh.points[vd] );
@@ -148,7 +153,7 @@ void trimWithPlane( Mesh& mesh, const Plane3f & plane, std::vector<EdgeLoop> * o
 void trimWithPlane( Mesh& mesh, const TrimWithPlaneParams& params, const TrimOptionalOutput& optOut )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const auto posFaces = subdivideWithPlane( mesh, params.plane, optOut.new2Old, params.eps, params.onEdgeSplitCallback );
     if ( optOut.outCutEdges )
         *optOut.outCutEdges = findRegionBoundaryUndirectedEdgesInsideMesh( mesh.topology, posFaces );

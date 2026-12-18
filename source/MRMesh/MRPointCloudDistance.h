@@ -11,7 +11,7 @@ namespace MR
  * \param rigidB2A rigid transformation from B-cloud space to A-cloud space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq
  */
-[[nodiscard]] MRMESH_API float findMaxDistanceSqOneWay( const PointCloud& a, const PointCloud& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(pointCloud) [[nodiscard]] MRMESH_API float findMaxDistanceSqOneWay( const PointCloud& a, const PointCloud& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 /**
  * \brief returns the squared Hausdorff distance between two point clouds, that is
@@ -19,6 +19,6 @@ namespace MR
  * \param rigidB2A rigid transformation from B-cloud space to A-cloud space, nullptr considered as identity transformation
  * \param maxDistanceSq upper limit on the positive distance in question, if the real distance is larger than the function exists returning maxDistanceSq
  */
-[[nodiscard]] MRMESH_API float findMaxDistanceSq( const PointCloud& a, const PointCloud& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
+MR_BIND_OVERLOAD_SUFFIX(pointCloud) [[nodiscard]] MRMESH_API float findMaxDistanceSq( const PointCloud& a, const PointCloud& b, const AffineXf3f* rigidB2A = nullptr, float maxDistanceSq = FLT_MAX );
 
 } // namespace MR

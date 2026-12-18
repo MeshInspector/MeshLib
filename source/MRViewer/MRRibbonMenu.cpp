@@ -42,6 +42,7 @@
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTimer.h>
+#include <MRMesh/MRVector.h>
 #include <MRPch/MRJson.h>
 #include <MRPch/MRSpdlog.h>
 #include <MRPch/MRWasm.h>
@@ -149,6 +150,8 @@ void RibbonMenu::drawAdditionalWindows()
         drawActiveBlockingDialog_();
         drawActiveNonBlockingDialogs_();
     }
+    else if ( menuUIConfig_.alwaysDrawProgressBar )
+        ProgressBar::setup(); // the top panel sets it up otherwise
 
     if ( cShowTopPanel && menuUIConfig_.drawToolbar )
     {
@@ -167,6 +170,8 @@ void RibbonMenu::drawAdditionalWindows()
 
     if ( cShowAny )
         draw_helpers();
+    else if ( menuUIConfig_.alwaysDrawModalMessages )
+        drawModalMessage_(); // draw_helpers draws it otherwise
 
     if ( menuUIConfig_.drawNotifications )
         drawNotifications_();
@@ -679,7 +684,7 @@ void RibbonMenu::drawHeaderPannel_()
         ImGui::ItemAdd( tabRect, tabId );
         bool hovered, held;
         bool pressed = ImGui::ButtonBehavior( tabRect, tabId, &hovered, &held );
-        pressed = UI::TestEngine::createButton( tabStr ) || pressed; // Must not short-circuit.
+        pressed = UI::TestEngine::createButton( tabStr, { .caption = translatedTabStr == tabStr ? std::string_view{} : translatedTabStr } ) || pressed; // Must not short-circuit.
         if ( pressed )
             changeTab_( i );
 
@@ -1204,12 +1209,12 @@ bool RibbonMenu::drawSelectSubtreeButton( const std::vector<std::shared_ptr<Obje
     {
         for ( auto selectedObject : selected )
         {
-            std::stack<std::shared_ptr<Object>> objects;
-            objects.push( selectedObject );
+            Vector<std::shared_ptr<Object>> objects;
+            objects.push_back( selectedObject );
             while ( !objects.empty() )
             {
-                auto object = objects.top();
-                objects.pop();
+                auto object = objects.back();
+                objects.pop_back();
 
                 if ( !object )
                     continue;
@@ -1219,7 +1224,7 @@ bool RibbonMenu::drawSelectSubtreeButton( const std::vector<std::shared_ptr<Obje
                     object->setGlobalVisibility( true );
 
                 for ( auto child : object->children() )
-                    objects.push( child );
+                    objects.push_back( child );
             }
         }
         someChanges = true;
@@ -2011,7 +2016,6 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
     ImGui::Text( "%s", _tr( "Transform Data" ) );
     semiBoldFont.popFont();
 
-#if !defined( __EMSCRIPTEN__ )
     if ( UI::button( _tr( "Copy" ), /*active=*/allSame, Vector2f( buttonSize, 0 ) ) )
     {
         Json::Value root;
@@ -2021,8 +2025,13 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
             spdlog::warn( res.error() );
         ImGui::CloseCurrentPopup();
     }
+#ifdef __EMSCRIPTEN__
+    // the browser gives its clipboard to the page only on Ctrl/Cmd+V, so that key pastes here
+    const bool pasteKey = ImGui::IsKeyChordPressed( UI::getImGuiModPrimaryCtrl() | ImGuiKey_V );
+#else
+    const bool pasteKey = false;
 #endif
-    if ( ImGui::IsWindowAppearing() )
+    if ( ImGui::IsWindowAppearing() || pasteKey )
     {
         if ( auto text = GetClipboardText() )
             transformClipboardText_ = *text;
@@ -2036,7 +2045,7 @@ bool RibbonMenu::drawTransformContextMenu_( const std::vector<std::shared_ptr<Ob
         {
             if ( auto tr = deserializeTransform( *root ) )
             {
-                if ( UI::button( _tr( "Paste" ), Vector2f( buttonSize, 0 ) ) )
+                if ( UI::button( _tr( "Paste" ), Vector2f( buttonSize, 0 ) ) || pasteKey )
                 {
                     applyXfToAll( tr->xf, _t( "Paste Transform" ) );
                     uniformScale_ = tr->uniformScale;

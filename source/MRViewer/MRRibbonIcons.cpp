@@ -13,6 +13,13 @@
 #include "MRPch/MRSpdlog.h"
 
 #include "MRIOExtras/MRPng.h"
+#include "MRIOExtras/MRSvg.h"
+
+#include <fstream>
+
+#if !defined( MRIOEXTRAS_NO_XML ) && !defined( MRIOEXTRAS_NO_FREETYPE )
+#define MR_SVG_ICONS
+#endif
 
 namespace MR
 {
@@ -26,12 +33,22 @@ struct MemoryStreamBuf : std::streambuf
     MemoryStreamBuf( std::vector<char>& data ) { setg( data.data(), data.data(), data.data() + data.size() ); }
 };
 
-bool isPng( const std::filesystem::path& file )
+// lower-case extension of an icon file: ".png" or ".svg" for the files to load
+std::string iconExtension( const std::filesystem::path& file )
 {
-    auto ext = file.extension().u8string();
+    auto ext = utf8string( file.extension() );
     for ( auto& c : ext )
         c = ( char )tolower( c );
-    return ext == u8".png";
+#ifndef MR_SVG_ICONS
+    if ( ext == ".svg" )
+    {
+        static bool warned = false;
+        if ( !std::exchange( warned, true ) )
+            spdlog::warn( "SVG icons are skipped: this build cannot rasterize SVG" );
+        return {};
+    }
+#endif
+    return ext;
 }
 
 } // anonymous namespace
@@ -64,36 +81,40 @@ const ImGuiImage* RibbonIcons::findByName( const std::string& name, float width,
     auto& data = instance.data_[size_t(iconType)];
     if ( !data.loaded )
         instance.load_( iconType );
-    const auto& map = data.map;
-    auto iconsIt = map.find( name );
-    if ( iconsIt == map.end() )
+    auto iconsIt = data.map.find( name );
+    if ( iconsIt == data.map.end() )
         return nullptr;
-    return instance.findRequiredSize_( iconsIt->second, width, colorType, iconType );
+    const auto* png = findRequiredSize_( iconsIt->second.png, width, colorType );
+#ifdef MR_SVG_ICONS
+    // an SVG drawing rasterized at the rounded width is preferred over upscaling a PNG
+    const int px = int( std::lround( width ) );
+    if ( png && png->getImageWidth() >= px && png->getImageWidth() <= 1.05f * px )
+        return png;
+    if ( const auto* svg = instance.findSvg_( iconsIt->second, name, px, colorType, iconType ) )
+        return svg;
+#endif
+    return png;
 }
 
 RibbonIcons::RibbonIcons()
 {
     data_[size_t( IconType::RibbonItemIcon )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "icons",
-        std::make_pair( Sizes::X0_5, Sizes::X3 ),
+        "icons",
         IconTypeData::AvailableColor::White | IconTypeData::AvailableColor::Colored,
     };
 
     data_[size_t( IconType::ObjectTypeIcon )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "object_icons",
-        std::make_pair( Sizes::X1, Sizes::X3 ),
+        "object_icons",
         IconTypeData::AvailableColor::White,
     };
 
     data_[size_t( IconType::IndependentIcons )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "independent_icons",
-        std::make_pair( Sizes::X1, Sizes::X3 ),
+        "independent_icons",
         IconTypeData::AvailableColor::White,
     };
 
     data_[size_t( IconType::Logos )] = {
-        SystemPath::getResourcesDirectory() / "resource" / "logos",
-        std::make_pair( Sizes::X1, Sizes::X3 ),
+        "logos",
         IconTypeData::AvailableColor::Colored,
     };
 }
@@ -117,13 +138,11 @@ const char* RibbonIcons::sizeSubFolder_( Sizes sz )
     return folders[int( sz )];
 }
 
-const ImGuiImage* RibbonIcons::findRequiredSize_( const SizedIcons& icons, float width, ColorType colorType, IconType iconType ) const
+const ImGuiImage* RibbonIcons::findRequiredSize_( const SizedIcons& icons, float width, ColorType colorType )
 {
-    const auto& curData = data_[size_t( iconType )];
-
     int maxSize = -1;
     const ImGuiImage* maxIcon{ nullptr };
-    for ( int i = int( curData.minMaxSizes.first ); i <= int( curData.minMaxSizes.second ); ++i )
+    for ( int i = 0; i < int( Sizes::Count ); ++i )
     {
         const auto& icon = colorType == ColorType::White ? icons[i].white : icons[i].colored;
         if ( !icon )
@@ -139,6 +158,41 @@ const ImGuiImage* RibbonIcons::findRequiredSize_( const SizedIcons& icons, float
     }
     return maxIcon;
 }
+
+#ifdef MR_SVG_ICONS
+const ImGuiImage* RibbonIcons::findSvg_( IconSet& icons, const std::string& name, int px, ColorType colorType, IconType iconType )
+{
+    // the drawing with the design size nearest to the width by ratio, since its pixel-aligned edges blur the more it is scaled;
+    // the design sizes are those of ribbon item icons for every type, though PNGs of other types have other pixel sizes in the same folders
+    constexpr std::array<int, size_t( Sizes::Count )> designSizes = { 16, 24, 32, 96 };
+    const auto scaling = [px] ( int designSize ) { return std::abs( std::log( float( px ) / designSize ) ); };
+    int sz = -1;
+    for ( int i = 0; i < int( Sizes::Count ); ++i )
+        if ( !icons.svg[i].empty() && ( sz < 0 || scaling( designSizes[i] ) < scaling( designSizes[sz] ) ) )
+            sz = i;
+    if ( sz < 0 )
+        return nullptr;
+
+    auto [it, inserted] = icons.svgRasters.try_emplace( px );
+    if ( inserted )
+    {
+        const auto& svg = icons.svg[sz];
+        // a drawing that is not square keeps its aspect ratio at the width
+        const auto size = ImageLoad::getSvgViewBoxSize( svg.data(), svg.size() );
+        const int height = size && size->x != size->y ? std::max( 1, int( std::lround( px * size->y / size->x ) ) ) : px;
+        if ( auto image = ImageLoad::fromSvg( svg.data(), svg.size(), { px, height } ) )
+        {
+            auto textures = makeTextures_( data_[size_t( iconType )], sz, std::move( *image ) );
+            // rasters are drawn at fractional widths too
+            textures.colored.filter = textures.white.filter = FilterType::Linear;
+            it->second = makeIcons_( std::move( textures ) );
+        }
+        else
+            spdlog::warn( "Cannot rasterize icon {} at {} pixels: {}", name, px, image.error() );
+    }
+    return ( colorType == ColorType::White ? it->second.white : it->second.colored ).get();
+}
+#endif
 
 RibbonIcons::Textures RibbonIcons::makeTextures_( const IconTypeData& data, int sz, Image&& image )
 {
@@ -162,7 +216,7 @@ RibbonIcons::Textures RibbonIcons::makeTextures_( const IconTypeData& data, int 
     return res;
 }
 
-void RibbonIcons::addIcon_( IconTypeData& data, int sz, const std::string& name, Textures&& textures )
+RibbonIcons::Icons RibbonIcons::makeIcons_( Textures&& textures )
 {
     Icons icons;
     if ( !textures.colored.pixels.empty() )
@@ -175,7 +229,7 @@ void RibbonIcons::addIcon_( IconTypeData& data, int sz, const std::string& name,
         icons.white = std::make_unique<ImGuiImage>();
         icons.white->update( textures.white );
     }
-    data.map[name][sz] = std::move( icons );
+    return icons;
 }
 
 bool RibbonIcons::loadZips_()
@@ -202,21 +256,36 @@ bool RibbonIcons::loadZips_()
         Textures textures;
     };
     std::vector<ZipIcon> icons;
+    int num = 0;
     for ( const auto& zipPath : zipPaths )
     {
         auto res = decompressZip( zipPath, [&] ( const std::string& path, std::vector<char>&& content ) -> Expected<void>
         {
-            // path is "<icon type folder>/<size folder>/<name>.png"
+            // path is "<icon type folder>/<size folder>/<name>.png" or ".svg"
             const auto parts = split( path, "/" );
-            if ( parts.size() != 3 || !isPng( parts[2] ) )
+            if ( parts.size() != 3 )
+                return {};
+            const auto ext = iconExtension( parts[2] );
+            if ( ext != ".png" && ext != ".svg" )
                 return {};
             for ( auto& data : data_ )
             {
-                if ( utf8string( data.pathDirectory.filename() ) != parts[0] )
+                if ( parts[0] != data.folder )
                     continue;
-                for ( int sz = int( data.minMaxSizes.first ); sz <= int( data.minMaxSizes.second ); ++sz )
-                    if ( parts[1] == sizeSubFolder_( Sizes( sz ) ) )
-                        icons.push_back( { &data, sz, utf8string( std::filesystem::path( parts[2] ).stem() ), std::move( content ) } );
+                for ( int sz = 0; sz < int( Sizes::Count ); ++sz )
+                {
+                    if ( parts[1] != sizeSubFolder_( Sizes( sz ) ) )
+                        continue;
+                    auto name = utf8string( std::filesystem::path( parts[2] ).stem() );
+                    if ( ext == ".png" )
+                        icons.push_back( { &data, sz, std::move( name ), std::move( content ) } );
+                    else
+                    {
+                        // rasterized on first request of each width
+                        data.map[name].svg[sz] = std::move( content );
+                        ++num;
+                    }
+                }
                 break;
             }
             return {};
@@ -234,12 +303,11 @@ bool RibbonIcons::loadZips_()
         if ( auto image = ImageLoad::fromPng( in ) )
             icon.textures = makeTextures_( *icon.data, icon.sz, std::move( *image ) );
     } );
-    int num = 0;
     for ( auto& icon : icons )
     {
         if ( icon.textures.colored.pixels.empty() && icon.textures.white.pixels.empty() )
             continue;
-        addIcon_( *icon.data, icon.sz, icon.name, std::move( icon.textures ) );
+        icon.data->map[icon.name].png[icon.sz] = makeIcons_( std::move( icon.textures ) );
         ++num;
     }
     spdlog::info( "Loaded {} icons from {} icons*.zip in {}", num, zipPaths.size(), utf8string( resourceDir ) );
@@ -262,27 +330,39 @@ void RibbonIcons::load_( IconType type )
     }
     currentData.loaded = true;
 
-    std::filesystem::path path = currentData.pathDirectory;
-    int minSize = static_cast< int >( currentData.minMaxSizes.first );
-    int maxSize = static_cast< int >( currentData.minMaxSizes.second );
+    std::filesystem::path path = SystemPath::getResourcesDirectory() / "resource" / currentData.folder;
 
-    for ( int sz = minSize; sz <= maxSize; ++sz )
+    std::error_code ec;
+    if ( !std::filesystem::is_directory( path, ec ) )
+    {
+        // an application may have no icons of this type at all, e.g. the viewer started from the Python package
+        spdlog::warn( "no icons directory {}", utf8string( path ) );
+        return;
+    }
+
+    for ( int sz = 0; sz < int( Sizes::Count ); ++sz )
     {
         auto dirPath = path / sizeSubFolder_( Sizes( sz ) );
-
-        std::error_code ec;
+        // a type may have no icons of a size, e.g. PNG-only types have only X1 and X3
         if ( !std::filesystem::is_directory( dirPath, ec ) )
-        {
-            spdlog::error( "icons path {} is not directory", utf8string( dirPath ) );
             continue;
-        }
 
         for ( auto entry : Directory{ dirPath, ec } )
         {
-            if ( !entry.is_regular_file( ec ) || !isPng( entry.path() ) )
+            if ( !entry.is_regular_file( ec ) )
                 continue;
-            if ( auto image = ImageLoad::fromPng( entry.path() ) )
-                addIcon_( currentData, sz, utf8string( entry.path().stem() ), makeTextures_( currentData, sz, std::move( *image ) ) );
+            const auto ext = iconExtension( entry.path() );
+            const auto name = utf8string( entry.path().stem() );
+            if ( ext == ".svg" )
+            {
+                std::ifstream in( entry.path(), std::ifstream::binary );
+                currentData.map[name].svg[sz].assign( std::istreambuf_iterator<char>( in ), {} );
+            }
+            else if ( ext == ".png" )
+            {
+                if ( auto image = ImageLoad::fromPng( entry.path() ) )
+                    currentData.map[name].png[sz] = makeIcons_( makeTextures_( currentData, sz, std::move( *image ) ) );
+            }
         }
     }
 }

@@ -66,6 +66,9 @@ struct Quaternion
 
     Quaternion & operator *=( T s ) { a *= s; b *= s; c *= s; d *= s; return * this; }
     Quaternion & operator /=( T s ) { return *this *= ( 1 / s ); }
+
+    [[nodiscard]] friend bool operator ==( const Quaternion & a, const Quaternion & b ) { return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d; }
+    [[nodiscard]] friend bool operator !=( const Quaternion & a, const Quaternion & b ) { return !( a == b ); }
 };
 
 /// \related Quaternion
@@ -180,18 +183,6 @@ Quaternion<T>::operator Matrix3<T>() const
     res.y = Vector3<T>{      2*(b * c + a * d),        a * a + c * c - b * b - d * d,      2*(c * d - a * b)        };
     res.z = Vector3<T>{      2*(b * d - a * c),             2*(c * d + a * b),        a * a + d * d - b * b - c * c };
     return res;
-}
-
-template <typename T>
-[[nodiscard]] inline bool operator ==( const Quaternion<T> & a, const Quaternion<T> & b )
-{
-    return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d;
-}
-
-template <typename T>
-[[nodiscard]] inline bool operator !=( const Quaternion<T> & a, const Quaternion<T> & b )
-{
-    return !( a == b );
 }
 
 template <typename T>

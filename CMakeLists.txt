@@ -48,7 +48,7 @@ option(MESHLIB_BUILD_EXTRA_IO_FORMATS "Build extra IO format support library" ON
 option(MESHLIB_BUILD_MCP "Enable MCP server" ON)
 option(MESHLIB_BUILD_GENERATED_C_BINDINGS "Build C bindings (assuming they are already generated)" OFF)
 option(MESHLIB_BUILD_WASM_MODULE "Build the headless WebAssembly module" OFF)
-option(MESHLIB_BUILD_WASM_DEFINITIONS_ONLY "Emit only the WebAssembly module's TypeScript definitions, leaving MeshLib unlinked" OFF)
+option(MESHLIB_BUILD_JS_BINDINGS "Build the wasm module of the generated JS bindings (Emscripten only, needs the C and JS bindings already generated)" OFF)
 
 option(MESHLIB_BUILD_MRCUDA "Build MRCuda library" ON)
 option(MESHLIB_EXPERIMENTAL_HIP "(experimental) Use HIP toolkit for MRCuda library" OFF)
@@ -225,7 +225,9 @@ else()
   endif()
 endif()
 
-if(MESHLIB_USE_VCPKG)
+include(CMakeDependentOption)
+cmake_dependent_option(MESHLIB_INSTALL_VCPKG_DEPENDENCIES "Install the vcpkg-built dependencies together with MeshLib" ON "MESHLIB_USE_VCPKG" OFF)
+if(MESHLIB_INSTALL_VCPKG_DEPENDENCIES)
   set(VCPKG_TRIPLET_DIR "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
   # headers of private dependencies, not reachable from MeshLib's public headers
   set(VCPKG_PRIVATE_HEADERS
@@ -271,6 +273,15 @@ IF(MESHLIB_BUILD_GENERATED_C_BINDINGS)
 
   # The Cuda is always enabled. Even if we don't want to actually build Cuda, we still need the stubs.
   add_subdirectory(${PROJECT_SOURCE_DIR}/MeshLibC2Cuda ./MeshLibC2Cuda)
+
+  IF(MESHLIB_BUILD_JS_BINDINGS)
+    IF(NOT MR_EMSCRIPTEN)
+      message(FATAL_ERROR "MESHLIB_BUILD_JS_BINDINGS needs an Emscripten build (MR_EMSCRIPTEN=ON).")
+    ENDIF()
+    add_subdirectory(${PROJECT_SOURCE_DIR}/MeshLibJS ./MeshLibJS)
+  ENDIF()
+ELSEIF(MESHLIB_BUILD_JS_BINDINGS)
+  message(FATAL_ERROR "MESHLIB_BUILD_JS_BINDINGS needs MESHLIB_BUILD_GENERATED_C_BINDINGS=ON.")
 ENDIF()
 
 IF(MESHLIB_BUILD_SYMBOLMESH)
@@ -285,7 +296,7 @@ IF(MESHLIB_BUILD_MRVIEWER)
   IF(MR_EMSCRIPTEN)
     include(EmscriptenHelpers)
     mr_emscripten_pack_directory("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets" "/")
-    IF(NOT MR_DISABLE_EMSCRIPTEN_ASYNCIFY)
+    IF(MR_EMSCRIPTEN_ASYNCIFY)
       mr_emscripten_set_async_func_list("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/wasm_async_func_list.txt")
     ENDIF()
   ENDIF()
@@ -373,6 +384,12 @@ install(
 install(
   FILES ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/licenses/THIRD-PARTY-NOTICES.txt
   DESTINATION ${MR_RESOURCES_DIR}
+)
+
+install(
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/MeshLib.spdx.json
+  DESTINATION ${MR_RESOURCES_DIR}
+  OPTIONAL
 )
 
 IF(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

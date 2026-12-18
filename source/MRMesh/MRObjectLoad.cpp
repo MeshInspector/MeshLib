@@ -23,11 +23,13 @@
 #include "MRDirectory.h"
 #include "MRSceneSettings.h"
 #include "MRMeshLoadSettings.h"
+#include "MRTextureColors.h"
 #include "MRZip.h"
 #include "MRVoxels/MRDicom.h"
 #include "MRPch/MRTBB.h"
 #include "MRPch/MRFmt.h"
 #include "MRPch/MRJson.h"
+#include <algorithm>
 
 namespace MR
 {
@@ -152,14 +154,17 @@ Expected<LoadedObject> makeObjectFromMeshFile( const std::filesystem::path& file
     LoadedMeshData data;
     VertNormals normals;
     std::optional<Edges> edges;
+    TriCornerUVCoords triCornerUvCoords;
     MeshLoadSettings settings
     {
         .edges = &edges,
         .colors = &data.vertColors,
         .faceColors = &data.faceColors,
         .uvCoords = &data.uvCoordinates,
+        .triCornerUvCoords = &triCornerUvCoords,
         .normals = returnOnlyMesh ? nullptr : &normals,
         .texture = &data.texture,
+        .solidColor = &data.solidColor,
         .skippedFaceCount = &data.skippedFaceCount,
         .duplicatedVertexCount = &data.duplicatedVertexCount,
         .xf = &data.xf,
@@ -168,6 +173,8 @@ Expected<LoadedObject> makeObjectFromMeshFile( const std::filesystem::path& file
     auto mesh = MeshLoad::fromAnySupportedFormat( file, settings );
     if ( !mesh.has_value() )
         return unexpected( mesh.error() );
+
+    convertTriCornerUVs( *mesh, triCornerUvCoords, data.uvCoordinates, data.vertColors, data.texture );
 
     if ( !mesh->points.empty() && mesh->topology.numValidFaces() <= 0 )
     {
@@ -251,6 +258,25 @@ LoadedObject makeObjectMesh( std::string objName, LoadedMeshData data )
         data.faceColors.clear();
     }
 
+    // colors with zero alpha make the mesh invisible, which looks like a failed import
+    if ( !( hasUV && !data.texture.pixels.empty() ) )
+    {
+        if ( hasVertColors )
+        {
+            const auto& validVerts = data.mesh->topology.getValidVerts();
+            if ( validVerts.any() && std::all_of( begin( validVerts ), end( validVerts ), [&] ( VertId v ) { return data.vertColors[v].a == 0; } ) )
+                warnings += "All vertex colors of the mesh are fully transparent (alpha is zero), so the mesh may be invisible.\n";
+        }
+        else if ( hasFaceColors )
+        {
+            const auto& validFaces = data.mesh->topology.getValidFaces();
+            if ( validFaces.any() && std::all_of( begin( validFaces ), end( validFaces ), [&] ( FaceId f ) { return data.faceColors[f].a == 0; } ) )
+                warnings += "All triangle colors of the mesh are fully transparent (alpha is zero), so the mesh may be invisible.\n";
+        }
+        else if ( data.solidColor && data.solidColor->a == 0 )
+            warnings += "The color of the mesh is fully transparent (alpha is zero), so the mesh may be invisible.\n";
+    }
+
     auto objectMesh = std::make_unique<ObjectMesh>();
     objectMesh->setName( objName );
     objectMesh->setData( std::move( data ) );
@@ -266,6 +292,12 @@ LoadedObject makeObjectMesh( std::string objName, LoadedMeshData data )
         objectMesh->setColoringType( ColoringType::VertsColorMap );
     else if ( hasFaceColors )
         objectMesh->setColoringType( ColoringType::PrimitivesColorMap );
+
+    if ( data.solidColor )
+    {
+        objectMesh->setFrontColor( *data.solidColor, true );
+        objectMesh->setFrontColor( *data.solidColor, false );
+    }
 
     warnings = makeWarningString( data.skippedFaceCount, data.duplicatedVertexCount, int( objectMesh->numHoles() ) ) + warnings;
 

@@ -3,6 +3,7 @@
 #include "MRMacros.h"
 #include "MRMesh/MRUnsigned.h"
 #include "MRMeshFwd.h"
+#include "MRAtan2.h"
 #include "MRConstants.h"
 #include "MRPch/MRBindingMacros.h"
 #include <algorithm>
@@ -87,7 +88,7 @@ struct Vector3
     std::pair<Vector3, Vector3> perpendicular() const MR_REQUIRES_IF_SUPPORTED( std::floating_point<T> );
 
     /// returns this vector transformed by xf if it is
-    Vector3 transformed( const AffineXf3OrPlaceholder<T>* xf ) const MR_REQUIRES_IF_SUPPORTED( std::floating_point<T> )
+    Vector3 transformed( const AffineXf3<T>* xf ) const MR_REQUIRES_IF_SUPPORTED( std::floating_point<T> )
     {
         return xf ? ( *xf )( *this ) : *this;
     }
@@ -226,7 +227,7 @@ inline Vector3<T> div( const Vector3<T>& a, const Vector3<T>& b )
 template <typename T>
 inline T angle( const Vector3<T> & a, const Vector3<T> & b )
 {
-    return std::atan2( cross( a, b ).length(), dot( a, b ) );
+    return MR::atan2( cross( a, b ).length(), dot( a, b ) );
     // this version is slower and less precise
     //return std::acos( std::clamp( dot( a.normalized(), b.normalized() ), T(-1), T(1) ) );
 }

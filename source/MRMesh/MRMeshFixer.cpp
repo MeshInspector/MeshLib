@@ -102,66 +102,54 @@ int duplicateMultiHoleVertices( Mesh & mesh )
 Expected<std::vector<MultipleEdge>> findMultipleEdges( const MeshTopology& topology, ProgressCallback cb )
 {
     MR_TIMER;
-    tbb::enumerable_thread_specific<std::vector<MultipleEdge>> threadData;
-    const VertId lastValidVert = topology.lastValidVert();
-
-    auto mainThreadId = std::this_thread::get_id();
-    std::atomic<bool> keepGoing{ true };
-    std::atomic<size_t> numDone{ 0 };
-    tbb::parallel_for( tbb::blocked_range<size_t>( size_t{ 0 },  size_t( lastValidVert ) + 1 ), [&] ( const tbb::blocked_range<size_t>& range )
+    struct ThreadData
     {
-        auto & tls = threadData.local();
-        std::vector<VertId> neis;
-        for ( VertId v = VertId( range.begin() ); v < VertId( range.end() ); ++v )
+        Vector<MultipleEdge> edges;
+        Vector<VertId> neis; // scratch for a vertex with a repeated neighbor
+    };
+    tbb::enumerable_thread_specific<ThreadData> threadData;
+    if ( !BitSetParallelFor( topology.getValidVerts(), threadData, [&] ( VertId v, ThreadData& tls )
+    {
+        // the greater neighbors on the stack until the first repeated one
+        constexpr int cap = 32;
+        VertId buf[cap];
+        int n = 0;
+        bool repeated = false; // or too many to tell
+        for ( auto e : orgRing( topology, v ) )
         {
-            if ( cb && !keepGoing.load( std::memory_order_relaxed ) )
-                break;
-
-            if ( !topology.hasVert( v ) )
+            const auto nv = topology.dest( e );
+            if ( nv <= v )
                 continue;
-            neis.clear();
-            for ( auto e : orgRing( topology, v ) )
+            if ( n == cap || std::find( buf, buf + n, nv ) != buf + n )
             {
-                auto nv = topology.dest( e );
-                if ( nv > v )
-                    neis.push_back( nv );
+                repeated = true;
+                break;
             }
-            std::sort( neis.begin(), neis.end() );
-            auto it = neis.begin();
-            for (;;)
-            {
-                it = std::adjacent_find( it, neis.end() );
-                if ( it == neis.end() )
-                    break;
-                auto nv = *it;
-                tls.emplace_back( v, nv );
-                assert( nv == *( it + 1 ) );
-                ++++it;
-                while ( it != neis.end() && *it == nv )
-                    ++it;
-                if ( it == neis.end() )
-                    break;
-            }
+            buf[n++] = nv;
         }
-
-        if ( cb )
-            numDone += range.size();
-
-        if ( cb && std::this_thread::get_id() == mainThreadId )
-        {
-            if ( !cb( float( numDone ) / float( lastValidVert + 1 ) ) )
-                keepGoing.store( false, std::memory_order_relaxed );
-        }
-    } );
-
-    if ( !keepGoing.load( std::memory_order_relaxed ) || ( cb && !cb( 1.0f ) ) )
+        if ( !repeated )
+            return;
+        auto & neis = tls.neis;
+        neis.clear();
+        for ( auto e : orgRing( topology, v ) )
+            if ( auto nv = topology.dest( e ); nv > v )
+                neis.push_back( nv );
+        std::sort( neis.begin(), neis.end() );
+        for ( size_t i = 1; i < neis.size(); ++i )
+            if ( neis[i] == neis[i - 1] && ( i < 2 || neis[i] != neis[i - 2] ) )
+                tls.edges.emplace_back( v, neis[i] );
+    }, cb ) )
         return unexpectedOperationCanceled();
 
+    size_t num = 0;
+    for ( const auto & t : threadData )
+        num += t.edges.size();
     std::vector<MultipleEdge> res;
-    for ( const auto & ns : threadData )
-        res.insert( res.end(), ns.begin(), ns.end() );
+    res.reserve( num );
+    for ( const auto & t : threadData )
+        res.insert( res.end(), t.edges.begin(), t.edges.end() );
     // sort the result to make it independent of mesh distribution among threads
-    std::sort( res.begin(), res.end() );
+    tbb::parallel_sort( res.begin(), res.end() );
 
     return res;
 }
@@ -189,7 +177,7 @@ static void splitNotFlippableLongEdges( Mesh& mesh, FaceBitSet& region, Undirect
     float criticalAspectRatio, float shortEdgeLength, const std::function<void( EdgeId e1, EdgeId e, float t )>& onEdgeSplit )
 {
     MR_TIMER;
-    MR_WRITER( mesh );
+    mesh.invalidateCaches();
     const auto shortEdgeLengthSq = sqr( double( shortEdgeLength ) );
     const auto degenerateFaces = findDegenerateFaces( { mesh, &region }, criticalAspectRatio ).value();
     for ( auto f : degenerateFaces )
@@ -305,7 +293,7 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxError = params.maxDeviation,
+        .maxCollapsibleEdgeLen = params.maxDeviation,
         .criticalTriAspectRatio = maxSteps > 1 ? FLT_MAX : params.criticalTriAspectRatio, // no need to bypass checks in decimation if subdivision is on
         .tinyEdgeLength = params.tinyEdgeLength,
         .stabilizer = params.stabilizer,
@@ -482,9 +470,9 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
             {
                 const auto a = refToVert[v0], b = refToVert[v1], c = refToVert[v2];
                 if ( auto uv = attributes.uvCoords )
-                    ( *uv )[v] = res.mtp.bary.interpolate( ( *uv )[a], ( *uv )[b], ( *uv )[c] );
+                    ( *uv )[v] = res.tp.interpolate( ( *uv )[a], ( *uv )[b], ( *uv )[c] );
                 if ( auto colors = attributes.colorMap )
-                    ( *colors )[v] = res.mtp.bary.interpolate( ( *colors )[a], ( *colors )[b], ( *colors )[c] );
+                    ( *colors )[v] = res.tp.interpolate( ( *colors )[a], ( *colors )[b], ( *colors )[c] );
             } );
         }
     }
@@ -608,7 +596,7 @@ void fixMultipleEdges( Mesh & mesh, const std::vector<MultipleEdge> & multipleEd
     if ( multipleEdges.empty() )
         return;
     MR_TIMER;
-    MR_WRITER( mesh )
+    mesh.invalidateCaches();
 
     for ( const auto & mE : multipleEdges )
     {
@@ -731,9 +719,9 @@ EdgeId eliminateDoubleTris( MeshTopology& topology, EdgeId e, FaceBitSet * regio
     const EdgeId en = topology.next( e );
     if ( ex != topology.prev( e.sym() ) || !topology.isLeftTri( e ) || !topology.isLeftTri( e.sym() ) )
         return {};
-    if ( ep == en )
+    if ( ep == en || ( eliminatePillows && !topology.left( en ) && !topology.right( ep ) ) )
     {
-        // a pillow: both triangles have the same three edges, so nothing of them stays
+        // a pillow: both triangles have the same three edges, or no faces beyond both third edges, which merged would have none: nothing stays
         const auto l = topology.left( e ), r = topology.right( e );
         if ( !eliminatePillows || !l || !r )
             return {};

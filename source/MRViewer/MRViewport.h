@@ -29,24 +29,18 @@ namespace MR
 struct SegmEndColors
 {
     Vector4f a, b;
-};
 
-inline bool operator==( const SegmEndColors& a, const SegmEndColors& b )
-{
-    return a.a == b.a && a.b == b.b;
-}
+    friend bool operator==( const SegmEndColors& a, const SegmEndColors& b ) { return a.a == b.a && a.b == b.b; }
+};
 
 // stores points and corresponding colors (sizes of vectors should be the same)
 struct ViewportPointsWithColors
 {
     std::vector<Vector3f> points;
     std::vector<Vector4f> colors;
-};
 
-inline bool operator==( const ViewportPointsWithColors& a, const ViewportPointsWithColors& b )
-{
-    return a.points == b.points && a.colors == b.colors;
-}
+    friend bool operator==( const ViewportPointsWithColors& a, const ViewportPointsWithColors& b ) { return a.points == b.points && a.colors == b.colors; }
+};
 
 inline ImVec2 position( const ViewportRectangle& rect )
 {
@@ -371,8 +365,10 @@ public:
         {
             Static, // scene is always rotated around its center or another manually set point
             DynamicStatic, // scene is rotated around picked point on object, or around center, if miss pick
-            Dynamic // scene is rotated around picked point on object, or around last rotation pivot, if miss pick
-        } rotationMode{ RotationCenterMode::Dynamic };
+            Dynamic, // scene is rotated around picked point on object, or around last rotation pivot, if miss pick
+            DynamicNearest // scene is rotated around picked point on object, or around visible point closest to the cursor on screen, if miss pick,
+                           // or around last rotation pivot, if nothing is visible
+        } rotationMode{ RotationCenterMode::DynamicNearest };
 
         // in Static RotationMode, this world space point is used as rotation pivot
         // if it is not set, scene box center is used instead
@@ -385,7 +381,7 @@ public:
         // this flag allows viewport to be selected by user
         bool selectable{true};
 
-        bool operator==( const Viewport::Parameters& other ) const = default;
+        friend bool operator==( const Viewport::Parameters& a, const Viewport::Parameters& b ) = default;
     };
 
     /// texture drawn over the background color and below the scene
@@ -619,6 +615,8 @@ private:
     /// caller of this function should respect `params_.rotationMode` and `params_.staticRotationPivot`;
     /// the pivot is drawn during rotation, so its change requires redraw
     void setRotationPivot_( const Vector3f& point ) { needRedraw_ |= rotationPivot_ != point; rotationPivot_ = point; }
+    /// finds world point of pickable objects visible in the viewport, which is the closest to the mouse cursor in viewport space
+    std::optional<Vector3f> findVisiblePointClosestToMouse_() const;
     // initializes view matrix based on camera position
     void setupViewMatrix_();
     // returns world space to camera space transformation

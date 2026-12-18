@@ -29,6 +29,7 @@ if __name__ == "__main__":
     parser.add_argument("pot_file", type=Path, help="output .pot file; its stem is the domain name")
     parser.add_argument("input_dir", type=Path, help="directory to scan recursively for .cpp/.h/.hpp")
     parser.add_argument("--package-name", help="value for the Project-Id-Version header field")
+    parser.add_argument("--exclude", type=Path, action="append", default=[], help="directory to skip, can be repeated")
     args = parser.parse_args()
 
     pot_file = args.pot_file
@@ -44,11 +45,15 @@ if __name__ == "__main__":
 
     domain_name = pot_file.stem
 
-    input_files = list(map(str, itertools.chain(
-        input_dir.rglob("*.cpp"),
-        input_dir.rglob("*.h"),
-        input_dir.rglob("*.hpp"),
-    )))
+    excluded = [d.resolve() for d in args.exclude]
+    input_files = [
+        str(f) for f in itertools.chain(
+            input_dir.rglob("*.cpp"),
+            input_dir.rglob("*.h"),
+            input_dir.rglob("*.hpp"),
+        )
+        if not any(f.resolve().is_relative_to(d) for d in excluded)
+    ]
     input_files.sort()
 
     with open(Path(__file__).parent / "xgettext_options.txt") as options_file:

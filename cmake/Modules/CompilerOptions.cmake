@@ -33,7 +33,11 @@ IF(UNIX AND NOT APPLE AND NOT MR_EMSCRIPTEN AND CMAKE_CXX_COMPILER_ID STREQUAL "
 ENDIF()
 
 # Warnings and misc compiler settings.
-set(MESHLIB_GCC_CLANG_WARNINGS "-Wall -Wextra -Wdeprecated -Wno-missing-field-initializers -Wno-unknown-pragmas -Wno-sign-compare -Werror")
+option(MESHLIB_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+set(MESHLIB_GCC_CLANG_WARNINGS "-Wall -Wextra -Wdeprecated -Wno-missing-field-initializers -Wno-unknown-pragmas -Wno-sign-compare")
+IF(MESHLIB_WARNINGS_AS_ERRORS)
+  set(MESHLIB_GCC_CLANG_WARNINGS "${MESHLIB_GCC_CLANG_WARNINGS} -Werror")
+ENDIF()
 IF(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
   set(MESHLIB_GCC_CLANG_WARNINGS "${MESHLIB_GCC_CLANG_WARNINGS} -Wno-newline-eof")
 
@@ -59,8 +63,13 @@ IF(MSVC)
     # it ignores the MSVC /wd numbers below, and -Wno-clang-cl-pch is its C4605/C4651 (macros differing from the shared PCH)
     string(REPLACE "-Wall -Wextra" "/W4" MESHLIB_CLANG_CL_WARNINGS "${MESHLIB_GCC_CLANG_WARNINGS}")
     set(MESHLIB_COMMON_C_CXX_FLAGS "${MESHLIB_COMMON_C_CXX_FLAGS} ${MESHLIB_CLANG_CL_WARNINGS} -Wno-clang-cl-pch")
+    # clang-cl relaxes aliasing as MSVC does; type-based alias analysis as in the GCC and Clang builds of other platforms
+    set(MESHLIB_COMMON_C_CXX_FLAGS "${MESHLIB_COMMON_C_CXX_FLAGS} -fstrict-aliasing")
   ELSE()
-    set(MESHLIB_COMMON_C_CXX_FLAGS "${MESHLIB_COMMON_C_CXX_FLAGS} /Wall /WX")
+    set(MESHLIB_COMMON_C_CXX_FLAGS "${MESHLIB_COMMON_C_CXX_FLAGS} /Wall")
+    IF(MESHLIB_WARNINGS_AS_ERRORS)
+      set(MESHLIB_COMMON_C_CXX_FLAGS "${MESHLIB_COMMON_C_CXX_FLAGS} /WX")
+    ENDIF()
   ENDIF()
 
   # Following warnings are silenced:

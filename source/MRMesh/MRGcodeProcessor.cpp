@@ -1,8 +1,10 @@
 #include "MRGcodeProcessor.h"
+#include "MRAtan2.h"
 #include "MRVector2.h"
 #include "MRMatrix2.h"
 #include "MRQuaternion.h"
 #include "MRTimer.h"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 
@@ -311,11 +313,12 @@ GcodeProcessor::MoveAction GcodeProcessor::moveLine_( const Vector3f& newPoint, 
         return res;
     }
 
-    res.action.path.resize( cPointInRotation );
-    res.toolDirection.resize( cPointInRotation );
-    const Vector3f lineStep = ( newPoint - translationPos_ ) / ( cPointInRotation - 1.f );
-    const Vector3f rotationAnglesStep_ = ( newAngles - rotationAngles_ ) / ( cPointInRotation - 1.f );
-    for ( int i = 0; i < cPointInRotation; ++i )
+    const int stepCount = turnStepCount_( std::max( translationPos_.length(), newPoint.length() ), ( newPoint - translationPos_ ).length(), newAngles - rotationAngles_ );
+    res.action.path.resize( stepCount + 1 );
+    res.toolDirection.resize( stepCount + 1 );
+    const Vector3f lineStep = ( newPoint - translationPos_ ) / float( stepCount );
+    const Vector3f rotationAnglesStep_ = ( newAngles - rotationAngles_ ) / float( stepCount );
+    for ( int i = 0; i <= stepCount; ++i )
     {
         const auto currentRotationAngles_ = rotationAnglesStep_ * float( i ) + rotationAngles_;
         res.action.path[i] = calcRealCoord_( translationPos_ + lineStep * float( i ), currentRotationAngles_ );
@@ -329,10 +332,14 @@ GcodeProcessor::MoveAction GcodeProcessor::moveArc_( const Vector3f& newPoint, c
 {
     MoveAction res;
 
+    // the arc turns about the axes through the origin no farther from them than its start and diameter
+    const float turnSpeed = turnSpeed_( newAngles - rotationAngles_ );
+    const float maxDistance = translationPos_.length() + 2 * ( radius_ ? std::fabs( *radius_ ) : arcCenter_ ? arcCenter_->length() : 0.f );
+
     if ( radius_ )
-        res.action = getArcPoints3_( *radius_, translationPos_, newPoint, clockwise );
+        res.action = getArcPoints3_( *radius_, translationPos_, newPoint, clockwise, turnSpeed, maxDistance );
     else if ( arcCenter_ )
-        res.action = getArcPoints3_( translationPos_ + *arcCenter_, translationPos_, newPoint, clockwise );
+        res.action = getArcPoints3_( translationPos_ + *arcCenter_, translationPos_, newPoint, clockwise, turnSpeed, maxDistance );
     else
         res.action.warning = "Missing parameters.";
 
@@ -348,7 +355,7 @@ GcodeProcessor::MoveAction GcodeProcessor::moveArc_( const Vector3f& newPoint, c
         {
             const int pointCount = int( res.action.path.size() );
             res.toolDirection.resize( pointCount );
-            const Vector3f rotationAnglesStep_ = ( newAngles - rotationAngles_ ) / ( pointCount - 1.f ); // in this case, pointCount minimum value is 11 (as result getArcPoints2_ method)
+            const Vector3f rotationAnglesStep_ = ( newAngles - rotationAngles_ ) / ( pointCount - 1.f ); // in this case, pointCount minimum value is 2 (as result getArcPoints2_ method)
             for ( int i = 0; i < pointCount; ++i )
             {
                 auto& point = res.action.path[i];
@@ -389,10 +396,11 @@ GcodeProcessor::MoveAction GcodeProcessor::getToolRotationPoints_( const Vector3
 
     MoveAction res;
 
-    Vector3f rotationAnglesStep_ = ( newRotationAngles - rotationAngles_ ) / ( cPointInRotation - 1.f );
-    res.action.path.resize( cPointInRotation );
-    res.toolDirection.resize( cPointInRotation );
-    for ( int i = 0; i < cPointInRotation; ++i )
+    const int stepCount = turnStepCount_( translationPos_.length(), 0.f, newRotationAngles - rotationAngles_ );
+    Vector3f rotationAnglesStep_ = ( newRotationAngles - rotationAngles_ ) / float( stepCount );
+    res.action.path.resize( stepCount + 1 );
+    res.toolDirection.resize( stepCount + 1 );
+    for ( int i = 0; i <= stepCount; ++i )
     {
         const auto currentRotationAngles_ = rotationAnglesStep_ * float(i) + rotationAngles_;
         res.action.path[i] = calcRealCoord_( translationPos_, currentRotationAngles_ );
@@ -402,7 +410,28 @@ GcodeProcessor::MoveAction GcodeProcessor::getToolRotationPoints_( const Vector3
     return res;
 }
 
-GcodeProcessor::BaseAction2f GcodeProcessor::getArcPoints2_( const Vector2f& beginPoint, const Vector2f& endPoint, bool clockwise )
+float GcodeProcessor::turnSpeed_( const Vector3f& angles )
+{
+    return ( std::fabs( angles.x ) + std::fabs( angles.y ) + std::fabs( angles.z ) ) / 180.f * PI_F;
+}
+
+int GcodeProcessor::stepCount_( float acceleration ) const
+{
+    // a chord of the step h of the parameter deviates from the path by at most acceleration * h^2 / 8
+    return std::max( 1, int( std::ceil( std::sqrt( acceleration / ( 8 * maxChordDeviation_ ) ) ) ) );
+}
+
+int GcodeProcessor::turnStepCount_( float maxDistance, float pathLength, const Vector3f& angles ) const
+{
+    if ( maxChordDeviation_ <= 0 )
+        return cPointInRotation - 1;
+    // the acceleration of a point no farther than maxDistance from the axes through the origin, turning about them at the angular speed w
+    // and moving at the speed pathLength
+    const float w = turnSpeed_( angles );
+    return stepCount_( w * w * maxDistance + 2 * w * pathLength );
+}
+
+GcodeProcessor::BaseAction2f GcodeProcessor::getArcPoints2_( const Vector2f& beginPoint, const Vector2f& endPoint, bool clockwise, float turnSpeed, float maxDistance )
 {
     BaseAction2f res;
     const float beginLengthSq = beginPoint.lengthSq();
@@ -414,14 +443,19 @@ GcodeProcessor::BaseAction2f GcodeProcessor::getArcPoints2_( const Vector2f& beg
 
     const Vector2f v1 = beginPoint / beginPoint.length();
     const Vector2f v2 = endPoint / endPoint.length();
-    float beginAngle = std::atan2( v1.y, v1.x );
-    float endAngle = std::atan2( v2.y, v2.x );
+    float beginAngle = MR::atan2( v1.y, v1.x );
+    float endAngle = MR::atan2( v2.y, v2.x );
     if ( clockwise && ( beginAngle <= endAngle ) )
         beginAngle += PI_F * 2.f;
     else if ( !clockwise && ( endAngle <= beginAngle ) )
         endAngle += PI_F * 2.f;
 
-    const int stepCount = std::clamp( int( std::ceil( std::fabs( endAngle - beginAngle ) / ( 6.f / 180.f * PI_F ) ) ), 10, 60 );
+    const float angle = std::fabs( endAngle - beginAngle );
+    const float r = std::sqrt( maxLengthSq );
+    const int stepCount = maxChordDeviation_ > 0
+        // the acceleration of the point on the arc, turning with the tool about the axes through the origin
+        ? stepCount_( r * angle * angle + turnSpeed * turnSpeed * maxDistance + 2 * turnSpeed * r * angle )
+        : std::clamp( int( std::ceil( angle / ( 6.f / 180.f * PI_F ) ) ), 10, 60 );
     const float angleStep = ( endAngle - beginAngle ) / stepCount;
     res.path.reserve( stepCount + 1 );
     res.path.push_back( beginPoint );
@@ -431,7 +465,7 @@ GcodeProcessor::BaseAction2f GcodeProcessor::getArcPoints2_( const Vector2f& beg
     return res;
 }
 
-GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( const Vector3f& center, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise )
+GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( const Vector3f& center, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise, float turnSpeed, float maxDistance )
 {
     const Vector3f c3 = toWorkPlaneXf_ * center;
 
@@ -444,7 +478,7 @@ GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( const Vector3f& cen
     const bool helical = std::fabs( b3.z - e3.z ) > accuracy_;
 
     const Matrix3f toWorldXf = toWorkPlaneXf_.inverse();
-    auto res2 = getArcPoints2_( b2, e2, clockwise );
+    auto res2 = getArcPoints2_( b2, e2, clockwise, turnSpeed, maxDistance );
 
     BaseAction3f res3;
     res3.warning = std::move( res2.warning );
@@ -456,7 +490,7 @@ GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( const Vector3f& cen
     return res3;
 }
 
-GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( float r, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise )
+GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( float r, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise, float turnSpeed, float maxDistance )
 {
     if ( r < accuracy_ )
         return { .path = { beginPoint, endPoint },.warning = "Wrong radius" };
@@ -479,7 +513,7 @@ GcodeProcessor::BaseAction3f GcodeProcessor::getArcPoints3_( float r, const Vect
 
 
     const Matrix3f toWorldXf = toWorkPlaneXf_.inverse();
-    auto res2 = getArcPoints2_( b2 - c2, e2 - c2, clockwise );
+    auto res2 = getArcPoints2_( b2 - c2, e2 - c2, clockwise, turnSpeed, maxDistance );
     BaseAction3f res3;
     res3.warning = std::move( res2.warning );
     res3.path.resize( res2.path.size() );

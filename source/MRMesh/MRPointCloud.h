@@ -64,7 +64,8 @@ struct PointCloud
     /// if region is nullptr, all valid points are modified
     MRMESH_API void transform( const AffineXf3f& xf, const VertBitSet* region = nullptr );
 
-    /// returns all valid point ids sorted lexicographically by their coordinates (optimal for uniform sampling)
+    /// returns all valid point ids sorted lexicographically by their coordinates (optimal for uniform sampling);
+    /// the points with equal coordinates are ordered by their ids, so the result does not depend on the number of threads
     [[nodiscard]] MRMESH_API std::vector<VertId> getLexicographicalOrder() const;
 
     /// appends points (and normals if it possible) (from) in addition to this points

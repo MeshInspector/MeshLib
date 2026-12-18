@@ -6,6 +6,7 @@
 #include "MRBox.h"
 #include "MRHeapBytes.h"
 #include "MRphmap.h"
+#include "MRVector.h"
 #include "MRPch/MRJson.h"
 #include "MRPch/MRSpdlog.h"
 
@@ -71,14 +72,14 @@ int collectLinks( const Object& rootObject, Obj2FirstSharedObj& links )
 
     HashSet<KeyObjectModel, KeyObjectModelHasher> uniqueObjectsModels;
 
-    std::stack<const Object*> sceneGraphVisitedList;
-    sceneGraphVisitedList.push( &rootObject );
+    Vector<const Object*> sceneGraphVisitedList;
+    sceneGraphVisitedList.push_back( &rootObject );
 
     int countSharedFiles = 0;
     while ( !sceneGraphVisitedList.empty() )
     {
-        auto node = sceneGraphVisitedList.top();
-        sceneGraphVisitedList.pop();
+        auto node = sceneGraphVisitedList.back();
+        sceneGraphVisitedList.pop_back();
 
         if ( node->isAncillary() )
             continue; // consider ancillary_ objects as temporary, not requiring saving
@@ -100,7 +101,7 @@ int collectLinks( const Object& rootObject, Obj2FirstSharedObj& links )
         auto children = node->constChildren();
         for ( int i = int( children.size() ) - 1; i >= 0; --i )
         {
-            sceneGraphVisitedList.push( children[i].get() );
+            sceneGraphVisitedList.push_back( children[i].get() );
         }
     }
     return countSharedFiles;
@@ -232,6 +233,14 @@ void Object::setWorldXf( const AffineXf3f& worldxf, ViewportId id )
 
 void Object::applyScale( float )
 {
+}
+
+void Object::changeLengthUnits( float scaleFactor )
+{
+    auto xf = this->xf();
+    xf.A *= scaleFactor;
+    xf.b *= scaleFactor;
+    setXf( xf );
 }
 
 ViewportMask Object::globalVisibilityMask() const
@@ -596,17 +605,17 @@ void Object::deserializeFields_( const Json::Value& root )
 
 void Object::sendWorldXfChangedSignal_()
 {
-    std::stack<Object*> buf;
-    buf.push( this );
+    Vector<Object*> buf;
+    buf.push_back( this );
 
     while ( !buf.empty() )
     {
-        auto obj = buf.top();
+        auto obj = buf.back();
         obj->onWorldXfChanged_();
-        buf.pop();
+        buf.pop_back();
 
         for ( auto& child : obj->children_ )
-            buf.push( child.get() );
+            buf.push_back( child.get() );
     }
 }
 

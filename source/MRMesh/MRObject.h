@@ -70,11 +70,11 @@ public:
     virtual const char* typeName() const { return StaticTypeName(); }
 
     /// return human readable name of subclass
-    constexpr static const char* StaticClassName() noexcept { return "Object"; }
+    constexpr static const char* StaticClassName() noexcept { return _t( "Object" ); }
     virtual std::string className() const { return StaticClassName(); }
 
     /// return human readable name of subclass in plural form
-    constexpr static const char* StaticClassNameInPlural() noexcept { return "Objects"; }
+    constexpr static const char* StaticClassNameInPlural() noexcept { return _t( "Objects" ); }
     virtual std::string classNameInPlural() const { return StaticClassNameInPlural(); }
 
     template <typename T>
@@ -120,6 +120,10 @@ public:
 
     /// scale object size (all point positions)
     MRMESH_API virtual void applyScale( float scaleFactor );
+
+    /// converts the object into other length units, scaleFactor = (old unit) / (new unit);
+    /// by default scales the transformation in the default viewport, keeping object data in the old units
+    MRMESH_API virtual void changeLengthUnits( float scaleFactor );
 
     /// returns all viewports where this object is visible together with all its parents
     MRMESH_API ViewportMask globalVisibilityMask() const;

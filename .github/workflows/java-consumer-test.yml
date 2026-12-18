@@ -57,7 +57,7 @@ jobs:
         run: |
           scripts/retry.sh -- gh release download ${{ inputs.release_tag }} --pattern "meshlib_*_java_bindings.zip" --pattern "meshlib_*_native_${{ matrix.target }}.zip" --dir downloaded --repo ${{ github.repository }} --clobber
           BINDINGS="$(echo downloaded/meshlib_*_java_bindings.zip)"
-          unzip -qo "$BINDINGS" -d downloaded
+          scripts/unzip.sh "$BINDINGS" downloaded
           APP_VERSION="${BINDINGS#downloaded/meshlib_}"
           scripts/java/pack_maven.sh "${APP_VERSION%_java_bindings.zip}" downloaded/MeshLibJava downloaded "https://github.com/${{ github.repository }}/releases/download/${{ inputs.release_tag }}" m2
           echo "MESHLIB_NATIVE_URL=$GITHUB_WORKSPACE/downloaded" >> "$GITHUB_ENV"

@@ -53,7 +53,7 @@ struct TriPoint
     constexpr int onEdge() const;
 
     /// returns true if two points have equal (a,b) representation
-    [[nodiscard]] constexpr bool operator==( const TriPoint& rhs ) const = default;
+    [[nodiscard]] friend constexpr bool operator==( const TriPoint& a, const TriPoint& b ) = default;
 
     friend std::ostream& operator<<( std::ostream& s, const TriPoint& tp )
     {

@@ -9,7 +9,6 @@
 #include <cassert>
 #include <limits>
 #include <type_traits>
-#include <vector>
 
 namespace MR
 {
@@ -211,7 +210,7 @@ template <std::int64_t M>
     // the determinant is the sum over 6 permutations of the signed products of three elements, each product has up to 27 monomials;
     // the product of the last terms of three elements (eps^(13*degD) with the sign of permutation) is excluded, since 6 of them cancel one another
     constexpr int perms[6][4] = { { 0, 1, 2, 1 }, { 1, 2, 0, 1 }, { 2, 0, 1, 1 }, { 0, 2, 1, -1 }, { 2, 1, 0, -1 }, { 1, 0, 2, -1 } };
-    std::vector<typename VolumePoly<M>::Term> terms;
+    Vector<typename VolumePoly<M>::Term> terms;
     terms.reserve( 6 * 26 );
     for ( const auto & p : perms )
     {

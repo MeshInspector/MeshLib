@@ -44,16 +44,13 @@ public:
     }
     UndirectedEdgeId operator *( ) const { return edge_; }
 
+    friend bool operator ==( const UndirectedEdgeIterator & a, const UndirectedEdgeIterator & b ) { return *a == *b; }
+    friend bool operator !=( const UndirectedEdgeIterator & a, const UndirectedEdgeIterator & b ) { return *a != *b; }
+
 private:
     const MeshTopology * topology_ = nullptr;
     UndirectedEdgeId edge_;
 };
-
-inline bool operator ==( const UndirectedEdgeIterator & a, const UndirectedEdgeIterator & b )
-    { return *a == *b; }
-
-inline bool operator !=( const UndirectedEdgeIterator & a, const UndirectedEdgeIterator & b )
-    { return *a != *b; }
 
 inline IteratorRange<UndirectedEdgeIterator> undirectedEdges( const MeshTopology & topology )
     { return { UndirectedEdgeIterator( topology ), UndirectedEdgeIterator() }; }

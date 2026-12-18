@@ -3,16 +3,22 @@
 #include <MRMesh/MRCylinder.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRCube.h>
+#include <MRMesh/MRTorus.h>
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBuffer.h>
+#include <MRMesh/MRMeshDelone.h>
 #include <MRMesh/MRMeshLoad.h>
 #include <MRMesh/MRObjectMeshData.h>
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRBox.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRQuadraticForm.h>
+#include <MRPch/MRTBB.h>
 #include <map>
+#include <atomic>
+#include <cfloat>
 #include <random>
 #include <tuple>
 #include <sstream>
@@ -70,6 +76,142 @@ TEST( MRMesh, MeshDecimateParallel )
         decimateMesh( mesh, { .maxError = 1000000, .preventNormalFlips = preventNormalFlips } );
         EXPECT_EQ( mesh.topology.numValidFaces(), 0 ) << preventNormalFlips;
         EXPECT_EQ( mesh.topology.numValidVerts(), 0 ) << preventNormalFlips;
+    }
+}
+
+// the queue is updated in parallel if it has at least 2^22 elements: here it has more of them at the first update;
+// without optimizeVertexPos all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
+// reveals an operation lost in the update; too slow for Debug
+#ifdef NDEBUG
+TEST( MRMesh, MeshDecimateLargeQueue )
+{
+    const int cNumVerts = 2000000;
+    const int cNumDeleted = 600000;
+    auto mesh = makeSphere( { .numMeshVertices = cNumVerts } );
+    const auto points = mesh.points;
+    const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
+    EXPECT_EQ( res.vertsDeleted, cNumDeleted );
+    EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
+    // 1.085e-5 on x64, the tolerance is for other floating-point arithmetic
+    EXPECT_NEAR( res.errorIntroduced, 1.085e-5f, 0.05e-5f );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    size_t numMoved = 0;
+    for ( auto v : mesh.topology.getValidVerts() )
+        if ( mesh.points[v] != points[v] )
+            ++numMoved;
+    EXPECT_EQ( numMoved, 0 );
+}
+#endif
+
+// each part is large enough to update its queue, when many elements there are outdated
+TEST( MRMesh, MeshDecimatePartsUpdateQueue )
+{
+    const auto torus = makeTorus( 1, 0.3f, 256, 128 );
+    for ( int parts : { 5, 16 } )
+    {
+        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 50000, .subdivideParts = parts };
+        auto mesh1 = torus;
+        DecimateResult res1;
+        tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
+        auto mesh = torus;
+        const auto res = decimateMesh( mesh, settings );
+
+        EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        // the result does not depend on the number of threads
+        EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
+        EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
+        EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
+// several parts change the bits of their edges in the same blocks of notFlippable and edgesToCollapse
+TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
+{
+    // with random order of triangles, the edges with close ids are in different parts
+    const auto torus = makeTorus( 1, 0.3f, 128, 64 );
+    auto tris = torus.topology.getTriangulation();
+    std::mt19937 gen( 5 );
+    std::shuffle( begin( tris ), end( tris ), gen );
+    const auto shuffled = Mesh::fromTriangles( torus.points, tris );
+
+    auto run = [&]( UndirectedEdgeBitSet & notFlippable, UndirectedEdgeBitSet & edgesToCollapse )
+    {
+        auto mesh = shuffled;
+        // partial sets: a deleted edge often passes its bit to a remaining edge without it
+        notFlippable = edgesToCollapse = mesh.topology.findNotLoneUndirectedEdges();
+        for ( auto ue : notFlippable )
+        {
+            if ( ue % 3 != 0 )
+                notFlippable.reset( ue );
+            if ( ue % 5 == 0 )
+                edgesToCollapse.reset( ue );
+        }
+        decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 14000, .notFlippable = &notFlippable, .collapseNearNotFlippable = true,
+            .edgesToCollapse = &edgesToCollapse, .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
+        return mesh;
+    };
+    UndirectedEdgeBitSet notFlippable1, edgesToCollapse1;
+    Mesh mesh1;
+    tbb::task_arena( 1 ).execute( [&] { mesh1 = run( notFlippable1, edgesToCollapse1 ); } );
+    EXPECT_LE( mesh1.topology.numValidFaces(), shuffled.topology.numValidFaces() - 10000 );
+    const auto edges1 = mesh1.topology.findNotLoneUndirectedEdges();
+    // deleted edges are not in the sets
+    EXPECT_TRUE( ( notFlippable1 - edges1 ).none() );
+    EXPECT_TRUE( ( edgesToCollapse1 - edges1 ).none() );
+    for ( int i = 0; i < 10; ++i )
+    {
+        UndirectedEdgeBitSet notFlippable, edgesToCollapse;
+        const auto mesh = run( notFlippable, edgesToCollapse );
+        EXPECT_EQ( ( notFlippable ^ notFlippable1 ).count(), 0 );
+        EXPECT_EQ( ( edgesToCollapse ^ edgesToCollapse1 ).count(), 0 );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
+// an empty edgesToCollapse permits no collapses
+TEST( MRMesh, MeshDecimateEmptyEdgesToCollapse )
+{
+    const auto torus = makeTorus( 1, 0.3f, 64, 32 );
+    for ( int parts : { 1, 8 } )
+    {
+        for ( size_t size : { size_t( 0 ), torus.topology.undirectedEdgeSize() } )
+        {
+            UndirectedEdgeBitSet edgesToCollapse( size );
+            auto mesh = torus;
+            const auto res = decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 3000, .edgesToCollapse = &edgesToCollapse, .subdivideParts = parts } );
+            EXPECT_EQ( res.vertsDeleted, 0 );
+            EXPECT_FALSE( res.cancelled );
+            EXPECT_TRUE( mesh == torus );
+        }
+    }
+}
+
+// the bit sets can be shorter than the number of edges in the mesh
+TEST( MRMesh, MeshDecimateShortEdgeSets )
+{
+    const auto torus = makeTorus( 1, 0.3f, 64, 32 );
+    const auto shortSize = torus.topology.undirectedEdgeSize() / 2;
+    for ( int parts : { 1, 8 } )
+    {
+        auto run = [&]( UndirectedEdgeBitSet & notFlippable )
+        {
+            auto mesh = torus;
+            decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 3000, .notFlippable = &notFlippable, .collapseNearNotFlippable = true, .subdivideParts = parts } );
+            return mesh;
+        };
+        UndirectedEdgeBitSet shortSet( shortSize );
+        shortSet.set();
+        auto fullSet = shortSet;
+        fullSet.resize( torus.topology.undirectedEdgeSize() );
+        EXPECT_TRUE( run( shortSet ) == run( fullSet ) );
+        EXPECT_EQ( shortSet, fullSet );
+        EXPECT_GE( shortSet.find_last(), UndirectedEdgeId( shortSize ) ); // some bits moved beyond the original size
+
+        UndirectedEdgeBitSet emptySet;
+        (void)run( emptySet );
+        EXPECT_EQ( emptySet.size(), 0 );
     }
 }
 
@@ -154,9 +296,25 @@ TEST( MRMesh, MeshDecimateTetrahedronKept )
     EXPECT_EQ( facesLeft( { .maxError = 10, .preCollapse = countCalls } ), 0 );
     EXPECT_EQ( preCollapseCalls, 1 );
 
-    // for ShortestEdgeFirst, maxError limits the length of the edges, and the longest one is sqrt(2)
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxError = 1.2f } ), 4 );
-    EXPECT_EQ( facesLeft( { .strategy = DecimateStrategy::ShortestEdgeFirst, .maxError = 1.5f } ), 0 );
+    // maxCollapsibleEdgeLen limits the length of the removed edges, and the longest one is sqrt(2)
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.2f } ), 4 );
+        EXPECT_EQ( facesLeft( { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.5f } ), 0 );
+    }
+}
+
+TEST( MRMesh, MeshDecimateMaxCollapsibleEdgeLen )
+{
+    // the edges of the cube are 1 and sqrt(2) long
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
+    {
+        SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) );
+        Mesh cube = makeCube();
+        EXPECT_EQ( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 0.9f } ).vertsDeleted, 0 );
+        cube = makeCube();
+        EXPECT_GT( decimateMesh( cube, { .strategy = strategy, .maxError = 10, .maxCollapsibleEdgeLen = 1.1f } ).vertsDeleted, 0 );
+    }
 }
 
 // all parts modes decimate a region of the mesh in parallel and keep the sets from the settings consistent with the mesh
@@ -256,7 +414,7 @@ TEST( MRMesh, MeshDecimateMultipleEdgeResolve )
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxEdgeLen = 0.1f,
+        .maxEdgeLenAfterCollapse = 0.1f,
         .criticalTriAspectRatio = 1e4f,
         .tinyEdgeLength = 0.025f,
         .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
@@ -296,7 +454,7 @@ static void testResolveDegen( const char * offMesh, float maxError, int vertsDel
     DecimateSettings dsettings
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxError = maxError,
+        .maxCollapsibleEdgeLen = maxError,
         .criticalTriAspectRatio = 1000,
         .tinyEdgeLength = 0.1f * maxError,
         .stabilizer = 1e-6f,
@@ -403,6 +561,25 @@ TEST( MRMesh, MeshDecimateResolveDegen )
     );
 }
 
+// a flip element becomes a collapse with the cost increased by adjustCollapse and returns in the queue, then the collapse fails,
+// and the retry in the other end became the same flip again, endlessly
+TEST( MRMesh, MeshDecimateFlipRetryAdjusted )
+{
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 64, 32 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    // an endless loop is stopped after many calls of adjustCollapse by too large cost, which drops the element
+    constexpr int maxCalls = 1'000'000;
+    std::atomic<int> numCalls{ 0 }; // adjustCollapse is called from several threads during queue updates
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3,
+        .adjustCollapse = [&]( UndirectedEdgeId, float & errorSq, Vector3f & ) { errorSq = ++numCalls < maxCalls ? 1.5f * errorSq : FLT_MAX; } } );
+    EXPECT_LT( numCalls.load(), maxCalls );
+    EXPECT_GT( res.facesDeleted, 0 );
+}
+
 TEST( MRMesh, MeshDecimateOtherEnd )
 {
     // prism of height 2 whose side has a tiny stair step: wall b-c, strip c-a 0.014 wide, wall a-e;
@@ -425,6 +602,180 @@ TEST( MRMesh, MeshDecimateOtherEnd )
     EXPECT_EQ( res.vertsDeleted, 1 );
     EXPECT_FALSE( mesh.topology.hasVert( 2_v ) );
     EXPECT_EQ( mesh.points[3_v], points[3_v] );
+}
+
+TEST( MRMesh, MeshDecimateFlipRetry )
+{
+    // on this noisy torus a flip element becomes a collapse in the cheaper end, which fails,
+    // and the retry in the other end becomes the same flip again; decimation used to repeat it forever
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
+    std::mt19937 gen( 5 );
+    const float len = mesh.averageEdgeLength();
+    for ( auto & p : mesh.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += 0.5f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    const auto res = decimateMesh( mesh, { .maxError = 0.01f * mesh.computeBoundingBox().diagonal(), .maxAngleChange = PI_F / 3 } );
+    EXPECT_GT( res.facesDeleted, 0 );
+}
+
+static Mesh makeNoisyTorus( float noise ) // in average edge lengths
+{
+    Mesh torus = makeTorus( 1.0f, 0.3f, 256, 128 );
+    std::mt19937 gen( 5 );
+    const float len = torus.averageEdgeLength();
+    for ( auto & p : torus.points )
+        for ( int i = 0; i < 3; ++i )
+            p[i] += noise * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    return torus;
+}
+
+// edge flips near the vertices shared by several parts must not depend on the changes made by other threads
+TEST( MRMesh, MeshDecimatePartsFlips )
+{
+    const auto torus = makeNoisyTorus( 0.3f );
+    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 59000, .maxAngleChange = PI_F / 3, .subdivideParts = 64 };
+    auto mesh1 = torus;
+    tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
+    for ( int i = 0; i < 3; ++i )
+    {
+        auto mesh = torus;
+        decimateMesh( mesh, settings );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        EXPECT_TRUE( mesh == mesh1 );
+    }
+}
+
+// the flips postponed in the parts are made after the parts are united
+TEST( MRMesh, MeshDecimatePartsAllFlips )
+{
+    const auto torus = makeNoisyTorus( 0.8f );
+    auto numEdgesToFlip = []( const Mesh & mesh, const DecimateSettings & settings )
+    {
+        const DeloneSettings ds{ .maxAngleChange = settings.maxAngleChange, .criticalTriAspectRatio = settings.criticalTriAspectRatio };
+        int res = 0;
+        for ( auto ue : undirectedEdges( mesh.topology ) )
+            if ( !checkDeloneQuadrangleInMesh( mesh, ue, ds ) )
+                ++res;
+        return res;
+    };
+    for ( int parts : { 1, 2, 64 } )
+    {
+        // no edge is short enough for a collapse, so there are only flips
+        const DecimateSettings settings{ .maxError = 1000000, .maxCollapsibleEdgeLen = 0, .maxAngleChange = PI_F / 3, .subdivideParts = parts };
+        auto mesh = torus;
+        EXPECT_GT( numEdgesToFlip( mesh, settings ), 1000 );
+        EXPECT_EQ( decimateMesh( mesh, settings ).facesDeleted, 0 );
+        // 0 on x64, the tolerance is for other floating-point arithmetic; more than 10 edges remain if the postponed flips are lost
+        EXPECT_LE( numEdgesToFlip( mesh, settings ), 3 ) << parts;
+    }
+}
+
+TEST( MRMesh, DecimateFixedBoundary )
+{
+    // half of a torus, whose two boundary circles shall stay unchanged
+    const Mesh mesh0 = []
+    {
+        Mesh m = makeTorus( 1.0f, 0.3f, 64, 16 );
+        FaceBitSet half( m.topology.faceSize() );
+        for ( auto f : m.topology.getValidFaces() )
+            if ( m.triCenter( f ).x < 0 )
+                half.set( f );
+        m.topology.deleteFaces( half );
+        return m;
+    }();
+    auto bdVerts = getBoundaryVerts( mesh0.topology );
+    const auto len = mesh0.averageEdgeLength();
+    auto expectFixed = [&]( const Mesh & mesh, const VertBitSet & fixed )
+    {
+        int changed = 0;
+        for ( auto v : fixed )
+            if ( !mesh.topology.hasVert( v ) || mesh.points[v] != mesh0.points[v] )
+                ++changed;
+        EXPECT_EQ( changed, 0 );
+    };
+
+    Mesh mesh = mesh0;
+    remesh( mesh, { .targetEdgeLen = 3 * len, .frozenBoundary = true } );
+    expectFixed( mesh, bdVerts );
+
+    // not-flippable edges near the boundary
+    mesh = mesh0;
+    auto notFlippable = getIncidentEdges( mesh0.topology, getIncidentFaces( mesh0.topology, bdVerts ) );
+    remesh( mesh, { .targetEdgeLen = 3 * len, .frozenBoundary = true, .notFlippable = &notFlippable } );
+    expectFixed( mesh, bdVerts );
+
+    // the boundary of the region is fixed as well
+    mesh = mesh0;
+    FaceBitSet region( mesh0.topology.faceSize() );
+    for ( auto f : mesh0.topology.getValidFaces() )
+        if ( mesh0.triCenter( f ).y > 0 )
+            region.set( f );
+    const auto regionBd = getBoundaryVerts( mesh0.topology, &region );
+    remesh( mesh, { .targetEdgeLen = 3 * len, .frozenBoundary = true, .region = &region } );
+    expectFixed( mesh, regionBd );
+
+    for ( auto [strategy, maxError, maxCollapsibleEdgeLen] : { std::tuple{ DecimateStrategy::MinimizeError, 0.01f, FLT_MAX },
+        std::tuple{ DecimateStrategy::MinimizeError, FLT_MAX, FLT_MAX }, std::tuple{ DecimateStrategy::ShortestEdgeFirst, FLT_MAX, 3 * len } } )
+        for ( bool touchNearBdEdges : { true, false } )
+            for ( int parts : { 1, 8 } )
+                for ( auto givenBd : { (VertBitSet*)nullptr, &bdVerts } )
+                {
+                    SCOPED_TRACE( testing::Message() << "strategy " << int( strategy ) << ", maxError " << maxError << ", maxCollapsibleEdgeLen " << maxCollapsibleEdgeLen
+                        << ", touchNearBdEdges " << touchNearBdEdges << ", parts " << parts << ", bdVerts " << ( givenBd != nullptr ) );
+                    mesh = mesh0;
+                    const auto res = decimateMesh( mesh, { .strategy = strategy, .maxError = maxError, .maxCollapsibleEdgeLen = maxCollapsibleEdgeLen, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2,
+                        .touchNearBdEdges = touchNearBdEdges, .touchBdVerts = false, .bdVerts = givenBd, .subdivideParts = parts } );
+                    EXPECT_GT( res.vertsDeleted, 0 );
+                    expectFixed( mesh, bdVerts );
+                }
+
+    // adjustCollapse does not move a fixed vertex
+    mesh = mesh0;
+    decimateMesh( mesh, { .maxError = FLT_MAX, .maxDeletedFaces = mesh0.topology.numValidFaces() / 2, .touchBdVerts = false,
+        .adjustCollapse = []( UndirectedEdgeId, float &, Vector3f & pos ) { pos.z += 0.001f; } } );
+    expectFixed( mesh, bdVerts );
+
+    // a zero-length edge of a fixed vertex: a fan of 6 triangles around vertex 0, which coincides with boundary vertex 1;
+    // the triangle ( 1, 0, 6 ) is first to orient the edge from vertex 1
+    VertCoords fanPoints( 7 );
+    Triangulation fanTris{ { 1_v, 0_v, 6_v } };
+    for ( int i = 0; i < 6; ++i )
+    {
+        fanPoints[VertId( i + 1 )] = Vector3f( std::cos( i * PI_F / 3 ), std::sin( i * PI_F / 3 ), 0 );
+        if ( i < 5 )
+            fanTris.push_back( { 0_v, VertId( i + 1 ), VertId( i + 2 ) } );
+    }
+    fanPoints[0_v] = fanPoints[1_v];
+    Mesh fan = Mesh::fromTriangles( fanPoints, fanTris );
+    EXPECT_EQ( decimateMesh( fan, { .maxError = 1e-4f, .touchBdVerts = false } ).vertsDeleted, 1 );
+    EXPECT_TRUE( fan.topology.hasVert( 1_v ) );
+}
+
+TEST( MRMesh, DecimateTinyEdgeFixedVertex )
+{
+    // tiny edge 0-1 cannot collapse, because both its ends are connected with vertex 3;
+    // so vertex 2 of degree 3 inside triangle 0-1-3 is deleted instead, unless it is fixed or its edges cannot be collapsed
+    const Mesh mesh0 = Mesh::fromTriangles( { { 0, 0, 0 }, { 0.01f, 0, 0 }, { 0.005f, 0.3f, 0 }, { 0.005f, 1, 0 }, { 0.005f, -1, 0 } },
+        { { 0_v, 1_v, 2_v }, { 1_v, 3_v, 2_v }, { 3_v, 0_v, 2_v }, { 1_v, 0_v, 4_v } } );
+    auto keeps2 = [&]( DecimateSettings settings )
+    {
+        Mesh mesh = mesh0;
+        settings.strategy = DecimateStrategy::ShortestEdgeFirst;
+        settings.maxCollapsibleEdgeLen = 0.05f;
+        settings.tinyEdgeLength = 0.02f;
+        settings.optimizeVertexPos = false;
+        decimateMesh( mesh, settings );
+        return mesh.topology.hasVert( 2_v );
+    };
+    EXPECT_FALSE( keeps2( {} ) );
+
+    VertBitSet fixed( 5 );
+    fixed.set( 2_v );
+    EXPECT_TRUE( keeps2( { .touchBdVerts = false, .bdVerts = &fixed } ) );
+
+    UndirectedEdgeBitSet edges( mesh0.topology.undirectedEdgeSize() );
+    edges.set( mesh0.topology.findEdge( 0_v, 1_v ).undirected() );
+    EXPECT_TRUE( keeps2( { .edgesToCollapse = &edges } ) );
 }
 
 TEST( MRMesh, DecimateObjectMeshDataShortAttributes )
@@ -517,6 +868,10 @@ TEST( MRMesh, RemeshKeepsSharpEdges )
     for ( auto v : mesh.topology.getValidVerts() )
         maxDist = std::max( maxDist, std::sqrt( findProjection( mesh.points[v], cube ).distSq ) );
     EXPECT_LT( maxDist, rs.targetEdgeLen );
+
+    // decimation used to cut the corners off, deleting the vertex of each corner
+    for ( auto v : cube.topology.getValidVerts() )
+        EXPECT_LT( findProjection( cube.points[v], mesh ).distSq, 1e-12f );
 }
 
 TEST( MRMesh, MeshDecimateNoFold )
@@ -552,6 +907,31 @@ TEST( MRMesh, MeshDecimateNoFold )
     decimateMesh( mesh, settings );
     for ( auto ue : undirectedEdges( mesh.topology ) )
         EXPECT_GT( dot( mesh.normal( mesh.topology.left( ue ) ), mesh.normal( mesh.topology.right( ue ) ) ), -0.5f );
+}
+
+// without stabilizer all collapses on a plane have zero error
+TEST( MRMesh, MeshDecimatePlaneNoStabilizer )
+{
+    constexpr int n = 60;
+    VertCoords points;
+    Triangulation t;
+    for ( int j = 0; j <= n; ++j )
+        for ( int i = 0; i <= n; ++i )
+            points.push_back( { float( i ), float( j ), 0 } );
+    auto id = []( int i, int j ) { return VertId( j * ( n + 1 ) + i ); };
+    for ( int j = 0; j < n; ++j )
+        for ( int i = 0; i < n; ++i )
+        {
+            t.push_back( { id( i, j ), id( i + 1, j ), id( i + 1, j + 1 ) } );
+            t.push_back( { id( i, j ), id( i + 1, j + 1 ), id( i, j + 1 ) } );
+        }
+    Mesh mesh = Mesh::fromTriangles( std::move( points ), t );
+    const int numVerts = mesh.topology.numValidVerts();
+    const auto res = decimateMesh( mesh, { .maxError = 0, .stabilizer = 0, .maxDeletedVertices = numVerts * 9 / 10 } );
+    EXPECT_EQ( res.vertsDeleted, numVerts * 9 / 10 );
+    EXPECT_EQ( res.errorIntroduced, 0 );
+    for ( auto v : mesh.topology.getValidVerts() )
+        EXPECT_EQ( mesh.points[v].z, 0 );
 }
 
 } //namespace MR

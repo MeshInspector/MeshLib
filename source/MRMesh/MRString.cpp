@@ -203,6 +203,17 @@ std::vector<std::string> split( const std::string& string, const std::string& de
     return res;
 }
 
+std::vector<std::string_view> split_view( std::string_view string, std::string_view delimiter )
+{
+    std::vector<std::string_view> res;
+    split( string, delimiter, [&]( std::string_view segment )
+    {
+        res.push_back( segment );
+        return false;
+    } );
+    return res;
+}
+
 std::string replace( std::string target, std::string_view from, std::string_view to )
 {
     std::string ret;

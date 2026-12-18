@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MRAtan2.h"
 #include "MRMacros.h"
 #include "MRVector3.h"
 #include "MRConstants.h"
@@ -262,9 +263,9 @@ constexpr Vector3<T> Matrix3<T>::toEulerAngles() const noexcept MR_REQUIRES_IF_S
 {
     // https://stackoverflow.com/questions/15022630/how-to-calculate-the-angle-from-rotation-matrix
     return {
-        std::atan2(  z.y, z.z ),
-        std::atan2( -z.x, std::sqrt( z.y * z.y + z.z * z.z ) ),
-        std::atan2(  y.x, x.x )
+        MR::atan2(  z.y, z.z ),
+        MR::atan2( -z.x, std::sqrt( z.y * z.y + z.z * z.z ) ),
+        MR::atan2(  y.x, x.x )
     };
 }
 

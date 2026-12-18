@@ -153,6 +153,7 @@ jobs:
           MR_VERSION: ${{ inputs.app_version }}
           # options to be passed to cmake
           MR_CMAKE_OPTIONS: >
+            -DMESHLIB_WARNINGS_AS_ERRORS=ON
             -DMR_PLATFORM=Linux_vcpkg
             -DMR_CXX_STANDARD=${{ matrix.cxx-standard }}
             -DMR_PCH_USE_EXTRA_HEADERS=ON
@@ -230,6 +231,20 @@ jobs:
         run: |
           scripts/junit_to_csv.py unit_tests_report.csv unit_tests_report_*.xml
           cat unit_tests_report.csv
+
+      - name: Generate SBOM
+        if: ${{ matrix.config == 'Release' && matrix.compiler == 'Clang' }}
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          CUDA_VERSION=$(nvcc --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p')
+          python3 scripts/sbom/generate_sbom.py \
+            --installed /opt/vcpkg_installed \
+            --triplet ${{ matrix.arch }}-linux-meshlib \
+            --manifest thirdparty/vcpkg/vcpkg.json \
+            --version "${APP_VERSION#v}" \
+            --cuda-version "${CUDA_VERSION:?nvcc reported no CUDA release}" \
+            --output build/Release/MeshLib.spdx.json
 
       - name: Create Package
         if: ${{ matrix.config == 'Release' && matrix.compiler == 'Clang' }}

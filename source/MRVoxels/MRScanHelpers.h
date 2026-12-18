@@ -21,7 +21,7 @@ struct SliceInfoBase
     /// file index
     int fileNum = 0;
 
-    auto operator <=>( const SliceInfoBase & ) const = default;
+    friend auto operator <=>( const SliceInfoBase &, const SliceInfoBase & ) = default;
 };
 
 /// slice information

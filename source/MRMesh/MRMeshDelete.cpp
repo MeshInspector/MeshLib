@@ -11,7 +11,7 @@ namespace MR
 void deleteTargetFaces( Mesh& obj, const Vector3f& targetCenter )
 {
     MR_TIMER;
-    MR_WRITER( obj );
+    obj.invalidateCaches();
 
     auto& topology = obj.topology;
     auto& edgePerFaces = topology.edgePerFace();
@@ -36,7 +36,6 @@ void deleteTargetFaces( Mesh& obj, const Vector3f& targetCenter )
 void deleteTargetFaces( Mesh & obj, const Mesh & target )
 {
     MR_TIMER;
-    MR_WRITER( obj );
 
     // lets find the center of the tooth root
     Vector3f targetCenter = target.findCenterFromFaces();

@@ -2,8 +2,11 @@
 #include "MRMesh/MRUniqueTemporaryFolder.h"
 #include "MRMesh/MRObjectSave.h"
 #include "MRMesh/MRObjectLoad.h"
+#include "MRMesh/MRLoadedMeshData.h"
+#include "MRMesh/MRColor.h"
 #include "MRMesh/MRObjectMesh.h"
 #include "MRMesh/MRObjectPoints.h"
+#include "MRMesh/MRObjectsAccess.h"
 #include "MRMesh/MRDistanceMeasurementObject.h"
 #include "MRMesh/MRPointMeasurementObject.h"
 #include "MRMesh/MRCube.h"
@@ -11,6 +14,7 @@
 #include "MRMesh/MRMeshSave.h"
 #include "MRMesh/MRMeshToPointCloud.h"
 #include "MRMesh/MRPointsSave.h"
+#include "MRMesh/MRSceneSettings.h"
 #include "MRMesh/MRTelemetry.h"
 #include "MRPch/MRJson.h"
 #include <gtest/gtest.h>
@@ -67,6 +71,42 @@ TEST( MRMesh, SerializeObjectMesh )
 }
 
 // writing a scene in .mru file must not report any telemetry about the models saved inside it
+TEST( MRMesh, PointCloudDefaultPointSize )
+{
+    const auto type = SceneSettings::FloatType::PointCloudPointSize;
+    const float saved = SceneSettings::get( type );
+
+    SceneSettings::set( type, 9.0f );
+    auto op = std::make_shared<ObjectPoints>();
+    EXPECT_EQ( op->getPointSize(), 9.0f );
+
+    // the default size is given for UI scale 1
+    const float savedScale = SceneSettings::getUIScale();
+    SceneSettings::setUIScale( 2.0f );
+    EXPECT_EQ( ObjectPoints().getPointSize(), 18.0f );
+    SceneSettings::setUIScale( savedScale );
+
+    // the size saved with the object has priority over the default one
+    op->setPointSize( 7.0f );
+    op->setPointCloud( std::make_shared<PointCloud>( meshToPointCloud( makeCube() ) ) );
+    Object o;
+    o.setName( "root" );
+    o.addChild( op );
+    UniqueTemporaryFolder f;
+    const auto mruPath = f / "pointSize.mru";
+    const auto s = serializeObjectTree( o, mruPath );
+    EXPECT_TRUE( s.has_value() ) << ( s.has_value() ? "" : s.error() );
+    SceneSettings::set( type, 11.0f );
+    const auto l = loadSceneFromAnySupportedFormat( mruPath );
+    SceneSettings::set( type, saved );
+    ASSERT_TRUE( l.has_value() ) << ( l.has_value() ? "" : l.error() );
+    const auto loaded = getAllObjectsInTree<ObjectPoints>( l->obj.get() );
+    ASSERT_EQ( loaded.size(), 1 );
+    EXPECT_EQ( loaded[0]->getPointSize(), 7.0f );
+
+    EXPECT_EQ( ObjectPoints().getPointSize(), saved );
+}
+
 TEST( MRMesh, SerializeNoTelemetry )
 {
     Object o;
@@ -270,6 +310,37 @@ TEST( MRMesh, PointMeasurementSetAllVisualizeProperties )
     dst.setAllVisualizeProperties( props );
     EXPECT_EQ( dst.getVisualizePropertyMask( CapVisibility ), capMask );
     EXPECT_EQ( dst.getAllVisualizeProperties(), props );
+}
+
+TEST( MRMesh, MakeObjectMeshTransparentColorsWarning )
+{
+    const auto make = [] ( const VertColors& vertColors, const FaceColors& faceColors, std::optional<Color> solidColor = {} )
+    {
+        LoadedMeshData data;
+        data.mesh = std::make_shared<Mesh>( makeCube() );
+        data.vertColors = vertColors;
+        data.faceColors = faceColors;
+        data.solidColor = solidColor;
+        return makeObjectMesh( "cube", std::move( data ) ).warnings;
+    };
+    const Color transparent( 255, 0, 0, 0 );
+    const Color opaque( 255, 0, 0, 255 );
+    const auto mentionsTransparency = [] ( const std::string& warnings ) { return warnings.find( "transparent" ) != std::string::npos; };
+
+    EXPECT_FALSE( mentionsTransparency( make( {}, {} ) ) );
+    EXPECT_TRUE( mentionsTransparency( make( VertColors( 8, transparent ), {} ) ) );
+    EXPECT_FALSE( mentionsTransparency( make( VertColors( 8, opaque ), {} ) ) );
+    auto mixed = VertColors( 8, transparent );
+    mixed[VertId( 3 )] = opaque;
+    EXPECT_FALSE( mentionsTransparency( make( mixed, {} ) ) );
+    EXPECT_TRUE( mentionsTransparency( make( {}, FaceColors( 12, transparent ) ) ) );
+    EXPECT_FALSE( mentionsTransparency( make( {}, FaceColors( 12, opaque ) ) ) );
+    // vertex colors are shown, not triangle colors
+    EXPECT_FALSE( mentionsTransparency( make( VertColors( 8, opaque ), FaceColors( 12, transparent ) ) ) );
+    EXPECT_TRUE( mentionsTransparency( make( {}, {}, transparent ) ) );
+    EXPECT_FALSE( mentionsTransparency( make( {}, {}, opaque ) ) );
+    // triangle colors are shown, not the solid color
+    EXPECT_FALSE( mentionsTransparency( make( {}, FaceColors( 12, opaque ), transparent ) ) );
 }
 
 } //namespace MR

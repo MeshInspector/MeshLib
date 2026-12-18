@@ -18,10 +18,12 @@
 #include "MRBox.h"
 #include "MRContoursStitch.h"
 #include "MREdgePaths.h"
-#include "MRRingIterator.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
+#include "MRAABBTree.h"
+#include <limits>
+#include <optional>
 
 namespace MR
 {
@@ -136,8 +138,9 @@ void convertIntFloatAllVerts( Mesh & mesh, const CoordinateConverters& conv )
     } );
 }
 
-BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params, BooleanInternalParameters intParams,
-    bool copyOriginals = false );
+/// a mesh given in intParams.originalMeshA (originalMeshB) is the caller's: it is only read, and meshA (meshB) must be empty to receive its copy;
+/// otherwise meshA (meshB) is consumed
+BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params, BooleanInternalParameters intParams );
 
 BooleanResult boolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation,
                        const AffineXf3f* rigidB2A /*= nullptr */, BooleanResultMapper* mapper /*= nullptr */, ProgressCallback cb )
@@ -148,14 +151,11 @@ BooleanResult boolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation op
 BooleanResult boolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation, const BooleanParameters& params /*= {} */ )
 {
     MR_TIMER;
-    // build the trees of the input meshes: important for many calls to Boolean for the same mesh to avoid tree construction on every call
-    tbb::task_group taskGroup;
-    taskGroup.run( [&] () { meshA.getAABBTree(); } );
-    meshB.getAABBTree();
-    taskGroup.wait();
+    // the trees of the whole input meshes are constructed in booleanImpl and cached in them (never temporary trees of their parts),
+    // which is important for many calls to Boolean for the same mesh to avoid tree construction on every call
 
     // the meshes are copied in booleanImpl only when their cuts are known, with the room the cuts need
-    return booleanImpl( {}, {}, operation, params, { .originalMeshA = &meshA,.originalMeshB = &meshB }, true );
+    return booleanImpl( {}, {}, operation, params, { .originalMeshA = &meshA,.originalMeshB = &meshB } );
 }
 
 BooleanResult boolean( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params /*= {} */ )
@@ -163,53 +163,14 @@ BooleanResult boolean( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, c
     return booleanImpl( std::move( meshA ), std::move( meshB ), operation, params, {} );
 }
 
-namespace detail
+BooleanResult boolean( const Mesh& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params /*= {} */ )
 {
-struct JoinedSelfLoops
-{
-    int first{ 0 };
-    int second{ 0 };
-    int secondRot{ 0 };
-};
-Vector<JoinedSelfLoops> findSelfContoursMapping( const ContinuousContours& contours )
-{
-    assert( contours.size() % 2 == 0 );
-    Vector<JoinedSelfLoops> holePairs( contours.size() / 2 );
-    BitSet visitedConts( contours.size(), true );
-    int i = 0;
-    while ( visitedConts.any() )
-    {
-        size_t first = visitedConts.find_first();
-        visitedConts.reset( first );
-        auto fInter = contours[first][0];
-        tbb::task_group_context ctx;
-        ParallelFor( visitedConts.beginId(), visitedConts.endId(), [&] ( size_t next )
-        {
-            if ( ctx.is_group_execution_cancelled() || !visitedConts.test( next ) )
-                return;
-            int rot = 0;
-            for ( const auto& nInter : contours[next] )
-            {
-                if ( ctx.is_group_execution_cancelled() )
-                    return;
-                ++rot;
-                if ( fInter.isEdgeATriB() == nInter.isEdgeATriB() )
-                    continue;
-                if ( fInter.tri() != nInter.tri() )
-                    continue;
-                if ( fInter.edge != nInter.edge.sym() )
-                    continue;
-                if ( ctx.cancel_group_execution() )
-                {
-                    visitedConts.reset( next );
-                    holePairs[i++] = { int( first ),int( next ),rot - 1 };
-                }
-                return;
-            }
-        } );
-    }
-    return holePairs;
+    return booleanImpl( {}, std::move( meshB ), operation, params, { .originalMeshA = &meshA } );
 }
+
+BooleanResult boolean( Mesh&& meshA, const Mesh& meshB, BooleanOperation operation, const BooleanParameters& params /*= {} */ )
+{
+    return booleanImpl( std::move( meshA ), {}, operation, params, { .originalMeshB = &meshB } );
 }
 
 BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation, const BooleanParameters& inParams /*= {} */ )
@@ -230,25 +191,39 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     const auto converters = getNestedCoordinateConverters( box );
     Mesh mesh = inMesh;
 
+    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
+    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
+    // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
+    const auto numFaces = mesh.topology.numValidFaces();
+    for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
+        while ( mesh.topology.hasVert( v ) && mesh.topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
+        {
+            const auto ep = eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
+            if ( !ep )
+                break; // a face that is not a triangle, left for the search
+            v = mesh.topology.isOrgInnerAndHasDegree( ep, 2 ) ? mesh.topology.org( ep ) : mesh.topology.dest( ep );
+        }
+    if ( mesh.topology.numValidFaces() != numFaces )
+        mesh.invalidateCaches(); // the search tree of the input
+
     // find and order intersections
     auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
-    // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
-    // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: such parts are eliminated
-    // with their intersections, in one pass (where eliminating a pair makes its neighbours a pair, as in a stack of fins, and their
-    // intersections came earlier, the new pair stays)
-    for ( const auto& x : intersections )
-        for ( auto f : { x.tri, mesh.topology.left( x.edge ) } )
-            if ( f && mesh.topology.hasFace( f ) )
-                for ( auto e : leftRing( mesh.topology, f ) )
-                    if ( eliminateDoubleTris( mesh.topology, e, nullptr, true ) )
-                        break;
-    std::erase_if( intersections, [&] ( const EdgeTri& x ) { return !mesh.topology.hasFace( x.tri ) || mesh.topology.isLoneEdge( x.edge ); } );
     auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
-    removeTwoPointLoops( contours ); // both contours of a pair together, as they have the same points
+    // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
+    assert( contours.size() % 2 == 0 );
+#ifndef NDEBUG
+    for ( size_t f = 0; f < contours.size(); f += 2 )
+    {
+        const auto& x = contours[f].front();
+        const auto& y = isClosed( contours[f] ) ? contours[f + 1].front() : contours[f + 1].back();
+        assert( x.edge == y.edge.sym() && x.tri() == y.tri() && x.isEdgeATriB() != y.isEdgeATriB() );
+        // a closed contour of two points runs along two faces that share both crossed edges, which only the eliminated pairs do
+        assert( contours[f].size() != 3 || !isClosed( contours[f] ) );
+    }
+#endif
 
-    auto holePairs = detail::findSelfContoursMapping( contours );
     auto intContours = getOneMeshSelfIntersectionContours( mesh, contours, converters );
     // what the pairs below do with the contours: the first contour of a pair is closed through the vertices sv and fv and followed by
     // the second one, which is dropped then; or both contours of a pair are dropped
@@ -261,9 +236,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     Vector<PairChange> changes( contours.size() );
 
     // update non-closed
-    ParallelFor( holePairs, [&] ( size_t hpId )
+    ParallelFor( 0, int( contours.size() / 2 ), [&] ( int pair )
     {
-        auto [f, s, r] = holePairs[hpId];
+        const int f = 2 * pair, s = f + 1;
         auto& cf = contours[f];
         if ( isClosed( cf ) )
             return;
@@ -309,16 +284,16 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         cf.insert( cf.end(), std::make_move_iterator( cs.begin() ), std::make_move_iterator( cs.end() ) );
         cf.insert( cf.end(), prevVET );
         cs.clear();
-        changes[f] = { .second = int( s ), .sv = svId, .fv = fvId };
+        changes[f] = { .second = s, .sv = svId, .fv = fvId };
         changes[s].dropped = true;
     } );
 
-    if ( !holePairs.empty() )
+    if ( !contours.empty() )
     {
         // the intersections of the changed contours in a new array; the contours keep their indices
         OneMeshContours changed;
         auto& out = changed.intersections;
-        out.reserve( intContours.intersections.size() + 3 * holePairs.size() );
+        out.reserve( intContours.intersections.size() + 3 * contours.size() / 2 );
         auto append = [&] ( const OneMeshContourView& c ) { out.insert( out.end(), c.intersections.begin(), c.intersections.end() ); };
         Vector<int> offsets( contours.size() + 1 ); // not grown in place: GCC sees push_back() to the default { 0 } as out of its bounds
         for ( int j = 0; j < contours.size(); ++j )
@@ -345,10 +320,10 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices
     const SortIntersectionsData sortData{ inMesh, contours, converters.toInt, nullptr, 0, false };
     const VertId firstNewVert( mesh.topology.vertSize() );
-    const FaceId firstNewFace( mesh.topology.faceSize() );
+    [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
     // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
-    auto cutRes = cutMesh( mesh, intContours, { .sortData = &sortData, .new2OldMap = &new2Old,
+    auto cutRes = cutMesh( mesh, intContours, { .sortData = &sortData, .new2OldMap = outNew2Old ? &new2Old : nullptr,
         .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
     VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
@@ -356,32 +331,22 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         for ( auto e : path )
             if ( const auto v = mesh.topology.org( e ); v >= firstNewVert && leftOnce.test_set( v ) )
                 crossings.set( v );
+    // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
-    {
-        // a bad face is filled well only where the cut split the crossings in it (the faces around such a crossing come from that face),
-        // and all the faces made from it are triangles: where its monotone split failed, the planar fill can leave a face that is no
-        // triangle (only the new faces can be such, as the old ones keep their sides), or the face is put back whole with its old id
-        // next to the fills of its islands
-        FaceBitSet split;
-        for ( auto v : crossings )
-            for ( auto e : orgRing( mesh.topology, v ) )
-                if ( const auto f = mesh.topology.left( e ) )
-                    split.autoResizeSet( new2Old[f] );
-        auto bad = cutRes.fbsWithContourIntersections - ( split - mesh.topology.getValidFaces() );
-        for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )
-            if ( cutRes.fbsWithContourIntersections.test( new2Old[f] ) && !mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) )
-                bad.set( new2Old[f] );
-        if ( bad.any() )
-            return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", bad.count() ) );
-    }
+        return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
+#ifndef NDEBUG
+    // so every new face is a triangle: a failed monotone split, which can leave a polygon, is reported
+    for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )
+        assert( !mesh.topology.hasFace( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
+#endif
     convertIntFloatAllVerts( mesh, converters );
 
     // before any stitch changes the vertices: the second path of every closed pair goes along the first one from the same point
-    // (r counts the points of the contour, while the path passes its crossings too), and a loop closed through fold vertices
+    // (where both contours start, while the path may pass crossings before it), and a loop closed through fold vertices
     // goes from sv to fv on one sheet and back on the other one; the crossings must come at the same edges on both sheets,
     // so that the stitches join crossings with crossings and the points of the contour with their own pairs
     auto isCrossing = [&] ( EdgeId e ) { return crossings.test( mesh.topology.org( e ) ); };
-    for ( auto [f, s, r] : holePairs )
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;
@@ -399,9 +364,8 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         {
             auto& leftLoopS = cutRes.resultCut[s];
             int j = 0;
-            for ( int k = 0; k < r || isCrossing( leftLoopS[j] ); ++j )
-                if ( !isCrossing( leftLoopS[j] ) )
-                    ++k;
+            while ( isCrossing( leftLoopS[j] ) )
+                ++j;
             std::rotate( leftLoopS.begin(), leftLoopS.begin() + j, leftLoopS.end() );
             reverse( leftLoopS );
             aligned = leftLoopS.size() == n;
@@ -412,8 +376,14 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    EdgeBitSet holes; // of the cuts below, until the stitches close them
-    for ( auto [f, s, r] : holePairs )
+    size_t cutEdges = 0; // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    for ( const auto& path : cutRes.resultCut ) // empty for the dropped contours
+        cutEdges += path.size();
+    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
+    mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
+    EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
+    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
     {
         if ( changes[f].dropped )
             continue;
@@ -461,20 +431,102 @@ Contours3f findIntersectionContours( const Mesh& meshA, const Mesh& meshB, const
     return res;
 }
 
-BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params, BooleanInternalParameters intParams,
-    bool copyOriginals )
+/// finds the intersections of two meshes as findCollidingEdgeTrisPrecise does.
+/// The tree of a whole mesh takes more time than the rest of Boolean, and only the faces near the other mesh can intersect it.
+/// So if a mesh has no cached tree, the common part of the bounding boxes of the meshes is a small part of the box of this mesh,
+/// and few of its faces are there, then a temporary tree of only these faces is used;
+/// otherwise the tree of the whole mesh is taken or constructed and cached as usual.
+/// \param cacheTreeA, cacheTreeB true if the mesh belongs to the caller, who can call Boolean for it again:
+/// then the tree of the whole mesh is constructed and cached in it, so the next calls do not construct it
+static PreciseCollisionResult findIntersections( const Mesh& a, const Mesh& b, const ConvertToIntVector& conv, const AffineXf3f* rigidB2A,
+    bool cacheTreeA, bool cacheTreeB )
 {
     MR_TIMER;
-    // the meshes to read until they are cut: if copyOriginals, meshA and meshB are empty and get the copies of the original meshes just before their cuts
-    const Mesh& srcA = copyOriginals ? *intParams.originalMeshA : meshA;
-    const Mesh& srcB = copyOriginals ? *intParams.originalMeshB : meshB;
+    {
+        tbb::task_group taskGroup;
+        if ( cacheTreeA )
+            taskGroup.run( [&] { a.getAABBTree(); } );
+        if ( cacheTreeB )
+            b.getAABBTree();
+        taskGroup.wait();
+    }
+    const AABBTree* aTree = a.getAABBTreeNotCreate();
+    const AABBTree* bTree = b.getAABBTreeNotCreate();
+    if ( aTree && bTree )
+        return findCollidingEdgeTrisPrecise( a, *aTree, b, *bTree, conv, rigidB2A );
+
+    // where the meshes can intersect, in the space of A; widened much more than the conversion in integers can move a point
+    const Box3f boxA = aTree ? aTree->getBoundingBox() : a.computeBoundingBox();
+    const Box3f boxB = b.computeBoundingBox( nullptr, rigidB2A );
+    if ( !boxA.valid() || !boxB.valid() )
+        return {};
+    Box3f common = boxA.intersection( boxB );
+    Box3f both = boxA;
+    both.include( boxB );
+    float maxAbs = 0;
+    for ( int i = 0; i < 3; ++i )
+        maxAbs = std::max( { maxAbs, std::abs( both.min[i] ), std::abs( both.max[i] ) } );
+    const Vector3f margin = Vector3f::diagonal( 1e-5f * maxAbs + std::numeric_limits<float>::min() );
+    common.min -= margin;
+    common.max += margin;
+    if ( !common.valid() )
+        return {}; // the boxes are apart
+
+    FaceBitSet aNear, bNear;
+    std::optional<AABBTree> aLocal, bLocal;
+    const auto findTree = [&common]( const Mesh& m, const Box3f& meshBox, const AffineXf3f* xf, FaceBitSet& nearFaces, std::optional<AABBTree>& local ) -> const AABBTree*
+    {
+        // if the common part takes much of the box of the mesh, then many of its faces are expected there,
+        // and looking for them would only add a pass over the mesh before the construction of the whole tree
+        const Vector3f meshSize = meshBox.size(), partSize = meshBox.intersection( common ).size();
+        float partOfBox = 1;
+        for ( int i = 0; i < 3; ++i )
+            if ( meshSize[i] > 0 )
+                partOfBox *= std::clamp( partSize[i] / meshSize[i], 0.0f, 1.0f );
+        if ( partOfBox > 0.25f )
+            return &m.getAABBTree();
+
+        const auto& validFaces = m.topology.getValidFaces();
+        nearFaces.resize( validFaces.size() );
+        BitSetParallelFor( validFaces, [&]( FaceId f )
+        {
+            Box3f box;
+            for ( VertId v : m.topology.getTriVerts( f ) )
+                box.include( xf ? ( *xf )( m.points[v] ) : m.points[v] );
+            if ( box.intersects( common ) )
+                nearFaces.set( f );
+        } );
+        if ( nearFaces.count() * 4 > size_t( m.topology.numValidFaces() ) )
+            return &m.getAABBTree();
+        local.emplace( MeshPart{ m, &nearFaces } );
+        return &*local;
+    };
+    tbb::task_group taskGroup;
+    if ( !aTree )
+        taskGroup.run( [&] { aTree = findTree( a, boxA, nullptr, aNear, aLocal ); } );
+    if ( !bTree )
+        bTree = findTree( b, boxB, rigidB2A, bNear, bLocal );
+    taskGroup.wait();
+    // a temporary tree comes with its faces as the region: an edge is checked once, from the triangle with the smaller index,
+    // unless the other triangle is outside the region, so without the region an edge would be missed
+    // if only its triangle with the greater index were in the tree
+    return findCollidingEdgeTrisPrecise( { a, aLocal ? &aNear : nullptr }, *aTree, { b, bLocal ? &bNear : nullptr }, *bTree, conv, rigidB2A );
+}
+
+BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operation, const BooleanParameters& params, BooleanInternalParameters intParams )
+{
+    MR_TIMER;
+    // whether the mesh is the caller's original: then meshA (meshB) is empty and gets the copy of the original just before its cut
+    const bool copyA = intParams.originalMeshA != nullptr;
+    const bool copyB = intParams.originalMeshB != nullptr;
+    // the meshes to read until they are cut
+    const Mesh& srcA = copyA ? *intParams.originalMeshA : meshA;
+    const Mesh& srcB = copyB ? *intParams.originalMeshB : meshB;
     // copies the original mesh with the capacity for its cut by these contours, so the cut does not reallocate the whole mesh
     // and if addContours, also with the room for all of the other mesh with its cut by them
-    auto copyOriginal = [copyOriginals, &intParams] ( Mesh& to, const Mesh* from, const OneMeshContours* cutContours,
+    auto copyOriginal = [&intParams] ( Mesh& to, const Mesh* from, const OneMeshContours* cutContours,
         const OneMeshContours* addContours = nullptr )
     {
-        if ( !copyOriginals )
-            return;
         MR_NAMED_TIMER( "copyOriginal" );
         if ( cutContours )
             reserveForCut( to, *from, *cutContours );
@@ -501,7 +553,8 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
 
     // find and order intersections
     {
-        const auto intersections = findCollidingEdgeTrisPrecise( srcA, srcB, converters.toInt, params.rigidB2A );
+        // the original meshes are the caller's, the others are consumed here and their trees could not be reused
+        const auto intersections = findIntersections( srcA, srcB, converters.toInt, params.rigidB2A, copyA, copyB );
         contours = orderIntersectionContours( srcA.topology, srcB.topology, intersections );
         if ( contours.empty() && !intersections.empty() )
             return { .errorString = "Boolean cannot order the intersections: a mesh has a face that is not a triangle" };
@@ -576,12 +629,13 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     bool needInsideB = operation == BooleanOperation::InsideB || operation == BooleanOperation::Intersection || operation == BooleanOperation::DifferenceAB;
     // doBooleanOperation adds the part of cut mesh B to cut mesh A: the room for all of it is reserved in the copy of A,
     // so that the addition does not reallocate and copy the whole of A
-    const bool reserveBinA = copyOriginals && doCutA && doCutB && !params.outPreCutA;
+    const bool reserveBinA = copyA && doCutA && doCutB && !params.outPreCutA;
     if ( doCutA )
     {
         taskGroup.run( [&] ()
         {
-            copyOriginal( meshA, intParams.originalMeshA, &meshAContours, reserveBinA ? &meshBContours : nullptr );
+            if ( copyA )
+                copyOriginal( meshA, intParams.originalMeshA, &meshAContours, reserveBinA ? &meshBContours : nullptr );
             Timer t( "CutMeshA" );
             FaceMap* cut2oldAPtr = params.mapper ? &params.mapper->maps[int( BooleanResultMapper::MapObject::A )].cut2origin : nullptr;
             // cut meshes
@@ -601,7 +655,8 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
 
     if ( doCutB )
     {
-        copyOriginal( meshB, intParams.originalMeshB, &meshBContours );
+        if ( copyB )
+            copyOriginal( meshB, intParams.originalMeshB, &meshBContours );
         Timer t( "CutMeshB" );
         FaceMap* cut2oldBPtr = params.mapper ? &params.mapper->maps[int( BooleanResultMapper::MapObject::B )].cut2origin : nullptr;
         // cut meshes
@@ -618,9 +673,9 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
         cutB = std::move( res.resultCut );
     }
     taskGroup.wait();
-    if ( !doCutA )
+    if ( copyA && !doCutA )
         copyOriginal( meshA, intParams.originalMeshA, nullptr );
-    if ( !doCutB )
+    if ( copyB && !doCutB )
         copyOriginal( meshB, intParams.originalMeshB, nullptr );
 
     // the precut outputs take the meshes only after the cuts: where one mesh is not cut (by the operation or for its precut output),
@@ -797,9 +852,9 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
         result.meshBVerts -= ( needInsidePartB ? destVertsB : orgVertsB );
 
         const auto bComponents = MeshComponents::getAllComponents(meshB);
-        std::unique_ptr<AffineXf3f> rigidA2B;
+        std::optional<AffineXf3f> rigidA2B;
         if ( rigidB2A )
-            rigidA2B = std::make_unique<AffineXf3f>( rigidB2A->inverse() );
+            rigidA2B = rigidB2A->inverse();
 
         for ( const auto& bComponent : bComponents )
         {
@@ -807,7 +862,7 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
             if ( bComponentVerts.intersects( result.meshBVerts ) )
                 continue;
 
-            const bool inside = isInside( MeshPart( meshB, &bComponent ), MeshPart( meshA ), rigidA2B.get() );
+            const bool inside = isInside( MeshPart( meshB, &bComponent ), MeshPart( meshA ), rigidA2B ? &*rigidA2B : nullptr );
 
             if ( needInsidePartB == inside  )
             {

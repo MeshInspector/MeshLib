@@ -3,7 +3,6 @@
 #include "MRPolylineEdgeIterator.h"
 #include "MRBitSet.h"
 #include "MRTimer.h"
-#include "MRWriter.h"
 #include "MRVector2.h"
 #include <queue>
 
@@ -47,12 +46,8 @@ struct EdgeLength
 
     EdgeLength() = default;
     EdgeLength( UndirectedEdgeId edge, float lenSq ) : edge( edge ), lenSq( lenSq ) {}
+    friend bool operator < ( const EdgeLength & a, const EdgeLength & b ) { return std::tie( a.lenSq, a.edge ) < std::tie( b.lenSq, b.edge ); }
 };
-
-inline bool operator < ( const EdgeLength & a, const EdgeLength & b )
-{
-    return std::tie( a.lenSq, a.edge ) < std::tie( b.lenSq, b.edge );
-}
 
 template<typename V>
 int subdividePolylineT( Polyline<V> & polyline, const PolylineSubdivideSettings & settings )
@@ -88,7 +83,7 @@ int subdividePolylineT( Polyline<V> & polyline, const PolylineSubdivideSettings 
     if ( settings.progressCallback && !settings.progressCallback( 0.25f ) )
         return 0;
 
-    MR_WRITER( polyline );
+    polyline.invalidateCaches();
 
     int splitsDone = 0;
     int lastProgressSplitsDone = 0;

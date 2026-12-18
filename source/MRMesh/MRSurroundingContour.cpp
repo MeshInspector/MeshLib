@@ -1,4 +1,5 @@
 #include "MRSurroundingContour.h"
+#include "MRAtan2.h"
 #include "MRMesh.h"
 #include "MRPlane3.h"
 #include "MREdgePaths.h"
@@ -210,7 +211,7 @@ Expected<EdgeLoop> surroundingContour(
         auto angle = [&]( EdgeId e )
         {
             auto d = mesh.edgePoint( e, 0.5f ) - center;
-            return std::atan2( dot( d, dir1 ), dot( d, dir0 ) );
+            return MR::atan2( dot( d, dir1 ), dot( d, dir0 ) );
         };
         std::sort( includeEdges.begin(), includeEdges.end(), [&]( EdgeId a, EdgeId b ) { return angle( a ) > angle( b ); } );
         // remove repeating edges
@@ -277,7 +278,7 @@ Expected<EdgeLoop> surroundingContour(
         auto angle = [&]( VertId v )
         {
             auto d = mesh.points[v] - center;
-            return std::atan2( dot( d, dir1 ), dot( d, dir0 ) );
+            return MR::atan2( dot( d, dir1 ), dot( d, dir0 ) );
         };
         std::sort( keyVertices.begin(), keyVertices.end(), [&]( VertId a, VertId b ) { return angle( a ) > angle( b ); } );
         // remove repeating vertices

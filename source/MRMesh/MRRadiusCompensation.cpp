@@ -173,9 +173,8 @@ MR::Expected<void> RadiusCompensator::filterCompensations()
 Expected<void> RadiusCompensator::applyCompensation()
 {
     MR_TIMER;
-    MR_WRITER( mesh_ );
-
     Mesh cpyMesh = mesh_; // for projecting
+    mesh_.invalidateCaches();
     VertBitSet updatedVerts( planeVerts_.size() );
 
     int maxIters = std::max( 1, params_.maxIterations );

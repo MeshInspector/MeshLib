@@ -167,10 +167,12 @@ void WindowRectAllocator::setFreeNextWindowPos( const char* expectedWindowName, 
 
     if ( findLocation )
     {
-        auto windowBox = Box2f::fromMinAndSize( defaultPos, window->Size );
-        Box2f workBox;
+        const auto windowBox = Box2f::fromMinAndSize( defaultPos, window->Size );
+        const Box2f appWindowBox = Box2f::fromMinAndSize( ImGuiMV::GetMainViewportShift(), Vector2f( getViewerInstance().framebufferSize ) );
+        const bool multiViewport = ( ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable ) != 0;
+        Box2f monitorBox;
 
-        if ( ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable )
+        if ( multiViewport )
         {
             const auto& monitors = ImGui::GetPlatformIO().Monitors;
             for ( const auto& m : monitors )
@@ -178,35 +180,18 @@ void WindowRectAllocator::setFreeNextWindowPos( const char* expectedWindowName, 
                 Box2f mBox = Box2f::fromMinAndSize( m.WorkPos, m.WorkSize );
                 if ( mBox.intersects( windowBox ) ) // alternative way: calculate window area in current monitor
                 {
-                    workBox = mBox;
+                    monitorBox = mBox;
                     break;
                 }
             }
-            if ( !workBox.valid() )
+            if ( !monitorBox.valid() )
             {
                 const auto& fallbackMonitor = ImGui::GetCurrentContext()->FallbackMonitor;
-                workBox = Box2f::fromMinAndSize( fallbackMonitor.WorkPos, fallbackMonitor.WorkSize );
+                monitorBox = Box2f::fromMinAndSize( fallbackMonitor.WorkPos, fallbackMonitor.WorkSize );
             }
         }
-        else
-        {
-            const Vector2f appWindowSize = Vector2f( getViewerInstance().framebufferSize );
-            workBox = Box2f::fromMinAndSize( ImGuiMV::GetMainViewportShift(), appWindowSize );
-        }
-        const float maxPosX = std::max( 0.0f, workBox.max.x - windowBox.size().x );
-        if ( maxPosX >= workBox.min.x )
-            defaultPos.x = std::clamp( windowBox.min.x, workBox.min.x, maxPosX );
-        else
-            defaultPos.x = workBox.min.x;
-        const float maxPosY = std::max( 0.0f, workBox.max.y - windowBox.size().y );
-        if ( maxPosY >= workBox.min.y )
-            defaultPos.y = std::clamp( windowBox.min.y, workBox.min.y, maxPosY );
-        else
-            defaultPos.y = workBox.min.y;
-        windowBox = Box2f::fromMinAndSize( defaultPos, window->Size );
 
-        // the window may be placed anywhere within the application window (or monitor), not only over 3D viewports
-        auto result = findFreeRect( windowBox, workBox, [&]( Box2f rect, std::function<void( const char*, Box2f )> func )
+        const FindPotentiallyOverlappingRects findOverlaps = [&]( Box2f rect, std::function<void( const char*, Box2f )> func )
         {
             // Just output all the rects for now.
             // FIXME: An AABB tree would be nice here, for better performance.
@@ -231,7 +216,34 @@ void WindowRectAllocator::setFreeNextWindowPos( const char* expectedWindowName, 
                     continue; // Skip half-baked windows that already exist, but didn't have their position properly selected yet.
                 func( win->Name, Box2f::fromMinAndSize( win->Pos, win->Size ) );
             }
-        }, ImVec2( 5, 1 ) );
+        };
+
+        // pushes the window into workBox if it is out, then finds a free place for it anywhere within workBox, not only over 3D viewports
+        auto findFreeRectIn = [&]( const Box2f& workBox )
+        {
+            Vector2f pos;
+            const float maxPosX = std::max( 0.0f, workBox.max.x - windowBox.size().x );
+            if ( maxPosX >= workBox.min.x )
+                pos.x = std::clamp( windowBox.min.x, workBox.min.x, maxPosX );
+            else
+                pos.x = workBox.min.x;
+            const float maxPosY = std::max( 0.0f, workBox.max.y - windowBox.size().y );
+            if ( maxPosY >= workBox.min.y )
+                pos.y = std::clamp( windowBox.min.y, workBox.min.y, maxPosY );
+            else
+                pos.y = workBox.min.y;
+            return findFreeRect( Box2f::fromMinAndSize( pos, windowBox.size() ), workBox, findOverlaps, ImVec2( 5, 1 ) );
+        };
+
+        FindFreeRectResult result{ .rect = windowBox, .ok = false };
+        // with multi-viewport, a window outside the application window (e.g. restored on another monitor) stays on its monitor,
+        // and a window inside it is placed within the part of the application window on that monitor, or anywhere on the monitor if there is no free place there
+        if ( !multiViewport )
+            result = findFreeRectIn( appWindowBox );
+        else if ( const auto visibleAppWindowBox = appWindowBox.intersection( monitorBox ); visibleAppWindowBox.valid() && appWindowBox.contains( windowBox ) )
+            result = findFreeRectIn( visibleAppWindowBox );
+        if ( multiViewport && !result.ok )
+            result = findFreeRectIn( monitorBox );
 
         defaultPos = ImGuiMath::round( ImVec2( result.rect.min ) + ImVec2( result.rect.size() ) * pivot );
         cond = ImGuiCond_Always;

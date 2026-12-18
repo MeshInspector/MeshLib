@@ -76,10 +76,9 @@ public:
     std::vector<unsigned> findUniqueObjectsInRect( const PickParameters& params, const Box2i& rect,
                                                    int maxRenderResolutionSide ) const;
 
-    using BasePickResults = std::vector<BasePickResult>;
     struct ScaledPickRes
     {
-        BasePickResults pickRes;
+        PickResults pickRes;
         Box2i updatedBox;
     };
     // Pick all pixels in rect

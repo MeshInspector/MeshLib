@@ -19,7 +19,7 @@ fn main() -> Result<(), String>
     let num_booleans: i32 = std::env::args().nth(1).map_or(2000, |arg| arg.parse().expect("the number of Booleans"));
 
     // Two identical spheres of radius 1.
-    let sphere_a = meshlib::make_sphere(&SphereParams::construct_from(1.0, 3366));
+    let sphere_a = meshlib::make_sphere(&SphereParams::construct_from(Some(1.0), Some(3366)));
     let sphere_b = sphere_a.clone();
 
     // Untimed warm-up Boolean, it builds the AABB trees.

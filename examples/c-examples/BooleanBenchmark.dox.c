@@ -43,7 +43,9 @@ int main( int argc, char* argv[] )
     int numBooleans = argc > 1 ? atoi( argv[1] ) : 2000;
 
     // Two identical spheres of radius 1.
-    MR_SphereParams* params = MR_SphereParams_ConstructFrom( 1.f, 3366 );
+    float radius = 1.f;
+    int numMeshVertices = 3366;
+    MR_SphereParams* params = MR_SphereParams_ConstructFrom( &radius, &numMeshVertices );
     MR_Mesh* sphereA = MR_makeSphere( params );
     MR_Mesh* sphereB = MR_Mesh_ConstructFromAnother( MR_PassBy_Copy, sphereA );
     MR_SphereParams_Destroy( params );

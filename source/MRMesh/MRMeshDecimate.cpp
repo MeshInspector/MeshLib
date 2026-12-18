@@ -667,11 +667,20 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     QuadraticForm3f qf;
     Vector3f pos;
+    // if only the cost of the optimal position is needed, then it is computed faster without the position and the form
+    const bool costOnly = op == EdgeOp::CollapseOptPos && !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse;
+    auto sumOpt = [&]
+    {
+        if ( costOnly )
+            qf.c = sumMinValue( vo, po, vd, pd );
+        else
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+    };
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
-        std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+        sumOpt();
     }
     else
     {
@@ -686,7 +695,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
-            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+            sumOpt();
     }
     if ( op == EdgeOp::CollapseOtherEnd )
         qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );

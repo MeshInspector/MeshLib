@@ -270,11 +270,14 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
         if ( outdated_.test_set( del, false ) )
             --numOutdated_;
 
-        if ( notFlippable && notFlippable->test_set( del.undirected(), false ) && rem )
-            notFlippable->autoResizeSet( rem.undirected() );
-
-        if ( edgesToCollapse && edgesToCollapse->test_set( del.undirected(), false ) && rem )
-            edgesToCollapse->autoResizeSet( rem.undirected() );
+        // the parts decimated in parallel share these bit sets, and their edges can be in the same block, so the bits are changed and read atomically
+        auto replaceEdge = [&]( UndirectedEdgeBitSet * edges )
+        {
+            if ( edges && edges->atomicTestResetQuick( del.undirected() ) && rem )
+                edges->atomicTestSet( rem.undirected() ); // the size is enough, see decimateMesh
+        };
+        replaceEdge( notFlippable );
+        replaceEdge( edgesToCollapse );
 
         if ( twinMap )
         {
@@ -363,7 +366,7 @@ bool MeshDecimator::initialize_()
         // all region edges
         regionEdges_ = settings_.regionEdges ? *settings_.regionEdges : getIncidentEdges( mesh_.topology, *settings_.region );
         if ( settings_.edgesToCollapse )
-            regionEdges_ &= *settings_.edgesToCollapse;
+            regionEdges_ &= *settings_.edgesToCollapse; // not atomic for speed; other parts can change only the bits outside of regionEdges_ now
         if ( !settings_.touchNearBdEdges )
         {
             // exclude edges touching boundary
@@ -491,8 +494,8 @@ void MeshDecimator::updateQueue_()
     Timer t( "partition" );
     const auto vec = queue_.elements();
     constexpr size_t B = BitSet::bits_per_block;
-    // the ids of all outdated edges are in [lo, hi]; the range can be wider than necessary,
-    // since an edge can stay in outdated_ after it left the queue
+    assert( ( outdated_ & validInQueue_ ).count() == numOutdated_ ); // every outdated edge is in the queue
+    // the ids of all outdated edges are in [lo, hi]
     const auto lo = outdated_.find_first();
     assert( lo ); // this function is called only if there are many outdated edges
     const auto hi = outdated_.find_last();
@@ -598,7 +601,7 @@ void MeshDecimator::updateQueue_()
 
 bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
 {
-    if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) )
+    if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) )
         return false;
     if ( !parallelPart_ )
         return true;
@@ -666,7 +669,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     Vector3f pos;
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
-        || ( settings_.notFlippable && settings_.notFlippable->test( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
+        || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
         std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
     }
@@ -743,8 +746,7 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
     {
         queue_.push( *qe );
         validInQueue_.set( ue );
-        if ( outdated_.test_set( ue, false ) )
-            --numOutdated_;
+        assert( !outdated_.test( ue ) );
     }
 }
 
@@ -796,7 +798,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
         if ( oDegree2 != dDegree2 )
             return { .status =  CollapseStatus::SharedEdge };
     }
-    const bool collapsingFlippable = !settings_.notFlippable || !settings_.notFlippable->test( edgeToCollapse );
+    const bool collapsingFlippable = !settings_.notFlippable || !settings_.notFlippable->atomicTest( edgeToCollapse );
 
     auto vo = topology.org( edgeToCollapse );
     auto vd = topology.dest( edgeToCollapse );
@@ -866,7 +868,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
             assert( topology.isLeftBdEdge( oBdEdge ) );
             continue;
         }
-        if ( !settings_.collapseNearNotFlippable && collapsingFlippable && settings_.notFlippable && settings_.notFlippable->test( e ) )
+        if ( !settings_.collapseNearNotFlippable && collapsingFlippable && settings_.notFlippable && settings_.notFlippable->atomicTest( e ) )
             return { .status =  CollapseStatus::Flippable }; // cannot collapse a flippable edge incident to a not-flippable edge
 
         if ( !checkTriangles )
@@ -918,7 +920,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
             assert( topology.isLeftBdEdge( dBdEdge ) );
             continue;
         }
-        if ( !settings_.collapseNearNotFlippable && collapsingFlippable && settings_.notFlippable && settings_.notFlippable->test( e ) )
+        if ( !settings_.collapseNearNotFlippable && collapsingFlippable && settings_.notFlippable && settings_.notFlippable->atomicTest( e ) )
             return { .status =  CollapseStatus::Flippable }; // cannot collapse a flippable edge incident to a not-flippable edge
 
         if ( !checkTriangles )
@@ -1067,9 +1069,9 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
         return;
     if ( !( settings_.touchBdVerts && settings_.touchNearBdEdges ) && std::any_of( vs, vs + 4, [&]( VertId v ) { return pBdVerts_->test( v ); } ) )
         return; // a fixed boundary vertex
-    if ( !settings_.collapseNearNotFlippable && settings_.notFlippable && std::any_of( es, es + 6, [&]( EdgeId x ) { return settings_.notFlippable->test( x ); } ) )
+    if ( !settings_.collapseNearNotFlippable && settings_.notFlippable && std::any_of( es, es + 6, [&]( EdgeId x ) { return settings_.notFlippable->atomicTest( x ); } ) )
         return;
-    if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->test( x ); } ) )
+    if ( settings_.edgesToCollapse && !std::all_of( es, es + 6, [&]( EdgeId x ) { return settings_.edgesToCollapse->atomicTest( x ); } ) )
         return;
 
     // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
@@ -1232,6 +1234,9 @@ DecimateResult MeshDecimator::run()
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
+        // below the element either leaves the queue or gets its current cost
+        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
+            --numOutdated_;
         if ( !qe )
         {
             queue_.pop( path );
@@ -1242,8 +1247,6 @@ DecimateResult MeshDecimator::run()
         if ( qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );
-            if ( outdated_.test_set( ue, false ) )
-                --numOutdated_;
             continue;
         }
 
@@ -1913,10 +1916,6 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 packMesh( mesh, seqSettings );
         }
     }
-    else if ( settings.decimateBetweenParts )
-    {
-        res = decimateMeshSerial( mesh, seqSettings );
-    }
     else
     {
         if ( seqSettings.packMesh )
@@ -1955,6 +1954,11 @@ DecimateResult decimateMesh( Mesh & mesh, const DecimateSettings & settings0 )
     if ( !mesh.topology.checkValidity() )
         return res;
 #endif
+
+    // a set bit of a deleted edge can move to any remaining edge, and the sets cannot be resized then, since parallel parts share them
+    for ( auto edges : { settings.notFlippable, settings.edgesToCollapse } )
+        if ( edges && edges->size() < mesh.topology.undirectedEdgeSize() && edges->any() )
+            edges->resize( mesh.topology.undirectedEdgeSize() );
 
     Vector<FaceBitSet> treeParts;
     if ( settings.subdivideParts > 1 && !settings.partFaces && settings.partsMode == DecimatePartsMode::AABBTree )

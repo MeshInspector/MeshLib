@@ -89,7 +89,7 @@ Vector3f vertexPosEqualNeiAreas( const MeshTopology& topology, const VertCoords&
         rhs2.x = dot( rhs, x );
         rhs2.y = dot( rhs, y );
 
-        const auto sol2 = mat2.inverse( det ) * rhs2;
+        const auto sol2 = ( 1 / det ) * ( mat2.adjugate() * rhs2 );
         return Vector3f( p0 + x * sol2.x + y * sol2.y );
     }
 
@@ -98,7 +98,7 @@ Vector3f vertexPosEqualNeiAreas( const MeshTopology& topology, const VertCoords&
     if ( DBL_EPSILON * std::abs( tr * tr * tr ) >= std::abs( det ) )
         return points[v]; // the linear system cannot be trusted
 
-    return Vector3f( mat.inverse( det ) * rhs );
+    return Vector3f( ( 1 / det ) * ( mat.adjugate() * rhs ) );
 }
 
 Vector3f vertexPosEqualNeiAreas( const Mesh& mesh, VertId v, bool noShrinkage )

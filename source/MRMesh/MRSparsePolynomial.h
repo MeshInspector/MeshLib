@@ -259,6 +259,18 @@ template <typename T, typename C, typename D, D M, typename MaxDeg>
     Vector<Term> res;
     if constexpr ( !capped )
         res.reserve( a.terms_.size() * b.terms_.size() );
+    else
+    {
+        // the exact number of the products not above the cap, so the result is allocated once
+        size_t n = 0;
+        for ( const auto & ta : a.terms_ )
+        {
+            if ( ta.first > maxDeg )
+                break;
+            n += std::upper_bound( b.terms_.begin(), b.terms_.end(), maxDeg - ta.first, []( D d, const auto & t ) { return d < t.first; } ) - b.terms_.begin();
+        }
+        res.reserve( n );
+    }
     for ( const auto & [degA, cfA] : a.terms_ )
     {
         assert( cfA != 0 );

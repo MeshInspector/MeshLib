@@ -98,17 +98,23 @@ int signOf( const EpsPoly & p )
 
 using EpsVec = std::array<EpsPoly, 3>;
 
-EpsPoly dot( const EpsVec & u, const EpsVec & v )
+/// the terms of a * b of degrees up to k
+EpsPoly mul( const EpsPoly & a, const EpsPoly & b, std::int64_t k )
 {
-    return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    return mulAs<BigInt>( a, b, k );
 }
 
-EpsVec cross( const EpsVec & u, const EpsVec & v )
+EpsPoly dot( const EpsVec & u, const EpsVec & v, std::int64_t k )
+{
+    return mul( u[0], v[0], k ) + mul( u[1], v[1], k ) + mul( u[2], v[2], k );
+}
+
+EpsVec cross( const EpsVec & u, const EpsVec & v, std::int64_t k )
 {
     return {
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0] };
+        mul( u[1], v[2], k ) - mul( u[2], v[1], k ),
+        mul( u[2], v[0], k ) - mul( u[0], v[2], k ),
+        mul( u[0], v[1], k ) - mul( u[1], v[0], k ) };
 }
 
 /// the base perturbation degrees: ladder^rank with the ranks by ascending ids
@@ -142,42 +148,84 @@ EpsVec perturbedDiff( const Vector3i & pTo, const Vector3i & pFrom, std::int64_t
     return r;
 }
 
-struct SosQuantities
+/// the predicate polynomials on the perturbed points, each one with its terms of degrees up to k only:
+/// they are the same as in the full polynomial and need only the terms of the factors up to k
+class SosPolynomials
 {
-    EpsPoly W, E, A, t;
+public:
+    /// q is used only for n == 4
+    SosPolynomials( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq ) : rSq_( rSq )
+    {
+        const auto dg = sosDegrees( ids, n );
+        u_ = perturbedDiff( pts[1], pts[0], dg[1], dg[0] );
+        v_ = perturbedDiff( pts[2], pts[0], dg[2], dg[0] );
+        if ( n == 4 )
+            q_ = perturbedDiff( pts[3], pts[0], dg[3], dg[0] );
+    }
+
+    /// w = u x v
+    EpsVec w( std::int64_t k ) const { return cross( u_, v_, k ); }
+
+    /// W = w.w
+    EpsPoly W( std::int64_t k ) const
+    {
+        const auto wk = w( k );
+        return dot( wk, wk, k );
+    }
+
+    /// M = su u + sv v with su = vv ( uu - uv ) and sv = uu ( vv - uv )
+    EpsVec M( std::int64_t k ) const
+    {
+        const auto uu = dot( u_, u_, k );
+        const auto vv = dot( v_, v_, k );
+        const auto uv = dot( u_, v_, k );
+        const auto su = mul( vv, uu - uv, k );
+        const auto sv = mul( uu, vv - uv, k );
+        EpsVec res;
+        for ( int i = 0; i < 3; ++i )
+            res[i] = mul( su, u_[i], k ) + mul( sv, v_[i], k );
+        return res;
+    }
+
+    /// E = 4 rSq W^2 - M.M
+    EpsPoly E( std::int64_t k ) const
+    {
+        const auto Mk = M( k );
+        EpsPoly res;
+        if ( rSq_ > 0 )
+        {
+            const auto Wk = W( k );
+            res = mul( mul( Wk, Wk, k ), EpsPoly( Vector<EpsPoly::Term>{ { 0, BigInt( rSq_ ) * 4 } } ), k );
+        }
+        return res - dot( Mk, Mk, k );
+    }
+
+    /// A = W q.q - q.M
+    EpsPoly A( std::int64_t k ) const { return mul( W( k ), dot( q_, q_, k ), k ) - dot( q_, M( k ), k ); }
+
+    /// t = q.w
+    EpsPoly t( std::int64_t k ) const { return dot( q_, w( k ), k ); }
+
+private:
+    std::int64_t rSq_ = 0;
+    EpsVec u_, v_, q_;
 };
 
-/// the predicate polynomials on the perturbed points; A and t are computed only for n == 4;
-/// with onlyFirst only the point with the smallest id is perturbed, which keeps exactly the terms in its perturbation alone
-SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq, bool onlyFirst = false )
+/// the terms below ladder^s involve only the points of the s smallest ranks, and the terms below m * ladder^s have
+/// small powers of the point of rank s, so the polynomials up to these degrees are much cheaper; the caps were chosen by timing
+constexpr std::int64_t cL = cSosLadder, cL2 = cSosLadder * cSosLadder;
+constexpr std::int64_t cStageCaps[] = { cL - 1, 8 * cL - 1, 32 * cL - 1, cL2 - 1, 2 * cL2 - 1, 3 * cL2 - 1, 4 * cL2 - 1, 5 * cL2 - 1, cMaxEpsDeg };
+
+/// f( k ) for the first stage cap k where it is not empty: then its lowest term is the one of the full polynomial
+template <typename F>
+EpsPoly firstNotEmpty( F && f )
 {
-    auto dg = sosDegrees( ids, n );
-    if ( onlyFirst )
-        for ( auto & d : dg )
-            if ( d != 1 )
-                d = 0;
-    const auto u = perturbedDiff( pts[1], pts[0], dg[1], dg[0] );
-    const auto v = perturbedDiff( pts[2], pts[0], dg[2], dg[0] );
-    const auto w = cross( u, v );
-    SosQuantities res;
-    res.W = dot( w, w );
-    const auto uu = dot( u, u );
-    const auto vv = dot( v, v );
-    const auto uv = dot( u, v );
-    const auto su = vv * ( uu - uv );
-    const auto sv = uu * ( vv - uv );
-    EpsVec M;
-    for ( int i = 0; i < 3; ++i )
-        M[i] = su * u[i] + sv * v[i];
-    Vector<EpsPoly::Term> rSq4;
-    if ( rSq > 0 )
-        rSq4.emplace_back( 0, BigInt( rSq ) * 4 );
-    res.E = EpsPoly( std::move( rSq4 ) ) * res.W * res.W - dot( M, M );
-    if ( n == 4 )
+    EpsPoly res;
+    for ( auto k : cStageCaps )
     {
-        const auto q = perturbedDiff( pts[3], pts[0], dg[3], dg[0] );
-        res.A = res.W * dot( q, q ) - dot( q, M );
-        res.t = dot( q, w );
+        res = f( k );
+        if ( !res.empty() )
+            break;
     }
     return res;
 }
@@ -185,13 +233,8 @@ SosQuantities buildSosQuantities( const Vector3i * pts, const VertId * ids, int 
 /// resolves the existence of the sphere for the symbolically perturbed points of a degenerate triangle
 bool sosSphereExists( const Vector3i * pts, const VertId * ids, std::int64_t rSq )
 {
-    // the terms of E in the perturbation of the point with the smallest id alone have degrees below cSosLadder, so below every term
-    // with another point: they decide unless all of them vanish, and are much cheaper than the expansion in all points
-    if ( const int sE = signOf( buildSosQuantities( pts, ids, 3, rSq, true ).E ) )
-        return sE > 0;
-    const auto qs = buildSosQuantities( pts, ids, 3, rSq );
-    assert( signOf( qs.W ) > 0 ); // the perturbed triangle is never degenerate for distinct ids
-    const int sE = signOf( qs.E );
+    const SosPolynomials ps( pts, ids, 3, rSq );
+    const int sE = signOf( firstNotEmpty( [&]( std::int64_t k ) { return ps.E( k ); } ) );
     assert( sE != 0 );
     return sE > 0;
 }
@@ -199,14 +242,16 @@ bool sosSphereExists( const Vector3i * pts, const VertId * ids, std::int64_t rSq
 /// the full evaluation of the predicate on the symbolically perturbed points
 InSphereResult sosInSphereFull( const Vector3i * pts, const VertId * ids, std::int64_t rSq )
 {
-    const auto qs = buildSosQuantities( pts, ids, 4, rSq );
-    assert( signOf( qs.W ) > 0 );
-    const int sE = signOf( qs.E );
+    const SosPolynomials ps( pts, ids, 4, rSq );
+    const auto E = firstNotEmpty( [&]( std::int64_t k ) { return ps.E( k ); } );
+    const int sE = signOf( E );
     assert( sE != 0 );
     if ( sE < 0 )
         return InSphereResult::NoSphere;
-    const int sA = signOf( qs.A );
-    const int st = signOf( qs.t );
+    const auto A = firstNotEmpty( [&]( std::int64_t k ) { return ps.A( k ); } );
+    const auto t = firstNotEmpty( [&]( std::int64_t k ) { return ps.t( k ); } );
+    const int sA = signOf( A );
+    const int st = signOf( t );
     if ( sA < 0 && st >= 0 )
         return InSphereResult::Inside;
     if ( sA >= 0 && st <= 0 )
@@ -214,29 +259,33 @@ InSphereResult sosInSphereFull( const Vector3i * pts, const VertId * ids, std::i
         assert( sA != 0 || st != 0 ); // the perturbed query point is never exactly on the sphere
         return InSphereResult::Outside;
     }
+    const auto W = firstNotEmpty( [&]( std::int64_t k ) { return ps.W( k ); } );
+    assert( signOf( W ) > 0 );
     // the comparison A^2 W <> E t^2 by the leading terms: a leading term of a product is the
     // product of the leading terms, so the sign is known from the degrees alone unless they match
-    // (the leading coefficients of W and E are positive here), and the full products are expanded
+    // (the leading coefficients of W and E are positive here), and G = A^2 W - E t^2 is expanded
     // only on an exact tie of both the degrees and the coefficients
-    const auto & [dA, cA] = *qs.A.get().begin();
-    const auto & [dW, cW] = *qs.W.get().begin();
-    const auto & [dE, cE] = *qs.E.get().begin();
-    const auto & [dt, ct] = *qs.t.get().begin();
+    const auto & [dA, cA] = A.get().front();
+    const auto & [dW, cW] = W.get().front();
+    const auto & [dE, cE] = E.get().front();
+    const auto & [dt, ct] = t.get().front();
     int sG;
     if ( const auto degDiff = ( 2 * dA + dW ) - ( dE + 2 * dt ); degDiff != 0 )
         sG = degDiff < 0 ? 1 : -1;
+    else if ( const auto coefX = cA * cA * cW, coefY = cE * ( ct * ct ); coefX != coefY )
+        sG = coefX > coefY ? 1 : -1;
     else
     {
-        const auto coefX = cA * cA * cW;
-        const auto coefY = cE * ( ct * ct );
-        if ( coefX != coefY )
-            sG = coefX > coefY ? 1 : -1;
-        else
+        // G up to degree k: each factor is needed only up to k minus the lowest degrees of the other factors
+        const auto G = [&]( std::int64_t k )
         {
-            const auto G = qs.A * qs.A * qs.W - qs.E * ( qs.t * qs.t );
-            sG = signOf( G );
-            assert( sG != 0 );
-        }
+            const auto Ak = ps.A( k - dA - dW );
+            const auto tk = ps.t( k - dE - dt );
+            return mul( mul( Ak, Ak, k - dW ), ps.W( k - 2 * dA ), k ) - mul( ps.E( k - 2 * dt ), mul( tk, tk, k - dE ), k );
+        };
+        const auto d0 = 2 * dA + dW; // the degree of the cancelled leading terms
+        sG = signOf( firstNotEmpty( [&]( std::int64_t k ) { return G( std::min( d0 + k, cMaxEpsDeg ) ); } ) );
+        assert( sG != 0 );
     }
     return ( ( sA < 0 ) == ( sG > 0 ) ) ? InSphereResult::Inside : InSphereResult::Outside;
 }

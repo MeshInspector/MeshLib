@@ -253,13 +253,10 @@ template <typename T, typename C, typename D, D M, typename MaxDeg>
 {
     using Res = SparsePolynomialProduct<T,D,M>;
     using Term = typename Res::Term;
-    // a cap at run time may keep few of all the products, which are not reserved then
     constexpr bool capped = std::is_integral_v<decltype( maxDeg )>;
     static_assert( capped || std::is_same_v<MaxDeg, std::integral_constant<D, M>> ); // M is the only cap at compile time
     Vector<Term> res;
-    if constexpr ( !capped )
-        res.reserve( a.terms_.size() * b.terms_.size() );
-    else
+    if constexpr ( capped )
     {
         // the exact number of the products not above the cap, so the result is allocated once
         size_t n = 0;
@@ -271,6 +268,8 @@ template <typename T, typename C, typename D, D M, typename MaxDeg>
         }
         res.reserve( n );
     }
+    else
+        res.reserve( a.terms_.size() * b.terms_.size() );
     for ( const auto & [degA, cfA] : a.terms_ )
     {
         assert( cfA != 0 );

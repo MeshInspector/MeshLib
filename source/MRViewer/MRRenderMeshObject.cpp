@@ -209,6 +209,7 @@ size_t RenderMeshObject::glBytes() const
         + vertNormalsBuffer_.size()
         + vertColorsBuffer_.size()
         + facesIndicesBuffer_.size()
+        + edgesIndicesBuffer_.size()
         + textureArray_.size()
         + faceSelectionTex_.size()
         + faceSelectionTex_.size()
@@ -297,8 +298,59 @@ void RenderMeshObject::renderEdges_( const ModelRenderParams& renderParams, Rend
     dirty_ &= ~dirtyFlag;
 }
 
+bool RenderMeshObject::canRenderThinMeshEdges_( [[maybe_unused]] RenderModelPassMask desiredPass ) const
+{
+#ifdef __EMSCRIPTEN__
+    return false; // WebGL always draws lines at least one pixel wide
+#else
+    // in corner mode vertex buffer is not indexed by VertId
+    if ( cornerMode_ || desiredPass == RenderModelPassMask::Transparent )
+        return false;
+    // wider lines are not supported everywhere
+    const auto width = objMesh_->getEdgeWidth();
+    if ( width < minSmoothLineWidth_ || width > 1 )
+        return false;
+    // only multisampled lines are rasterized as rectangles of given width
+    GLint samples = 0;
+    GL_EXEC( glGetIntegerv( GL_SAMPLES, &samples ) );
+    return samples > 1 && glIsEnabled( GL_MULTISAMPLE );
+#endif
+}
+
+void RenderMeshObject::renderThinMeshEdges_( const ModelRenderParams& renderParams )
+{
+    auto shader = GLStaticHolder::getShaderId( GLStaticHolder::MeshEdges );
+    bindThinEdges_( shader );
+
+    GL_EXEC( glUniformMatrix4fv( glGetUniformLocation( shader, "model" ), 1, GL_TRUE, renderParams.modelMatrix.data() ) );
+    GL_EXEC( glUniformMatrix4fv( glGetUniformLocation( shader, "view" ), 1, GL_TRUE, renderParams.viewMatrix.data() ) );
+    GL_EXEC( glUniformMatrix4fv( glGetUniformLocation( shader, "proj" ), 1, GL_TRUE, renderParams.projMatrix.data() ) );
+
+    GL_EXEC( glUniform1i( glGetUniformLocation( shader, "useClippingPlane" ), objMesh_->globalClippedByPlane( renderParams.viewportId ) ) );
+    GL_EXEC( glUniform4f( glGetUniformLocation( shader, "clippingPlane" ),
+        renderParams.clipPlane.n.x, renderParams.clipPlane.n.y, renderParams.clipPlane.n.z, renderParams.clipPlane.d ) );
+
+    const auto color = Vector4f( objMesh_->getEdgesColor( renderParams.viewportId ) );
+    GL_EXEC( glUniform4f( glGetUniformLocation( shader, "mainColor" ), color[0], color[1], color[2], color[3] ) );
+    GL_EXEC( glUniform1f( glGetUniformLocation( shader, "globalAlpha" ), objMesh_->getGlobalAlpha( renderParams.viewportId ) / 255.0f ) );
+
+    getViewerInstance().incrementThisFrameGLPrimitivesCount( Viewer::GLPrimitivesType::LineElementsNum, edgeIndicesSize_ );
+
+    GL_EXEC( glLineWidth( objMesh_->getEdgeWidth() ) );
+    GL_EXEC( glDepthFunc( getDepthFunctionLess( renderParams.depthFunction ) ) );
+    GL_EXEC( glDrawElements( GL_LINES, 2 * edgeIndicesSize_, GL_UNSIGNED_INT, nullptr ) );
+    GL_EXEC( glDepthFunc( getDepthFunctionLess( DepthFunction::Default ) ) );
+    GL_EXEC( glLineWidth( 1.0f ) );
+}
+
 void RenderMeshObject::renderMeshEdges_( const ModelRenderParams& renderParams, RenderModelPassMask desiredPass )
 {
+    if ( canRenderThinMeshEdges_( desiredPass ) )
+    {
+        renderThinMeshEdges_( renderParams );
+        return;
+    }
+
     // Send lines data to GL, install lines properties
     GL_EXEC( glBindVertexArray( edgesArrayObjId_ ) );
 
@@ -580,6 +632,36 @@ void RenderMeshObject::bindEdges_()
     dirtyEdges_ = false;
 }
 
+void RenderMeshObject::bindThinEdges_( GLuint shaderId )
+{
+    GL_EXEC( glBindVertexArray( thinEdgesArrayObjId_ ) );
+    GL_EXEC( glUseProgram( shaderId ) );
+
+    const auto positions = loadVertPosBuffer_();
+    bindVertexAttribArray( shaderId, "position", vertPosBuffer_, positions, 3, positions.dirty(), positions.glSize() != 0 );
+
+    if ( !dirtyEdgesIndices_ || !objMesh_->meshPtr() )
+    {
+        edgesIndicesBuffer_.bind( GL_ELEMENT_ARRAY_BUFFER );
+        return;
+    }
+    MR_TIMER;
+    const auto& topology = objMesh_->meshPtr()->topology;
+    const auto lastValid = topology.lastNotLoneEdge();
+    edgeIndicesSize_ = lastValid.valid() ? lastValid.undirected() + 1 : 0;
+    auto buffer = GLStaticHolder::getStaticGLBuffer().prepareBuffer<Vector2i>( edgeIndicesSize_ );
+    ParallelFor( 0, edgeIndicesSize_, [&] ( int ue )
+    {
+        const EdgeId e = UndirectedEdgeId( ue );
+        const auto o = topology.org( e );
+        const auto d = topology.dest( e );
+        // the same vertex twice, so renderer does not rasterize missing edges
+        buffer[ue] = o && d ? Vector2i( o, d ) : Vector2i();
+    } );
+    edgesIndicesBuffer_.loadData( GL_ELEMENT_ARRAY_BUFFER, buffer );
+    dirtyEdgesIndices_ = false;
+}
+
 void RenderMeshObject::bindBorders_()
 {
     if ( !( dirty_ & DIRTY_BORDER_LINES ) || !objMesh_->meshPtr() )
@@ -736,6 +818,9 @@ void RenderMeshObject::initBuffers_()
     GL_EXEC( glGenVertexArrays( 1, &edgesArrayObjId_ ) );
     GL_EXEC( glBindVertexArray( edgesArrayObjId_ ) );
 
+    GL_EXEC( glGenVertexArrays( 1, &thinEdgesArrayObjId_ ) );
+    GL_EXEC( glBindVertexArray( thinEdgesArrayObjId_ ) );
+
     GL_EXEC( glGenVertexArrays( 1, &meshPickerArrayObjId_ ) );
     GL_EXEC( glBindVertexArray( meshPickerArrayObjId_ ) );
 
@@ -751,6 +836,12 @@ void RenderMeshObject::initBuffers_()
     GL_EXEC( glGetIntegerv( GL_MAX_TEXTURE_SIZE, &maxTexSize_ ) );
     assert( maxTexSize_ > 0 );
 
+#ifndef __EMSCRIPTEN__
+    GLfloat smoothLineWidthRange[2] = { 1, 1 };
+    GL_EXEC( glGetFloatv( GL_SMOOTH_LINE_WIDTH_RANGE, smoothLineWidthRange ) );
+    minSmoothLineWidth_ = smoothLineWidthRange[0];
+#endif
+
     dirty_ = DIRTY_ALL;
 }
 
@@ -760,6 +851,7 @@ void RenderMeshObject::freeBuffers_()
         return;
     GL_EXEC( glDeleteVertexArrays( 1, &meshArrayObjId_ ) );
     GL_EXEC( glDeleteVertexArrays( 1, &edgesArrayObjId_ ) );
+    GL_EXEC( glDeleteVertexArrays( 1, &thinEdgesArrayObjId_ ) );
     GL_EXEC( glDeleteVertexArrays( 1, &meshPickerArrayObjId_ ) );
     GL_EXEC( glDeleteVertexArrays( 1, &borderArrayObjId_ ) );
     GL_EXEC( glDeleteVertexArrays( 1, &selectedEdgesArrayObjId_ ) );
@@ -786,6 +878,8 @@ void RenderMeshObject::update_( ViewportMask )
         dirtyEdges_ = true;
         dirtyPointPos_ = true;
     }
+    if ( dirty_ & DIRTY_FACE )
+        dirtyEdgesIndices_ = true;
 
 #ifndef __EMSCRIPTEN__
     if ( !cornerMode_ && objMesh_->creases().any() )

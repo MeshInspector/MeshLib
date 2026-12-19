@@ -32,6 +32,8 @@ public:
         AlphaSortLines,
         DepthPeelLines,
 
+        MeshEdges, // indexed GL_LINES over mesh vertices
+
         Labels,
 
         AdditionalLines,

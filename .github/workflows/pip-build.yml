@@ -1048,6 +1048,11 @@ jobs:
     needs: [setup, manylinux-pip-test, windows-pip-test, macos-pip-test]
     outputs:
       uploaded: ${{ steps.check_upload.outputs.uploaded }}
+    # PyPI Trusted Publishing: the job trades its OIDC token for a short-lived upload token, no stored secret.
+    # The publisher registered on pypi.org is this repository + pip-build.yml + the `pypi` environment.
+    environment: pypi
+    permissions:
+      id-token: write
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     steps:
@@ -1056,24 +1061,26 @@ jobs:
         with:
           pattern: ManyLinux-*
           merge-multiple: true
+          path: dist
 
       - name: Download Wheels Artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: Windows-*
           merge-multiple: true
+          path: dist
 
       - name: Download Wheels Artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: Macos-*
           merge-multiple: true
-
-      - name: Install twine
-        run: python3 -m pip install --upgrade pip twine packaging
+          path: dist
 
       - name: Upload to Production PyPi
-        run: twine upload ./meshlib*.whl -u __token__ -p ${{ secrets.PYPI_MESHINSPECTOR_TOKEN }} --skip-existing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
 
       - name: Mark Success
         id: check_upload
@@ -1091,6 +1098,11 @@ jobs:
         && needs.windows-pip-test.result != 'failure'
         && needs.macos-pip-test.result != 'failure' }}
     needs: [setup, manylinux-pip-test, windows-pip-test, macos-pip-test]
+    # PyPI Trusted Publishing: the job trades its OIDC token for a short-lived upload token, no stored secret.
+    # The publisher registered on test.pypi.org is this repository + pip-build.yml + the `testpypi` environment.
+    environment: testpypi
+    permissions:
+      id-token: write
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     steps:
@@ -1099,24 +1111,27 @@ jobs:
         with:
           pattern: ManyLinux-*
           merge-multiple: true
+          path: dist
 
       - name: Download Wheels Artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: Windows-*
           merge-multiple: true
+          path: dist
 
       - name: Download Wheels Artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: Macos-*
           merge-multiple: true
-
-      - name: Install twine
-        run: python3 -m pip install --upgrade pip twine packaging
+          path: dist
 
       - name: Upload to TestPyPI
-        run: twine upload --repository-url https://test.pypi.org/legacy/ ./meshlib*.whl -u __token__ -p ${{ secrets.TEST_PYPI_TOKEN }} --skip-existing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
 
   post-release-test:
     if: ${{ needs.setup.outputs.publish_prod == 'true' }}

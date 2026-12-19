@@ -1,0 +1,117 @@
+name: Test vcpkg port
+
+# The overlay port builds a pinned MeshLib commit, so only these paths can change the result;
+# there is no branch filter, so a pull request into any branch is tested.
+on:
+  pull_request:
+    paths:
+      - 'scripts/vcpkg/**'
+      - 'test_vcpkg/**'
+      - '.github/workflows/vcpkg-port-test.yml'
+  # pull requests can restore only the caches of their own and of master
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/vcpkg/**'
+      - 'test_vcpkg/**'
+      - '.github/workflows/vcpkg-port-test.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  vcpkg-port-test:
+    name: x64-windows
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      VCPKG_VERSION: "2026.10.16" # bumped by vcpkg-auto-update.yml together with config.yml
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            scripts/vcpkg
+            test_vcpkg
+
+      - name: Locate Visual Studio
+        uses: ./.github/actions/locate-visual-studio
+
+      - name: Check out vcpkg ${{ env.VCPKG_VERSION }}
+        shell: pwsh
+        working-directory: C:\vcpkg
+        run: |
+          git clean -ffdx --quiet
+          # Shallow-fetch only if the ref isn't already in the runner's vcpkg clone.
+          git rev-parse --verify --quiet "${{ env.VCPKG_VERSION }}^{commit}" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --depth=1 --quiet origin "+refs/tags/${{ env.VCPKG_VERSION }}:refs/tags/${{ env.VCPKG_VERSION }}"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          git checkout --quiet ${{ env.VCPKG_VERSION }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./bootstrap-vcpkg.bat -disableMetrics
+          exit $LASTEXITCODE
+
+      # A cache is never overwritten, so each run saves its own and restores the latest one.
+      - name: Restore vcpkg binary cache
+        id: binary-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-port-test-${{ env.VCPKG_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-port-test-${{ env.VCPKG_VERSION }}-
+
+      - name: Set vcpkg binary cache directory
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'vcpkg-binary-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      # Debug and Release of the port and of its dependencies, as for any port of a standard triplet
+      - name: Install the port
+        shell: cmd
+        run: C:\vcpkg\vcpkg.exe install --triplet x64-windows --x-manifest-root=test_vcpkg --x-install-root=%GITHUB_WORKSPACE%\vcpkg_installed --x-abi-tools-use-exact-versions
+
+      # Before the consumer, so that a failure in it does not cost the dependencies again
+      - name: Save vcpkg binary cache
+        if: ${{ !cancelled() && steps.binary-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: vcpkg-binary-cache
+          key: ${{ steps.binary-cache.outputs.cache-primary-key }}
+
+      # Both a build directory per configuration and the default Visual Studio generator with both in one:
+      # MeshLib's package finds some dependencies by Find modules, which select the library at configure time.
+      - name: Build and run the consumer
+        shell: cmd
+        run: |
+          call "${{ env.VC_PATH }}\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+          for %%c in (Debug Release) do (
+            cmake -S test_vcpkg -B build\%%c -GNinja -DCMAKE_BUILD_TYPE=%%c -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit 1
+            cmake --build build\%%c || exit 1
+            build\%%c\MeshLibVcpkgTest.exe || exit 1
+          )
+          cmake -S test_vcpkg -B build\VS -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit /b 1
+          for %%c in (Debug Release) do (
+            cmake --build build\VS --config %%c || exit 1
+            build\VS\%%c\MeshLibVcpkgTest.exe || exit 1
+          )
+
+      - name: Upload vcpkg logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: vcpkg-port-test-logs
+          path: C:\vcpkg\buildtrees\*\*.log
+          if-no-files-found: ignore
+          retention-days: 7

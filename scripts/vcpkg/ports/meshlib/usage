@@ -1,0 +1,5 @@
+meshlib provides CMake targets and needs C++20:
+
+  find_package(MeshLib CONFIG REQUIRED)
+  target_compile_features(main PRIVATE cxx_std_20)
+  target_link_libraries(main PRIVATE MeshLib::MRMesh)

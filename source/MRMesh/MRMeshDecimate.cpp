@@ -669,11 +669,20 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     QuadraticForm3f qf;
     Vector3f pos;
+    // if only the cost of the optimal position is needed, then it is computed faster without the position and the form
+    const bool costOnly = op == EdgeOp::CollapseOptPos && !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse;
+    auto sumOpt = [&]
+    {
+        if ( costOnly )
+            qf.c = sumMinValue( vo, po, vd, pd );
+        else
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+    };
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
-        std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+        sumOpt();
     }
     else
     {
@@ -688,7 +697,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
-            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+            sumOpt();
     }
     if ( op == EdgeOp::CollapseOtherEnd )
         qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );
@@ -1242,12 +1251,29 @@ DecimateResult MeshDecimator::run()
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
 
+        // below the element either leaves the queue or gets its current cost
+        const bool wasOutdated = outdated_.uncheckedTestSet( ue, false ); // validInQueue_ of the same size contains ue
+        if ( wasOutdated )
+            --numOutdated_;
+
+        // the cost of an outdated collapse has almost always grown, so it returns to the queue without comparing the costs:
+        // this is faster, because the branch does not wait for the new cost; if the edge is still the best one, then it is taken again at once
+        if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
+        {
+            auto qe = computeQueueElement_( ue, topQE.edgeOp() );
+            if ( !qe )
+            {
+                queue_.pop( path );
+                validInQueue_.reset( ue );
+                continue;
+            }
+            queue_.replaceTop( *qe, path );
+            continue;
+        }
+
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
-        // below the element either leaves the queue or gets its current cost
-        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
-            --numOutdated_;
         if ( !qe )
         {
             queue_.pop( path );
@@ -1255,7 +1281,7 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
-        if ( qe->c() > topQE.c() )
+        if ( ( topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) && qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );
             continue;

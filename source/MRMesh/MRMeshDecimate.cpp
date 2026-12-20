@@ -199,6 +199,10 @@ private:
 
     /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
     void prefetchRings_( EdgeId e ) const;
+
+    /// requests the memory that the collapse of given edge (with remaining origin) will change, except for what canCollapse_ reads anyway;
+    /// vl and vr are the vertices opposite to the edge in its left and right faces if any
+    void prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const;
 };
 
 void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement>::TopPath & path ) const
@@ -223,7 +227,44 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
         const auto v = topology.org( e );
         MR_PREFETCH( &mesh_.points[v] );
         MR_PREFETCH( &(*pVertForms_)[v] );
+        // the collapse of the edge deletes one of these vertices and both faces, and changes the ring of the other vertex
+        if ( v )
+            topology.prefetchVert( v );
+        if ( auto f = topology.left( e ) )
+            topology.prefetchFace( f );
     }
+    MR_PREFETCH( &outdated_.bits()[ size_t( ue ) / BitSet::bits_per_block ] );
+}
+
+void MeshDecimator::prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const
+{
+    // the collapse of an edge is fast by itself, and waits mostly for the memory that the checks before it did not read;
+    // the checks take enough time for these requests to complete
+    const auto & topology = mesh_.topology;
+    const EdgeId a = topology.next( e.sym() );
+    const EdgeId b = topology.prev( e.sym() );
+
+    // the only half-edges outside of the rings of two vertices, which the collapse changes
+    topology.prefetchEdge( topology.prev( a.sym() ).undirected() );
+    topology.prefetchEdge( topology.next( b.sym() ).undirected() );
+
+    // two more edges are deleted with the collapsed one, and their flags are reset
+    for ( EdgeId x : { a, b } )
+    {
+        MR_PREFETCH( &validInQueue_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
+        MR_PREFETCH( &outdated_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
+    }
+
+    // the rings of the opposite vertices lose one edge each
+    if ( vl )
+        topology.prefetchVert( vl );
+    if ( vr )
+        topology.prefetchVert( vr );
+
+    // the faces sharing an edge with the deleted faces get two edges merged in one
+    for ( EdgeId x : { topology.next( e ), topology.prev( e ).sym(), a, b.sym() } )
+        if ( auto f = topology.left( x ) )
+            topology.prefetchFace( f );
 }
 
 void MeshDecimator::prefetchRings_( EdgeId e ) const
@@ -840,6 +881,8 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
         std::swap( vl, vr );
         std::swap( po, pd );
     }
+
+    prefetchCollapse_( edgeToCollapse, vl, vr );
 
     auto smallShift = [maxBdShiftSq = sqr( settings_.maxBdShift )]( const LineSegm3f & segm, const Vector3f & p )
     {

@@ -571,8 +571,23 @@ void MeshDecimator::updateQueue_()
 
     t.restart( "compute" );
     BitSet del( end - keep, false );
-    BitSetParallelForAll( del, [&]( size_t i )
+    const auto & topology = mesh_.topology;
+    BitSetParallelForAllRanged( del, [&]( size_t i, const auto & range )
     {
+        // the outdated edges are in the order of their ids, but still far apart in memory:
+        // the records of the edges ahead are requested, and the data of the ends of the edges, which records were requested before
+        constexpr size_t cAhead = 16;
+        if ( i + cAhead < range.end )
+            topology.prefetchEdge( vec[keep + i + cAhead].uedgeId() );
+        if ( i + cAhead / 2 < range.end )
+        {
+            const EdgeId e( vec[keep + i + cAhead / 2].uedgeId() );
+            for ( VertId v : { topology.org( e ), topology.dest( e ) } )
+            {
+                MR_PREFETCH( &mesh_.points[v] );
+                MR_PREFETCH( &(*pVertForms_)[v] );
+            }
+        }
         auto & qe = vec[keep + i];
         if ( auto n = computeQueueElement_( qe.uedgeId(), qe.edgeOp() ) )
             qe = *n;

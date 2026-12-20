@@ -7,15 +7,24 @@
 #include "MRTimer.h"
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <functional>
 #include <span>
+#include <type_traits>
+
+#if defined( __aarch64__ ) && defined( __ARM_NEON )
+#define MR_CACHE_LINE_QUEUE_NEON
+#include <arm_neon.h>
+#endif
 
 namespace MR
 {
 
 /// similar to std::priority_queue, but the heap is d-ary, where the children of each node occupy exactly one cache line:
 /// faster for large queues, where each level of a binary heap costs a cache miss;
-/// T must have static member cAllocAlignment = 64 for Allocator<T>, and 64 must be divisible by sizeof( T )
+/// T must have static member cAllocAlignment = 64 for Allocator<T>, and 64 must be divisible by sizeof( T );
+/// T can declare static member cUint64Key = true, if it is one std::uint64_t, and operator < compares it:
+/// then with std::less<T> the greatest children are found by SIMD where available
 template <typename T, typename P = std::less<T>>
 class CacheLinePriorityQueue
 {
@@ -26,6 +35,10 @@ public:
 
     /// the number of children of each node
     static constexpr size_t cArity = cLineSize / sizeof( T );
+
+    /// whether the elements are compared as std::uint64_t keys
+    static constexpr bool cUint64Keys = [] { if constexpr ( requires { T::cUint64Key; } ) return T::cUint64Key && sizeof( T ) == 8 && std::is_same_v<P, std::less<T>>; else return false; }();
+    static_assert( !cUint64Keys || cArity == 8 );
 
     /// the number of unused elements before the top in the storage of a not-empty queue,
     /// so that the children of each node start at a cache line
@@ -103,6 +116,11 @@ private:
 
     /// the index of the greatest among cArity elements starting from given one, found by a tournament without data-dependent branches
     size_t bestOfFullLine_( size_t first ) const;
+
+#ifdef MR_CACHE_LINE_QUEUE_NEON
+    /// the same for cUint64Keys, by NEON
+    size_t bestOfFullKeyLine_( size_t first ) const;
+#endif
 
     /// empty (e.g. default-constructed or moved-from) or cPad unused elements followed by the heap
     Vector<T> c_;
@@ -248,6 +266,26 @@ size_t CacheLinePriorityQueue<T, P>::bestOfFullLine_( size_t first ) const
     return idx[0];
 }
 
+#ifdef MR_CACHE_LINE_QUEUE_NEON
+template <typename T, typename P>
+size_t CacheLinePriorityQueue<T, P>::bestOfFullKeyLine_( size_t first ) const
+{
+    const auto * p = reinterpret_cast<const std::uint64_t *>( &(*this)[first] );
+    const uint64x2_t a0 = vld1q_u64( p ), a1 = vld1q_u64( p + 2 ), a2 = vld1q_u64( p + 4 ), a3 = vld1q_u64( p + 6 );
+    // the lanes hold even and odd elements; on ties the left one wins, as in a sequential search
+    const uint64x2_t g01 = vcgtq_u64( a1, a0 ), g23 = vcgtq_u64( a3, a2 );
+    const uint64x2_t v01 = vbslq_u64( g01, a1, a0 ), v23 = vbslq_u64( g23, a3, a2 );
+    const uint64x2_t g = vcgtq_u64( v23, v01 );
+    const uint64x2_t v = vbslq_u64( g, v23, v01 );
+    // the index is assembled from the comparison masks, since Clang compiles a selection of constant indices into a longer dependency chain
+    const std::uint64_t lanes[2] = { 0, 1 };
+    const uint64x2_t j = vorrq_u64( vorrq_u64( vandq_u64( vbslq_u64( g, g23, g01 ), vdupq_n_u64( 2 ) ), vandq_u64( g, vdupq_n_u64( 4 ) ) ), vld1q_u64( lanes ) );
+    const std::uint64_t va = vgetq_lane_u64( v, 0 ), vb = vgetq_lane_u64( v, 1 );
+    const std::uint64_t ja = vgetq_lane_u64( j, 0 ), jb = vgetq_lane_u64( j, 1 );
+    return first + size_t( ( vb > va || ( vb == va && jb < ja ) ) ? jb : ja );
+}
+#endif
+
 template <typename T, typename P>
 inline size_t CacheLinePriorityQueue<T, P>::bestChild_( size_t i ) const
 {
@@ -255,6 +293,11 @@ inline size_t CacheLinePriorityQueue<T, P>::bestChild_( size_t i ) const
     const size_t first = cArity * i + 1;
     if ( first >= n )
         return n;
+#ifdef MR_CACHE_LINE_QUEUE_NEON
+    if constexpr ( cUint64Keys )
+        if ( first + cArity <= n )
+            return bestOfFullKeyLine_( first );
+#endif
 #ifdef __clang__
     // Clang compiles the tournament without branches, but MSVC and GCC are faster with the sequential search
     if ( first + cArity <= n )

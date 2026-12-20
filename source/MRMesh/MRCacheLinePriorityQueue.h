@@ -20,6 +20,12 @@
 namespace MR
 {
 
+/// whether T declares static member cUint64Key = true
+template <typename T, typename = void>
+inline constexpr bool cDeclaresUint64Key = false;
+template <typename T>
+inline constexpr bool cDeclaresUint64Key<T, std::void_t<decltype( T::cUint64Key )>> = T::cUint64Key;
+
 /// similar to std::priority_queue, but the heap is d-ary, where the children of each node occupy exactly one cache line:
 /// faster for large queues, where each level of a binary heap costs a cache miss;
 /// T must have static member cAllocAlignment = 64 for Allocator<T>, and 64 must be divisible by sizeof( T );
@@ -37,13 +43,7 @@ public:
     static constexpr size_t cArity = cLineSize / sizeof( T );
 
     /// whether the elements are compared as std::uint64_t keys
-    static constexpr bool cUint64Keys = []
-    {
-        if constexpr ( requires { T::cUint64Key; } )
-            return T::cUint64Key && sizeof( T ) == 8 && std::is_same_v<P, std::less<T>>;
-        else
-            return false;
-    }();
+    static constexpr bool cUint64Keys = cDeclaresUint64Key<T> && sizeof( T ) == 8 && std::is_same_v<P, std::less<T>>;
     static_assert( !cUint64Keys || cArity == 8 );
 
     /// the number of unused elements before the top in the storage of a not-empty queue,

@@ -290,8 +290,12 @@ TEST( MRMesh, CacheLinePriorityQueueUint64Keys )
         }
         ASSERT_EQ( q.size(), k.size() );
         if ( i % 100 == 0 )
+        {
             for ( size_t j = 0; j < q.size(); ++j )
+            {
                 ASSERT_EQ( q[j].v, k[j].v );
+            }
+        }
     }
 }
 

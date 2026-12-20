@@ -576,7 +576,8 @@ void MeshDecimator::updateQueue_()
     BitSetParallelForAllRanged( del, [&]( size_t i, const auto & range )
     {
         // the outdated edges are in the order of their ids, but still far apart in memory:
-        // request the records of the edges ahead, and the data of the ends of the edges whose records were requested before
+        // request the records of the edges ahead, and the data of the ends of the edges whose records were requested before;
+        // do not look beyond the end of this thread's range: other threads write the elements there
         constexpr size_t cAhead = 16;
         if ( i + cAhead < range.end )
             topology.prefetchEdge( vec[keep + i + cAhead].uedgeId() );

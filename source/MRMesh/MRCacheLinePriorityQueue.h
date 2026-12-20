@@ -37,7 +37,13 @@ public:
     static constexpr size_t cArity = cLineSize / sizeof( T );
 
     /// whether the elements are compared as std::uint64_t keys
-    static constexpr bool cUint64Keys = [] { if constexpr ( requires { T::cUint64Key; } ) return T::cUint64Key && sizeof( T ) == 8 && std::is_same_v<P, std::less<T>>; else return false; }();
+    static constexpr bool cUint64Keys = []
+    {
+        if constexpr ( requires { T::cUint64Key; } )
+            return T::cUint64Key && sizeof( T ) == 8 && std::is_same_v<P, std::less<T>>;
+        else
+            return false;
+    }();
     static_assert( !cUint64Keys || cArity == 8 );
 
     /// the number of unused elements before the top in the storage of a not-empty queue,

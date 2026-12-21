@@ -231,15 +231,16 @@ void MeshTopology::splice( EdgeId a, EdgeId b )
     if ( wasSameOriginId && bData.org.valid() )
     {
         setOrg_( b, VertId() );
-        if ( !fromSameOriginRing( edgePerVertex_[aData.org], a ) )
-            edgePerVertex_[aData.org] = a;
+        // no walk over the remaining ring: in parallel decimation, other threads can change its edges from other parts
+        if ( auto & ev = edgePerVertex_[aData.org]; edges_[ev].org != aData.org )
+            ev = a; // ev was in the detached ring
     }
 
     if ( wasSameLeftId && bData.left.valid() )
     {
         setLeft_( b, FaceId() );
-        if ( !fromSameLeftRing( edgePerFace_[aData.left], a ) )
-            edgePerFace_[aData.left] = a;
+        if ( auto & ef = edgePerFace_[aData.left]; edges_[ef].left != aData.left )
+            ef = a; // ef was in the detached ring
     }
 }
 

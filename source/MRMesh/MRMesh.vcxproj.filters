@@ -1670,6 +1670,9 @@
     <ClCompile Include="MRQuadraticForm.cpp">
       <Filter>Source Files\Math</Filter>
     </ClCompile>
+    <ClCompile Include="MRQuadraticFormSumMinValue.cpp">
+      <Filter>Source Files\Math</Filter>
+    </ClCompile>
     <ClCompile Include="MRTriDist.cpp">
       <Filter>Source Files\Math</Filter>
     </ClCompile>

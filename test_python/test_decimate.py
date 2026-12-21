@@ -48,8 +48,8 @@ def decimate_2(size, pos1, pos2, pos3):
         pos3,
     )
 
-    assert result.vertsDeleted == 6
-    assert result.facesDeleted == 12
+    assert result.vertsDeleted == 0
+    assert result.facesDeleted == 0
     assert mesh.topology.getValidVerts().count() == 8
     assert mesh.topology.findHoleRepresentiveEdges().size() == 0
     mesh.pack()

@@ -97,7 +97,10 @@ void CommandLoop::processCommands()
                 ranSinceRef = false; // go round once more
             }
             if ( !refCommand )
+            {
                 refCommand = cmd;
+                ranSinceRef = false;
+            }
             inst.commands_.push( cmd );
             inst.commands_.pop();
             continue;

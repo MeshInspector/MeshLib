@@ -1645,15 +1645,15 @@ void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, co
 }
 
 /// gives every hole of the cut paths one new face, and finds the edges of the holes to fill with their old faces: one after another along the paths
-/// if oneThread or not preRes.orderedPathEdges (then oldFaces stays empty without maps); otherwise in parallel, with the same faces, maps and hole order
+/// if oneThread or not preRes.orderedPathEdges; otherwise in parallel, with the same faces, maps and hole order; oldFaces stays empty without maps
 void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params, bool oneThread,
     Vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>& oldFaces )
 {
     MR_TIMER;
+    const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
     // with one thread the loop is faster: the search in parallel walks every hole twice and makes the cut about 1% slower
     if ( oneThread || !preRes.orderedPathEdges )
     {
-        const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
         auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
         {
             if ( tp.left( e ) )
@@ -1757,7 +1757,7 @@ void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
     const auto firstFace = tp.faceSize();
     const auto endFace = firstFace + before.back().holes;
     holeRepresentativeEdges.resize( before.back().realHoles );
-    oldFaces.resize( before.back().realHoles );
+    oldFaces.resize( needOldFaces ? before.back().realHoles : 0 );
     assert( !params.new2OldMap || params.new2OldMap->size() == firstFace ); // as in the loop over the paths, the new faces are appended
     if ( params.new2OldMap )
         params.new2OldMap->resize( endFace );
@@ -1780,7 +1780,8 @@ void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
         {
             const auto r = before[i].realHoles + std::popcount( earlier & realMask );
             holeRepresentativeEdges[r] = x;
-            oldFaces[r] = oldf;
+            if ( needOldFaces )
+                oldFaces[r] = oldf;
         }
     } );
     tp.resumeUpdatingValids();

@@ -18,7 +18,41 @@ cmake --build build/iterator-abi --config Release --target meshlib_abi_header_fi
 
 These are compile checks; they do not prove that the DLL runs.
 
-## Installed headers
+## Installed consumer
+
+Use CMake 3.22 or newer and clean Debug and Release installations of this revision
+built with `MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON`, `MESHLIB_PYTHON_SUPPORT=OFF`,
+`MESHLIB_BUILD_PYTHON_MODULES=OFF` and standard `x64-windows` dependencies, without the overlay patch. Set
+`MR_DEBUG` and `MR_RELEASE` to the respective install prefixes. Use separate
+prefixes when installing directly with CMake because the DLL names are identical.
+Use absolute paths. The test requires `meshlib-config.cmake` in the specified
+`MeshLib_DIR` and rejects a different installation even if it is on `CMAKE_PREFIX_PATH`.
+
+Run these commands from the repository root in a Visual Studio Developer Command
+Prompt. Use fresh build directories. The consumer gets the headers, import library
+and DLL from the installed CMake package. Do not define the ABI marker manually.
+
+```cmd
+set "ABI_TEST=scripts/ci/msvc-iterator-abi/installed"
+set "TOOLCHAIN=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake"
+cmake -S %ABI_TEST% -B build/abi-debug -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DMeshLib_DIR="%MR_DEBUG%/lib/cmake/MeshLib" -DCMAKE_TOOLCHAIN_FILE="%TOOLCHAIN%" -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR="%VCPKG_INSTALLED_DIR%"
+cmake --build build/abi-debug --config Debug
+ctest --test-dir build/abi-debug -C Debug --output-on-failure --no-tests=error
+
+cmake -S %ABI_TEST% -B build/abi-release -A x64 -DCMAKE_CONFIGURATION_TYPES=Release -DMeshLib_DIR="%MR_RELEASE%/lib/cmake/MeshLib" -DCMAKE_TOOLCHAIN_FILE="%TOOLCHAIN%" -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR="%VCPKG_INSTALLED_DIR%"
+cmake --build build/abi-release --config Release
+ctest --test-dir build/abi-release -C Release --output-on-failure --no-tests=error
+```
+
+Build before running CTest. Both include orders must compile at level 2
+in Debug and 0 in Release. The executable doubles the unit cube's coordinates
+in the consumer and checks that MRMesh reports a volume of 8.
+
+Expect four tests in Debug and one in Release. The three Debug rejection tests
+force the STL level, the MeshLib level or both to 0. Each must produce MeshLib's
+specific mismatch diagnostic. An unrelated compilation failure fails the test.
+
+## Optional header-only checks
 
 To verify the installed headers, open a Developer Command Prompt and set `MR_INCLUDE` to the
 directory in the install prefix containing `MRMesh/`, and `VCPKG_INCLUDE` to the matching vcpkg
@@ -29,7 +63,7 @@ cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPE
 cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
 cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
 cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DMR_TEST_EXPECT_MISMATCH /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
 ```
 
 The first four commands must pass; the last must fail with MeshLib's

@@ -1705,6 +1705,7 @@ void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
     const auto endFace = firstFace + before.back().holes;
     holeRepresentativeEdges.resize( before.back().realHoles );
     oldFaces.resize( before.back().realHoles );
+    assert( !params.new2OldMap || params.new2OldMap->size() == firstFace ); // as in the loop over the paths, the new faces are appended
     if ( params.new2OldMap )
         params.new2OldMap->resize( endFace );
     // the face of a hole is the next one after the faces of the holes with earlier first sides

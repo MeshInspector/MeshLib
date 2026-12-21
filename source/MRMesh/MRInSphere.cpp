@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <span>
 
 
 namespace MR
@@ -153,38 +154,25 @@ EpsVec perturbedDiff( const Vector3i & pTo, const Vector3i & pFrom, std::int64_t
 class SosPolynomials
 {
 public:
-    /// q is used only for n == 4
-    SosPolynomials( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq ) : rSq_( rSq )
+    /// q is used only for n == 4; with onlyFirst only the point with the smallest id is perturbed
+    SosPolynomials( const Vector3i * pts, const VertId * ids, int n, std::int64_t rSq, bool onlyFirst = false ) : rSq_( rSq )
     {
-        const auto dg = sosDegrees( ids, n );
+        auto dg = sosDegrees( ids, n );
+        if ( onlyFirst )
+            for ( auto & d : dg )
+                if ( d != 1 )
+                    d = 0;
         u_ = perturbedDiff( pts[1], pts[0], dg[1], dg[0] );
         v_ = perturbedDiff( pts[2], pts[0], dg[2], dg[0] );
         if ( n == 4 )
             q_ = perturbedDiff( pts[3], pts[0], dg[3], dg[0] );
     }
 
-    /// w = u x v
-    EpsVec w( std::int64_t k ) const { return cross( u_, v_, k ); }
-
     /// W = w.w
     EpsPoly W( std::int64_t k ) const
     {
         const auto wk = w( k );
         return dot( wk, wk, k );
-    }
-
-    /// M = su u + sv v with su = vv ( uu - uv ) and sv = uu ( vv - uv )
-    EpsVec M( std::int64_t k ) const
-    {
-        const auto uu = dot( u_, u_, k );
-        const auto vv = dot( v_, v_, k );
-        const auto uv = dot( u_, v_, k );
-        const auto su = mul( vv, uu - uv, k );
-        const auto sv = mul( uu, vv - uv, k );
-        EpsVec res;
-        for ( int i = 0; i < 3; ++i )
-            res[i] = mul( su, u_[i], k ) + mul( sv, v_[i], k );
-        return res;
     }
 
     /// E = 4 rSq W^2 - M.M
@@ -207,6 +195,23 @@ public:
     EpsPoly t( std::int64_t k ) const { return dot( q_, w( k ), k ); }
 
 private:
+    /// w = u x v
+    EpsVec w( std::int64_t k ) const { return cross( u_, v_, k ); }
+
+    /// M = su u + sv v with su = vv ( uu - uv ) and sv = uu ( vv - uv )
+    EpsVec M( std::int64_t k ) const
+    {
+        const auto uu = dot( u_, u_, k );
+        const auto vv = dot( v_, v_, k );
+        const auto uv = dot( u_, v_, k );
+        const auto su = mul( vv, uu - uv, k );
+        const auto sv = mul( uu, vv - uv, k );
+        EpsVec res;
+        for ( int i = 0; i < 3; ++i )
+            res[i] = mul( su, u_[i], k ) + mul( sv, v_[i], k );
+        return res;
+    }
+
     std::int64_t rSq_ = 0;
     EpsVec u_, v_, q_;
 };
@@ -218,10 +223,10 @@ constexpr std::int64_t cStageCaps[] = { cL - 1, 8 * cL - 1, 32 * cL - 1, cL2 - 1
 
 /// f( k ) for the first stage cap k where it is not empty: then its lowest term is the one of the full polynomial
 template <typename F>
-EpsPoly firstNotEmpty( F && f )
+EpsPoly firstNotEmpty( F && f, std::span<const std::int64_t> caps = cStageCaps )
 {
     EpsPoly res;
-    for ( auto k : cStageCaps )
+    for ( auto k : caps )
     {
         res = f( k );
         if ( !res.empty() )
@@ -233,8 +238,11 @@ EpsPoly firstNotEmpty( F && f )
 /// resolves the existence of the sphere for the symbolically perturbed points of a degenerate triangle
 bool sosSphereExists( const Vector3i * pts, const VertId * ids, std::int64_t rSq )
 {
+    // the terms below the first cap are those of the point with the smallest id alone: without the terms of the other points they are cheaper
+    if ( const int sE = signOf( SosPolynomials( pts, ids, 3, rSq, true ).E( cStageCaps[0] ) ) )
+        return sE > 0;
     const SosPolynomials ps( pts, ids, 3, rSq );
-    const int sE = signOf( firstNotEmpty( [&]( std::int64_t k ) { return ps.E( k ); } ) );
+    const int sE = signOf( firstNotEmpty( [&]( std::int64_t k ) { return ps.E( k ); }, std::span( cStageCaps ).subspan( 1 ) ) );
     assert( sE != 0 );
     return sE > 0;
 }

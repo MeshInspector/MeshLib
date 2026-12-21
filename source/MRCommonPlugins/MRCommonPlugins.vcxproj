@@ -91,13 +91,6 @@
   </ItemGroup>
   <ItemGroup>
     <Image Include="resource\icons\X0_5\Active Plugins List.svg" />
-    <Image Include="resource\icons\X0_5\BestFit Circle.png" />
-    <Image Include="resource\icons\X0_5\BestFit Cone.png" />
-    <Image Include="resource\icons\X0_5\BestFit Cylinder.png" />
-    <Image Include="resource\icons\X0_5\BestFit Line.png" />
-    <Image Include="resource\icons\X0_5\BestFit Plane.png" />
-    <Image Include="resource\icons\X0_5\BestFit Point.png" />
-    <Image Include="resource\icons\X0_5\BestFit Sphere.png" />
     <Image Include="resource\icons\X0_5\Feature Alignment.svg" />
     <Image Include="resource\icons\X0_5\Invert View.svg" />
     <Image Include="resource\icons\X0_5\Object Info.svg" />
@@ -107,13 +100,6 @@
     <Image Include="resource\icons\X0_5\Show_Hide Global Basis.svg" />
     <Image Include="resource\icons\X0_5\Binary Operations.svg" />
     <Image Include="resource\icons\X0_75\Active Plugins List.svg" />
-    <Image Include="resource\icons\X0_75\BestFit Circle.png" />
-    <Image Include="resource\icons\X0_75\BestFit Cone.png" />
-    <Image Include="resource\icons\X0_75\BestFit Cylinder.png" />
-    <Image Include="resource\icons\X0_75\BestFit Line.png" />
-    <Image Include="resource\icons\X0_75\BestFit Plane.png" />
-    <Image Include="resource\icons\X0_75\BestFit Point.png" />
-    <Image Include="resource\icons\X0_75\BestFit Sphere.png" />
     <Image Include="resource\icons\X0_75\Feature Alignment.svg" />
     <Image Include="resource\icons\X0_75\Invert View.svg" />
     <Image Include="resource\icons\X0_75\Object Info.svg" />
@@ -123,13 +109,6 @@
     <Image Include="resource\icons\X0_75\Show_Hide Global Basis.svg" />
     <Image Include="resource\icons\X0_75\Binary Operations.svg" />
     <Image Include="resource\icons\X1\Active Plugins List.svg" />
-    <Image Include="resource\icons\X1\BestFit Circle.png" />
-    <Image Include="resource\icons\X1\BestFit Cone.png" />
-    <Image Include="resource\icons\X1\BestFit Cylinder.png" />
-    <Image Include="resource\icons\X1\BestFit Line.png" />
-    <Image Include="resource\icons\X1\BestFit Plane.png" />
-    <Image Include="resource\icons\X1\BestFit Point.png" />
-    <Image Include="resource\icons\X1\BestFit Sphere.png" />
     <Image Include="resource\icons\X1\Feature Alignment.svg" />
     <Image Include="resource\icons\X1\Invert View.svg" />
     <Image Include="resource\icons\X1\Object Info.svg" />
@@ -138,13 +117,6 @@
     <Image Include="resource\icons\X1\Rotator.svg" />
     <Image Include="resource\icons\X1\Show_Hide Global Basis.svg" />
     <Image Include="resource\icons\X1\Binary Operations.svg" />
-    <Image Include="resource\icons\X3\BestFit Circle.png" />
-    <Image Include="resource\icons\X3\BestFit Cone.png" />
-    <Image Include="resource\icons\X3\BestFit Cylinder.png" />
-    <Image Include="resource\icons\X3\BestFit Line.png" />
-    <Image Include="resource\icons\X3\BestFit Plane.png" />
-    <Image Include="resource\icons\X3\BestFit Point.png" />
-    <Image Include="resource\icons\X3\BestFit Sphere.png" />
     <Image Include="resource\icons\X0_5\Add custom theme.svg" />
     <Image Include="resource\icons\X0_5\Back View.svg" />
     <Image Include="resource\icons\X0_5\Bottom View.svg" />
@@ -262,16 +234,26 @@
     <Image Include="resource\icons\X1\Top View.svg" />
     <Image Include="resource\icons\X1\Vertical Viewports.svg" />
     <Image Include="resource\icons\X1\Viewer settings.svg" />
-    <Image Include="resource\independent_icons\X1\Viewport basis off.png" />
-    <Image Include="resource\independent_icons\X1\Viewport basis.png" />
-    <Image Include="resource\independent_icons\X1\Viewport basis and grid.png" />
-    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.png" />
-    <Image Include="resource\independent_icons\X1\Viewport projection perspective.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis off.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis.png" />
-    <Image Include="resource\independent_icons\X3\Viewport basis and grid.png" />
-    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.png" />
-    <Image Include="resource\independent_icons\X3\Viewport projection perspective.png" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X0_5\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X0_75\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X1\Viewport projection perspective.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis and grid.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis off.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport basis.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport projection orthographic.svg" />
+    <Image Include="resource\independent_icons\X3\Viewport projection perspective.svg" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>15.0</VCProjectVersion>

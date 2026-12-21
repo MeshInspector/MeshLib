@@ -15,8 +15,17 @@ namespace
 struct Elem
 {
     std::uint64_t v = 0;
-    bool operator <( const Elem & r ) const { return v < r.v; }
+    friend bool operator <( const Elem & a, const Elem & b ) { return a.v < b.v; }
     static constexpr std::size_t cAllocAlignment = 64;
+};
+
+/// the same, but compared as std::uint64_t keys, by SIMD where available
+struct KeyElem
+{
+    std::uint64_t v = 0;
+    friend bool operator <( const KeyElem & a, const KeyElem & b ) { return a.v < b.v; }
+    static constexpr std::size_t cAllocAlignment = 64;
+    static constexpr bool cUint64Key = true;
 };
 
 } // anonymous namespace
@@ -245,6 +254,49 @@ TEST( MRMesh, CacheLinePriorityQueueParallelRestore )
     EXPECT_EQ( sum, sumV );
     for ( size_t i = 0; i < 1000; ++i, q.pop() )
         ASSERT_EQ( q.top().v, v[i].v );
+}
+
+TEST( MRMesh, CacheLinePriorityQueueUint64Keys )
+{
+    static_assert( !CacheLinePriorityQueue<Elem>::cUint64Keys );
+    static_assert( CacheLinePriorityQueue<KeyElem>::cUint64Keys );
+    std::uint64_t seed = 1;
+    auto rnd = [&] { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return seed; };
+
+    // many ties, and keys with the highest bit set, must give the same heap as the generic search
+    CacheLinePriorityQueue<Elem> q;
+    CacheLinePriorityQueue<KeyElem> k;
+    for ( int i = 0; i < 20000; ++i )
+    {
+        const auto r = rnd();
+        const std::uint64_t x = ( r >> 63 ) << 63 | ( ( r >> 40 ) % 16 );
+        if ( i % 3 != 2 || q.empty() )
+        {
+            q.push( { x } );
+            k.push( { x } );
+        }
+        else if ( i % 2 == 0 )
+        {
+            q.pop();
+            k.pop();
+        }
+        else
+        {
+            const auto path = k.topPath();
+            ASSERT_EQ( path.child, q.topPath().child );
+            ASSERT_EQ( path.grandChild, q.topPath().grandChild );
+            q.replaceTop( { x } );
+            k.replaceTop( { x }, path );
+        }
+        ASSERT_EQ( q.size(), k.size() );
+        if ( i % 100 == 0 )
+        {
+            for ( size_t j = 0; j < q.size(); ++j )
+            {
+                ASSERT_EQ( q[j].v, k[j].v );
+            }
+        }
+    }
 }
 
 } // namespace MR

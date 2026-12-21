@@ -20,12 +20,9 @@ struct EdgeTri
     FaceId tri;
     EdgeTri() = default;
     EdgeTri( EdgeId e, FaceId t ) : edge( e ), tri( t ) { }
-};
 
-inline bool operator==( const EdgeTri& a, const EdgeTri& b )
-{
-    return a.edge.undirected() == b.edge.undirected() && a.tri == b.tri;
-}
+    friend bool operator==( const EdgeTri& a, const EdgeTri& b ) { return a.edge.undirected() == b.edge.undirected() && a.tri == b.tri; }
+};
 
 /// if isEdgeATriB() == true,  then stores edge from mesh A and triangle from mesh B
 /// if isEdgeATriB() == false, then stores edge from mesh B and triangle from mesh A
@@ -36,7 +33,7 @@ struct VarEdgeTri
     {
         unsigned int isEdgeATriB : 1 = 0;
         unsigned int face : 31 = 0;
-        bool operator==( const FlaggedTri& ) const = default;
+        friend bool operator==( const FlaggedTri&, const FlaggedTri& ) = default;
     } flaggedTri;
 
     [[nodiscard]] FaceId tri() const { return FaceId( flaggedTri.face ); }
@@ -56,7 +53,7 @@ struct VarEdgeTri
     }
     VarEdgeTri( bool isEdgeATriB, const EdgeTri& et ) : VarEdgeTri( isEdgeATriB, et.edge, et.tri ) {}
 
-    [[nodiscard]] bool operator==( const VarEdgeTri& ) const = default;
+    [[nodiscard]] friend bool operator==( const VarEdgeTri&, const VarEdgeTri& ) = default;
 };
 static_assert( sizeof( VarEdgeTri ) == 8 );
 

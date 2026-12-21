@@ -113,6 +113,7 @@
 #include "MRPch/MRWinapi.h"
 
 #include <bitset>
+#include <utility>
 
 namespace
 {
@@ -203,6 +204,21 @@ void ImGuiMenu::init( MR::Viewer* _viewer )
     setupShortcuts_();
 }
 
+static ImGuiPlatformWindowCreateFun sPlatformWindowCreateCallback = nullptr;
+static void ( *sBackendCreateWindow )( ImGuiViewport* ) = nullptr;
+
+static void createPlatformWindow( ImGuiViewport* viewport )
+{
+    sBackendCreateWindow( viewport );
+    if ( sPlatformWindowCreateCallback )
+        sPlatformWindowCreateCallback( ( GLFWwindow* )viewport->PlatformHandle );
+}
+
+ImGuiPlatformWindowCreateFun setImGuiPlatformWindowCreateCallback( ImGuiPlatformWindowCreateFun callback )
+{
+    return std::exchange( sPlatformWindowCreateCallback, callback );
+}
+
 void ImGuiMenu::initBackend()
 {
     if ( !viewer || !viewer->isGLInitialized() )
@@ -215,6 +231,11 @@ void ImGuiMenu::initBackend()
 #endif
     rescaleStyle_();
     ImGui_ImplGlfw_InitForOpenGL( viewer->window, false );
+    if ( auto& platformIO = ImGui::GetPlatformIO(); platformIO.Platform_CreateWindow )
+    {
+        sBackendCreateWindow = platformIO.Platform_CreateWindow;
+        platformIO.Platform_CreateWindow = createPlatformWindow;
+    }
     ImGui_ImplOpenGL3_Init( glsl_version );
 
     // init emscripten resize, fullscreen, mouse scroll callback
@@ -313,14 +334,6 @@ static void restoreKeyModifiers( std::vector<std::pair<ImGuiKey, bool>>& realKey
     for ( const auto& [key, down] : realKeyModifiers )
         ImGui::GetKeyData( key )->Down = down;
     realKeyModifiers.clear();
-}
-
-bool ImGuiMenu::takeWindowCreated()
-{
-    if ( !context_ || context_->PlatformWindowsCreatedCount == platformWindowsCreated_ )
-        return false;
-    platformWindowsCreated_ = context_->PlatformWindowsCreatedCount;
-    return true;
 }
 
 void ImGuiMenu::startFrame()
@@ -2959,14 +2972,8 @@ float ImGuiMenu::drawTransform_()
             ImGui::SameLine( 0, ImGui::GetStyle().ItemInnerSpacing.x );
         }
 
-        auto ctx = ImGui::GetCurrentContext();
-        assert( ctx );
-        auto window = ctx->CurrentWindow;
-        assert( window );
-        auto diff = ImGui::GetStyle().FramePadding.y - cCheckboxPadding * UI::scale();
-        ImGui::SetCursorPosY( ImGui::GetCursorPosY() + diff );
+        UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
         UI::checkbox( _tr( "Uni-scale" ), &uniformScale_ );
-        window->DC.CursorPosPrevLine.y -= diff;
         UI::setTooltipIfHovered( _tr( "Selects between uniform scaling or separate scaling along each axis" ) );
         ImGui::PopItemWidth();
 

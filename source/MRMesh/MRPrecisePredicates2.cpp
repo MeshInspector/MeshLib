@@ -1,4 +1,5 @@
 #include "MRPrecisePredicates2.h"
+#include "MRMacros.h"
 #include "MRHighPrecision.h"
 #include "MRFastInt.h"
 #include "MRInt64Mul128.h"
@@ -138,8 +139,8 @@ std::optional<bool> segmentIntersectionOrderExact( const std::array<PreciseVertC
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
 /// resolved by simulation-of-simplicity from the terms of nom found one by one, which is fast if the leading term is among the first ones;
-/// all six points must have distinct ids
-bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
+/// all six points must have distinct ids; not inlined, because it would enlarge the stack frame of the calls without ties
+MR_NO_INLINE bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & vs )
 {
     // points in the order of increasing id, that is of decreasing perturbation
     int order[6] = { 0, 1, 2, 3, 4, 5 };
@@ -181,6 +182,64 @@ bool segmentIntersectionOrderByTerms( const std::array<PreciseVertCoords2, 6> & 
             return ( nom > 0 ) == sameSide;
         }
     }
+}
+
+/// the lowest term of a perturbed area: its degree of eps and its coefficient
+struct LowestAreaTerm
+{
+    std::int64_t deg = 0;
+    std::int64_t coeff = 0;
+};
+
+/// the lowest term of the perturbed area of points p0, p1, p2 (the determinant of the rows ( x, y, 1 )), which is zero exactly;
+/// with the points a, b, c in the order of increasing degree, the first nonzero one of the areas with a replaced by axis y,
+/// a by axis x, b by axis y, and a by x and b by y (which is 1), as in ccwDegenerate
+LowestAreaTerm lowestAreaTerm( const PointDegree & p0, const PointDegree & p1, const PointDegree & p2 )
+{
+    const PointDegree * s[3] = { &p0, &p1, &p2 };
+    bool odd = false;
+    for ( int i = 1; i < 3; ++i )
+        for ( int j = i; j > 0 && s[j]->d < s[j - 1]->d; --j )
+        {
+            std::swap( s[j], s[j - 1] );
+            odd = !odd;
+        }
+    const auto & a = *s[0], & b = *s[1], & c = *s[2];
+    const auto ra = Vector2i64( a.pt ) - Vector2i64( c.pt ), rb = Vector2i64( b.pt ) - Vector2i64( c.pt );
+    assert( cross( ra, rb ) == 0 );
+    LowestAreaTerm res;
+    if ( rb.x )
+        res = { a.d, -rb.x };
+    else if ( rb.y )
+        res = { 3 * std::int64_t( a.d ), rb.y };
+    else if ( ra.x )
+        res = { b.d, ra.x };
+    else
+        res = { 3 * std::int64_t( a.d ) + b.d, 1 };
+    if ( odd )
+        res.coeff = -res.coeff;
+    return res;
+}
+
+/// the order of intersections when all four exact areas are zero and sa and sb cross one another, from the lowest terms of the areas,
+/// whose products are the lowest terms of the two products in nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest; nullopt if those cancel
+MR_NO_INLINE std::optional<bool> segmentIntersectionOrderByLowestTerms( const std::array<PreciseVertCoords2, 6> & vs )
+{
+    const auto ds = getPointDegrees( vs );
+    const auto saOrg = lowestAreaTerm( ds[2], ds[3], ds[0] ), saDest = lowestAreaTerm( ds[2], ds[3], ds[1] );
+    const auto sbOrg = lowestAreaTerm( ds[4], ds[5], ds[0] ), sbDest = lowestAreaTerm( ds[4], ds[5], ds[1] );
+    const std::int64_t degP = saOrg.deg + sbDest.deg, degQ = sbOrg.deg + saDest.deg;
+    bool posNom = false;
+    if ( degP != degQ )
+        posNom = degP < degQ ? ( saOrg.coeff > 0 ) == ( sbDest.coeff > 0 ) : ( sbOrg.coeff > 0 ) != ( saDest.coeff > 0 );
+    else
+    {
+        const auto diff = Int64Mul128( saOrg.coeff ) * Int64Mul128( sbDest.coeff ) - Int64Mul128( sbOrg.coeff ) * Int64Mul128( saDest.coeff );
+        if ( diff == 0 )
+            return {};
+        posNom = diff > 0;
+    }
+    return posNom == ( ( saOrg.coeff > 0 ) == ( sbOrg.coeff > 0 ) ); // the denominator is negative if s[0] is on different sides of sa and sb
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
@@ -522,7 +581,9 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
         return b1 == ccw( { vs[2], vs[3], vs[1] } );
     }
 
-    // segments sa and sb intersect one another
+    // segments sa and sb intersect one another: mostly the lowest terms of the areas decide
+    if ( auto res = segmentIntersectionOrderByLowestTerms( vs ) )
+        return *res;
     return segmentIntersectionOrderByPolynomials( vs );
 }
 
@@ -728,6 +789,16 @@ struct PerturbedX
     int sign = 0;
 };
 
+/// the index in p.vs of the vertex of crossing p with the smallest id
+int smallestIdIndex( const PreciseSweepPoint2 & p )
+{
+    int m = 0;
+    for ( int i = 1; i < 4; ++i )
+        if ( p.vs[i].id < p.vs[m].id )
+            m = i;
+    return m;
+}
+
 /// x of a vertex, or of a crossing of two segments on one line (w = 0), given the rank of every id among the ids of the predicate;
 /// nullopt for other crossings, and for a line that is vertical or where the crossing is at an end of both segments
 template <typename RankOf>
@@ -741,10 +812,7 @@ std::optional<PerturbedX> perturbedX( const PreciseSweepPoint2 & p, const Homoge
     // the crossing is next to the far end b of segment ab with the smallest id a (see findSegmentSegmentIntersectionPrecise), strictly inside the
     // other segment cd; x - b.x ~ t * ( a.x - b.x ), where t ~ -k * eps_n.y / eps_a.y with n the smallest id of b, c, d and k = 1 for b,
     // k = ( b - c ) / ( d - c ) - 1 < 0 for c and k = -( b - c ) / ( d - c ) < 0 for d along the line, as the y perturbations lead on a non-vertical line
-    int m = 0;
-    for ( int i = 1; i < 4; ++i )
-        if ( p.vs[i].id < p.vs[m].id )
-            m = i;
+    const int m = smallestIdIndex( p );
     const auto & a = p.vs[m], & b = p.vs[m ^ 1], & c = p.vs[m < 2 ? 2 : 0], & d = p.vs[m < 2 ? 3 : 1];
     if ( a.pt.x == b.pt.x || b.pt.x <= std::min( c.pt.x, d.pt.x ) || b.pt.x >= std::max( c.pt.x, d.pt.x ) )
         return {};
@@ -854,8 +922,17 @@ bool ccwWithCrossings( const PreciseSweepPoint2 & a, const PreciseSweepPoint2 & 
     }
 
     // no two points on one segment: the sign of the determinant of the homogeneous coordinates times the signs of w,
-    // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each
-    const auto ea = exactCoords( a ), eb = exactCoords( b ), ec = exactCoords( c );
+    // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each; a crossing of two segments on one line (w = 0) has zero
+    // coordinates and is replaced by its limit, the far end b of segment ab with the smallest id a, since the perturbation of a tilts ab
+    // about b more than the others move the other segment, for any direction of the line; if the limits are on one line, the perturbation decides
+    auto limit = [] ( const PreciseSweepPoint2 & p )
+    {
+        if ( auto e = exactCoords( p ); e.w != 0 )
+            return e;
+        const auto & end = p.vs[smallestIdIndex( p ) ^ 1].pt;
+        return Homogeneous<FastInt128>{ FastInt128( end.x ), FastInt128( end.y ), FastInt128( 1 ) };
+    };
+    const auto ea = limit( a ), eb = limit( b ), ec = limit( c );
     auto minor = [] ( const Homogeneous<FastInt128> & p, const Homogeneous<FastInt128> & q ) { return Int128Mul256( p.y ) * Int128Mul256( q.w ) - Int128Mul256( q.y ) * Int128Mul256( p.w ); };
     const auto det = minor( eb, ec ) * ea.x + minor( ec, ea ) * eb.x + minor( ea, eb ) * ec.x;
     const bool positiveW = ( ea.w < 0 ) != ( ( eb.w < 0 ) == ( ec.w < 0 ) );

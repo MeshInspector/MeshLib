@@ -94,17 +94,10 @@ struct Color
 
     /// returns true if the color is neither fully opaque nor fully transparent, so it has to be blended with the colors behind
     [[nodiscard]] constexpr bool isTranslucent() const noexcept { return a > 0 && a < 255; }
+
+    friend bool operator ==( const Color& a, const Color& b ) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+    friend bool operator !=( const Color& a, const Color& b ) { return !( a == b ); }
 };
-
-inline bool operator ==( const Color& a, const Color& b )
-{
-    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
-}
-
-inline bool operator !=( const Color& a, const Color& b )
-{
-    return !( a == b );
-}
 
 inline Color operator +( const Color& a, const Color& b )
 {

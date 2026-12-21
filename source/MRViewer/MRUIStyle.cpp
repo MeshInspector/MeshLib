@@ -2446,6 +2446,19 @@ void alignTextToButton()
     alignTextToFramePadding( cGradientButtonFramePadding * UI::scale() );
 }
 
+void alignCheckBoxToFramePadding( float padding )
+{
+    // zero-width item of the control's height: anchors the line's top and height before the checkbox is shifted down
+    ImGui::Dummy( ImVec2( 0, ImGui::GetFontSize() + 2 * padding ) );
+    ImGui::SameLine( 0, 0 );
+    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + padding - cCheckboxPadding * UI::scale() );
+}
+
+void alignCheckBoxToControl( float controlHeight )
+{
+    alignCheckBoxToFramePadding( ( controlHeight - ImGui::GetFontSize() ) * 0.5f );
+}
+
 
 void highlightWindowArea( const ImVec2& min, const ImVec2& max )
 {

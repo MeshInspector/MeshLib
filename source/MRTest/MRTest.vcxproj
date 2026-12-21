@@ -78,6 +78,7 @@
     <ClCompile Include="MRParallelCompactTests.cpp" />
     <ClCompile Include="MRPdfTests.cpp" />
     <ClCompile Include="MRSvgTests.cpp" />
+    <ClCompile Include="MRNesting3mfExportTests.cpp" />
     <ClCompile Include="MRPointCloudRadiusTests.cpp" />
     <ClCompile Include="MRPointCloudTests.cpp" />
     <ClCompile Include="MRPointCloudVariadicOffsetTests.cpp" />

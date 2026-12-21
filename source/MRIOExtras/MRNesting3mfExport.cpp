@@ -88,6 +88,7 @@ static Slices2D prepareSlices( const MeshXf& mesh, const Box3f& worldBox, float 
         }
         else
         {
+            slices.resize( sections.size() );
             for ( int si = 0; si < sections.size(); ++si )
             {
                 auto& sliceI = slices[si];

@@ -73,9 +73,9 @@ struct Material
     Color baseColor;
     int textureIndex = -1;
 
-    bool operator==( const Material& other ) const
+    friend bool operator==( const Material& a, const Material& b )
     {
-        return baseColor == other.baseColor && textureIndex == other.textureIndex;
+        return a.baseColor == b.baseColor && a.textureIndex == b.textureIndex;
     }
 };
 

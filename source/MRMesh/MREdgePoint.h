@@ -40,7 +40,7 @@ struct EdgePointT
     /// represents the same point relative to sym edge in
     [[nodiscard]] EdgePointT sym() const { return EdgePointT{ e.sym(), 1 - a }; }
     /// returns true if two edge-points are equal including equal not-unique representation
-    [[nodiscard]] bool operator==( const EdgePointT& rhs ) const = default;
+    [[nodiscard]] friend bool operator==( const EdgePointT& a, const EdgePointT& b ) = default;
 };
 
 /// returns true if two edge-points are equal considering different representations
@@ -57,7 +57,7 @@ struct EdgePointPair
     EdgePointPair() = default;
     EdgePointPair( EdgePoint ia, EdgePoint ib ) : a( ia ), b( ib ) {}
     /// returns true if two edge-point pairs are equal including equal not-unique representation
-    bool operator==( const EdgePointPair& rhs ) const = default;
+    friend bool operator==( const EdgePointPair& a, const EdgePointPair& b ) = default;
 };
 
 /// Represents a segment on one edge
@@ -79,7 +79,7 @@ struct EdgeSegmentT
     /// returns true if the edge is valid and start point is less than end point
     [[nodiscard]] bool valid() const { return e.valid() && a <= b; }
 
-    bool operator==( const EdgeSegmentT& rhs ) const = default;
+    friend bool operator==( const EdgeSegmentT& a, const EdgeSegmentT& b ) = default;
     /// represents the same segment relative to sym edge in
     [[nodiscard]] EdgeSegmentT sym() const { return EdgeSegmentT{ e.sym(), b.sym(), a.sym() }; }
 };

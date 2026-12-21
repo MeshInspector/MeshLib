@@ -864,7 +864,7 @@ bool ccwWithCrossings( const PreciseSweepPoint2 & a, const PreciseSweepPoint2 & 
     // no two points on one segment: the sign of the determinant of the homogeneous coordinates times the signs of w,
     // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each; a crossing of two segments on one line (w = 0) has zero
     // coordinates and is replaced by its limit, the far end b of segment ab with the smallest id a, since the perturbation of a tilts ab
-    // about b more than the others move the other segment (see perturbedX); if the limits are on one line, the perturbation decides
+    // about b more than the others move the other segment, for any direction of the line; if the limits are on one line, the perturbation decides
     auto limit = [] ( const PreciseSweepPoint2 & p )
     {
         if ( auto e = exactCoords( p ); e.w != 0 )

@@ -22,6 +22,8 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
+#include "MRRingIterator.h"
+#include "MRphmap.h"
 #include <limits>
 #include <optional>
 
@@ -125,6 +127,114 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
     for ( auto t : res )
         split( t.sym() );
     return res;
+}
+
+/// whether the collapse of the edge keeps the mesh manifold and every vertex of degree at least 3
+bool canCollapseTopologically( const MeshTopology& topology, EdgeId e )
+{
+    const bool hasLeft = topology.left( e ).valid(), hasRight = topology.right( e ).valid();
+    if ( !hasLeft && !hasRight )
+        return false;
+    if ( hasLeft && hasRight && topology.isBdVertexInOrg( e ) && topology.isBdVertexInOrg( e.sym() ) )
+        return false; // two boundaries would meet in one vertex
+    if ( topology.getOrgDegree( e ) + topology.getOrgDegree( e.sym() ) < 7 )
+        return false;
+    VertId thirds[2];
+    if ( hasLeft )
+        thirds[0] = topology.getLeftTriVerts( e )[2];
+    if ( hasRight )
+        thirds[1] = topology.getLeftTriVerts( e.sym() )[2];
+    for ( auto v : thirds )
+        if ( v && topology.getVertDegree( v ) <= 3 )
+            return false;
+    // the only common neighbors of the ends are the third vertices of the triangles of the edge
+    const auto b = topology.dest( e );
+    for ( auto ea : orgRing( topology, e ) )
+    {
+        const auto n = topology.dest( ea );
+        if ( n == b || n == thirds[0] || n == thirds[1] )
+            continue;
+        for ( auto eb : orgRing( topology, e.sym() ) )
+            if ( topology.dest( eb ) == n )
+                return false;
+    }
+    return true;
+}
+
+/// collapses the edges with both ends at the same point, e.g. the cut vertices rounded to one point of the integer grid; this moves no point
+/// and deletes only triangles of zero area, but otherwise the next boolean with this mesh breaks the ties of these coincident vertices
+/// by other vertex ids than this boolean did, and can find self-intersections there; updates the maps of the mapper and the cut edges
+void collapseZeroLengthEdges( Mesh& mesh, BooleanResultMapper* mapper, std::vector<EdgeLoop>* cutEdges )
+{
+    MR_TIMER;
+    auto& topology = mesh.topology;
+    HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
+    HashMap<VertId, VertId> replacedVerts; // deleted vertex -> the vertex in its place
+    const auto onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; };
+    // a collapse can make an edge skipped before collapsible
+    for ( bool collapsed = true; collapsed; )
+    {
+        collapsed = false;
+        for ( UndirectedEdgeId ue{ 0 }; ue < topology.undirectedEdgeSize(); ++ue )
+        {
+            const EdgeId e( ue );
+            if ( topology.isLoneEdge( e ) || mesh.orgPnt( e ) != mesh.destPnt( e ) || !canCollapseTopologically( topology, e ) )
+                continue;
+            replacedVerts[topology.dest( e )] = topology.org( e );
+            topology.collapseEdge( e, onEdgeDel );
+            collapsed = true;
+        }
+    }
+    if ( replacedVerts.empty() )
+        return;
+
+    const auto mapEdge = [&] ( EdgeId x )
+    {
+        while ( x )
+        {
+            const auto it = replacedEdges.find( x.undirected() );
+            if ( it == replacedEdges.end() )
+                break;
+            const auto [del, rem] = it->second;
+            x = !rem ? EdgeId{} : x == del ? rem : rem.sym();
+        }
+        return x;
+    };
+    const auto mapVert = [&] ( VertId v )
+    {
+        for ( auto it = replacedVerts.find( v ); it != replacedVerts.end(); it = replacedVerts.find( v ) )
+            v = it->second;
+        return v;
+    };
+    if ( mapper )
+    {
+        for ( auto& m : mapper->maps )
+        {
+            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+            {
+                if ( auto& nf = m.cut2newFaces[f]; nf && !topology.hasFace( nf ) )
+                    nf = {};
+            } );
+            ParallelFor( m.old2newEdges, [&] ( UndirectedEdgeId ue )
+            {
+                m.old2newEdges[ue] = mapEdge( m.old2newEdges[ue] );
+            } );
+            ParallelFor( m.old2newVerts, [&] ( VertId v )
+            {
+                if ( auto& nv = m.old2newVerts[v] )
+                    nv = mapVert( nv );
+            } );
+        }
+    }
+    if ( cutEdges )
+    {
+        for ( auto& loop : *cutEdges )
+        {
+            for ( auto& e : loop )
+                e = mapEdge( e );
+            std::erase( loop, EdgeId{} );
+        }
+    }
 }
 
 } //anonymous namespace
@@ -750,6 +860,7 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
+        collapseZeroLengthEdges( result.mesh, params.mapper, params.outCutEdges );
     }
     else
         result.errorString = res.error();

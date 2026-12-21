@@ -1353,4 +1353,59 @@ TEST( MRMesh, UniteManyMeshesOneGrid )
     EXPECT_EQ( numMoved, 0 );
 }
 
+
+// a cut through the pole of a sphere, where many of its vertices are, rounds several cut vertices to one point:
+// boolean collapses the edges between them, so the next boolean does not break the ties of these vertices by other ids
+TEST( MRMesh, BooleanNoZeroLengthEdges )
+{
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    const auto wedge = makeCube( Vector3f( 2, 2, 3 ), Vector3f( 0, -2, -1.5f ) ); // two faces through the poles
+    BooleanResultMapper mapper;
+    std::vector<EdgeLoop> cut;
+    const auto res = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .mapper = &mapper, .outCutEdges = &cut } );
+    ASSERT_TRUE( res.valid() ) << res.errorString;
+    const auto& topology = res.mesh.topology;
+    EXPECT_TRUE( topology.checkValidity() );
+    EXPECT_EQ( topology.findNumHoles(), 0 );
+    for ( auto ue : undirectedEdges( topology ) )
+    {
+        EXPECT_NE( res.mesh.orgPnt( ue ), res.mesh.destPnt( ue ) );
+    }
+
+    for ( const auto& m : mapper.maps )
+    {
+        for ( auto f : m.cut2newFaces )
+        {
+            if ( f )
+            {
+                EXPECT_TRUE( topology.hasFace( f ) );
+            }
+        }
+        for ( auto e : m.old2newEdges )
+        {
+            if ( e )
+            {
+                EXPECT_TRUE( topology.hasEdge( e ) );
+            }
+        }
+        for ( auto v : m.old2newVerts )
+        {
+            if ( v )
+            {
+                EXPECT_TRUE( topology.hasVert( v ) );
+            }
+        }
+    }
+    ASSERT_FALSE( cut.empty() );
+    for ( const auto& loop : cut )
+    {
+        ASSERT_FALSE( loop.empty() );
+        for ( size_t i = 0; i < loop.size(); ++i )
+        {
+            EXPECT_TRUE( topology.hasEdge( loop[i] ) );
+            EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
+        }
+    }
+}
+
 } //namespace MR

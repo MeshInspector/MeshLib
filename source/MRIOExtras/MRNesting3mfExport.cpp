@@ -14,6 +14,7 @@
 #include "MRMesh/MRZip.h"
 #include "MRMesh/MRImage.h"
 #include "MRMesh/MRImageSave.h"
+#include "MRMesh/MRSaveSettings.h"
 #include "MRPch/MRFmt.h"
 #include "MRPch/MRTBB.h"
 #include "MRMesh/MR2to3.h"
@@ -111,6 +112,35 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
     if ( tinyxml2::XML_SUCCESS != doc.SaveFile( fp ) )
         return unexpected( fmt::format( "Cannot save {}: {}", utf8string( file.filename() ), doc.ErrorStr() ) );
     return {};
+}
+
+// writes valid vertices and triangles of the mesh in world space, shifted by -origin
+static void addFullMesh( tinyxml2::XMLElement& meshNode, const MeshXf& meshXf, const Vector3f& origin )
+{
+    const auto& mesh = *meshXf.mesh;
+    const auto& validVerts = mesh.topology.getValidVerts();
+    const VertRenumber vertRenumber( validVerts, true );
+    auto vertices = meshNode.InsertNewChildElement( "vertices" );
+    for ( auto v : validVerts )
+    {
+        const auto pos = meshXf.xf( mesh.points[v] ) - origin;
+        auto vertex = vertices->InsertNewChildElement( "vertex" );
+        vertex->SetAttribute( "x", fmt::format( "{}", pos.x ).c_str() );
+        vertex->SetAttribute( "y", fmt::format( "{}", pos.y ).c_str() );
+        vertex->SetAttribute( "z", fmt::format( "{}", pos.z ).c_str() );
+    }
+    const bool mirrored = meshXf.xf.A.det() < 0; // the triangles must stay outward after a mirroring transform
+    auto triangles = meshNode.InsertNewChildElement( "triangles" );
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        auto vs = mesh.topology.getTriVerts( f );
+        if ( mirrored )
+            std::swap( vs[1], vs[2] );
+        auto triangle = triangles->InsertNewChildElement( "triangle" );
+        triangle->SetAttribute( "v1", vertRenumber( vs[0] ) );
+        triangle->SetAttribute( "v2", vertRenumber( vs[1] ) );
+        triangle->SetAttribute( "v3", vertRenumber( vs[2] ) );
+    }
 }
 
 static Expected<void> save2dModelFile( const std::filesystem::path& path, const Slices2D& slices )
@@ -344,45 +374,50 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             object->SetAttribute( "s:slicestackid", int( i + 1 ) );
             object->SetAttribute( "p:UUID", uuids[i].c_str() );
             auto mesh = object->InsertNewChildElement( "mesh" );
-            auto vertices = mesh->InsertNewChildElement( "vertices" );
-            constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };
-            for ( auto ord : cOrder )
+            if ( params.fullMeshes )
+                addFullMesh( *mesh, params.meshes[i], worldBoxes[i].min );
+            else
             {
-                auto pos = worldBoxes[i].corner( Vector3b( bool( ord & 1 ), bool( ord & 2 ), bool( ord & 4 ) ) ) - worldBoxes[i].min;
-                auto vert = vertices->InsertNewChildElement( "vertex" );
-                tempStr = fmt::format( "{:.3f}",  pos.x );
-                vert->SetAttribute( "x", tempStr.c_str() );
-                tempStr = fmt::format( "{:.3f}",  pos.y );
-                vert->SetAttribute( "y", tempStr.c_str() );
-                tempStr = fmt::format( "{:.3f}",  pos.z );
-                vert->SetAttribute( "z", tempStr.c_str() );
-                vertices->LinkEndChild( vert );
+                auto vertices = mesh->InsertNewChildElement( "vertices" );
+                constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };
+                for ( auto ord : cOrder )
+                {
+                    auto pos = worldBoxes[i].corner( Vector3b( bool( ord & 1 ), bool( ord & 2 ), bool( ord & 4 ) ) ) - worldBoxes[i].min;
+                    auto vert = vertices->InsertNewChildElement( "vertex" );
+                    tempStr = fmt::format( "{:.3f}",  pos.x );
+                    vert->SetAttribute( "x", tempStr.c_str() );
+                    tempStr = fmt::format( "{:.3f}",  pos.y );
+                    vert->SetAttribute( "y", tempStr.c_str() );
+                    tempStr = fmt::format( "{:.3f}",  pos.z );
+                    vert->SetAttribute( "z", tempStr.c_str() );
+                    vertices->LinkEndChild( vert );
+                }
+                mesh->LinkEndChild( vertices );
+                auto triangles = mesh->InsertNewChildElement( "triangles" );
+                constexpr ThreeVertIds cTris[12] = {
+                    {VertId( 0 ),VertId( 1 ),VertId( 2 )},
+                    {VertId( 0 ),VertId( 2 ),VertId( 3 )},
+                    {VertId( 4 ),VertId( 7 ),VertId( 6 )},
+                    {VertId( 4 ),VertId( 6 ),VertId( 5 )},
+                    {VertId( 0 ),VertId( 4 ),VertId( 5 )},
+                    {VertId( 0 ),VertId( 5 ),VertId( 1 )},
+                    {VertId( 1 ),VertId( 5 ),VertId( 6 )},
+                    {VertId( 1 ),VertId( 6 ),VertId( 2 )},
+                    {VertId( 2 ),VertId( 6 ),VertId( 7 )},
+                    {VertId( 2 ),VertId( 7 ),VertId( 3 )},
+                    {VertId( 3 ),VertId( 7 ),VertId( 4 )},
+                    {VertId( 3 ),VertId( 4 ),VertId( 0 )}
+                };
+                for ( const auto& triV : cTris )
+                {
+                    auto tri = triangles->InsertNewChildElement( "triangle" );
+                    tri->SetAttribute( "v1", int( triV[0] ) );
+                    tri->SetAttribute( "v2", int( triV[1] ) );
+                    tri->SetAttribute( "v3", int( triV[2] ) );
+                    triangles->LinkEndChild( tri );
+                }
+                mesh->LinkEndChild( triangles );
             }
-            mesh->LinkEndChild( vertices );
-            auto triangles = mesh->InsertNewChildElement( "triangles" );
-            constexpr ThreeVertIds cTris[12] = {
-                {VertId( 0 ),VertId( 1 ),VertId( 2 )},
-                {VertId( 0 ),VertId( 2 ),VertId( 3 )},
-                {VertId( 4 ),VertId( 7 ),VertId( 6 )},
-                {VertId( 4 ),VertId( 6 ),VertId( 5 )},
-                {VertId( 0 ),VertId( 4 ),VertId( 5 )},
-                {VertId( 0 ),VertId( 5 ),VertId( 1 )},
-                {VertId( 1 ),VertId( 5 ),VertId( 6 )},
-                {VertId( 1 ),VertId( 6 ),VertId( 2 )},
-                {VertId( 2 ),VertId( 6 ),VertId( 7 )},
-                {VertId( 2 ),VertId( 7 ),VertId( 3 )},
-                {VertId( 3 ),VertId( 7 ),VertId( 4 )},
-                {VertId( 3 ),VertId( 4 ),VertId( 0 )}
-            };
-            for ( const auto& triV : cTris )
-            {
-                auto tri = triangles->InsertNewChildElement( "triangle" );
-                tri->SetAttribute( "v1", int( triV[0] ) );
-                tri->SetAttribute( "v2", int( triV[1] ) );
-                tri->SetAttribute( "v3", int( triV[2] ) );
-                triangles->LinkEndChild( tri );
-            }
-            mesh->LinkEndChild( triangles );
             object->LinkEndChild( mesh );
             resources->LinkEndChild( object );
         }

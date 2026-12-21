@@ -181,6 +181,10 @@ MRMESH_API void fillHoles( Mesh& mesh, const std::vector<EdgeId> & as, const Fil
 [[nodiscard]] MRMESH_API std::vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges,
     FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan );
 
+/// the same for the holes in an MR::Vector, with the plans in one
+[[nodiscard]] MR_BIND_IGNORE MRMESH_API Vector<HoleFillPlan> getPlanarHoleFillPlansWithCallback( const Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges,
+    FunctionRef<void( size_t i, HoleFillPlan& plan )> onPlan );
+
 /// quickly triangulates the face or hole to the left of (e) given the plan (quickly compared to fillHole function)
 MRMESH_API void executeHoleFillPlan( Mesh & mesh, EdgeId a0, HoleFillPlan & plan, FaceBitSet * outNewFaces = nullptr );
 

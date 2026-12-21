@@ -781,6 +781,10 @@
     <ClCompile Include="MRUniformSampling.cpp" />
     <ClCompile Include="MRUniqueThreadSafeOwner.cpp" />
     <ClCompile Include="MRQuadraticForm.cpp" />
+    <ClCompile Include="MRQuadraticFormSumMinValue.cpp">
+      <!-- SLP vectorization makes sumMinValue slower: https://github.com/llvm/llvm-project/issues/253696 -->
+      <AdditionalOptions Condition="'$(PlatformToolset)'=='ClangCL'">/clang:-fno-slp-vectorize %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="MRFreeFormDeformer.cpp" />
     <ClCompile Include="MRSurfaceDistance.cpp" />
     <ClCompile Include="MRStringConvert.cpp" />

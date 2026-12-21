@@ -1315,7 +1315,7 @@ void cutEdgesIntoPieces( Mesh& mesh, PreCutResult& preRes, const OneMeshContours
 void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
 {
     MR_TIMER;
-    new2OldMap.resizeNoInit( topology.lastValidFace() + 1 );
+    new2OldMap.resizeNoInit( topology.faceSize() );
     ParallelFor( new2OldMap, [&] ( FaceId f )
     {
         new2OldMap[f] = topology.hasFace( f ) ? f : FaceId{};
@@ -1490,14 +1490,14 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 /// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads in parallel
 /// with the same new edges, faces and vertices, except that a plan made again which needs more edges and faces (a trivial fill, or a pinched hole first
 /// planned by lobes) gets its extra ones after all others; the holes' faces are made in their order; oldFaces[i] is the old face of hole i (empty without maps)
-void fillCutHoles( Mesh& mesh, const std::vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
+void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
     MR_TIMER;
     auto& tp = mesh.topology;
     if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
     {
-        auto fillPlans = getPlanarHoleFillPlans( mesh, holeRepresentativeEdges );
+        auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
         int numTris = 0; // besides the face of each hole
         int numEdges = 0;
         for ( const auto& plan : fillPlans )
@@ -1865,17 +1865,15 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
     Timer t( "find edge per hole" );
-    std::vector<EdgeId> holeRepresentativeEdges;
+    Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
     const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
-    int numNewFaces = 0;
     auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
     {
         if ( mesh.topology.left( e ) )
             return;
         auto nf = mesh.topology.addFaceId();
         mesh.topology.setLeft( e, nf );
-        ++numNewFaces;
         if ( params.new2OldMap )
         {
             assert( oldf.valid() );
@@ -1919,7 +1917,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
 
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
-        assert( params.new2OldMap->size() == ( numNewFaces != 0 ? mesh.topology.faceSize() : mesh.topology.lastValidFace() + 1 ) );
+        assert( params.new2OldMap->size() == mesh.topology.faceSize() );
 
     res.resultCut = std::move( preRes.paths );
 

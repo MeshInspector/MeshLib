@@ -64,6 +64,7 @@ struct QueueElement
     EdgeOp edgeOp() const { return EdgeOp( key & 3 ); }
     friend bool operator < ( const QueueElement & a, const QueueElement & b ) { return a.key < b.key; }
     static constexpr std::size_t cAllocAlignment = 64; // for CacheLinePriorityQueue
+    static constexpr bool cUint64Key = true; // operator < compares key
 };
 static_assert( sizeof( QueueElement ) == 8 );
 
@@ -198,6 +199,10 @@ private:
 
     /// hints the processor to load the records of the edges around both ends of e and the coordinates of their destinations
     void prefetchRings_( EdgeId e ) const;
+
+    /// requests the memory that the collapse of given edge (with remaining origin) will change, except for what canCollapse_ reads anyway;
+    /// vl and vr are the vertices opposite to the edge in its left and right faces if any
+    void prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const;
 };
 
 void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement>::TopPath & path ) const
@@ -222,7 +227,44 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
         const auto v = topology.org( e );
         MR_PREFETCH( &mesh_.points[v] );
         MR_PREFETCH( &(*pVertForms_)[v] );
+        // the collapse of the edge deletes one of these vertices and both faces, and changes the ring of the other vertex
+        if ( v )
+            topology.prefetchVert( v );
+        if ( auto f = topology.left( e ) )
+            topology.prefetchFace( f );
     }
+    MR_PREFETCH( &outdated_.bits()[ size_t( ue ) / BitSet::bits_per_block ] );
+}
+
+void MeshDecimator::prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const
+{
+    // the collapse of an edge is fast by itself, and waits mostly for the memory that the checks before it did not read;
+    // the checks take enough time for these requests to complete
+    const auto & topology = mesh_.topology;
+    const EdgeId a = topology.next( e.sym() );
+    const EdgeId b = topology.prev( e.sym() );
+
+    // the only half-edges outside of the rings of two vertices, which the collapse changes
+    topology.prefetchEdge( topology.prev( a.sym() ).undirected() );
+    topology.prefetchEdge( topology.next( b.sym() ).undirected() );
+
+    // two more edges are deleted with the collapsed one, and their flags are reset
+    for ( EdgeId x : { a, b } )
+    {
+        MR_PREFETCH( &validInQueue_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
+        MR_PREFETCH( &outdated_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
+    }
+
+    // the rings of the opposite vertices lose one edge each
+    if ( vl )
+        topology.prefetchVert( vl );
+    if ( vr )
+        topology.prefetchVert( vr );
+
+    // the faces sharing an edge with the deleted faces get two edges merged in one
+    for ( EdgeId x : { topology.next( e ), topology.prev( e ).sym(), a, b.sym() } )
+        if ( auto f = topology.left( x ) )
+            topology.prefetchFace( f );
 }
 
 void MeshDecimator::prefetchRings_( EdgeId e ) const
@@ -573,8 +615,24 @@ void MeshDecimator::updateQueue_()
 
     t.restart( "compute" );
     BitSet del( end - keep, false );
-    BitSetParallelForAll( del, [&]( size_t i )
+    const auto & topology = mesh_.topology;
+    BitSetParallelForAllRanged( del, [&]( size_t i, const auto & range )
     {
+        // the outdated edges are in the order of their ids, but still far apart in memory:
+        // request the records of the edges ahead, and the data of the ends of the edges whose records were requested before;
+        // do not look beyond the end of this thread's range: other threads write the elements there
+        constexpr size_t cAhead = 16;
+        if ( i + cAhead < range.end )
+            topology.prefetchEdge( vec[keep + i + cAhead].uedgeId() );
+        if ( i + cAhead / 2 < range.end )
+        {
+            const EdgeId e( vec[keep + i + cAhead / 2].uedgeId() );
+            for ( VertId v : { topology.org( e ), topology.dest( e ) } )
+            {
+                MR_PREFETCH( &mesh_.points[v] );
+                MR_PREFETCH( &(*pVertForms_)[v] );
+            }
+        }
         auto & qe = vec[keep + i];
         if ( auto n = computeQueueElement_( qe.uedgeId(), qe.edgeOp() ) )
             qe = *n;
@@ -671,11 +729,20 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     QuadraticForm3f qf;
     Vector3f pos;
+    // if only the cost of the optimal position is needed, then it is computed faster without the position and the form
+    const bool costOnly = op == EdgeOp::CollapseOptPos && !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse;
+    auto sumOpt = [&]
+    {
+        if ( costOnly )
+            qf.c = sumMinValue( vo, po, vd, pd );
+        else
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+    };
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
-        std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+        sumOpt();
     }
     else
     {
@@ -690,7 +757,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
-            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+            sumOpt();
     }
     if ( op == EdgeOp::CollapseOtherEnd )
         qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );
@@ -825,6 +892,8 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
         std::swap( vl, vr );
         std::swap( po, pd );
     }
+
+    prefetchCollapse_( edgeToCollapse, vl, vr );
 
     auto smallShift = [maxBdShiftSq = sqr( settings_.maxBdShift )]( const LineSegm3f & segm, const Vector3f & p )
     {
@@ -1248,12 +1317,29 @@ DecimateResult MeshDecimator::run()
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
 
+        // below the element either leaves the queue or gets its current cost
+        const bool wasOutdated = outdated_.uncheckedTestSet( ue, false ); // validInQueue_ of the same size contains ue
+        if ( wasOutdated )
+            --numOutdated_;
+
+        // the cost of an outdated collapse has almost always grown, so it returns to the queue without comparing the costs:
+        // this is faster, because the branch does not wait for the new cost; if the edge is still the best one, then it is taken again at once
+        if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
+        {
+            auto qe = computeQueueElement_( ue, topQE.edgeOp() );
+            if ( !qe )
+            {
+                queue_.pop( path );
+                validInQueue_.reset( ue );
+                continue;
+            }
+            queue_.replaceTop( *qe, path );
+            continue;
+        }
+
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
-        // below the element either leaves the queue or gets its current cost
-        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
-            --numOutdated_;
         if ( !qe )
         {
             queue_.pop( path );
@@ -1261,7 +1347,7 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
-        if ( qe->c() > topQE.c() )
+        if ( ( topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) && qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );
             continue;

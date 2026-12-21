@@ -1666,6 +1666,7 @@ void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
             for ( int k = k0; k < k1; ++k )
             {
                 const auto e = path[k - offsets[c]];
+                assert( e.even() && e >= firstPathEdge && ( k == offsets[c] || e == path[k - offsets[c] - 1] + 2 ) );
                 for ( auto x : { e, e.sym() } )
                     f( 2 * size_t( k ) + ( key( x ) & 1 ), x );
             }

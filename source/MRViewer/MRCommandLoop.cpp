@@ -78,7 +78,8 @@ void CommandLoop::processCommands()
 {
     auto& inst = instance_();
     using CmdPtr = std::shared_ptr<Command>;
-    CmdPtr refCommand;
+    CmdPtr refCommand; // the first postponed command: once it comes round again, the whole queue was seen
+    bool ranSinceRef = false; // a command run since then may have appended ready ones behind it
     std::vector<CmdPtr> commandsToNotifyAtTheEnd; // notify out of loop to be sure that next blocking cmd will be executed in the next frame
     for ( ; ;)
     {
@@ -90,7 +91,11 @@ void CommandLoop::processCommands()
         if ( inst.state_ < cmd->state )
         {
             if ( refCommand == cmd )
-                break;
+            {
+                if ( !ranSinceRef )
+                    break;
+                ranSinceRef = false; // go round once more
+            }
             if ( !refCommand )
                 refCommand = cmd;
             inst.commands_.push( cmd );
@@ -104,6 +109,7 @@ void CommandLoop::processCommands()
         lock.unlock();
 
         cmd->func();
+        ranSinceRef = true;
         assert( inst.mainThreadId_ == std::this_thread::get_id() );
         if ( cmd->threadId != inst.mainThreadId_ )
             commandsToNotifyAtTheEnd.emplace_back( std::move( cmd ) );

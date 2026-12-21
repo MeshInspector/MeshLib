@@ -61,7 +61,7 @@ public:
         using std::runtime_error::runtime_error;
     };
 
-    // Execute all commands from loop
+    // Executes all commands whose start position is reached, including the ones appended meanwhile
     MRVIEWER_API static void processCommands();
 
     // when the main thread last looked for commands to execute in `processCommands`;

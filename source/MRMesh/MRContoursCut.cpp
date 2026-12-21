@@ -1644,12 +1644,64 @@ void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, co
     } );
 }
 
-/// gives every hole of the cut paths one new face in parallel, with the same faces, maps and hole order as the loop over the paths in cutMesh;
-/// needs preRes.orderedPathEdges
-void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params,
+/// gives every hole of the cut paths one new face, and finds the edges of the holes to fill with their old faces: one after another along the paths
+/// if oneThread or not preRes.orderedPathEdges (then oldFaces stays empty without maps); otherwise in parallel, with the same faces, maps and hole order
+void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params, bool oneThread,
     Vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>& oldFaces )
 {
-    assert( preRes.orderedPathEdges );
+    MR_TIMER;
+    // with one thread the loop is faster: the search in parallel walks every hole twice and makes the cut about 1% slower
+    if ( oneThread || !preRes.orderedPathEdges )
+    {
+        const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
+        auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
+        {
+            if ( tp.left( e ) )
+                return;
+            auto nf = tp.addFaceId();
+            tp.setLeft( e, nf );
+            if ( params.new2OldMap )
+            {
+                assert( oldf.valid() );
+                params.new2OldMap->autoResizeSet( nf, oldf );
+            }
+            if ( !pseudofill )
+            {
+                holeRepresentativeEdges.push_back( e );
+                if ( needOldFaces )
+                    oldFaces.push_back( oldf );
+            }
+        };
+        bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
+        bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
+        for ( int pathId = 0; pathId < preRes.paths.size(); ++pathId )
+        {
+            const auto& path = preRes.paths[pathId];
+            const auto* oldEdgesInfo = preRes.oldFaces( pathId );
+            for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
+            {
+                const FaceId oldf = oldEdgesInfo[edgeId].left;
+                if ( !oldf.valid() )
+                    continue;
+                const FaceId oldRightF = oldEdgesInfo[edgeId].right;
+                bool addLeftDesc = !tp.left( path[edgeId] ).valid();
+                bool addRightDesc = oldRightF && !tp.right( path[edgeId] ).valid();
+                // order does matter because bad holes have tunnels and passes through both left and right
+                if ( !fillLeft )
+                {
+                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
+                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
+                }
+                else
+                {
+                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
+                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
+                }
+            }
+        }
+        return;
+    }
+
     const auto& offsets = *preRes.offsets;
     const EdgeId firstPathEdge( firstNewEdge );
     // doPreCutMesh makes the path edges in the order of the paths, so the key sorts their sides in the order of the loop:
@@ -1961,62 +2013,10 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
         return res;
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
-    Timer t( "find edge per hole" );
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
-    const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
-    auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
-    {
-        if ( mesh.topology.left( e ) )
-            return;
-        auto nf = mesh.topology.addFaceId();
-        mesh.topology.setLeft( e, nf );
-        if ( params.new2OldMap )
-        {
-            assert( oldf.valid() );
-            params.new2OldMap->autoResizeSet( nf, oldf );
-        }
-        if ( !pseudofill )
-        {
-            holeRepresentativeEdges.push_back( e );
-            if ( needOldFaces )
-                oldFaces.push_back( oldf );
-        }
-    };
-    bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
-    bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
-    // with one thread the loop below is faster: the search in parallel walks every hole twice and makes the cut about 1% slower
     const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
-    const bool parallel = preRes.orderedPathEdges && !oneThread;
-    if ( parallel )
-        findCutHoles( mesh.topology, preRes, firstNewEdge, params, holeRepresentativeEdges, oldFaces );
-    for ( int pathId = 0; !parallel && pathId < preRes.paths.size(); ++pathId ) // otherwise the holes are found one after another along the paths
-    {
-        const auto& path = preRes.paths[pathId];
-        const auto* oldEdgesInfo = preRes.oldFaces( pathId );
-        for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
-        {
-            const FaceId oldf = oldEdgesInfo[edgeId].left;
-            if ( !oldf.valid() )
-                continue;
-            const FaceId oldRightF = oldEdgesInfo[edgeId].right;
-            bool addLeftDesc = !mesh.topology.left( path[edgeId] ).valid();
-            bool addRightDesc = oldRightF && !mesh.topology.right( path[edgeId] ).valid();
-            // order does matter because bad holes have tunnels and passes through both left and right
-            if ( !fillLeft )
-            {
-                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
-            }
-            else
-            {
-                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
-                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-            }
-        }
-    }
-    t.finish();
-
+    findCutHoles( mesh.topology, preRes, firstNewEdge, params, oneThread, holeRepresentativeEdges, oldFaces );
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

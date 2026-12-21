@@ -184,6 +184,64 @@ MR_NO_INLINE bool segmentIntersectionOrderByTerms( const std::array<PreciseVertC
     }
 }
 
+/// the lowest term of a perturbed area: its degree of eps and its coefficient
+struct LowestAreaTerm
+{
+    std::int64_t deg = 0;
+    std::int64_t coeff = 0;
+};
+
+/// the lowest term of the perturbed area of points p0, p1, p2 (the determinant of the rows ( x, y, 1 )), which is zero exactly;
+/// with the points a, b, c in the order of increasing degree, the first nonzero one of the areas with a replaced by axis y,
+/// a by axis x, b by axis y, and a by x and b by y (which is 1), as in ccwDegenerate
+LowestAreaTerm lowestAreaTerm( const PointDegree & p0, const PointDegree & p1, const PointDegree & p2 )
+{
+    const PointDegree * s[3] = { &p0, &p1, &p2 };
+    bool odd = false;
+    for ( int i = 1; i < 3; ++i )
+        for ( int j = i; j > 0 && s[j]->d < s[j - 1]->d; --j )
+        {
+            std::swap( s[j], s[j - 1] );
+            odd = !odd;
+        }
+    const auto & a = *s[0], & b = *s[1], & c = *s[2];
+    const auto ra = Vector2i64( a.pt ) - Vector2i64( c.pt ), rb = Vector2i64( b.pt ) - Vector2i64( c.pt );
+    assert( cross( ra, rb ) == 0 );
+    LowestAreaTerm res;
+    if ( rb.x )
+        res = { a.d, -rb.x };
+    else if ( rb.y )
+        res = { 3 * std::int64_t( a.d ), rb.y };
+    else if ( ra.x )
+        res = { b.d, ra.x };
+    else
+        res = { 3 * std::int64_t( a.d ) + b.d, 1 };
+    if ( odd )
+        res.coeff = -res.coeff;
+    return res;
+}
+
+/// the order of intersections when all four exact areas are zero and sa and sb cross one another, from the lowest terms of the areas,
+/// whose products are the lowest terms of the two products in nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest; nullopt if those cancel
+MR_NO_INLINE std::optional<bool> segmentIntersectionOrderByLowestTerms( const std::array<PreciseVertCoords2, 6> & vs )
+{
+    const auto ds = getPointDegrees( vs );
+    const auto saOrg = lowestAreaTerm( ds[2], ds[3], ds[0] ), saDest = lowestAreaTerm( ds[2], ds[3], ds[1] );
+    const auto sbOrg = lowestAreaTerm( ds[4], ds[5], ds[0] ), sbDest = lowestAreaTerm( ds[4], ds[5], ds[1] );
+    const std::int64_t degP = saOrg.deg + sbDest.deg, degQ = sbOrg.deg + saDest.deg;
+    bool posNom = false;
+    if ( degP != degQ )
+        posNom = degP < degQ ? ( saOrg.coeff > 0 ) == ( sbDest.coeff > 0 ) : ( sbOrg.coeff > 0 ) != ( saDest.coeff > 0 );
+    else
+    {
+        const auto diff = Int64Mul128( saOrg.coeff ) * Int64Mul128( sbDest.coeff ) - Int64Mul128( sbOrg.coeff ) * Int64Mul128( saDest.coeff );
+        if ( diff == 0 )
+            return {};
+        posNom = diff > 0;
+    }
+    return posNom == ( ( saOrg.coeff > 0 ) == ( sbOrg.coeff > 0 ) ); // the denominator is negative if s[0] is on different sides of sa and sb
+}
+
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
 /// resolved by simulation-of-simplicity from the polynomials of the perturbed areas;
 /// the caller must have checked that neither segment is on one side of the other's line, which is only needed if all four exact areas are zero
@@ -523,7 +581,9 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
         return b1 == ccw( { vs[2], vs[3], vs[1] } );
     }
 
-    // segments sa and sb intersect one another
+    // segments sa and sb intersect one another: mostly the lowest terms of the areas decide
+    if ( auto res = segmentIntersectionOrderByLowestTerms( vs ) )
+        return *res;
     return segmentIntersectionOrderByPolynomials( vs );
 }
 

@@ -8,6 +8,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRPlane3.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRMeshDecimate.h"
 #include "MRMesh/MRExtractIsolines.h"
 #include "MRMesh/MRPolylineDecimate.h"
 #include "MRMesh/MRPolyline.h"
@@ -114,13 +115,25 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
     return {};
 }
 
-// writes valid vertices and triangles of the mesh in world space, shifted by -origin
-static void addFullMesh( tinyxml2::XMLElement& meshNode, const MeshXf& meshXf, const Vector3f& origin )
+// saves the mesh in world space, shifted by -origin, as the only object of a non-root model file
+static Expected<void> saveMeshModelFile( const std::filesystem::path& path, const MeshXf& meshXf, const Vector3f& origin, int objectId )
 {
+    tinyxml2::XMLDocument doc;
+    doc.LinkEndChild( doc.NewDeclaration() );
+    auto model = doc.NewElement( "model" );
+    model->SetAttribute( "xmlns", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02" );
+    model->SetAttribute( "xmlns:p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06" );
+    model->SetAttribute( "unit", "millimeter" );
+    model->SetAttribute( "xml:lang", "en-US" );
+    auto object = model->InsertNewChildElement( "resources" )->InsertNewChildElement( "object" );
+    object->SetAttribute( "id", objectId );
+    object->SetAttribute( "p:UUID", generateUUID().c_str() );
+    auto meshNode = object->InsertNewChildElement( "mesh" );
+
     const auto& mesh = *meshXf.mesh;
     const auto& validVerts = mesh.topology.getValidVerts();
     const VertRenumber vertRenumber( validVerts, true );
-    auto vertices = meshNode.InsertNewChildElement( "vertices" );
+    auto vertices = meshNode->InsertNewChildElement( "vertices" );
     for ( auto v : validVerts )
     {
         const auto pos = meshXf.xf( mesh.points[v] ) - origin;
@@ -130,7 +143,7 @@ static void addFullMesh( tinyxml2::XMLElement& meshNode, const MeshXf& meshXf, c
         vertex->SetAttribute( "z", fmt::format( "{}", pos.z ).c_str() );
     }
     const bool mirrored = meshXf.xf.A.det() < 0; // the triangles must stay outward after a mirroring transform
-    auto triangles = meshNode.InsertNewChildElement( "triangles" );
+    auto triangles = meshNode->InsertNewChildElement( "triangles" );
     for ( auto f : mesh.topology.getValidFaces() )
     {
         auto vs = mesh.topology.getTriVerts( f );
@@ -141,6 +154,9 @@ static void addFullMesh( tinyxml2::XMLElement& meshNode, const MeshXf& meshXf, c
         triangle->SetAttribute( "v2", vertRenumber( vs[1] ) );
         triangle->SetAttribute( "v3", vertRenumber( vs[2] ) );
     }
+    model->InsertNewChildElement( "build" ); // empty in a non-root model file
+    doc.LinkEndChild( model );
+    return saveXml( doc, path );
 }
 
 static Expected<void> save2dModelFile( const std::filesystem::path& path, const Slices2D& slices )
@@ -233,6 +249,7 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     auto dir3d = dir / "3D";
     auto dirRels = dir / "_rels";
     auto dir3dRels = dir3d / "_rels";
+    auto dir3dObjects = dir3d / "Objects";
     auto dirMeta = dir / "Metadata";
     auto dirThumb = dir / "Thumbnails";
     if ( !std::filesystem::is_directory( dir2d, ec ) && !std::filesystem::create_directories( dir2d, ec ) )
@@ -242,6 +259,8 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     if ( !std::filesystem::is_directory( dirRels, ec ) && !std::filesystem::create_directories( dirRels, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
     if ( !std::filesystem::is_directory( dir3dRels, ec ) && !std::filesystem::create_directories( dir3dRels, ec ) )
+        return unexpected( systemToUtf8( ec.message() ) );
+    if ( params.fullMeshes && !std::filesystem::is_directory( dir3dObjects, ec ) && !std::filesystem::create_directories( dir3dObjects, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
     if ( params.image && !std::filesystem::is_directory( dirMeta, ec ) && !std::filesystem::create_directories( dirMeta, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
@@ -293,6 +312,9 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     std::vector<std::string> uuids( params.meshes.size() );
     for ( int i = 0; i < uuids.size(); ++i )
         uuids[i] = generateUUID();
+    // the object ids of the mesh files differ from all ids of the root model file
+    const auto meshObjectId = [&] ( ObjId i ) { return int( i + 1 + 2 * params.meshes.size() ); };
+    const auto meshPath = [&] ( ObjId i ) { return "/3D/Objects/" + uuids[i] + ".model"; };
 
     // Thumbnails
     if ( params.meshImages )
@@ -320,8 +342,20 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         {
             if ( hadError.load( std::memory_order_relaxed ) )
                 return;
-            auto slices = prepareSlices( params.meshes[i], worldBoxes[i], params.zStep, params.decimateMaxError );
-            if ( auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices ); !res )
+            auto meshXf = params.meshes[i];
+            Mesh decimated;
+            if ( params.fullMeshes && params.decimateMaxError > 0 )
+            {
+                // the mesh is decimated instead of its slices, so the slices are exact sections of the saved mesh
+                decimated = *meshXf.mesh;
+                decimateMesh( decimated, { .maxError = params.decimateMaxError } );
+                meshXf.mesh = &decimated;
+            }
+            auto slices = prepareSlices( meshXf, worldBoxes[i], params.zStep, params.fullMeshes ? 0 : params.decimateMaxError );
+            auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices );
+            if ( res && params.fullMeshes )
+                res = saveMeshModelFile( dir3dObjects / ( uuids[i] + ".model" ), meshXf, worldBoxes[i].min, meshObjectId( i ) );
+            if ( !res )
             {
                 bool expected = false;
                 if ( hadError.compare_exchange_strong( expected, true, std::memory_order_acq_rel ) )
@@ -346,6 +380,8 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         model->SetAttribute( "xmlns:p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06" );
         model->SetAttribute( "unit", "millimeter" );
         model->SetAttribute( "xml:lang", "en-US" );
+        if ( params.fullMeshes )
+            model->SetAttribute( "requiredextensions", "p" );
         auto resources = model->InsertNewChildElement( "resources" );
         for ( ObjId i( 0 ); i < params.meshes.size(); ++i )
         {
@@ -373,11 +409,16 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             object->SetAttribute( "thumbnail", thumbnail.c_str() );
             object->SetAttribute( "s:slicestackid", int( i + 1 ) );
             object->SetAttribute( "p:UUID", uuids[i].c_str() );
-            auto mesh = object->InsertNewChildElement( "mesh" );
             if ( params.fullMeshes )
-                addFullMesh( *mesh, params.meshes[i], worldBoxes[i].min );
+            {
+                auto component = object->InsertNewChildElement( "components" )->InsertNewChildElement( "component" );
+                component->SetAttribute( "objectid", meshObjectId( i ) );
+                component->SetAttribute( "p:path", meshPath( i ).c_str() );
+                component->SetAttribute( "p:UUID", generateUUID().c_str() );
+            }
             else
             {
+                auto mesh = object->InsertNewChildElement( "mesh" );
                 auto vertices = mesh->InsertNewChildElement( "vertices" );
                 constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };
                 for ( auto ord : cOrder )
@@ -417,8 +458,8 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
                     triangles->LinkEndChild( tri );
                 }
                 mesh->LinkEndChild( triangles );
+                object->LinkEndChild( mesh );
             }
-            object->LinkEndChild( mesh );
             resources->LinkEndChild( object );
         }
         model->LinkEndChild( resources );
@@ -504,6 +545,15 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             rel->SetAttribute( "Id", relId.c_str() );
             rel->SetAttribute( "Type", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" );
             rels->LinkEndChild( rel );
+
+            if ( params.fullMeshes )
+            {
+                rel = rels->InsertNewChildElement( "Relationship" );
+                rel->SetAttribute( "Target", meshPath( ObjId( i ) ).c_str() );
+                relId = "rel" + std::to_string( 2 * params.meshes.size() + i + 1 );
+                rel->SetAttribute( "Id", relId.c_str() );
+                rel->SetAttribute( "Type", "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" );
+            }
         }
         rels3d.LinkEndChild( rels );
         if ( auto res = saveXml( rels3d, dir3dRels / "3dmodel.model.rels" ); !res )

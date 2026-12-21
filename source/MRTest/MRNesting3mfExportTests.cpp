@@ -2,6 +2,7 @@
 #ifndef MRIOEXTRAS_NO_XML
 #include <MRIOExtras/MR3mf.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRObjectLines.h>
 #include <MRMesh/MRObjectMesh.h>
 #include <MRMesh/MRObjectsAccess.h>
@@ -71,6 +72,34 @@ TEST( MRIOExtras, Nesting3mfFullMeshes )
         // triangles stay outward, also after the mirroring transform
         EXPECT_NEAR( res.volume(), src.volume(), 1e-4 * std::abs( src.volume() ) );
     }
+}
+
+// with decimation, the mesh is decimated instead of the slices, so the slices are its exact sections
+TEST( MRIOExtras, Nesting3mfFullMeshesDecimated )
+{
+    const auto torus = makeTorus( 10.f, 2.f, 64, 32 );
+    Nesting::Nesting3mfParams params;
+    params.meshes = { { &torus, AffineXf3f{} } };
+    params.decimateMaxError = 0.05f;
+    params.fullMeshes = true;
+
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( bool( folder ) );
+    const auto path = folder / "nest.3mf";
+    auto exported = Nesting::exportNesting3mf( path, params );
+    ASSERT_TRUE( exported.has_value() ) << exported.error();
+    auto loaded = deserializeObjectTreeFrom3mf( path );
+    ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+
+    const auto meshes = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
+    const auto slices = getAllObjectsInTree<ObjectLines>( *loaded->obj );
+    ASSERT_EQ( meshes.size(), 1 );
+    ASSERT_EQ( slices.size(), 1 );
+    const auto& mesh = *meshes[0]->meshPtr();
+    EXPECT_LT( mesh.topology.numValidFaces(), torus.topology.numValidFaces() );
+    const auto sliceToMesh = meshes[0]->worldXf().inverse() * slices[0]->worldXf();
+    for ( const auto& p : slices[0]->polylinePtr()->points )
+        EXPECT_LT( findProjection( sliceToMesh( p ), mesh ).distSq, sqr( 2e-3f ) ); // slice coordinates are rounded to 1e-3
 }
 
 } //namespace MR

@@ -1569,6 +1569,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
 }
 
 // the map of faces has an entry for every face id of the cut mesh, invalid for a face deleted before the cut, also after the last valid one
+// and if the cut adds no faces
 TEST( MRMesh, CutMeshFacesMapDeletedFace )
 {
     auto mesh = makeSquareOfTwoTriangles();
@@ -1576,6 +1577,8 @@ TEST( MRMesh, CutMeshFacesMapDeletedFace )
         onSquareSide( mesh, 2_v, 1_v, Vector3f( 10, 4, 0 ) ) } } };
     mesh.topology.deleteFace( 1_f );
     FaceMap new2Old;
+    cutMesh( mesh, {}, { .new2OldMap = &new2Old } );
+    EXPECT_EQ( new2Old.size(), mesh.topology.faceSize() );
     cutMesh( mesh, contours, { .new2OldMap = &new2Old } );
     EXPECT_TRUE( mesh.topology.checkValidity() );
     ASSERT_EQ( new2Old.size(), mesh.topology.faceSize() );

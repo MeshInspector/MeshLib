@@ -1121,6 +1121,14 @@ TEST( MRMesh, sosInSphereHighDegree )
     EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 1_v, -1,0,-1 ), vc( 0_v, -1,-1,0 ) }, 1 ), InSphereResult::Outside );
 }
 
+TEST( MRMesh, sosInSphereLowDegreeTie )
+{
+    // the slowest of 400'000 random calls on small grids when all terms up to cMaxEpsDeg are expanded (about 6'000 in E and 20'000 in G);
+    // the leading terms of A^2 W and E t^2 cancel at degree 6, and G decides at a low degree
+    auto vc = []( VertId id, int x, int y, int z ) { return PreciseVertCoords{ id, Vector3i{ x, y, z } }; };
+    EXPECT_EQ( inSphere( { vc( 0_v, -1,1,1 ), vc( 2_v, 0,0,-1 ), vc( 1_v, -1,1,1 ), vc( 3_v, 0,-1,0 ) }, 9 ), InSphereResult::Inside );
+}
+
 TEST( MRMesh, segmentIntersectionOrder2Scale )
 {
     // two segments crossing the third one at the same point (the origin): sa is the line x=0, sb is the line y=x;

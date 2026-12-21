@@ -1645,8 +1645,8 @@ void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, co
 }
 
 /// gives every hole of the cut paths one new face in parallel, with the same faces, maps and hole order as the loop over the paths in cutMesh;
-/// needs preRes.orderedPathEdges; returns the number of new faces
-int findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params,
+/// needs preRes.orderedPathEdges
+void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params,
     Vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>& oldFaces )
 {
     assert( preRes.orderedPathEdges );
@@ -1700,23 +1700,16 @@ int findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId
     Vector<HoleCounts> before( blocks.size() + 1 );
     for ( size_t i = 0; i < blocks.size(); ++i )
         before[i + 1] = { before[i].holes + std::popcount( blocks[i] ), before[i].realHoles + std::popcount( blocks[i] & realMask ) };
-    const int numNewFaces = before.back().holes;
-    if ( numNewFaces == 0 )
-        return 0;
 
     const auto firstFace = tp.faceSize();
+    const auto endFace = firstFace + before.back().holes;
     holeRepresentativeEdges.resize( before.back().realHoles );
     oldFaces.resize( before.back().realHoles );
     if ( params.new2OldMap )
-    {
-        // the entries of the trailing deleted faces of the input, past the map of prepareFacesMap, get the old face of the first hole,
-        // as its autoResizeSet in the loop gives them
-        assert( params.new2OldMap->size() <= firstFace );
-        params.new2OldMap->resize( firstFace + numNewFaces, preRes.oldEdgesInfo[firstSides.find_first() / 2].left );
-    }
+        params.new2OldMap->resize( endFace );
     // the face of a hole is the next one after the faces of the holes with earlier first sides
     tp.stopUpdatingValids();
-    tp.faceResize( firstFace + numNewFaces );
+    tp.faceResize( endFace );
     forEachSide( [&] ( size_t n, EdgeId x )
     {
         if ( !firstSides.test( n ) )
@@ -1737,7 +1730,6 @@ int findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId
         }
     } );
     tp.resumeUpdatingValids();
-    return numNewFaces;
 }
 
 } //anonymous namespace

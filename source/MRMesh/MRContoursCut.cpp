@@ -1494,15 +1494,15 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
     return res;
 }
 
-/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads in parallel
+/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another if oneThread (the caller has no more); otherwise in parallel
 /// with the same new edges, faces and vertices, except that a plan made again which needs more edges and faces (a trivial fill, or a pinched hole first
 /// planned by lobes) gets its extra ones after all others; the holes' faces are made in their order; oldFaces[i] is the old face of hole i (empty without maps)
-void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
+void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces, bool oneThread,
     FaceMap* new2OldMap, NewEdgesMap* new2oldEdgesMap )
 {
     MR_TIMER;
     auto& tp = mesh.topology;
-    if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
+    if ( oneThread )
     {
         auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
         int numTris = 0; // besides the face of each hole
@@ -1986,8 +1986,8 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
     bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
     // with one thread the loop below is faster: the search in parallel walks every hole twice and makes the cut about 1% slower
-    const bool parallel = preRes.orderedPathEdges && tbb::this_task_arena::max_concurrency() > 1
-        && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1;
+    const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
+    const bool parallel = preRes.orderedPathEdges && !oneThread;
     if ( parallel )
         findCutHoles( mesh.topology, preRes, firstNewEdge, params, holeRepresentativeEdges, oldFaces );
     for ( int pathId = 0; !parallel && pathId < preRes.paths.size(); ++pathId ) // otherwise the holes are found one after another along the paths
@@ -2017,7 +2017,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     }
     t.finish();
 
-    fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
+    fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );
 

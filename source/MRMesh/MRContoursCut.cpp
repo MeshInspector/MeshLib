@@ -1315,7 +1315,7 @@ void cutEdgesIntoPieces( Mesh& mesh, PreCutResult& preRes, const OneMeshContours
 void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
 {
     MR_TIMER;
-    new2OldMap.resizeNoInit( topology.lastValidFace() + 1 );
+    new2OldMap.resizeNoInit( topology.faceSize() );
     ParallelFor( new2OldMap, [&] ( FaceId f )
     {
         new2OldMap[f] = topology.hasFace( f ) ? f : FaceId{};
@@ -1868,14 +1868,12 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
     const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
-    int numNewFaces = 0;
     auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
     {
         if ( mesh.topology.left( e ) )
             return;
         auto nf = mesh.topology.addFaceId();
         mesh.topology.setLeft( e, nf );
-        ++numNewFaces;
         if ( params.new2OldMap )
         {
             assert( oldf.valid() );
@@ -1919,7 +1917,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
 
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
-        assert( params.new2OldMap->size() == ( numNewFaces != 0 ? mesh.topology.faceSize() : mesh.topology.lastValidFace() + 1 ) );
+        assert( params.new2OldMap->size() == mesh.topology.faceSize() );
 
     res.resultCut = std::move( preRes.paths );
 

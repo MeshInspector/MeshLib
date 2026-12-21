@@ -35,7 +35,8 @@ struct CutMeshParameters
     /// \note Most likely you don't need this in case you call MR::cutMesh manualy, use case of it is MR::boolean
     const SortIntersectionsData* sortData{nullptr};
 
-    /// This is optional output - map from newly generated faces to old faces (N-1)
+    /// This is optional output - map from newly generated faces to old faces (N-1);
+    /// it has an entry for every face id of the cut mesh: old faces map to themselves, and the ids deleted before the cut are invalid
     FaceMap* new2OldMap{nullptr};
 
     /// Caller can avoid filling non-needed part of cut faces to speedup cutting

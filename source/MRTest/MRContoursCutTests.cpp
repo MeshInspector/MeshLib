@@ -1540,6 +1540,25 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
+// the map of faces has an entry for every face id of the cut mesh, invalid for a face deleted before the cut, also after the last valid one
+// and if the cut adds no faces
+TEST( MRMesh, CutMeshFacesMapDeletedFace )
+{
+    auto mesh = makeSquareOfTwoTriangles();
+    const OneMeshContours contours{ { .intersections = { onSquareSide( mesh, 0_v, 1_v, Vector3f( 4, 0, 0 ) ),
+        onSquareSide( mesh, 2_v, 1_v, Vector3f( 10, 4, 0 ) ) } } };
+    mesh.topology.deleteFace( 1_f );
+    FaceMap new2Old;
+    cutMesh( mesh, {}, { .new2OldMap = &new2Old } );
+    EXPECT_EQ( new2Old.size(), mesh.topology.faceSize() );
+    cutMesh( mesh, contours, { .new2OldMap = &new2Old } );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    ASSERT_EQ( new2Old.size(), mesh.topology.faceSize() );
+    EXPECT_FALSE( new2Old[1_f].valid() );
+    for ( auto f : mesh.topology.getValidFaces() )
+        EXPECT_EQ( new2Old[f], 0_f ) << "face " << f;
+}
+
 // under force fill, a contour crossing itself in triangle 0_f cuts it into overlapping pieces, so the plan of a piece adds an edge
 // of an earlier one and is made again in order; the maps are right, and one thread (filling the holes one after another) cuts the same
 TEST( MRMesh, CutMeshRemadePlanMaps )

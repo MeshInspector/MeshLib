@@ -945,6 +945,34 @@ void checkSquareCutMaps( const Mesh& cut, const FaceMap& new2Old, const NewEdges
     }
 }
 
+// a mesh cut with the maps of its new faces and edges
+struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; };
+
+// cuts the mesh with all threads and with one thread (which finds and fills the holes one after another), with the map of edges and,
+// if facesMap, of faces; expects valid and equal meshes and maps, and returns the cut with all threads
+CutWithMaps cutWithAllThreadsAndOne( const Mesh& mesh, const OneMeshContours& contours, CutMeshParameters params, bool facesMap = true )
+{
+    CutWithMaps cuts[2];
+    for ( int oneThread = 0; oneThread < 2; ++oneThread )
+    {
+        std::optional<tbb::global_control> limit;
+        if ( oneThread )
+            limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
+        auto& cut = cuts[oneThread];
+        cut.mesh = mesh;
+        params.new2OldMap = facesMap ? &cut.new2Old : nullptr;
+        params.new2oldEdgesMap = &cut.new2OldEdges;
+        cut.badFaces = cutMesh( cut.mesh, contours, params ).fbsWithContourIntersections;
+        EXPECT_TRUE( cut.mesh.topology.checkValidity() );
+    }
+    const auto& [a, b] = cuts;
+    EXPECT_TRUE( a.mesh == b.mesh );
+    EXPECT_TRUE( a.mesh.topology.edgePerFace() == b.mesh.topology.edgePerFace() && a.mesh.topology.edgePerVertex() == b.mesh.topology.edgePerVertex() );
+    EXPECT_TRUE( a.new2Old == b.new2Old );
+    EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
+    return std::move( cuts[0] );
+}
+
 // cuts the square by the contours, which cross none of one another, and checks that the cut is valid without bad faces and keeps
 // the area, every island is connected, and the maps are right
 void checkSquareCut( const Mesh& square, const OneMeshContours& contours )
@@ -1563,24 +1591,8 @@ TEST( MRMesh, CutMeshRemadePlanMaps )
     const auto square = makeSquareOfTwoTriangles();
     const OneMeshContours contours{ { .intersections = { onSquareSide( square, 0_v, 1_v, Vector3f( 3, 0, 0 ) ),
         { 0_f, Vector3f( 5, 3, 0 ) }, { 0_f, Vector3f( 6, 2, 0 ) }, onSquareSide( square, 1_v, 0_v, Vector3f( 2, 0, 0 ) ) } } };
-    Mesh cuts[2];
-    FaceMap new2Olds[2];
-    NewEdgesMap new2OldEdges[2];
-    for ( int oneThread = 0; oneThread < 2; ++oneThread )
-    {
-        std::optional<tbb::global_control> limit;
-        if ( oneThread )
-            limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
-        Mesh& cut = cuts[oneThread] = square;
-        cutMesh( cut, contours, { .new2OldMap = &new2Olds[oneThread], .forceFillMode = CutMeshParameters::ForceFill::All,
-            .new2oldEdgesMap = &new2OldEdges[oneThread] } );
-        EXPECT_TRUE( cut.topology.checkValidity() );
-        checkSquareCutMaps( cut, new2Olds[oneThread], new2OldEdges[oneThread] );
-    }
-    EXPECT_TRUE( cuts[0] == cuts[1] );
-    EXPECT_TRUE( cuts[0].topology.edgePerFace() == cuts[1].topology.edgePerFace() && cuts[0].topology.edgePerVertex() == cuts[1].topology.edgePerVertex() );
-    EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
-    EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
+    const auto cut = cutWithAllThreadsAndOne( square, contours, { .forceFillMode = CutMeshParameters::ForceFill::All } );
+    checkSquareCutMaps( cut.mesh, cut.new2Old, cut.new2OldEdges );
 }
 
 // the holes of the cut paths get the same faces from the search in parallel as from the loop over the paths with one thread: the Union
@@ -1639,24 +1651,7 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
         for ( bool facesMap : { true, false } )
         {
             SCOPED_TRACE( testing::Message() << "fill part " << int( part ) << ( facesMap ? ", faces and edges maps" : ", edges map only" ) );
-            Mesh cuts[2];
-            FaceMap new2Olds[2];
-            NewEdgesMap new2OldEdges[2];
-            for ( int oneThread = 0; oneThread < 2; ++oneThread )
-            {
-                std::optional<tbb::global_control> limit;
-                if ( oneThread )
-                    limit.emplace( tbb::global_control::max_allowed_parallelism, 1 );
-                Mesh& cut = cuts[oneThread] = mesh;
-                const auto res = cutMesh( cut, contours, { .new2OldMap = facesMap ? &new2Olds[oneThread] : nullptr,
-                    .fillPart = part, .new2oldEdgesMap = &new2OldEdges[oneThread] } );
-                EXPECT_TRUE( res.fbsWithContourIntersections.none() );
-                EXPECT_TRUE( cut.topology.checkValidity() );
-            }
-            EXPECT_TRUE( cuts[0] == cuts[1] );
-            EXPECT_TRUE( cuts[0].topology.edgePerFace() == cuts[1].topology.edgePerFace() && cuts[0].topology.edgePerVertex() == cuts[1].topology.edgePerVertex() );
-            EXPECT_TRUE( new2Olds[0] == new2Olds[1] );
-            EXPECT_TRUE( new2OldEdges[0].map == new2OldEdges[1].map && new2OldEdges[0].splitEdges == new2OldEdges[1].splitEdges );
+            EXPECT_TRUE( cutWithAllThreadsAndOne( mesh, contours, { .fillPart = part }, facesMap ).badFaces.none() );
         }
     }
 }

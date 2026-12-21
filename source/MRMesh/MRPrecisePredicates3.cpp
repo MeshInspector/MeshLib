@@ -390,7 +390,8 @@ constexpr int numReplacements()
 }
 
 /// the replacements of N points sorted by increasing id that can give a nonzero term, in the order of increasing degree,
-/// that is of the weights 0, 1, 3, 9 of the replacements from the point with the largest id down
+/// that is of the weights 0, 1, 3, 9 of the replacements from the point with the largest id down: increasing codes give it,
+/// since the digits 0..3 have increasing weights and the last point is the most significant digit of both
 template <int N>
 constexpr auto cReplacements = []
 {
@@ -407,16 +408,6 @@ constexpr auto cReplacements = []
             res[n][i] = std::uint8_t( a[i] );
         ++n;
     }
-    auto key = [] ( const std::array<std::uint8_t, N> & r )
-    {
-        int k = 0;
-        for ( int i = N - 1; i >= 0; --i )
-            k = k * 27 + cReplacementWeight[r[i]];
-        return k;
-    };
-    for ( int i = 1; i < n; ++i )
-        for ( int j = i; j > 0 && key( res[j] ) < key( res[j - 1] ); --j )
-            std::swap( res[j], res[j - 1] );
     return res;
 }();
 
@@ -561,69 +552,40 @@ FastInt128 lowestVolumeDiffCoeff( const std::array<PreciseVertCoords, 8> & vs )
     return FastInt128( 0 ); // only for s[0] and s[1] with the same id
 }
 
-/// the sign of nom = taOrg * tbDest - tbOrg * taDest of the perturbed points when all four exact volumes are not zero, but nom is:
-/// its first terms are the derivatives of nom by the point with the smallest id, which moves most, along axes z, y, x,
-/// or 0 if they do not decide (with that point shared by ta and tb only its first term is taken, since the terms of its two copies interleave)
-int nomSignFirstOrder( const std::array<PreciseVertCoords, 8> & vs, const FastInt128 * exact, bool & posTaOrg, bool & posTbOrg )
-{
-    posTaOrg = exact[0] > 0;
-    posTbOrg = exact[2] > 0;
-    int q = 0;
-    for ( int i = 1; i < 8; ++i )
-        if ( vs[i].id < vs[q].id )
-            q = i;
-    bool shared = false;
-    for ( int i = 0; i < 8; ++i )
-        shared = shared || ( i != q && vs[i].id == vs[q].id );
-    static constexpr int cVolPts[4][4] = { { 2, 3, 4, 0 }, { 2, 3, 4, 1 }, { 5, 6, 7, 0 }, { 5, 6, 7, 1 } };
-    for ( int axis = 1; axis <= ( shared ? 1 : 3 ); ++axis )
-    {
-        // the derivatives of the volumes by the point(s) with the smallest id along the axis
-        FastInt128 d[4];
-        for ( int k = 0; k < 4; ++k )
-        {
-            const int * p = cVolPts[k];
-            const Vector3i * pt[4] = { &vs[p[0]].pt, &vs[p[1]].pt, &vs[p[2]].pt, &vs[p[3]].pt };
-            int a[4];
-            bool has = false;
-            for ( int i = 0; i < 4; ++i )
-            {
-                a[i] = vs[p[i]].id == vs[q].id ? axis : 0;
-                has = has || a[i];
-            }
-            d[k] = has ? replacedVolume( pt, a ) : FastInt128( 0 );
-        }
-        const auto c = Int128Mul256( d[0] ) * Int128Mul256( exact[3] ) + Int128Mul256( exact[0] ) * Int128Mul256( d[3] )
-                     - Int128Mul256( d[2] ) * Int128Mul256( exact[1] ) - Int128Mul256( exact[2] ) * Int128Mul256( d[1] );
-        if ( c != 0 )
-            return c > 0 ? 1 : -1;
-    }
-    return 0;
-}
-
-/// the sign of nom = taOrg * tbDest - tbOrg * taDest of the perturbed points from the lowest terms of the four volumes,
-/// whose products give the lowest terms of the two products, or 0 if those cancel; also returns the perturbed signs of taOrg and tbOrg
-int nomSignByLowestTerms( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v, bool & posTaOrg, bool & posTbOrg )
+/// the order of the intersections when they coincide exactly, from the lowest terms of the four volumes, whose products give
+/// the lowest terms of the two products in nom = taOrg * tbDest - tbOrg * taDest; nullopt if those cancel
+std::optional<bool> segmentIntersectionOrderByLowestTerms( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v )
 {
     static constexpr int cVolPts[4][4] = { { 2, 3, 4, 0 }, { 2, 3, 4, 1 }, { 5, 6, 7, 0 }, { 5, 6, 7, 1 } };
     const FastInt128 exact[4] = { v.taOrg, v.taDest, v.tbOrg, v.tbDest };
+    // the denominator is negative if s[0] is on different sides of ta and tb
+    auto order = [] ( int nomSign, bool posTaOrg, bool posTbOrg ) -> std::optional<bool>
+    {
+        if ( !nomSign )
+            return {};
+        return ( nomSign > 0 ) == ( posTaOrg == posTbOrg );
+    };
+    // all volumes are not zero: the first terms of nom are those of the point with the smallest id along z, y, x
     if ( exact[0] != 0 && exact[1] != 0 && exact[2] != 0 && exact[3] != 0 )
-        return nomSignFirstOrder( vs, exact, posTaOrg, posTbOrg );
+        return order( leadingNomSign( vs, v, 3 ), exact[0] > 0, exact[2] > 0 );
     int rank[8];
     idRanks( vs, rank );
     LowestTerm t[4];
     for ( int k = 0; k < 4; ++k )
         t[k] = exact[k] != 0 ? LowestTerm{ 0, exact[k] } : lowestVolumeTerm( vs, cVolPts[k], rank );
-    posTaOrg = t[0].coeff > 0;
-    posTbOrg = t[2].coeff > 0;
     const std::int64_t degP = t[0].deg + t[3].deg, degQ = t[2].deg + t[1].deg;
+    int nomSign = 0;
     if ( degP != degQ )
     {
         const bool pos = degP < degQ ? ( t[0].coeff > 0 ) == ( t[3].coeff > 0 ) : ( t[2].coeff > 0 ) != ( t[1].coeff > 0 );
-        return pos ? 1 : -1;
+        nomSign = pos ? 1 : -1;
     }
-    const auto diff = Int128Mul256( t[0].coeff ) * Int128Mul256( t[3].coeff ) - Int128Mul256( t[2].coeff ) * Int128Mul256( t[1].coeff );
-    return diff > 0 ? 1 : diff < 0 ? -1 : 0;
+    else
+    {
+        const auto diff = Int128Mul256( t[0].coeff ) * Int128Mul256( t[3].coeff ) - Int128Mul256( t[2].coeff ) * Int128Mul256( t[1].coeff );
+        nomSign = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+    }
+    return order( nomSign, t[0].coeff > 0, t[2].coeff > 0 );
 }
 
 /// the same from the first terms of nom found directly, which are enough for most inputs, or else from the polynomials:
@@ -815,17 +777,21 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords, 8> & vs )
     if ( auto res = segmentIntersectionOrderExact( v ) )
         return *res;
 
-    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes
-    bool posTaOrg = false, posTbOrg = false;
-    if ( const int nomSign = nomSignByLowestTerms( vs, v, posTaOrg, posTbOrg ) )
-        return ( nomSign > 0 ) == ( posTaOrg == posTbOrg ); // the denominator is negative if s[0] is on different sides of ta and tb
+    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes,
+    // but with shared vertices, which stay on both planes, those often vanish, and the one-side rules below decide cheaper
+    const auto sp = findSharedPoints( vs );
+    if ( sp.numShared == 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
 
     // shared vertices are on both planes, so only not-shared vertices define the side of a triangle
-    const auto sp = findSharedPoints( vs );
     if ( auto sideA = oneSideOfPlane( vs, 5, 6, 7, sp.otherA, 3 - sp.numShared ) )
         return *sideA == ( v.tbOrg != 0 ? v.tbOrg > 0 : orient3dDegenerate( vs[5], vs[6], vs[7], vs[0] ) ); // ta is on one side of tb's plane
     if ( auto sideB = oneSideOfPlane( vs, 2, 3, 4, sp.otherB, 3 - sp.numShared ) )
         return *sideB == ( v.taDest != 0 ? v.taDest > 0 : orient3dDegenerate( vs[2], vs[3], vs[4], vs[1] ) ); // tb is on one side of ta's plane
+    if ( sp.numShared != 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
 
     // triangles ta and tb intersect one another
     return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs, v );
@@ -862,14 +828,17 @@ bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & 
     if ( auto res = segmentIntersectionOrderExact( v ) )
         return *res;
 
-    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes
-    bool posTaOrg = false, posTbOrg = false;
-    if ( const int nomSign = nomSignByLowestTerms( vs, v, posTaOrg, posTbOrg ) )
-        return ( nomSign > 0 ) == ( posTaOrg == posTbOrg ); // the denominator is negative if s[0] is on different sides of ta and pb
-
+    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes,
+    // but with shared vertices the one-side rule decides cheaper (see segmentIntersectionOrder)
     const auto sp = findSharedPoints( vs );
+    if ( sp.numShared == 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
     if ( auto sideA = oneSideOfPlane( vs, 5, 6, 7, sp.otherA, 3 - sp.numShared ) )
         return *sideA == o0; // ta is on one side of pb
+    if ( sp.numShared != 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
 
     // pb is infinite, so even if all its three points are on one side of ta, pb can cross s on either side of s^ta
     return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs, v );

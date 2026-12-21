@@ -1693,7 +1693,7 @@ void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeI
         firstSides.atomicTestSet( n );
     } );
 
-    // the numbers of all holes and of real ones before every block of 32 path edges; second sides are pseudo holes unless both parts are filled
+    // the numbers of all holes and of real ones before every block of 32 contour points; second sides are pseudo holes unless both parts are filled
     const bool fillBoth = params.fillPart == CutMeshParameters::FillPart::Both;
     const auto realMask = fillBoth ? ~BitSet::block_type{} : BitSet::block_type( 0x5555555555555555 );
     const auto& blocks = firstSides.bits();

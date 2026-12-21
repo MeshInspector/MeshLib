@@ -124,6 +124,12 @@ struct BooleanParameters
     /// \warning not recommended in most cases
     bool forceCut = false;
 
+    /// Optional float-to-int converters in the space of mesh `A`, see getCoordinateConverters;
+    /// by default they are made for the common box of both meshes; the vertices of the result are rounded to their integer grid,
+    /// so a chain of booleans with the same converters does not move the vertices already rounded by the previous booleans;
+    /// returns an error if a mesh is out of the integer range of the converters
+    const CoordinateConverters* converters = nullptr;
+
     ProgressCallback cb = {};
 };
 
@@ -150,13 +156,15 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
                                   const BooleanParameters& params = {} );
 
 
-/// performs boolean operation on mesh with itself, cutting its self-intersection contours and flipping their connectivity;
+/// performs boolean operation on a mesh of triangles with itself, cutting its self-intersection contours and flipping their connectivity;
 /// the contours may cross one another where three sheets of the mesh meet at a point (nested intersections);
 /// all parts without volume of two triangles with the same vertices glued along two edges (fins) or all three are eliminated first,
-/// also those that cross nothing (see eliminateDoubleTris), and fins with no faces beyond both third edges are deleted whole
-/// this function is experimental and likely to change signature and/or behavior in future 
+/// also those that cross nothing (see eliminateDoubleTris), and fins with no faces beyond both third edges are deleted whole;
+/// then all edges but one of every multiple edge are split at their middles (see fixMultipleEdges).
+/// This function is experimental and likely to change signature and/or behavior in future 
 /// \param new2Old optional output, set on success: for every valid face of the result, the face of the input mesh that it is or is a part of;
-/// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces
+/// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces,
+/// or of those split at the multiple edges, which keep their ids for one part
 MRMESH_API Expected<Mesh> selfBoolean( const Mesh& mesh, FaceMap* new2Old = nullptr );
 
 /// returns intersection contours of given meshes

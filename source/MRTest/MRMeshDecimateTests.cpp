@@ -170,6 +170,24 @@ TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
     }
 }
 
+// an empty edgesToCollapse permits no collapses
+TEST( MRMesh, MeshDecimateEmptyEdgesToCollapse )
+{
+    const auto torus = makeTorus( 1, 0.3f, 64, 32 );
+    for ( int parts : { 1, 8 } )
+    {
+        for ( size_t size : { size_t( 0 ), torus.topology.undirectedEdgeSize() } )
+        {
+            UndirectedEdgeBitSet edgesToCollapse( size );
+            auto mesh = torus;
+            const auto res = decimateMesh( mesh, { .maxError = 1000000, .maxDeletedFaces = 3000, .edgesToCollapse = &edgesToCollapse, .subdivideParts = parts } );
+            EXPECT_EQ( res.vertsDeleted, 0 );
+            EXPECT_FALSE( res.cancelled );
+            EXPECT_TRUE( mesh == torus );
+        }
+    }
+}
+
 // the bit sets can be shorter than the number of edges in the mesh
 TEST( MRMesh, MeshDecimateShortEdgeSets )
 {
@@ -710,6 +728,23 @@ TEST( MRMesh, DecimateFixedBoundary )
                     EXPECT_GT( res.vertsDeleted, 0 );
                     expectFixed( mesh, bdVerts );
                 }
+
+    // an edge that touches the boundary after its flip must not be collapsed later, moving or deleting a boundary vertex
+    Mesh noisy = mesh0;
+    std::mt19937 gen( 1 );
+    for ( auto v : noisy.topology.getValidVerts() )
+        if ( !bdVerts.test( v ) )
+            for ( int i = 0; i < 3; ++i )
+                noisy.points[v][i] += 0.6f * len * ( float( gen() ) / float( 0xFFFFFFFFu ) - 0.5f );
+    for ( int parts : { 1, 8 } )
+    {
+        SCOPED_TRACE( testing::Message() << "flips, parts " << parts );
+        mesh = noisy;
+        const auto res = decimateMesh( mesh, { .maxError = FLT_MAX, .maxDeletedFaces = mesh0.topology.numValidFaces() * 9 / 10,
+            .touchNearBdEdges = false, .maxAngleChange = PI_F / 3, .subdivideParts = parts } );
+        EXPECT_GT( res.vertsDeleted, 0 );
+        expectFixed( mesh, bdVerts );
+    }
 
     // adjustCollapse does not move a fixed vertex
     mesh = mesh0;

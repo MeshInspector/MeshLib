@@ -216,7 +216,16 @@ Result fromAnySupportedFormat( const std::vector<std::filesystem::path>& files, 
         const auto& path = files[index];
         if ( path.empty() )
             continue;
-        constructor.process( path, sLoadPath( path, settings.openFolder, subprogress( settings.progress, index, files.size() ) ) );
+        auto res = sLoadPath( path, settings.openFolder, subprogress( settings.progress, index, files.size() ) );
+        const bool loaded = res.has_value();
+        constructor.process( path, std::move( res ) );
+        if ( !reportProgress( settings.progress, float( index + 1 ) / float( files.size() ) ) )
+        {
+            // do not load remaining files, and report the cancellation once
+            if ( loaded && index + 1 < files.size() )
+                constructor.process( files[index + 1], unexpectedOperationCanceled() );
+            break;
+        }
     }
     return constructor.construct();
 }

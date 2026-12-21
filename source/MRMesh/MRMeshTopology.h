@@ -117,6 +117,14 @@ public:
     /// hints the processor to load the records of both half-edges of ue, e.g. some faces ahead in a loop reading them
     MR_BIND_IGNORE void prefetchEdge( UndirectedEdgeId ue ) const { assert(ue.valid()); MR_PREFETCH( &edges_[EdgeId( ue )] ); }
 
+    /// hints the processor to load what is kept for the vertex outside of the half-edge records: the edge with this origin and its validity,
+    /// e.g. before the vertex is deleted or its ring is changed
+    MR_BIND_IGNORE void prefetchVert( VertId v ) const { assert(v.valid()); MR_PREFETCH( &edgePerVertex_[v] ); if ( updateValids_ ) MR_PREFETCH( &validVerts_.bits()[ size_t( v ) / BitSet::bits_per_block ] ); }
+
+    /// hints the processor to load what is kept for the face outside of the half-edge records: the edge with this left face and its validity,
+    /// e.g. before the face is deleted or its ring is changed
+    MR_BIND_IGNORE void prefetchFace( FaceId f ) const { assert(f.valid()); MR_PREFETCH( &edgePerFace_[f] ); if ( updateValids_ ) MR_PREFETCH( &validFaces_.bits()[ size_t( f ) / BitSet::bits_per_block ] ); }
+
 
     /// sets new origin to the full origin ring including this edge;
     /// edgePerVertex_ table is updated accordingly

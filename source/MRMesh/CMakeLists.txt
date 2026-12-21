@@ -7,6 +7,18 @@ list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/MRPchCreate.cpp")
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
+# SLP vectorization makes sumMinValue slower: https://github.com/llvm/llvm-project/issues/253696
+IF(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  IF(MSVC)
+    set(MR_NO_SLP_OPTION "/clang:-fno-slp-vectorize")
+  ELSE()
+    set(MR_NO_SLP_OPTION "-fno-slp-vectorize")
+  ENDIF()
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/MRQuadraticFormSumMinValue.cpp" PROPERTIES
+    COMPILE_OPTIONS "${MR_NO_SLP_OPTION}"
+  )
+ENDIF()
+
 include(Mimalloc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h.in ${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h)
 

@@ -640,6 +640,27 @@ ConvertToFloatVector getToFloatConverter( const Box3d& box )
     return ConvertToFloatVector{ range, center };
 }
 
+CoordinateConverters getCoordinateConverters( const Box3d& box )
+{
+    return { getToIntConverter( box ), getToFloatConverter( box ) };
+}
+
+bool isInIntRange( const ConvertToIntVector& conv, const Box3d& box )
+{
+    if ( !box.valid() )
+        return true;
+    // the corners of the box of getToIntConverter itself are mapped to +-cRangeIntMax / 2 up to rounding errors
+    constexpr double maxCoord = cRangeIntMax / 2 + 1;
+    for ( int i = 0; i < 3; ++i )
+    {
+        const double lo = ( box.min[i] - conv.center[i] ) * conv.invRange;
+        const double hi = ( box.max[i] - conv.center[i] ) * conv.invRange;
+        if ( !( std::abs( lo ) <= maxCoord && std::abs( hi ) <= maxCoord ) )
+            return false;
+    }
+    return true;
+}
+
 Vector<Vector3i, VertId> computeIntCoords( const ConvertToIntVector& conv,
     const VertCoords& points, const VertBitSet* valid )
 {

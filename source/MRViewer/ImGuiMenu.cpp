@@ -2972,14 +2972,8 @@ float ImGuiMenu::drawTransform_()
             ImGui::SameLine( 0, ImGui::GetStyle().ItemInnerSpacing.x );
         }
 
-        auto ctx = ImGui::GetCurrentContext();
-        assert( ctx );
-        auto window = ctx->CurrentWindow;
-        assert( window );
-        auto diff = ImGui::GetStyle().FramePadding.y - cCheckboxPadding * UI::scale();
-        ImGui::SetCursorPosY( ImGui::GetCursorPosY() + diff );
+        UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
         UI::checkbox( _tr( "Uni-scale" ), &uniformScale_ );
-        window->DC.CursorPosPrevLine.y -= diff;
         UI::setTooltipIfHovered( _tr( "Selects between uniform scaling or separate scaling along each axis" ) );
         ImGui::PopItemWidth();
 

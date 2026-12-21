@@ -572,6 +572,18 @@ MRVIEWER_API void alignTextToCheckBox();
 /// Specialization of \ref alignTextToFramePadding for \ref UI::button with default height
 MRVIEWER_API void alignTextToButton();
 
+/// Call right before \ref UI::checkbox to center it vertically on a line with a control of the given frame padding:
+/// the line gets at least that control's height, and the items after the checkbox (with ImGui::SameLine())
+/// stay aligned to the line's top, not to the shifted checkbox
+/// Sample usage:
+///   UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
+///   UI::checkbox( "Enable", &enabled );
+///   ImGui::SameLine();
+///   UI::drag<NoUnit>( "Value", value ); // the control we align to
+MRVIEWER_API void alignCheckBoxToFramePadding( float padding );
+/// Same as \ref alignCheckBoxToFramePadding, but takes the full control height
+MRVIEWER_API void alignCheckBoxToControl( float controlHeight );
+
 /// Select the background of the part of the current window from min to max.
 /// If the min is not set, then the current position is taken.If max is not set, then the end of the window is taken.
 /// Added some indentation if min or max is not set.

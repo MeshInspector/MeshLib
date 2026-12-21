@@ -573,7 +573,7 @@ void ViewerSettingsPlugin::drawViewportTab_( float menuWidth )
     }
     ImGui::PopStyleVar();
     ImGui::SameLine( 310 * UI::scale() );
-    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + ( cButtonPadding - cCheckboxPadding ) * UI::scale() );
+    UI::alignCheckBoxToFramePadding( cButtonPadding * UI::scale() );
     if ( UI::checkbox( _tr( "Auto" ), &isAutoGlobalBasisSize ) )
     {
         auto paramsCpy = viewportParameters;

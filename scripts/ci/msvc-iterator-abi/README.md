@@ -1,5 +1,23 @@
 # MSVC iterator ABI regression checks
 
+## Run both checks
+
+From an x64 Visual Studio Developer Command Prompt with Ninja, CMake 3.22+
+and Python 3.9+, set `VCPKG_ROOT` and `VCPKG_INSTALLED_DIR` (the directory
+containing `x64-windows`). The dependency list is in
+[`msvc-iterator-abi.yml`](../../../.github/workflows/msvc-iterator-abi.yml).
+Run from the repository root:
+
+```cmd
+python scripts/ci/msvc-iterator-abi/run.py
+```
+
+The script tests the current checkout in Debug and Release. It compiles the
+parent project probes, builds and installs MRMesh, then builds and runs the
+installed consumer. Each configuration uses a separate temporary install prefix.
+Both MeshLib builds share [options.cmake](options.cmake). The installed consumer
+gets its ABI settings from the installed package alone.
+
 ## Parent CMake project
 
 The fixture uses the real `MRMesh` target through `add_subdirectory()` and does not

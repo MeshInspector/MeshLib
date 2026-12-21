@@ -479,19 +479,13 @@ void SceneObjectsListDrawer::drawObjectVisibilityCheckbox_( Object& object, cons
     const auto& viewerRef = getViewerInstance();
     // Visibility checkbox
     bool isVisible = object.isVisible( viewerRef.viewport().id );
-    auto ctx = ImGui::GetCurrentContext();
-    assert( ctx );
-    auto window = ctx->CurrentWindow;
-    assert( window );
-    auto diff = ImGui::GetStyle().FramePadding.y - cCheckboxPadding * UI::scale();
-    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + diff );
+    UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
     if ( UI::checkbox( ( "##VisibilityCheckbox" + uniqueStr ).c_str(), &isVisible ) )
     {
         object.setVisible( isVisible, viewerRef.viewport().id );
         if ( deselectNewHiddenObjects_ && !object.isVisible( viewerRef.getPresentViewports() ) )
             object.select( false );
     }
-    window->DC.CursorPosPrevLine.y -= diff;
     ImGui::SameLine();
 }
 

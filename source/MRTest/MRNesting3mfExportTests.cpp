@@ -2,7 +2,6 @@
 #ifndef MRIOEXTRAS_NO_XML
 #include <MRIOExtras/MR3mf.h>
 #include <MRMesh/MRMesh.h>
-#include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRObjectLines.h>
 #include <MRMesh/MRObjectMesh.h>
 #include <MRMesh/MRObjectsAccess.h>
@@ -79,32 +78,44 @@ TEST( MRIOExtras, Nesting3mfFullMeshes )
     }
 }
 
-// with decimation, the mesh is decimated instead of the slices, so the slices are its exact sections
+// with decimateFullMeshes, the saved meshes are decimated and the slices stay as without fullMeshes
 TEST( MRIOExtras, Nesting3mfFullMeshesDecimated )
 {
     const auto torus = makeTorus( 10.f, 2.f, 64, 32 );
     Nesting::Nesting3mfParams params;
-    params.meshes = { { &torus, AffineXf3f{} } };
+    params.meshes = { { &torus, AffineXf3f{} }, { &torus, AffineXf3f::translation( Vector3f( 30, 0, 0 ) ) } };
     params.decimateMaxError = 0.05f;
-    params.fullMeshes = true;
+    params.decimateFullMeshes = true;
 
     UniqueTemporaryFolder folder;
     ASSERT_TRUE( bool( folder ) );
-    const auto path = folder / "nest.3mf";
-    auto exported = Nesting::exportNesting3mf( path, params );
-    ASSERT_TRUE( exported.has_value() ) << exported.error();
-    auto loaded = deserializeObjectTreeFrom3mf( path );
-    ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+    const auto exportAndLoad = [&] ( bool fullMeshes, const char* name )
+    {
+        params.fullMeshes = fullMeshes;
+        const auto path = folder / name;
+        auto exported = Nesting::exportNesting3mf( path, params );
+        EXPECT_TRUE( exported.has_value() ) << exported.error();
+        return deserializeObjectTreeFrom3mf( path );
+    };
+    auto box = exportAndLoad( false, "box.3mf" );
+    auto full = exportAndLoad( true, "full.3mf" );
+    ASSERT_TRUE( box.has_value() ) << box.error();
+    ASSERT_TRUE( full.has_value() ) << full.error();
 
-    const auto meshes = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
-    const auto slices = getAllObjectsInTree<ObjectLines>( *loaded->obj );
-    ASSERT_EQ( meshes.size(), 1 );
-    ASSERT_EQ( slices.size(), 1 );
-    const auto& mesh = *meshes[0]->meshPtr();
-    EXPECT_LT( mesh.topology.numValidFaces(), torus.topology.numValidFaces() );
-    const auto sliceToMesh = meshes[0]->worldXf().inverse() * slices[0]->worldXf();
-    for ( const auto& p : slices[0]->polylinePtr()->points )
-        EXPECT_LT( findProjection( sliceToMesh( p ), mesh ).distSq, sqr( 2e-3f ) ); // slice coordinates are rounded to 1e-3
+    const auto boxSlices = getAllObjectsInTree<ObjectLines>( *box->obj );
+    const auto fullSlices = getAllObjectsInTree<ObjectLines>( *full->obj );
+    ASSERT_EQ( boxSlices.size(), 2 );
+    ASSERT_EQ( fullSlices.size(), 2 );
+    for ( int i = 0; i < 2; ++i )
+        EXPECT_EQ( fullSlices[i]->polylinePtr()->points, boxSlices[i]->polylinePtr()->points );
+
+    const auto meshes = getAllObjectsInTree<ObjectMesh>( *full->obj );
+    ASSERT_EQ( meshes.size(), 2 );
+    for ( const auto& m : meshes )
+    {
+        EXPECT_LT( m->meshPtr()->topology.numValidFaces(), torus.topology.numValidFaces() );
+        EXPECT_NEAR( m->meshPtr()->volume(), torus.volume(), 0.05 * torus.volume() );
+    }
 }
 
 } //namespace MR

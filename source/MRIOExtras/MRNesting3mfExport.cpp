@@ -115,9 +115,18 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
     return {};
 }
 
-// saves the mesh in world space, shifted by -origin, as the only object of a non-root model file
-static Expected<void> saveMeshModelFile( const std::filesystem::path& path, const MeshXf& meshXf, const Vector3f& origin, int objectId )
+// saves the mesh in world space, shifted by -origin, as the only object of a non-root model file;
+// the mesh is decimated before if maxError > 0
+static Expected<void> saveMeshModelFile( const std::filesystem::path& path, MeshXf meshXf, float maxError, const Vector3f& origin, int objectId )
 {
+    Mesh decimated;
+    if ( maxError > 0 )
+    {
+        decimated = *meshXf.mesh;
+        decimateMesh( decimated, { .maxError = maxError, .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
+        meshXf.mesh = &decimated;
+    }
+
     tinyxml2::XMLDocument doc;
     doc.LinkEndChild( doc.NewDeclaration() );
     auto model = doc.NewElement( "model" );
@@ -342,19 +351,11 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         {
             if ( hadError.load( std::memory_order_relaxed ) )
                 return;
-            auto meshXf = params.meshes[i];
-            Mesh decimated;
-            if ( params.fullMeshes && params.decimateMaxError > 0 )
-            {
-                // the mesh is decimated instead of its slices, so the slices are exact sections of the saved mesh
-                decimated = *meshXf.mesh;
-                decimateMesh( decimated, { .maxError = params.decimateMaxError } );
-                meshXf.mesh = &decimated;
-            }
-            auto slices = prepareSlices( meshXf, worldBoxes[i], params.zStep, params.fullMeshes ? 0 : params.decimateMaxError );
+            auto slices = prepareSlices( params.meshes[i], worldBoxes[i], params.zStep, params.decimateMaxError );
             auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices );
             if ( res && params.fullMeshes )
-                res = saveMeshModelFile( dir3dObjects / ( uuids[i] + ".model" ), meshXf, worldBoxes[i].min, meshObjectId( i ) );
+                res = saveMeshModelFile( dir3dObjects / ( uuids[i] + ".model" ), params.meshes[i],
+                    params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min, meshObjectId( i ) );
             if ( !res )
             {
                 bool expected = false;

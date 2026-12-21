@@ -729,6 +729,16 @@ struct PerturbedX
     int sign = 0;
 };
 
+/// the index in p.vs of the vertex of crossing p with the smallest id
+int smallestIdIndex( const PreciseSweepPoint2 & p )
+{
+    int m = 0;
+    for ( int i = 1; i < 4; ++i )
+        if ( p.vs[i].id < p.vs[m].id )
+            m = i;
+    return m;
+}
+
 /// x of a vertex, or of a crossing of two segments on one line (w = 0), given the rank of every id among the ids of the predicate;
 /// nullopt for other crossings, and for a line that is vertical or where the crossing is at an end of both segments
 template <typename RankOf>
@@ -742,10 +752,7 @@ std::optional<PerturbedX> perturbedX( const PreciseSweepPoint2 & p, const Homoge
     // the crossing is next to the far end b of segment ab with the smallest id a (see findSegmentSegmentIntersectionPrecise), strictly inside the
     // other segment cd; x - b.x ~ t * ( a.x - b.x ), where t ~ -k * eps_n.y / eps_a.y with n the smallest id of b, c, d and k = 1 for b,
     // k = ( b - c ) / ( d - c ) - 1 < 0 for c and k = -( b - c ) / ( d - c ) < 0 for d along the line, as the y perturbations lead on a non-vertical line
-    int m = 0;
-    for ( int i = 1; i < 4; ++i )
-        if ( p.vs[i].id < p.vs[m].id )
-            m = i;
+    const int m = smallestIdIndex( p );
     const auto & a = p.vs[m], & b = p.vs[m ^ 1], & c = p.vs[m < 2 ? 2 : 0], & d = p.vs[m < 2 ? 3 : 1];
     if ( a.pt.x == b.pt.x || b.pt.x <= std::min( c.pt.x, d.pt.x ) || b.pt.x >= std::max( c.pt.x, d.pt.x ) )
         return {};
@@ -855,8 +862,17 @@ bool ccwWithCrossings( const PreciseSweepPoint2 & a, const PreciseSweepPoint2 & 
     }
 
     // no two points on one segment: the sign of the determinant of the homogeneous coordinates times the signs of w,
-    // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each
-    const auto ea = exactCoords( a ), eb = exactCoords( b ), ec = exactCoords( c );
+    // a sum of three terms x * ( y * w - y * w ) below 2^94 * 2^159 each; a crossing of two segments on one line (w = 0) has zero
+    // coordinates and is replaced by its limit, the far end b of segment ab with the smallest id a, since the perturbation of a tilts ab
+    // about b more than the others move the other segment (see perturbedX); if the limits are on one line, the perturbation decides
+    auto limit = [] ( const PreciseSweepPoint2 & p )
+    {
+        if ( auto e = exactCoords( p ); e.w != 0 )
+            return e;
+        const auto & end = p.vs[smallestIdIndex( p ) ^ 1].pt;
+        return Homogeneous<FastInt128>{ FastInt128( end.x ), FastInt128( end.y ), FastInt128( 1 ) };
+    };
+    const auto ea = limit( a ), eb = limit( b ), ec = limit( c );
     auto minor = [] ( const Homogeneous<FastInt128> & p, const Homogeneous<FastInt128> & q ) { return Int128Mul256( p.y ) * Int128Mul256( q.w ) - Int128Mul256( q.y ) * Int128Mul256( p.w ); };
     const auto det = minor( eb, ec ) * ea.x + minor( ec, ea ) * eb.x + minor( ea, eb ) * ec.x;
     const bool positiveW = ( ea.w < 0 ) != ( ( eb.w < 0 ) == ( ec.w < 0 ) );

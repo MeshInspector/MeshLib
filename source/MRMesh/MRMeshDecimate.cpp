@@ -845,7 +845,6 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
 auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos ) -> CanCollapseRes
 {
     const auto & topology = mesh_.topology;
-    prefetchRings_( edgeToCollapse );
     auto vl = topology.left( edgeToCollapse ).valid()  ? topology.dest( topology.next( edgeToCollapse ) ) : VertId{};
     auto vr = topology.right( edgeToCollapse ).valid() ? topology.dest( topology.prev( edgeToCollapse ) ) : VertId{};
 
@@ -1121,6 +1120,7 @@ VertId MeshDecimator::forceCollapse_( EdgeId edgeToCollapse, const Vector3f & co
 
 auto MeshDecimator::collapse_( EdgeId edgeToCollapse, const Vector3f & collapsePos, const QuadraticForm3f & collapseForm ) -> CollapseRes
 {
+    prefetchRings_( edgeToCollapse );
     CanCollapseRes can = canCollapse_( edgeToCollapse, collapsePos );
     if ( can.status != CollapseStatus::Ok )
         return { .status = can.status };
@@ -1321,6 +1321,9 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
+        // request the rings before the pop, so that their cache misses overlap with the one of the queue update inside the pop
+        if ( qe->edgeOp() != EdgeOp::Flip )
+            prefetchRings_( ue );
         queue_.pop( path );
         validInQueue_.reset( ue );
 

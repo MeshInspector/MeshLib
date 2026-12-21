@@ -184,67 +184,6 @@ MR_NO_INLINE bool segmentIntersectionOrderByTerms( const std::array<PreciseVertC
     }
 }
 
-/// the weights of the replacements of a point in segmentIntersectionOrderByTerms: 0 - none, 1 - axis y, 2 - axis x
-constexpr int cReplacementWeight[3] = { 0, 1, 3 };
-
-/// the replacements of the three points of an area sorted by increasing id that can give a nonzero term, in the order of increasing degree,
-/// that is of the weights of the replacements from the point with the largest id down: one or two points replaced by different axes
-constexpr auto cAreaReplacements = []
-{
-    std::array<std::array<std::uint8_t, 3>, 12> res{};
-    int n = 0;
-    for ( int a0 = 0; a0 < 3; ++a0 )
-        for ( int a1 = 0; a1 < 3; ++a1 )
-            for ( int a2 = 0; a2 < 3; ++a2 )
-            {
-                const int num = ( a0 > 0 ) + ( a1 > 0 ) + ( a2 > 0 );
-                const bool sameAxes = ( a0 && a0 == a1 ) || ( a0 && a0 == a2 ) || ( a1 && a1 == a2 );
-                if ( num == 0 || num == 3 || sameAxes )
-                    continue;
-                res[n++] = { std::uint8_t( a0 ), std::uint8_t( a1 ), std::uint8_t( a2 ) };
-            }
-    auto key = [] ( const std::array<std::uint8_t, 3> & r )
-    {
-        return ( cReplacementWeight[r[2]] * 9 + cReplacementWeight[r[1]] ) * 9 + cReplacementWeight[r[0]];
-    };
-    for ( int i = 1; i < n; ++i )
-        for ( int j = i; j > 0 && key( res[j] ) < key( res[j - 1] ); --j )
-            std::swap( res[j], res[j - 1] );
-    return res;
-}();
-
-/// the area of points pt[0..2] (the determinant of the rows ( x, y, 1 )) with the points of nonzero axis[i] replaced by those axes
-/// (1 - y, 2 - x), by the Laplace expansion along the replaced rows: a difference of two coordinates or 1, with a sign
-std::int64_t replacedArea( const Vector2i * const * pt, const int * axis )
-{
-    int parity = 0;
-    int usedCol = -1; // the column x = 0 or y = 1 of a replaced row
-    int u[3] = {}, nu = 0; // the rows not replaced
-    for ( int i = 0; i < 3; ++i )
-    {
-        if ( !axis[i] )
-        {
-            u[nu++] = i;
-            continue;
-        }
-        const int c = 2 - axis[i];
-        parity += i + c + ( usedCol > c ); // with the inversion of the columns of two replaced rows
-        usedCol = c;
-    }
-    assert( nu == 1 || nu == 2 );
-    std::int64_t m = 1;
-    if ( nu == 2 )
-    {
-        const int g = 1 - usedCol;
-        m = std::int64_t( ( *pt[u[0]] )[g] ) - ( *pt[u[1]] )[g];
-    }
-#ifndef NDEBUG
-    auto row = [&] ( int i ) { return axis[i] == 0 ? Vector3i64( pt[i]->x, pt[i]->y, 1 ) : Vector3i64( axis[i] == 2, axis[i] == 1, 0 ); };
-    assert( ( parity & 1 ? -m : m ) == mixed( row( 0 ), row( 1 ), row( 2 ) ) );
-#endif
-    return parity & 1 ? -m : m;
-}
-
 /// the lowest term of a perturbed area: its degree of eps and its coefficient
 struct LowestAreaTerm
 {
@@ -252,60 +191,55 @@ struct LowestAreaTerm
     std::int64_t coeff = 0;
 };
 
-/// the lowest term of the perturbed area of points vs[p[0..2]], which is zero exactly, with the degrees of the points 9^rank[n]
-LowestAreaTerm lowestAreaTerm( const std::array<PreciseVertCoords2, 6> & vs, const int * p, const int * rank )
+/// the lowest term of the perturbed area of points p0, p1, p2 (the determinant of the rows ( x, y, 1 )), which is zero exactly;
+/// with the points a, b, c in the order of increasing degree, the first nonzero one of the areas with a replaced by axis y,
+/// a by axis x, b by axis y, and a by x and b by y (which is 1), as in ccwDegenerate
+LowestAreaTerm lowestAreaTerm( const PointDegree & p0, const PointDegree & p1, const PointDegree & p2 )
 {
-    constexpr std::int64_t cPow9[6] = { 1, 9, 81, 729, 6561, 59049 };
-    int sorted[3] = { 0, 1, 2 };
+    const PointDegree * s[3] = { &p0, &p1, &p2 };
+    bool odd = false;
     for ( int i = 1; i < 3; ++i )
-        for ( int j = i; j > 0 && vs[p[sorted[j]]].id < vs[p[sorted[j - 1]]].id; --j )
-            std::swap( sorted[j], sorted[j - 1] );
-    const Vector2i * pt[3] = { &vs[p[0]].pt, &vs[p[1]].pt, &vs[p[2]].pt };
-    for ( const auto & r : cAreaReplacements )
-    {
-        int axis[3] = {};
-        std::int64_t deg = 0;
-        for ( int j = 0; j < 3; ++j )
+        for ( int j = i; j > 0 && s[j]->d < s[j - 1]->d; --j )
         {
-            axis[sorted[j]] = r[j];
-            deg += cReplacementWeight[r[j]] * cPow9[rank[p[sorted[j]]]];
+            std::swap( s[j], s[j - 1] );
+            odd = !odd;
         }
-        if ( const auto c = replacedArea( pt, axis ) )
-            return { deg, c };
-    }
-    assert( false ); // two points replaced by different axes give a nonzero area
-    return {};
+    const auto & a = *s[0], & b = *s[1], & c = *s[2];
+    const auto ra = Vector2i64( a.pt ) - Vector2i64( c.pt ), rb = Vector2i64( b.pt ) - Vector2i64( c.pt );
+    assert( cross( ra, rb ) == 0 );
+    LowestAreaTerm res;
+    if ( rb.x )
+        res = { a.d, -rb.x };
+    else if ( rb.y )
+        res = { 3 * std::int64_t( a.d ), rb.y };
+    else if ( ra.x )
+        res = { b.d, ra.x };
+    else
+        res = { 3 * std::int64_t( a.d ) + b.d, 1 };
+    if ( odd )
+        res.coeff = -res.coeff;
+    return res;
 }
 
-/// the sign of nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest of the perturbed points when all four exact areas are zero,
-/// from the lowest terms of the areas, whose products give the lowest terms of the two products, or 0 if those cancel;
-/// also returns the perturbed signs of areaSaOrg and areaSbOrg
-MR_NO_INLINE int nomSignByLowestTerms( const std::array<PreciseVertCoords2, 6> & vs, bool & posSaOrg, bool & posSbOrg )
+/// the order of intersections when all four exact areas are zero and sa and sb cross one another, from the lowest terms of the areas,
+/// whose products are the lowest terms of the two products in nom = areaSaOrg * areaSbDest - areaSbOrg * areaSaDest; nullopt if those cancel
+MR_NO_INLINE std::optional<bool> segmentIntersectionOrderByLowestTerms( const std::array<PreciseVertCoords2, 6> & vs )
 {
-    // the number of points with smaller ids: the degrees 9^rank order the terms of an area and of a product of two areas
-    // as in segmentIntersectionOrderByTerms, since the weights of a point in such a term stay below 9
-    int rank[6];
-    for ( int i = 0; i < 6; ++i )
-    {
-        int r = 0;
-        for ( int j = 0; j < 6; ++j )
-            r += vs[j].id < vs[i].id;
-        rank[i] = r;
-    }
-    static constexpr int cAreaPts[4][3] = { { 2, 3, 0 }, { 2, 3, 1 }, { 4, 5, 0 }, { 4, 5, 1 } };
-    LowestAreaTerm t[4];
-    for ( int k = 0; k < 4; ++k )
-        t[k] = lowestAreaTerm( vs, cAreaPts[k], rank );
-    posSaOrg = t[0].coeff > 0;
-    posSbOrg = t[2].coeff > 0;
-    const std::int64_t degP = t[0].deg + t[3].deg, degQ = t[2].deg + t[1].deg;
+    const auto ds = getPointDegrees( vs );
+    const auto saOrg = lowestAreaTerm( ds[2], ds[3], ds[0] ), saDest = lowestAreaTerm( ds[2], ds[3], ds[1] );
+    const auto sbOrg = lowestAreaTerm( ds[4], ds[5], ds[0] ), sbDest = lowestAreaTerm( ds[4], ds[5], ds[1] );
+    const std::int64_t degP = saOrg.deg + sbDest.deg, degQ = sbOrg.deg + saDest.deg;
+    bool posNom = false;
     if ( degP != degQ )
+        posNom = degP < degQ ? ( saOrg.coeff > 0 ) == ( sbDest.coeff > 0 ) : ( sbOrg.coeff > 0 ) != ( saDest.coeff > 0 );
+    else
     {
-        const bool pos = degP < degQ ? ( t[0].coeff > 0 ) == ( t[3].coeff > 0 ) : ( t[2].coeff > 0 ) != ( t[1].coeff > 0 );
-        return pos ? 1 : -1;
+        const auto diff = Int64Mul128( saOrg.coeff ) * Int64Mul128( sbDest.coeff ) - Int64Mul128( sbOrg.coeff ) * Int64Mul128( saDest.coeff );
+        if ( diff == 0 )
+            return {};
+        posNom = diff > 0;
     }
-    const auto diff = Int64Mul128( t[0].coeff ) * Int64Mul128( t[3].coeff ) - Int64Mul128( t[2].coeff ) * Int64Mul128( t[1].coeff );
-    return diff > 0 ? 1 : diff < 0 ? -1 : 0;
+    return posNom == ( ( saOrg.coeff > 0 ) == ( sbOrg.coeff > 0 ) ); // the denominator is negative if s[0] is on different sides of sa and sb
 }
 
 /// the order of intersections of segment s=01 with the lines of sa=23 and sb=45 when the intersection points coincide exactly,
@@ -648,9 +582,8 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords2, 6> & vs )
     }
 
     // segments sa and sb intersect one another: mostly the lowest terms of the areas decide
-    bool posSaOrg = false, posSbOrg = false;
-    if ( const int nomSign = nomSignByLowestTerms( vs, posSaOrg, posSbOrg ) )
-        return ( nomSign > 0 ) == ( posSaOrg == posSbOrg ); // the denominator is negative if s[0] is on different sides of sa and sb
+    if ( auto res = segmentIntersectionOrderByLowestTerms( vs ) )
+        return *res;
     return segmentIntersectionOrderByPolynomials( vs );
 }
 

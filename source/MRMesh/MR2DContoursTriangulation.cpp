@@ -64,19 +64,23 @@ struct SweepLinePredicates
 struct SweepPoints
 {
     Vector<Vector2i, VertId> pts;
+    // the ids that break the ties of the input vertices, empty for their own ones
+    Vector<VertId, VertId> ids;
     // the ends of the two input segments of every crossing, invalid for an input vertex
-    Vector<std::array<VertId, 4>, VertId> crossings;
+    Vector<PreciseSweepPoint2, VertId> crossings;
 
-    void clear() { pts.clear(); crossings.clear(); }
-    bool isCrossing( VertId v ) const { return v < crossings.size() && crossings[v][0]; }
-    PreciseVertCoords2 coords( VertId v ) const { return { v, pts[v] }; }
+    void clear() { pts.clear(); ids.clear(); crossings.clear(); }
+    bool isCrossing( VertId v ) const { return v < crossings.size() && crossings[v].isCrossing(); }
+    PreciseVertCoords2 coords( VertId v ) const { return { v < ids.size() ? ids[v] : v, pts[v] }; }
+    void addCrossing( VertId v, const PreciseSweepPoint2& x )
+    {
+        pts.autoResizeSet( v, findSegmentSegmentIntersectionPrecise( x.vs ) );
+        crossings.autoResizeAt( v ) = x;
+    }
     // the argument of smallerX
     PreciseSweepPoint2 sweepPoint( VertId v ) const
     {
-        if ( !isCrossing( v ) )
-            return { { coords( v ) } };
-        const auto& [a, b, c, d] = crossings[v];
-        return { { coords( a ), coords( b ), coords( c ), coords( d ) } };
+        return isCrossing( v ) ? crossings[v] : PreciseSweepPoint2{ { coords( v ) } };
     }
 };
 
@@ -89,7 +93,7 @@ static void setPts2Predicates( SweepLinePredicates& p, SweepPoints* pts2 )
         const int lx = pts2->pts[l].x, rx = pts2->pts[r].x;
         const bool lc = pts2->isCrossing( l ), rc = pts2->isCrossing( r );
         if ( !lc && !rc )
-            return smaller( { .id = l, .pt = lx }, { .id = r, .pt = rx } );
+            return smaller( { .id = pts2->coords( l ).id, .pt = lx }, { .id = pts2->coords( r ).id, .pt = rx } );
         if ( l == r )
             return false;
         // a crossing is rounded to the grid by at most 1/2, so a vertex and a crossing with different rounded x,
@@ -124,12 +128,11 @@ static void setPts2Predicates( SweepLinePredicates& p, SweepPoints* pts2 )
     {
         Vector2i base = pts2->pts[pivot];
         base.x -= 10000; // far behind pivot along -X (the sweep axis), matching the historical reference
-        return MR::ccw( { PreciseVertCoords2{ VertId{}, base }, pts2->coords( b ), pts2->coords( pivot ) } );
+        return ccwWithCrossings( { { PreciseVertCoords2{ VertId{}, base } } }, pts2->sweepPoint( b ), pts2->sweepPoint( pivot ) );
     };
     p.addIntersectionPoint = [pts2] ( VertId v, VertId a, VertId b, VertId c, VertId d )
     {
-        pts2->pts.autoResizeSet( v, findSegmentSegmentIntersectionPrecise( { pts2->coords( a ), pts2->coords( b ), pts2->coords( c ), pts2->coords( d ) } ) );
-        pts2->crossings.autoResizeAt( v ) = { a, b, c, d };
+        pts2->addCrossing( v, { { pts2->coords( a ), pts2->coords( b ), pts2->coords( c ), pts2->coords( d ) } } );
     };
 }
 
@@ -197,7 +200,7 @@ int dominantAxis( const Vector3f& normal )
 
 // the two axes kept by the projection along the axis most aligned with `normal`, ordered so that the 2D ccw
 // of the projection equals the 3D orientation around +normal (swapped when normal points the other way)
-static Vector2i projectionAxes( const Vector3f& normal )
+Vector2i projectionAxes( const Vector3f& normal )
 {
     const int dropAx = dominantAxis( normal );
     const Vector2i axes( ( dropAx + 1 ) % 3, ( dropAx + 2 ) % 3 );
@@ -209,21 +212,15 @@ static Vector2i projectionAxes( const Vector3f& normal )
 // predicates via setPts2Predicates). point() restores each output vertex's exact original mesh position
 // through `patchToInEdges`, the patch->input edge map (no separate coordinate copy, no projection round-trip).
 // `mesh`, `loops` and `patchToInEdges` only need to outlive the run; the map may be filled after construction.
-// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
-    SweepPoints* pts2, // storage for the dominant-axis projection that drives every predicate
-    std::function<Vector3d( VertId )> pointOf = {} )
+    SweepPoints* pts2 ) // storage for the dominant-axis projection that drives every predicate
 {
-    auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
-    {
-        return pointOf ? pointOf( mesh.topology.org( e ) ) : Vector3d( mesh.orgPnt( e ) );
-    };
     Box3d box;
     int pointsSize = 0;
     for ( const auto& loop : loops )
     {
         for ( EdgeId e : loop )
-            box.include( pnt( e ) );
+            box.include( Vector3d( mesh.orgPnt( e ) ) );
         if ( loop.size() >= 3 )
             pointsSize += int( loop.size() );
     }
@@ -235,9 +232,9 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
 
     SweepLinePredicates p;
     setPts2Predicates( p, pts2 );
-    p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
+    p.addInputPoint = [&mesh, &loops, pts2, toInt, axes] ( VertId v, int contourId, int pointId )
     {
-        const Vector3i q = toInt( pnt( loops[contourId][pointId] ) );
+        const Vector3i q = toInt( Vector3d( mesh.orgPnt( loops[contourId][pointId] ) ) );
         pts2->pts.autoResizeSet( v, Vector2i( q[axes.x], q[axes.y] ) );
     };
     // every output vertex lies on a copied input edge (disjoint triangulation adds no intersection
@@ -255,6 +252,23 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
         }
         assert( false ); // a disjoint triangulation vertex always originates from a copied input edge
         return Vector3f{};
+    };
+    return p;
+}
+
+// the predicates on the points that `pointOf` gives for the vertices of the loops; point stays empty: the sweep triangulates nothing
+static SweepLinePredicates loopPredicates( const Mesh& mesh, const EdgeLoops& loops, const std::function<PreciseSweepPoint2( VertId )>& pointOf, SweepPoints* pts2 )
+{
+    pts2->clear();
+    SweepLinePredicates p;
+    setPts2Predicates( p, pts2 );
+    p.addInputPoint = [&mesh, &loops, &pointOf, pts2] ( VertId v, int contourId, int pointId )
+    {
+        const auto x = pointOf( mesh.topology.org( loops[contourId][pointId] ) );
+        if ( x.isCrossing() )
+            return pts2->addCrossing( v, x );
+        pts2->pts.autoResizeSet( v, x.vs[0].pt );
+        pts2->ids.autoResizeSet( v, x.vs[0].id );
     };
     return p;
 }
@@ -2004,15 +2018,17 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
-    return getMonotonePlan( mesh, loops, normal, {} );
-}
-
-std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
-{
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+    } );
+}
+
+std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const std::function<PreciseSweepPoint2( VertId )>& pointOf )
+{
+    return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& cache )
+    {
+        return loopPredicates( mesh, loops, pointOf, &cache.pts2Buffer );
     } );
 }
 
@@ -2201,12 +2217,11 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
     } );
 }
 
-std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
+std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const std::function<PreciseSweepPoint2( VertId )>& pointOf )
 {
-    return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
+    return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return loopPredicates( mesh, loops, pointOf, &cache.pts2Buffer );
     } );
 }
 
@@ -2255,22 +2270,17 @@ bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicate
     return hasCrossingT( segments, preds, cache );
 }
 
-bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal, ISweepLineCache* cache )
+bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<PreciseVertCoords2, VertId>& points, ISweepLineCache* cache )
 {
-    Box3f box;
-    for ( const auto& q : points )
-        box.include( q );
-    if ( box.size() == Vector3f() )
+    if ( std::all_of( points.begin(), points.end(), [&] ( const PreciseVertCoords2& q ) { return q.pt == points.front().pt; } ) )
         return false; // all points in one position
     SweepPoints localPts; // without a cache, which the sweep alone makes for more segments
     auto& pts = cache ? static_cast<SweepLineQueue::Cache&>( *cache ).pts2Buffer : localPts;
     pts.clear();
-    const auto toInt = getToIntConverter( Box3d( box ) );
-    const auto axes = projectionAxes( normal );
     for ( const auto& q : points )
     {
-        const auto i = toInt( q );
-        pts.pts.push_back( { i[axes.x], i[axes.y] } );
+        pts.pts.push_back( q.pt );
+        pts.ids.push_back( q.id );
     }
     SweepLinePredicates p;
     setPts2Predicates( p, &pts );

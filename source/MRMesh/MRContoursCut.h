@@ -78,8 +78,7 @@ struct CutMeshResult
     /// a contour going from a mesh vertex to a point and back has an edge followed by its sym there;
     /// with \ref CutMeshParameters::ForceFill::SplitCrossings, a path also passes the vertices where its contour crosses others (or itself) in bad faces
     std::vector<EdgePath> resultCut;
-    /// Bitset of bad triangles - triangles where input contours have intersections and cannot be cut and filled in a good way,
-    /// or, without sortData, where segments of the contours leave one point along one line, and their order around it is ambiguous;
+    /// Bitset of bad triangles - triangles where input contours have intersections and cannot be cut and filled in a good way;
     /// under force fill, also the triangles where two segments of the contours cross (segments that follow each other along a contour
     /// or have a common mesh vertex do not), even if their cut is valid; the triangles where that cannot be told may be reported too:
     /// where the exact predicates fail on the points of the contours that they compare (e.g. coincident contours of a double-sided sheet),

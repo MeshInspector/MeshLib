@@ -15,6 +15,7 @@
 #include <MRMesh/MRMeshBoolean.h>
 #include <MRMesh/MRCylinder.h>
 #include <MRMesh/MR2DContoursTriangulation.h>
+#include <MRMesh/MRPrecisePredicates2.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
 #include <MRMesh/MRRegularGridMesh.h>
@@ -1579,8 +1580,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
-// where edges leave a point along one line, the exact predicates of the sweep can sort them around it not as the mesh does:
-// the mesh stays valid, and the face is cut without folds or reported
+// where edges leave a point along one line, the mesh has them in the order that the exact predicates of the sweep give them
 TEST( MRMesh, CutMeshEdgesOnOneLine )
 {
     const auto square = makeSquareOfTwoTriangles();
@@ -1588,15 +1588,17 @@ TEST( MRMesh, CutMeshEdgesOnOneLine )
     auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
     {
         const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
-        if ( cut.badFaces.none() )
-            EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
+        if ( cut.badFaces.any() )
+            return false;
+        EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
+        return true;
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
     const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) };
     const OneMeshContours atCorner{ { .intersections = { in( 2, 8 ), in( 3, 7 ) } },
         { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), { 2_v, Vector3f( 10, 10, 0 ) } } } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
-        check( atCorner, mode );
+        EXPECT_TRUE( check( atCorner, mode ) );
     // the edge from (1, 7) to (2, 8) twice, in a hole large enough for the sweep to plan its fill
     check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
         { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
@@ -1800,22 +1802,23 @@ TEST( MRMesh, ForceFillCrossingsCylinders )
 // a segment from the top of the first vertical one to the bottom of the second one, touching them only, or of the sixth one, crossing four
 TEST( MRMesh, HasCrossingFloatSweep )
 {
-    VertCoords points;
+    Vector<PreciseVertCoords2, VertId> points;
+    auto addPoint = [&] ( int x, int y ) { points.push_back( { VertId( int( points.size() ) ), Vector2i( x, y ) } ); };
     Vector<TwoVertIds> segments;
     for ( int i = 0; i < 30; ++i )
     {
         segments.push_back( { VertId( 2 * i ), VertId( 2 * i + 1 ) } );
-        points.emplace_back( float( i ), 0.f, 0.f );
-        points.emplace_back( float( i ), 10.f, 0.f );
+        addPoint( 1000 * i, 0 );
+        addPoint( 1000 * i, 10000 );
     }
-    points.emplace_back( 0.5f, 12.f, 0.f );
+    addPoint( 500, 12000 );
     segments.insert( segments.end(), { { 1_v, 60_v }, { 60_v, 3_v }, { 4_v, 5_v }, { 5_v, 4_v }, { 6_v, 6_v } } );
     const auto cache = PlanarTriangulation::makeSweepLineCache();
     for ( bool cross : { true, false } )
     {
         auto s = segments;
         s.push_back( { 1_v, cross ? 10_v : 2_v } );
-        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, Vector3f::plusZ(), cache.get() ), cross );
+        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, cache.get() ), cross );
     }
 }
 

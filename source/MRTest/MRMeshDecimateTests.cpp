@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <MRMesh/MRMeshDecimate.h>
 #include <MRMesh/MRCylinder.h>
@@ -106,6 +107,7 @@ TEST( MRMesh, MeshDecimateLargeQueue )
             {
                 ++numMoved;
                 const auto p = mesh.points[v], q = sphere.points[v];
+                printf( "STRESS bits %s\n", std::memcmp( &mesh.points[v], &sphere.points[v], sizeof( Vector3f ) ) == 0 ? "EQUAL" : "differ" );
                 printf( "STRESS iter %d moved v%d: (%.9g %.9g %.9g) -> (%.9g %.9g %.9g)\n", n, (int)v, q.x, q.y, q.z, p.x, p.y, p.z );
             }
         if ( n == 0 )

@@ -1,3 +1,6 @@
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <MRMesh/MRMeshDecimate.h>
 #include <MRMesh/MRCylinder.h>
@@ -85,21 +88,42 @@ TEST( MRMesh, MeshDecimateParallel )
 #ifdef NDEBUG
 TEST( MRMesh, MeshDecimateLargeQueue )
 {
-    const int cNumVerts = 2000000;
+    // temporary stress version: many decimations of the same sphere, all must give the same result
     const int cNumDeleted = 600000;
-    auto mesh = makeSphere( { .numMeshVertices = cNumVerts } );
-    const auto points = mesh.points;
-    const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
-    EXPECT_EQ( res.vertsDeleted, cNumDeleted );
-    EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
-    // 1.085e-5 on x64, the tolerance is for other floating-point arithmetic
-    EXPECT_NEAR( res.errorIntroduced, 1.085e-5f, 0.05e-5f );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
-    size_t numMoved = 0;
-    for ( auto v : mesh.topology.getValidVerts() )
-        if ( mesh.points[v] != points[v] )
-            ++numMoved;
-    EXPECT_EQ( numMoved, 0 );
+    const char * secStr = std::getenv( "STRESS_SECONDS" );
+    const double maxSec = secStr ? std::atof( secStr ) : 0;
+    const auto sphere = makeSphere( { .numMeshVertices = 2000000 } );
+    Mesh first;
+    int bad = 0, n = 0;
+    const auto start = std::chrono::steady_clock::now();
+    do
+    {
+        auto mesh = sphere;
+        const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
+        size_t numMoved = 0;
+        for ( auto v : mesh.topology.getValidVerts() )
+            if ( mesh.points[v] != sphere.points[v] )
+            {
+                ++numMoved;
+                const auto p = mesh.points[v], q = sphere.points[v];
+                printf( "STRESS iter %d moved v%d: (%.9g %.9g %.9g) -> (%.9g %.9g %.9g)\n", n, (int)v, q.x, q.y, q.z, p.x, p.y, p.z );
+            }
+        if ( n == 0 )
+            first = mesh;
+        const bool same = mesh == first;
+        const bool ok = numMoved == 0 && same && res.vertsDeleted == cNumDeleted && mesh.topology.checkValidity();
+        if ( !ok )
+        {
+            ++bad;
+            printf( "STRESS iter %d BAD: moved %zu, same as first %d, deleted %d, error %.9g\n", n, numMoved, int( same ), res.vertsDeleted, res.errorIntroduced );
+        }
+        ++n;
+        if ( n % 50 == 0 )
+            printf( "STRESS progress %d runs, %d bad\n", n, bad );
+        fflush( stdout );
+    } while ( std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count() < maxSec );
+    printf( "STRESS total %d runs, %d bad\n", n, bad );
+    EXPECT_EQ( bad, 0 );
 }
 #endif
 

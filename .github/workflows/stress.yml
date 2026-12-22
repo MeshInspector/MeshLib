@@ -1,0 +1,61 @@
+name: Stress decimation test
+on: push
+permissions:
+  contents: read
+jobs:
+  stress:
+    name: stress ${{ matrix.arch }} ${{ matrix.copy }}
+    runs-on: macos-15
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, copy: 1 }
+          - { arch: x64, copy: 2 }
+          - { arch: x64, copy: 3 }
+          - { arch: x64, copy: 4 }
+          - { arch: arm64, copy: 1 }
+          - { arch: arm64, copy: 2 }
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      VCPKG_TRIPLET: ${{ matrix.arch == 'x64' && 'x64-cross-osx-meshlib' || 'arm64-osx-meshlib' }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: ${{ matrix.arch == 'x64' }}
+        run: ./macos/crossplatform-builds/setup-ci-environment.sh
+      - run: bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh --vcpkg
+      - uses: ./.github/actions/install-llvm-pgo-keg
+      - uses: ./.github/actions/setup-vcpkg-macos
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+        with:
+          vcpkg-version: "2026.10.16"
+          vcpkg-triplet: ${{ env.VCPKG_TRIPLET }}
+          c-compiler: /usr/bin/clang
+          cxx-compiler: /usr/bin/clang++
+          toolchain: xcode16.4
+      - name: Build
+        run: |
+          export PATH="$PWD/vcpkg_installed/${VCPKG_TRIPLET}/tools/python3:$PATH"
+          if [ ${{ matrix.arch }} = x64 ]; then
+            export CMAKE_CXX_COMPILER="$(brew --prefix)/Cellar/llvm-pgo/22.1.8_2/bin/clang++"
+            EXTRA=-DMR_PLATFORM=APPLE_x86_64
+          else
+            export CMAKE_CXX_COMPILER=/usr/bin/clang++
+          fi
+          export MR_CMAKE_OPTIONS="-DMESHLIB_BUILD_MRMESH_PY_LEGACY=OFF -DMR_CXX_STANDARD=23 -DMESHLIB_BUILD_GENERATED_C_BINDINGS=OFF -DMR_PCH_USE_EXTRA_HEADERS=ON -DMRVOXELS_UNITY_BUILD=ON $EXTRA"
+          ./scripts/build_source.sh
+        env:
+          MESHLIB_BUILD_RELEASE: 'ON'
+          MESHLIB_BUILD_DEBUG: 'OFF'
+          MESHLIB_USE_VCPKG: 'ON'
+          VCPKG_MANIFEST_MODE: 'ON'
+          MR_CMAKE_BUILD_OPTIONS: --target MRTest
+      - name: Stress
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          lipo -archs build/Release/bin/libMRMesh.dylib
+          STRESS_SECONDS=2400 ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueue 2>&1 | grep -aE "STRESS|OK|FAILED|error"
+          exit ${PIPESTATUS[0]}

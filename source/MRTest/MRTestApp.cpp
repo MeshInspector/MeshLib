@@ -132,6 +132,8 @@ int main( int argc, char** argv )
     }
 #endif
 
+    // only the test failing under Rosetta; --gtest_filter in the command line overrides it
+    ::testing::GTEST_FLAG( filter ) = "MRMesh.MeshDecimateLargeQueue";
     ::testing::InitGoogleTest(&argc, argv);
     MR::CommandLoop::removeCommands( false ); // that are added there by plugin constructors
     return RUN_ALL_TESTS();

@@ -16,9 +16,11 @@
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRQuadraticForm.h>
 #include <MRPch/MRTBB.h>
+#include <MRPch/MRSpdlog.h>
 #include <map>
 #include <atomic>
 #include <cfloat>
+#include <cstring>
 #include <random>
 #include <tuple>
 #include <sstream>
@@ -85,21 +87,45 @@ TEST( MRMesh, MeshDecimateParallel )
 #ifdef NDEBUG
 TEST( MRMesh, MeshDecimateLargeQueue )
 {
+    // about 0.5% of decimations give a wrong result under Rosetta, so 2000 of them almost surely include one
+    const int cNumRuns = 2000;
     const int cNumVerts = 2000000;
     const int cNumDeleted = 600000;
-    auto mesh = makeSphere( { .numMeshVertices = cNumVerts } );
-    const auto points = mesh.points;
-    const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
-    EXPECT_EQ( res.vertsDeleted, cNumDeleted );
-    EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
-    // 1.085e-5 on x64, the tolerance is for other floating-point arithmetic
-    EXPECT_NEAR( res.errorIntroduced, 1.085e-5f, 0.05e-5f );
-    EXPECT_TRUE( mesh.topology.checkValidity() );
-    size_t numMoved = 0;
-    for ( auto v : mesh.topology.getValidVerts() )
-        if ( mesh.points[v] != points[v] )
-            ++numMoved;
-    EXPECT_EQ( numMoved, 0 );
+    const auto sphere = makeSphere( { .numMeshVertices = cNumVerts } );
+    Mesh first;
+    for ( int run = 0; run < cNumRuns; ++run )
+    {
+        auto mesh = sphere;
+        const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
+        EXPECT_EQ( res.vertsDeleted, cNumDeleted );
+        EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
+        // 1.085e-5 on x64, the tolerance is for other floating-point arithmetic
+        EXPECT_NEAR( res.errorIntroduced, 1.085e-5f, 0.05e-5f );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+        size_t numMoved = 0;
+        for ( auto v : mesh.topology.getValidVerts() )
+        {
+            if ( mesh.points[v] != sphere.points[v] )
+            {
+                ++numMoved;
+                const bool sameBytes = std::memcmp( &mesh.points[v], &sphere.points[v], sizeof( Vector3f ) ) == 0;
+                spdlog::error( "run {}: vertex {} compared as moved, its bytes are {}", run, int( v ), sameBytes ? "equal" : "different" );
+            }
+        }
+        EXPECT_EQ( numMoved, 0 );
+        // all runs do the same, so the results must be equal
+        if ( run == 0 )
+            first = mesh;
+        else
+            EXPECT_TRUE( mesh == first );
+        if ( HasFailure() )
+        {
+            spdlog::error( "wrong result in run {}", run );
+            return;
+        }
+        if ( ( run + 1 ) % 50 == 0 )
+            spdlog::info( "{} runs are correct", run + 1 );
+    }
 }
 #endif
 

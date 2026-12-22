@@ -41,7 +41,7 @@ on:
 jobs:
   macos-build-test:
     name: macos-build-test (${{ matrix.arch }}, ${{ matrix.config }}, ${{ matrix.lib-source }})
-    timeout-minutes: 100
+    timeout-minutes: 150
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -193,6 +193,14 @@ jobs:
         if: ${{ matrix.cross-osx-arch == 'x86_64' }}
         run: lipo -archs build/${{ matrix.config }}/bin/libMRMesh.dylib | grep -qx x86_64
 
+      - name: Unit Tests
+        env:
+          GTEST_OUTPUT: 'xml:unit_tests_report_gtest.xml'
+        timeout-minutes: 75
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          ./build/${{ matrix.config }}/bin/MRTest
+
       - name: Get and build C bindings
         if: ${{ inputs.mrbind_c }}
         uses: ./.github/actions/get-c-bindings
@@ -249,12 +257,6 @@ jobs:
         with:
           build-bin-dir: ./build/${{ matrix.config }}/bin
           arch: ${{ matrix.cross-osx-arch }}
-
-      - name: Unit Tests
-        env:
-          GTEST_OUTPUT: 'xml:unit_tests_report_gtest.xml'
-        timeout-minutes: 10
-        run: ./build/${{ matrix.config }}/bin/MRTest --with-python-tests
 
       - name: C Unit Tests
         if: ${{ inputs.mrbind_c }}

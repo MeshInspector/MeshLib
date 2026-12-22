@@ -2266,18 +2266,14 @@ bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicate
     return hasCrossingT( segments, preds, cache );
 }
 
-bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<PreciseVertCoords2, VertId>& points, ISweepLineCache* cache )
+bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<Vector2i, VertId>& points, ISweepLineCache* cache )
 {
-    if ( std::all_of( points.begin(), points.end(), [&] ( const PreciseVertCoords2& q ) { return q.pt == points.front().pt; } ) )
+    if ( std::all_of( points.begin(), points.end(), [&] ( const Vector2i& q ) { return q == points.front(); } ) )
         return false; // all points in one position
     SweepPoints localPts; // without a cache, which the sweep alone makes for more segments
     auto& pts = cache ? static_cast<SweepLineQueue::Cache&>( *cache ).pts2Buffer : localPts;
     pts.clear();
-    for ( const auto& q : points )
-    {
-        pts.pts.push_back( q.pt );
-        pts.ids.push_back( q.id );
-    }
+    pts.pts = points;
     SweepLinePredicates p;
     setPts2Predicates( p, &pts );
     p.failed = [] { return false; };

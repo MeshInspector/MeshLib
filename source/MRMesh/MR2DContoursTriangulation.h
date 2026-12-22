@@ -11,7 +11,6 @@ namespace MR
 struct PreciseVertCoords;
 struct PreciseCutPoint;
 struct PreciseSweepPoint2;
-struct PreciseVertCoords2;
 class CutTrianglePredicates;
 
 namespace PlanarTriangulation
@@ -207,9 +206,9 @@ constexpr size_t cMaxSegmentsInPairs = 32;
 /// \return true also if the predicates fail
 MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicates& preds, ISweepLineCache* cache = nullptr );
 
-/// same as above for the points that \p segments index, given on the integer grid, with the ids for the ties, so not merged where they coincide;
+/// same as above for the points that \p segments index, given on an integer grid; coinciding points are told apart by their ids, not merged;
 /// if all the points are at one position, no segments cross; \p cache also keeps the points between calls
-MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<PreciseVertCoords2, VertId>& points,
+MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<Vector2i, VertId>& points,
     ISweepLineCache* cache = nullptr );
 
 }

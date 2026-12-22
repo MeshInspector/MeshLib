@@ -15,7 +15,6 @@
 #include <MRMesh/MRMeshBoolean.h>
 #include <MRMesh/MRCylinder.h>
 #include <MRMesh/MR2DContoursTriangulation.h>
-#include <MRMesh/MRPrecisePredicates2.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRSurfacePath.h>
 #include <MRMesh/MRRegularGridMesh.h>
@@ -1829,16 +1828,15 @@ TEST( MRMesh, ForceFillCrossingsCylinders )
 // a segment from the top of the first vertical one to the bottom of the second one, touching them only, or of the sixth one, crossing four
 TEST( MRMesh, HasCrossingFloatSweep )
 {
-    Vector<PreciseVertCoords2, VertId> points;
-    auto addPoint = [&] ( int x, int y ) { points.push_back( { VertId( int( points.size() ) ), Vector2i( x, y ) } ); };
+    Vector<Vector2i, VertId> points;
     Vector<TwoVertIds> segments;
     for ( int i = 0; i < 30; ++i )
     {
         segments.push_back( { VertId( 2 * i ), VertId( 2 * i + 1 ) } );
-        addPoint( 1000 * i, 0 );
-        addPoint( 1000 * i, 10000 );
+        points.emplace_back( 1000 * i, 0 );
+        points.emplace_back( 1000 * i, 10000 );
     }
-    addPoint( 500, 12000 );
+    points.emplace_back( 500, 12000 );
     segments.insert( segments.end(), { { 1_v, 60_v }, { 60_v, 3_v }, { 4_v, 5_v }, { 5_v, 4_v }, { 6_v, 6_v } } );
     const auto cache = PlanarTriangulation::makeSweepLineCache();
     for ( bool cross : { true, false } )

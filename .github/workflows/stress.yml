@@ -1,54 +1,44 @@
-name: Minimal Rosetta comparison on hosted and physical Macs
+name: Minimal Rosetta comparison on macOS 15
 on:
   push:
     branches: [codex/rosetta-minimal]
-permissions: {}
+permissions:
+  actions: read
 jobs:
-  build:
-    runs-on: macos-26
-    steps:
-      - run: |
-          cat > repro.cpp <<'EOF'
-          int main() {
-              volatile float x = 0;
-              for (long i = 0; i < 10000000000L; ++i)
-                  if (x != x)
-                      return 1;
-          }
-          EOF
-          clang++ --version
-          clang++ -std=c++17 -O2 -arch x86_64 -mmacosx-version-min=12.0 repro.cpp -o repro
-          shasum -a 256 repro
-      - uses: actions/upload-artifact@v4
-        with:
-          name: repro
-          path: repro
   test:
-    needs: build
+    runs-on: macos-15
     timeout-minutes: 6
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: [self-hosted, macOS, our-macos-15]
-          - runner: [self-hosted, macos, arm64, build]
-          - runner: macos-26
-    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: repro
+          github-token: ${{ github.token }}
+          run-id: 51187890000
           path: ${{ runner.temp }}/minimal
-      - working-directory: ${{ runner.temp }}/minimal
+      - name: Verify original executable and show x86_64 instructions
+        working-directory: ${{ runner.temp }}/minimal
         run: |
           sw_vers
           sysctl machdep.cpu.brand_string kern.hv_vmm_present
           chmod +x repro
           file repro
           shasum -a 256 repro
-          arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated
-          for i in 1 2 3; do
-            echo "Trial $i"
-            arch -x86_64 ./repro || { echo "exit=$?"; exit 1; }
-            echo "Passed"
+          echo 'b42594ec29bafe41437831874505d20dc1b4afa57d97bbc88eb60be559706236  repro' | shasum -a 256 -c -
+          arch -x86_64 /usr/sbin/sysctl sysctl.proc_translated
+          otool -tvV repro
+      - name: Run all six trials under Rosetta
+        working-directory: ${{ runner.temp }}/minimal
+        run: |
+          failed=0
+          for i in 1 2 3 4 5 6; do
+            code=0
+            arch -x86_64 ./repro || code=$?
+            echo "Trial $i exit=$code"
+            case "$code" in
+              0) ;;
+              1) failed=$((failed + 1)) ;;
+              *) exit "$code" ;;
+            esac
           done
+          echo "Exit 1 in $failed of 6 trials"
+          test "$failed" -eq 0

@@ -28,4 +28,5 @@ jobs:
         run: |
           tar -xzf bin.tgz
           lipo -archs build/Release/bin/libMRMesh.dylib
-          STRESS_SECONDS=2400 arch -x86_64 ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueue 2>&1 | grep -aE "STRESS|OK|FAILED|rror|dyld"
+          export DYLD_LIBRARY_PATH="$PWD/build/Release/bin:$PWD/vcpkg_installed/x64-cross-osx-meshlib/lib"
+          STRESS_SECONDS=2400 ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueue

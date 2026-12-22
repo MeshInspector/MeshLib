@@ -10,7 +10,6 @@ namespace MR
 
 struct PreciseVertCoords;
 struct PreciseCutPoint;
-struct PreciseSweepPoint2;
 class CutTrianglePredicates;
 
 namespace PlanarTriangulation
@@ -137,7 +136,7 @@ MRMESH_API std::optional<Mesh> triangulateDisjointContours( const Mesh& mesh, co
 /// same as triangulateDisjointContours( mesh, loops, normal, &outPatchMap ) above, but returns only the
 /// patch connectivity, which lives inside \p cache until the next run on it, and no vertex coordinates;
 /// intended for planning
-/// \return nullptr if the loops self-intersect, or the predicates sort their edges around a vertex not as \p mesh does (as edges along one line);
+/// \return nullptr if the loops self-intersect, or their edges go around a vertex in another order than in \p mesh (as edges along one line can);
 /// an empty topology if \p loops is empty
 // This is skipped in the bindings: the result points inside the cache and must not outlive it.
 MR_BIND_IGNORE MRMESH_API MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, WholeEdgeMap& outPatchMap, ISweepLineCache& cache );
@@ -158,7 +157,7 @@ MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loo
  *        cut along contours (the parts between the contours that cross its sides, and both sides of every island), since an edge
  *        taken both ways adds zero winding
  * @param normal the orientation the region is monotone around, see \ref triangulateDisjointContours
- * @return std::nullopt if the loops intersect, the predicates sort their edges around a vertex not as \p mesh does,
+ * @return std::nullopt if the loops intersect, their edges go around a vertex in another order than in \p mesh (as edges along one line can),
  *         or a chord would land in a face instead of a hole, so that
  *         the caller can fall back on filling every loop separately; otherwise a plan with numTris == 0
  *         for \ref executeHoleFillPlan, which then only adds edges (empty if already monotone, a no-op).
@@ -166,9 +165,9 @@ MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loo
  */
 MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
 
-/// same as above on the points that \p pointOf gives for the vertices of the loops, projected counterclockwise around the orientation of the region
-MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops,
-    const std::function<PreciseSweepPoint2( VertId )>& pointOf );
+/// same as above with \p pointOf the coordinates of the vertices of the loops for the predicates instead of the points of \p mesh, if set
+MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf );
 
 /// same as above for the region of one triangle of a mesh cut by the boolean (the loops of all the holes of the triangle),
 /// on the exact predicates of \ref CutTrianglePredicates, which never contradict the boolean's ones, so the loops are disjoint
@@ -182,22 +181,22 @@ MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mes
 
 /// finds the crossings of the loops of one triangle cut by the boolean on the exact predicates above, in the order of the sweep and along every
 /// edge, each as two edges directed along it, the first passing from right to left of the second, with \p cutOf the triangle of the other mesh
-/// along every inner edge (invalid ids along a side); std::nullopt if a side edge crosses another edge, on a multiple edge, or if predicates fail
+/// along every inner edge (invalid ids along a side); std::nullopt if a side edge crosses another edge, on a multiple edge, if the edges go
+/// around a vertex in another order than in \p mesh, or if predicates fail
 MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops,
     const std::array<PreciseVertCoords, 3>& tri, const std::function<PreciseCutPoint( VertId )>& pointOf,
     const std::function<std::array<PreciseVertCoords, 3>( UndirectedEdgeId )>& cutOf );
 
-/// same as above on the points that \p pointOf gives for the vertices of the loops, none of them a crossing, projected counterclockwise around
-/// the normal of the triangle, which sets the sweep and left and right; a side edge crossing another edge is a usual pair; std::nullopt on a multiple edge,
-/// or if the predicates sort the edges around a vertex not as \p mesh does
-MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops,
-    const std::function<PreciseSweepPoint2( VertId )>& pointOf );
+/// same as above on the float predicates of getMonotonePlan( mesh, loops, normal ), projected counterclockwise around \p normal (oriented as
+/// the triangle), which sets the sweep and left and right; the rounding, also of the crossings, can add or remove one near another point or edge,
+/// and a side edge crossing another edge is a usual pair; std::nullopt on a multiple edge, or if the edges go around a vertex in another order
+/// than in \p mesh (as edges along one line can)
+/// \param pointOf the coordinates of the vertices of the loops instead of the points of \p mesh, if set
+MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
+    const std::function<Vector3d( VertId )>& pointOf = {} );
 
 /// the axis that the projection of the float predicates above drops: of the largest square of the components of \p normal, the first of equal ones
 MR_BIND_IGNORE MRMESH_API int dominantAxis( const Vector3f& normal );
-
-/// the axes that the projection keeps, in the order that makes it counterclockwise around \p normal
-MR_BIND_IGNORE MRMESH_API Vector2i projectionAxes( const Vector3f& normal );
 
 /// \ref hasCrossing tests up to this many segments in pairs, which is faster for them than the sweep, the only user of its cache with the exact predicates
 constexpr size_t cMaxSegmentsInPairs = 32;
@@ -209,9 +208,10 @@ constexpr size_t cMaxSegmentsInPairs = 32;
 /// \return true also if the predicates fail
 MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicates& preds, ISweepLineCache* cache = nullptr );
 
-/// same as above for the points that \p segments index, given on an integer grid; coinciding points are told apart by their ids, not merged;
-/// if all the points are at one position, no segments cross; \p cache also keeps the points between calls
-MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<Vector2i, VertId>& points,
+/// same as above for the points that \p segments index given by their coordinates, projected along the axis most aligned with \p normal
+/// and rounded to integers as \ref triangulateDisjointContours does; distinct points rounded to the same position are told apart by their ids, not merged;
+/// if all the points are at one position, no segments cross; \p cache also keeps the projected points between calls
+MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal,
     ISweepLineCache* cache = nullptr );
 
 }

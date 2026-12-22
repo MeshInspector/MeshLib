@@ -1580,16 +1580,15 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
-// where edges leave a point along one line, the mesh has them in the order that the predicates of the sweep give them
+// where edges leave a point along one line, the predicates of the sweep can sort them around it not as the mesh does:
+// the mesh stays valid, and the face is reported
 TEST( MRMesh, CutMeshEdgesOnOneLine )
 {
     const auto square = makeSquareOfTwoTriangles();
     auto in = [] ( float x, float y ) { return OneMeshIntersection{ 1_f, Vector3f( x, y, 0 ) }; };
     auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
     {
-        const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
-        EXPECT_TRUE( cut.badFaces.none() );
-        EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
+        EXPECT_TRUE( cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } ).badFaces.test( 1_f ) );
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
     const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) }, otherCorner{ 2_v, Vector3f( 10, 10, 0 ) };
@@ -1597,17 +1596,16 @@ TEST( MRMesh, CutMeshEdgesOnOneLine )
         { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), otherCorner } } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
         check( atCorner, mode );
-    // the edge from (1, 7) to (2, 8) twice, crossed by another contour
+    // the edge from (1, 7) to (2, 8) twice, in a hole large enough for the sweep to plan its fill
     check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
         { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
-
-    // edges along one line in a hole large enough for a sweep to plan its fill, which can sort them not as the mesh does
-    cutWithFourThreadsAndOne( square, { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
-        { .intersections = { corner, in( 1, 7 ), otherCorner } } }, { .forceFillMode = CutMeshParameters::ForceFill::All } );
+    // the same from 3_v between crossing contours that are not split
+    check( { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
+        { .intersections = { corner, in( 1, 7 ), otherCorner } } }, CutMeshParameters::ForceFill::All );
 
     // two segments along one line from 3_v, crossed by another contour
     auto mesh = square;
-    EXPECT_TRUE( cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } ).has_value() );
+    EXPECT_FALSE( cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } ).has_value() );
     EXPECT_TRUE( mesh.topology.checkValidity() );
 }
 
@@ -1832,22 +1830,22 @@ TEST( MRMesh, ForceFillCrossingsCylinders )
 // a segment from the top of the first vertical one to the bottom of the second one, touching them only, or of the sixth one, crossing four
 TEST( MRMesh, HasCrossingFloatSweep )
 {
-    Vector<Vector2i, VertId> points;
+    VertCoords points;
     Vector<TwoVertIds> segments;
     for ( int i = 0; i < 30; ++i )
     {
         segments.push_back( { VertId( 2 * i ), VertId( 2 * i + 1 ) } );
-        points.emplace_back( 1000 * i, 0 );
-        points.emplace_back( 1000 * i, 10000 );
+        points.emplace_back( float( i ), 0.f, 0.f );
+        points.emplace_back( float( i ), 10.f, 0.f );
     }
-    points.emplace_back( 500, 12000 );
+    points.emplace_back( 0.5f, 12.f, 0.f );
     segments.insert( segments.end(), { { 1_v, 60_v }, { 60_v, 3_v }, { 4_v, 5_v }, { 5_v, 4_v }, { 6_v, 6_v } } );
     const auto cache = PlanarTriangulation::makeSweepLineCache();
     for ( bool cross : { true, false } )
     {
         auto s = segments;
         s.push_back( { 1_v, cross ? 10_v : 2_v } );
-        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, cache.get() ), cross );
+        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, Vector3f::plusZ(), cache.get() ), cross );
     }
 }
 

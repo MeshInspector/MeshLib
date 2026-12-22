@@ -191,7 +191,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
 
     // the intersections on old edges go to buckets of edges with neighbor ids, about one bucket per intersection, or one for a small cut:
     // they are counted with the old faces, placed with the new vertices, and then every bucket is sorted on its own
-    const int bucketShift = int( std::bit_width( topology.undirectedEdgeSize() / ( smallCut ? 1 : inters.size() + 1 ) ) );
+    const int bucketShift = int( std::bit_width( topology.undirectedEdgeSize() / ( smallCut ? 1 : inters.size() ) ) );
     auto bucketOf = [bucketShift] ( EdgeId e ) { return int( e.undirected() ) >> bucketShift; };
     Vector<std::atomic<int>> buckets( ( topology.undirectedEdgeSize() >> bucketShift ) + 2 ); // and the end of the last one
 
@@ -248,9 +248,9 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     auto& vertFaces = res.vertFaces;
     for ( auto c : atVerts )
         for ( int k = offsets[c]; k + 1 < offsets[c + 1]; ++k )
-            if ( const auto f = res.oldEdgesInfo[k].left; topology.hasFace( f ) && ( inters[k].isVert() || inters[k + 1].isVert() ) )
+            if ( const auto f = res.oldEdgesInfo[k].left; ( inters[k].isVert() || inters[k + 1].isVert() ) && topology.hasFace( f ) )
             {
-                // the first path edge in f
+                // once per face: it is removed below
                 auto& edges = vertFaces[f];
                 topology.getTriEdges( f, edges[0], edges[1], edges[2] );
                 topology.setLeft( edges[0], {} );
@@ -427,11 +427,11 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     // the other contours touch only their new edges and vertices, and every vertex only its own ends of two edges, so they go in parallel
     forContourPieces( [&] ( int c, int k0, int k1 )
     {
+        const auto [firstEdge, firstVert] = firstIds[c];
+        if ( !firstEdge )
+            return; // already placed, or no path edges
         auto& path = res.paths[c];
         const int numEdges = int( path.size() );
-        if ( numEdges == 0 || atVerts.test( c ) )
-            return;
-        const auto [firstEdge, firstVert] = firstIds[c];
         const bool closed = contours.closed.test( c );
         const int numVerts = numEdges + int( !closed );
         for ( int i = k0 - offsets[c]; i < std::min( k1 - offsets[c], numVerts ); ++i )

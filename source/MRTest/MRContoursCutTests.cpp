@@ -1717,7 +1717,7 @@ TEST( MRMesh, CutMeshIdsFollowContours )
         for ( int i = 0; i < numCopies; ++i )
         {
             const VertId v0( mesh.topology.vertSize() );
-            for ( int j = 0; j < 4; ++j ) // only the first one is cut: many more edges than intersections, as in most cuts
+            for ( int j = 0; j < 4; ++j ) // only the first two are cut: many more edges than intersections, as in most cuts
             {
                 mesh.addMesh( squares );
                 squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
@@ -1748,7 +1748,12 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                 // across a corner and closed around a mesh vertex
                 { .intersections = { onEdge( 0, 1, 0.5f ), onEdge( 0, 5, 0.4f ), onEdge( 0, 4, 0.5f ) } },
                 { .intersections = { onEdge( 9, 10, 0.3f ), onEdge( 9, 14, 0.3f ), onEdge( 9, 13, 0.3f ), onEdge( 9, 8, 0.3f ),
-                    onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true } } )
+                    onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true },
+                // in the second squares: of two intersections, from inside a face, and closed inside a face
+                { .intersections = { onEdge( 16, 17, 0.5f ), onEdge( 16, 21, 0.5f ) } },
+                { .intersections = { inFace( 26, 27, 0.5f, 0.2f ), onEdge( 26, 31, 0.5f ), onEdge( 30, 31, 0.5f ) } },
+                { .intersections = { inFace( 22, 23, 0.2f, 0.2f ), inFace( 22, 23, 0.5f, 0.2f ), inFace( 22, 23, 0.2f, 0.5f ),
+                    inFace( 22, 23, 0.2f, 0.2f ) }, .closed = true } } )
                 contours.push_back( contour );
         }
         EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads

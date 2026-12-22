@@ -29,7 +29,7 @@ struct Nesting3mfParams
     float decimateMaxError = 0.f;
 
     /// false - the mesh of each object is its bounding box, so only the slices give its shape;
-    /// true - the mesh of each object is the nested mesh itself, in its own model file
+    /// true - the mesh of each object is the nested mesh itself
     bool fullMeshes = false;
 
     /// if fullMeshes, whether the saved meshes are decimated with decimateMaxError

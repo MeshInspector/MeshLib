@@ -9,6 +9,7 @@
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRUniqueTemporaryFolder.h>
+#include <MRMesh/MRZip.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -56,6 +57,15 @@ TEST( MRIOExtras, Nesting3mfFullMeshes )
     const auto path = folder / "nest.3mf";
     auto exported = Nesting::exportNesting3mf( path, params );
     ASSERT_TRUE( exported.has_value() ) << exported.error();
+    std::vector<std::string> modelFiles; // except for slices
+    auto unzipped = decompressZip( path, [&] ( const std::string& name, std::vector<char>&& ) -> Expected<void>
+    {
+        if ( name.ends_with( ".model" ) && !name.starts_with( "2D/" ) )
+            modelFiles.push_back( name );
+        return {};
+    } );
+    ASSERT_TRUE( unzipped.has_value() ) << unzipped.error();
+    EXPECT_EQ( modelFiles, std::vector<std::string>{ "3D/3dmodel.model" } ); // all meshes are in one file
     auto loaded = deserializeObjectTreeFrom3mf( path );
     ASSERT_TRUE( loaded.has_value() ) << loaded.error();
 

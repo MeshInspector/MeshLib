@@ -36,6 +36,20 @@ std::string generateUUID()
     boost::uuids::uuid u = generator();
     return boost::uuids::to_string( u );
 }
+
+// prints text nodes as is, without escaping, to insert already formatted XML in a document
+class RawTextPrinter : public tinyxml2::XMLPrinter
+{
+public:
+    using XMLPrinter::XMLPrinter;
+    using XMLPrinter::Visit;
+    bool Visit( const tinyxml2::XMLText& text ) override
+    {
+        SealElementIfJustOpened();
+        Write( text.Value() );
+        return true;
+    }
+};
 }
 
 namespace MR::Nesting
@@ -110,14 +124,16 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
     File fp( file, "w" );
     if ( !fp )
         return unexpected( fmt::format( "Cannot open file for writing {}", utf8string( file ) ) );
-    if ( tinyxml2::XML_SUCCESS != doc.SaveFile( fp ) )
+    RawTextPrinter printer( fp );
+    doc.Print( &printer );
+    if ( doc.Error() )
         return unexpected( fmt::format( "Cannot save {}: {}", utf8string( file.filename() ), doc.ErrorStr() ) );
     return {};
 }
 
-// saves the mesh in world space, shifted by -origin, as the only object of a non-root model file;
+// formats the content of <mesh> element: the mesh in world space, shifted by -origin;
 // the mesh is decimated before if maxError > 0
-static Expected<void> saveMeshModelFile( const std::filesystem::path& path, MeshXf meshXf, float maxError, const Vector3f& origin, int objectId )
+static std::string formatMesh( MeshXf meshXf, float maxError, const Vector3f& origin )
 {
     Mesh decimated;
     if ( maxError > 0 )
@@ -127,45 +143,27 @@ static Expected<void> saveMeshModelFile( const std::filesystem::path& path, Mesh
         meshXf.mesh = &decimated;
     }
 
-    tinyxml2::XMLDocument doc;
-    doc.LinkEndChild( doc.NewDeclaration() );
-    auto model = doc.NewElement( "model" );
-    model->SetAttribute( "xmlns", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02" );
-    model->SetAttribute( "xmlns:p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06" );
-    model->SetAttribute( "unit", "millimeter" );
-    model->SetAttribute( "xml:lang", "en-US" );
-    auto object = model->InsertNewChildElement( "resources" )->InsertNewChildElement( "object" );
-    object->SetAttribute( "id", objectId );
-    object->SetAttribute( "p:UUID", generateUUID().c_str() );
-    auto meshNode = object->InsertNewChildElement( "mesh" );
-
     const auto& mesh = *meshXf.mesh;
     const auto& validVerts = mesh.topology.getValidVerts();
     const VertRenumber vertRenumber( validVerts, true );
-    auto vertices = meshNode->InsertNewChildElement( "vertices" );
+    std::string res = "\n<vertices>\n";
+    auto out = std::back_inserter( res );
     for ( auto v : validVerts )
     {
         const auto pos = meshXf.xf( mesh.points[v] ) - origin;
-        auto vertex = vertices->InsertNewChildElement( "vertex" );
-        vertex->SetAttribute( "x", fmt::format( "{}", pos.x ).c_str() );
-        vertex->SetAttribute( "y", fmt::format( "{}", pos.y ).c_str() );
-        vertex->SetAttribute( "z", fmt::format( "{}", pos.z ).c_str() );
+        fmt::format_to( out, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n", pos.x, pos.y, pos.z );
     }
+    res += "</vertices>\n<triangles>\n";
     const bool mirrored = meshXf.xf.A.det() < 0; // the triangles must stay outward after a mirroring transform
-    auto triangles = meshNode->InsertNewChildElement( "triangles" );
     for ( auto f : mesh.topology.getValidFaces() )
     {
         auto vs = mesh.topology.getTriVerts( f );
         if ( mirrored )
             std::swap( vs[1], vs[2] );
-        auto triangle = triangles->InsertNewChildElement( "triangle" );
-        triangle->SetAttribute( "v1", vertRenumber( vs[0] ) );
-        triangle->SetAttribute( "v2", vertRenumber( vs[1] ) );
-        triangle->SetAttribute( "v3", vertRenumber( vs[2] ) );
+        fmt::format_to( out, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>\n", vertRenumber( vs[0] ), vertRenumber( vs[1] ), vertRenumber( vs[2] ) );
     }
-    model->InsertNewChildElement( "build" ); // empty in a non-root model file
-    doc.LinkEndChild( model );
-    return saveXml( doc, path );
+    res += "</triangles>";
+    return res;
 }
 
 static Expected<void> save2dModelFile( const std::filesystem::path& path, const Slices2D& slices )
@@ -258,7 +256,6 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     auto dir3d = dir / "3D";
     auto dirRels = dir / "_rels";
     auto dir3dRels = dir3d / "_rels";
-    auto dir3dObjects = dir3d / "Objects";
     auto dirMeta = dir / "Metadata";
     auto dirThumb = dir / "Thumbnails";
     if ( !std::filesystem::is_directory( dir2d, ec ) && !std::filesystem::create_directories( dir2d, ec ) )
@@ -268,8 +265,6 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     if ( !std::filesystem::is_directory( dirRels, ec ) && !std::filesystem::create_directories( dirRels, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
     if ( !std::filesystem::is_directory( dir3dRels, ec ) && !std::filesystem::create_directories( dir3dRels, ec ) )
-        return unexpected( systemToUtf8( ec.message() ) );
-    if ( params.fullMeshes && !std::filesystem::is_directory( dir3dObjects, ec ) && !std::filesystem::create_directories( dir3dObjects, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
     if ( params.image && !std::filesystem::is_directory( dirMeta, ec ) && !std::filesystem::create_directories( dirMeta, ec ) )
         return unexpected( systemToUtf8( ec.message() ) );
@@ -321,9 +316,6 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
     std::vector<std::string> uuids( params.meshes.size() );
     for ( int i = 0; i < uuids.size(); ++i )
         uuids[i] = generateUUID();
-    // the object ids of the mesh files differ from all ids of the root model file
-    const auto meshObjectId = [&] ( ObjId i ) { return int( i + 1 + 2 * params.meshes.size() ); };
-    const auto meshPath = [&] ( ObjId i ) { return "/3D/Objects/" + uuids[i] + ".model"; };
 
     // Thumbnails
     if ( params.meshImages )
@@ -341,7 +333,8 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         }
     }
 
-    // 2D
+    // 2D and the meshes for 3D
+    Vector<std::string, ObjId> meshTexts( params.fullMeshes ? params.meshes.size() : 0 );
     {
         // task_group_context cannot be combined with the progress callback, so the first
         // failed worker wins the hadError CAS and publishes its error; others see it and skip
@@ -354,8 +347,7 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             auto slices = prepareSlices( params.meshes[i], worldBoxes[i], params.zStep, params.decimateMaxError );
             auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices );
             if ( res && params.fullMeshes )
-                res = saveMeshModelFile( dir3dObjects / ( uuids[i] + ".model" ), params.meshes[i],
-                    params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min, meshObjectId( i ) );
+                meshTexts[i] = formatMesh( params.meshes[i], params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min );
             if ( !res )
             {
                 bool expected = false;
@@ -381,8 +373,6 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         model->SetAttribute( "xmlns:p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06" );
         model->SetAttribute( "unit", "millimeter" );
         model->SetAttribute( "xml:lang", "en-US" );
-        if ( params.fullMeshes )
-            model->SetAttribute( "requiredextensions", "p" );
         auto resources = model->InsertNewChildElement( "resources" );
         for ( ObjId i( 0 ); i < params.meshes.size(); ++i )
         {
@@ -412,55 +402,51 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             object->SetAttribute( "p:UUID", uuids[i].c_str() );
             if ( params.fullMeshes )
             {
-                auto component = object->InsertNewChildElement( "components" )->InsertNewChildElement( "component" );
-                component->SetAttribute( "objectid", meshObjectId( i ) );
-                component->SetAttribute( "p:path", meshPath( i ).c_str() );
-                component->SetAttribute( "p:UUID", generateUUID().c_str() );
+                const auto text = std::move( meshTexts[i] ); // to free it after copying in the document
+                object->InsertNewChildElement( "mesh" )->InsertNewText( text.c_str() );
+                continue;
             }
-            else
+            auto mesh = object->InsertNewChildElement( "mesh" );
+            auto vertices = mesh->InsertNewChildElement( "vertices" );
+            constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };
+            for ( auto ord : cOrder )
             {
-                auto mesh = object->InsertNewChildElement( "mesh" );
-                auto vertices = mesh->InsertNewChildElement( "vertices" );
-                constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };
-                for ( auto ord : cOrder )
-                {
-                    auto pos = worldBoxes[i].corner( Vector3b( bool( ord & 1 ), bool( ord & 2 ), bool( ord & 4 ) ) ) - worldBoxes[i].min;
-                    auto vert = vertices->InsertNewChildElement( "vertex" );
-                    tempStr = fmt::format( "{:.3f}",  pos.x );
-                    vert->SetAttribute( "x", tempStr.c_str() );
-                    tempStr = fmt::format( "{:.3f}",  pos.y );
-                    vert->SetAttribute( "y", tempStr.c_str() );
-                    tempStr = fmt::format( "{:.3f}",  pos.z );
-                    vert->SetAttribute( "z", tempStr.c_str() );
-                    vertices->LinkEndChild( vert );
-                }
-                mesh->LinkEndChild( vertices );
-                auto triangles = mesh->InsertNewChildElement( "triangles" );
-                constexpr ThreeVertIds cTris[12] = {
-                    {VertId( 0 ),VertId( 1 ),VertId( 2 )},
-                    {VertId( 0 ),VertId( 2 ),VertId( 3 )},
-                    {VertId( 4 ),VertId( 7 ),VertId( 6 )},
-                    {VertId( 4 ),VertId( 6 ),VertId( 5 )},
-                    {VertId( 0 ),VertId( 4 ),VertId( 5 )},
-                    {VertId( 0 ),VertId( 5 ),VertId( 1 )},
-                    {VertId( 1 ),VertId( 5 ),VertId( 6 )},
-                    {VertId( 1 ),VertId( 6 ),VertId( 2 )},
-                    {VertId( 2 ),VertId( 6 ),VertId( 7 )},
-                    {VertId( 2 ),VertId( 7 ),VertId( 3 )},
-                    {VertId( 3 ),VertId( 7 ),VertId( 4 )},
-                    {VertId( 3 ),VertId( 4 ),VertId( 0 )}
-                };
-                for ( const auto& triV : cTris )
-                {
-                    auto tri = triangles->InsertNewChildElement( "triangle" );
-                    tri->SetAttribute( "v1", int( triV[0] ) );
-                    tri->SetAttribute( "v2", int( triV[1] ) );
-                    tri->SetAttribute( "v3", int( triV[2] ) );
-                    triangles->LinkEndChild( tri );
-                }
-                mesh->LinkEndChild( triangles );
-                object->LinkEndChild( mesh );
+                auto pos = worldBoxes[i].corner( Vector3b( bool( ord & 1 ), bool( ord & 2 ), bool( ord & 4 ) ) ) - worldBoxes[i].min;
+                auto vert = vertices->InsertNewChildElement( "vertex" );
+                tempStr = fmt::format( "{:.3f}",  pos.x );
+                vert->SetAttribute( "x", tempStr.c_str() );
+                tempStr = fmt::format( "{:.3f}",  pos.y );
+                vert->SetAttribute( "y", tempStr.c_str() );
+                tempStr = fmt::format( "{:.3f}",  pos.z );
+                vert->SetAttribute( "z", tempStr.c_str() );
+                vertices->LinkEndChild( vert );
             }
+            mesh->LinkEndChild( vertices );
+            auto triangles = mesh->InsertNewChildElement( "triangles" );
+            constexpr ThreeVertIds cTris[12] = {
+                {VertId( 0 ),VertId( 1 ),VertId( 2 )},
+                {VertId( 0 ),VertId( 2 ),VertId( 3 )},
+                {VertId( 4 ),VertId( 7 ),VertId( 6 )},
+                {VertId( 4 ),VertId( 6 ),VertId( 5 )},
+                {VertId( 0 ),VertId( 4 ),VertId( 5 )},
+                {VertId( 0 ),VertId( 5 ),VertId( 1 )},
+                {VertId( 1 ),VertId( 5 ),VertId( 6 )},
+                {VertId( 1 ),VertId( 6 ),VertId( 2 )},
+                {VertId( 2 ),VertId( 6 ),VertId( 7 )},
+                {VertId( 2 ),VertId( 7 ),VertId( 3 )},
+                {VertId( 3 ),VertId( 7 ),VertId( 4 )},
+                {VertId( 3 ),VertId( 4 ),VertId( 0 )}
+            };
+            for ( const auto& triV : cTris )
+            {
+                auto tri = triangles->InsertNewChildElement( "triangle" );
+                tri->SetAttribute( "v1", int( triV[0] ) );
+                tri->SetAttribute( "v2", int( triV[1] ) );
+                tri->SetAttribute( "v3", int( triV[2] ) );
+                triangles->LinkEndChild( tri );
+            }
+            mesh->LinkEndChild( triangles );
+            object->LinkEndChild( mesh );
             resources->LinkEndChild( object );
         }
         model->LinkEndChild( resources );
@@ -546,15 +532,6 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             rel->SetAttribute( "Id", relId.c_str() );
             rel->SetAttribute( "Type", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" );
             rels->LinkEndChild( rel );
-
-            if ( params.fullMeshes )
-            {
-                rel = rels->InsertNewChildElement( "Relationship" );
-                rel->SetAttribute( "Target", meshPath( ObjId( i ) ).c_str() );
-                relId = "rel" + std::to_string( 2 * params.meshes.size() + i + 1 );
-                rel->SetAttribute( "Id", relId.c_str() );
-                rel->SetAttribute( "Type", "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" );
-            }
         }
         rels3d.LinkEndChild( rels );
         if ( auto res = saveXml( rels3d, dir3dRels / "3dmodel.model.rels" ); !res )

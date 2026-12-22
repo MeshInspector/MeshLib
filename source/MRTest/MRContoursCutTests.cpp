@@ -1592,14 +1592,18 @@ TEST( MRMesh, CutMeshEdgesOnOneLine )
         EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
-    const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) };
+    const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) }, otherCorner{ 2_v, Vector3f( 10, 10, 0 ) };
     const OneMeshContours atCorner{ { .intersections = { in( 2, 8 ), in( 3, 7 ) } },
-        { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), { 2_v, Vector3f( 10, 10, 0 ) } } } };
+        { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), otherCorner } } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
         check( atCorner, mode );
     // the edge from (1, 7) to (2, 8) twice, crossed by another contour
     check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
         { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
+
+    // edges along one line in a hole large enough for a sweep to plan its fill, which can sort them not as the mesh does
+    cutWithFourThreadsAndOne( square, { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
+        { .intersections = { corner, in( 1, 7 ), otherCorner } } }, { .forceFillMode = CutMeshParameters::ForceFill::All } );
 
     // two segments along one line from 3_v, crossed by another contour
     auto mesh = square;

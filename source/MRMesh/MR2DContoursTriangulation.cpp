@@ -383,6 +383,10 @@ struct SweepLineParams
     /// if set, the loops of 2 edges (a slit: one edge taken both ways) are swept too, otherwise skipped; shorter loops are always skipped
     bool allowTwoEdgeLoops{ false };
 
+    /// if set, the run fails where the predicates sort the edges of the loops around a vertex not as the input mesh does (as where a rounded point
+    /// is on a side of its face, or the loops cross), since its result would not fit the mesh
+    bool sameRings{ false };
+
     /// optional out per-face winding numbers
     Vector<int, FaceId>* outFaceWinding{ nullptr };
 
@@ -438,6 +442,8 @@ private:
     void initMeshBySegments_( const Vector<TwoVertIds>& segments );
     // two different loop edges join the same two vertices: coincident segments the sweep cannot order, so the run fails
     bool multipleEdge_{ false };
+    // with sameRings: the edges around a vertex are in another order than in the input mesh, so the run fails
+    bool differentRing_{ false };
     // merge same points on base mesh
     void mergeSamePoints_();
     void mergeSinglePare_( VertId unique, VertId same );
@@ -692,7 +698,7 @@ MeshTopology* SweepLineQueue::runTopology( IntersectionsMap* interMap )
 
 bool SweepLineQueue::findIntersections()
 {
-    if ( multipleEdge_ || predicatesFailed_() )
+    if ( multipleEdge_ || differentRing_ || predicatesFailed_() )
         return false;
     stage_ = Stage::Intersections;
     events_.clear();
@@ -1350,7 +1356,10 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
         findClosestCache_.push_back( e );
         findClosestCache_.push_back( n );
         findClosestCache_.push_back( p );
-        return findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )];
+        const auto res = findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )];
+        if ( params_.sameRings && res != p ) // in the input mesh, `e` is between `p` and `n`
+            differentRing_ = true;
+        return res;
     };
 
     auto addNewEdge = [&] ( EdgeId inE, int cId, int pId )
@@ -1956,7 +1965,7 @@ MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeL
     }
     // copy the boundary sub-topology from the mesh: shared vertices and slit edges arrive already shared
     SweepLineQueue triangulator( cacheImpl, mesh.topology, meshSpacePredicates( mesh, loops, normal, outPatchMap, &cacheImpl.pts2Buffer ), loops,
-        { .abortWhenIntersect = true, .outPatchMap = &outPatchMap } );
+        { .abortWhenIntersect = true, .sameRings = true, .outPatchMap = &outPatchMap } );
     return triangulator.runTopology();
 }
 
@@ -1972,7 +1981,7 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
     WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
     Vector<MonotoneChord> chords;
     SweepLineQueue triangulator( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
     if ( !triangulator.findIntersections() )
         return {};
     // passing findIntersections here means there is nothing to inject, so monotonation can run at
@@ -2177,7 +2186,7 @@ static std::optional<Vector<EdgePair>> findCrossingsImpl( const Mesh& mesh, cons
     WholeEdgeMap patchToInEdges;
     // abortWhenIntersect is not set, so the sweep finds all crossings, in the order of the sweep; their points are not injected in its edges
     SweepLineQueue sweep( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges } );
+        { .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges } );
     if ( !sweep.findIntersections() )
         return {};
     Vector<EdgePair> res;

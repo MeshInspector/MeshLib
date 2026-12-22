@@ -258,7 +258,7 @@ int main( int argc, char** argv )
     //  2. Avoid fastmcpp's initialize handler calling `proxy.list_all_resources/templates/prompts`,
     //     which each invoke our client factory and probe the backend — making `initialize` slow
     //     enough to trip `claude mcp list`'s health-check timeout when the backend is offline.
-    auto handler = [inner, transportPtr, &cfg]( const fastmcpp::Json& req ) -> fastmcpp::Json
+    auto handler = [inner, transportPtr, &cfg, &proxy]( const fastmcpp::Json& req ) -> fastmcpp::Json
     {
         const std::string method = req.is_object() ? req.value( "method", std::string{} ) : std::string{};
         if ( method == "initialize" )
@@ -347,6 +347,10 @@ int main( int argc, char** argv )
                 else
                     tools.push_back( t );
             }
+            // the proxy drops the annotations of the local tools as well
+            for ( auto& t : tools )
+                if ( const auto name = t.value( "name", std::string{} ); proxy.local_tools().has( name ) )
+                    t["annotations"] = *proxy.local_tools().get( name ).annotations();
         }
         return resp;
     };

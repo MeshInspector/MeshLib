@@ -153,7 +153,7 @@ void registerLocalTools( fastmcpp::ProxyApp& proxy, const Config& cfg )
                                     "Returns 'started', 'already running', 'failed: <reason>', or 'timeout: <reason>'." ),
         std::nullopt,
         std::vector<std::string>{}
-    ) );
+    ).set_annotations( { { "title", "Launch backend" }, { "destructiveHint", true } } ) ); // `args` may e.g. reset the settings or run a script
 
     proxy.local_tools().register_tool( fastmcpp::tools::Tool(
         std::string( "status" ),
@@ -167,7 +167,7 @@ void registerLocalTools( fastmcpp::ProxyApp& proxy, const Config& cfg )
         std::optional<std::string>( "Returns 'running' if the backend MCP server is reachable, 'not started' otherwise." ),
         std::nullopt,
         std::vector<std::string>{}
-    ) );
+    ).set_annotations( { { "title", "Backend status" }, { "readOnlyHint", true } } ) );
 }
 
 } // namespace MR::McpGateway

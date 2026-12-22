@@ -563,7 +563,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{}.addMemberOpt( "rootId", Schema::Number{} ),
         /*output_schema*/Schema::Array( entrySchema() ),
         /*func*/mcpSceneListObjectTree,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -589,7 +589,7 @@ MR_ON_INIT{
             .addMember( "stats",    Schema::Object{} )
             .addMember( "visualization", Schema::Object{} ),
         /*func*/mcpSceneGetObjectInfo,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -651,8 +651,7 @@ MR_ON_INIT{
             .addMemberOpt( "extension", Schema::String{} ),
         /*output_schema*/Schema::Object{}
             .addMemberOpt( "path", Schema::String{} ),
-        /*func*/mcpSceneGetObject,
-        /*readOnly*/true
+        /*func*/mcpSceneGetObject
     );
 
     server.addTool(
@@ -670,7 +669,8 @@ MR_ON_INIT{
             .addMemberOpt( "name",      Schema::String{} )
             .addMemberOpt( "parentId",  Schema::Number{} ),
         /*output_schema*/Schema::Object{}.addMember( "ids", Schema::Array( Schema::Number{} ) ),
-        /*func*/mcpSceneAddObject
+        /*func*/mcpSceneAddObject,
+        /*effect*/ToolEffect::NonDestructive
     );
 }; // MR_ON_INIT
 

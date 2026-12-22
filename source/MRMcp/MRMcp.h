@@ -134,6 +134,16 @@ namespace Schema
     };
 } // namespace Schema
 
+/// What a tool may do to the scene, the application and the files of the user.
+/// Clients get it as the `readOnlyHint` or `destructiveHint` annotation, so they may e.g. run read-only calls concurrently,
+/// or ask the user before a destructive one.
+enum class ToolEffect
+{
+    ReadOnly,       ///< changes nothing
+    NonDestructive, ///< changes something, but does not modify or delete the user's data
+    Destructive,    ///< may modify or delete the user's data, or start any action that does
+};
+
 /// Owns a HTTP MCP server (using the SSE protocol).
 class Server
 {
@@ -164,14 +174,13 @@ public:
     /// @param desc A human/ai-readable explanation of what the tool does.
     /// @param inputSchema Describes the arguments. Normally it should be `Schema::Object{}` with some fields added.
     /// @param outputSchema Describes the returned JSON.
-    /// @param readOnly The tool does not change the application's state; clients get it as the `readOnlyHint` annotation,
-    ///     so they may e.g. run such calls concurrently or approve them more easily.
+    /// @param effect Consider all arguments: e.g. a tool that can write its result to a given file is not read-only.
     /// Fails if the tool with this `id` already exists.
     /// Must be called early, before `setRunning(true)` is called for the first time, otherwise fails.
     /// Returns true on success. Asserts when returning false, so you don't have to check the return value.
     /// NOTE: Consult `docs/testing_mcp.md` for how to test your tool.
     MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
-        bool readOnly = false );
+        ToolEffect effect = ToolEffect::Destructive );
 
     [[nodiscard]] MRMCP_API const Params& getParams() const;
 

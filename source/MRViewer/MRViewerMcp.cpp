@@ -628,7 +628,8 @@ MR_ON_INIT{
             .addMemberOpt( "factor",    Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerFit
+        /*func*/mcpViewerFit,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -652,7 +653,8 @@ MR_ON_INIT{
             .addMemberOpt( "factor",     Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetupCamera
+        /*func*/mcpViewerSetupCamera,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -673,7 +675,8 @@ MR_ON_INIT{
             .addMemberOpt( "startPos",    Schema::Array( Schema::Number{} ) )
             .addMemberOpt( "scaling",     Schema::Array( Schema::Number{} ) ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetBackground
+        /*func*/mcpViewerSetBackground,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -695,7 +698,7 @@ MR_ON_INIT{
             .addMember( "zoom",         Schema::Number{} )
             .addMember( "viewAngle",    Schema::Number{} ),
         /*func*/mcpViewerGetCamera,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -720,8 +723,7 @@ MR_ON_INIT{
             .addMemberOpt( "path",   Schema::String{} )
             .addMember(    "width",  Schema::Number{} )
             .addMember(    "height", Schema::Number{} ),
-        /*func*/mcpViewerCaptureScreenshot,
-        /*readOnly*/true
+        /*func*/mcpViewerCaptureScreenshot
     );
 
     server.addTool(
@@ -823,7 +825,8 @@ MR_ON_INIT{
             .addMemberOpt( "scale",   Schema::Number{} )
             .addMemberOpt( "kinetic", Schema::Bool{} ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
-        /*func*/mcpViewerSendTouchpadEvent
+        /*func*/mcpViewerSendTouchpadEvent,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(

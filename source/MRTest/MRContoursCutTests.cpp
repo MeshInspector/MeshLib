@@ -1581,7 +1581,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
 
 // a contour starting at the point where another one crosses the diagonal only touches it for the search of crossings, but the cut orders
 // the two equal points on the diagonal by the contours, so in one order the contours cross in triangle 1_f and a path edge has the same hole
-// on both sides: every mode reports 1_f, and without force fill the holes get no faces
+// on both sides: every mode reports 1_f, and without force fill the holes are left without faces, also in the map
 TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
 {
     const auto square = makeSquareOfTwoTriangles();
@@ -1598,8 +1598,9 @@ TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
                 { .forceFillMode = mode } );
             EXPECT_EQ( cut.badFaces.count(), bad ? 1 : 0 );
             EXPECT_EQ( cut.badFaces.test( 1_f ), bad );
-            EXPECT_EQ( cut.new2Old.size(), cut.mesh.topology.faceSize() );
-            EXPECT_EQ( cut.mesh.topology.faceSize() == square.topology.faceSize(), bad && mode == CutMeshParameters::ForceFill::None );
+            const bool notFilled = bad && mode == CutMeshParameters::ForceFill::None;
+            EXPECT_EQ( cut.mesh.topology.numValidFaces() == 0, notFilled );
+            EXPECT_EQ( cut.new2Old.size(), ( notFilled ? square : cut.mesh ).topology.faceSize() );
         }
     }
 }

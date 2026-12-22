@@ -2028,21 +2028,24 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     auto& badFaces = res.fbsWithContourIntersections;
     badFaces |= badLoneFaces;
     badFaces.resize( mesh.topology.getValidFaces().size() );
-    const bool forceFill = params.forceFillMode != CutMeshParameters::ForceFill::None;
-    if ( !forceFill ) // before the holes get faces: with bad faces, the mesh and the maps are left without them
-    {
-        addBadFacesAfterCut( mesh.topology, preRes, badFaces );
-        if ( badFaces.any() )
-            return res;
-    }
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
     const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
+    const auto firstHoleFace = mesh.topology.faceSize();
     findCutHoles( mesh.topology, preRes, firstNewEdge, params, oneThread, holeRepresentativeEdges, oldFaces );
-    if ( forceFill && hasHoleOnBothSides( mesh.topology, preRes ) )
+    if ( hasHoleOnBothSides( mesh.topology, preRes ) )
         addBadFacesAfterCut( mesh.topology, preRes, badFaces );
+    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && badFaces.any() )
+    {
+        // leave the holes without faces; the ids of their faces cannot be taken back
+        for ( FaceId f( firstHoleFace ); f < mesh.topology.faceSize(); ++f )
+            mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
+        if ( params.new2OldMap )
+            params.new2OldMap->resize( firstHoleFace );
+        return res;
+    }
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

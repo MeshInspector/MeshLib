@@ -1338,12 +1338,14 @@ bool hasHoleOnBothSides( const MeshTopology& topology, const PreCutResult& preRe
     std::atomic<bool> res{ false };
     parallelForContourPieces( *preRes.offsets, [&] ( int c, int k0, int k1 )
     {
+        if ( res.load( std::memory_order_relaxed ) )
+            return;
         const auto& path = preRes.paths[c];
         const int first = ( *preRes.offsets )[c];
         k1 = std::min( k1, first + int( path.size() ) ); // the last intersection of a contour starts no path edge
         for ( int k = k0; k < k1; ++k )
             if ( preRes.oldEdgesInfo[k].left && topology.left( path[k - first] ) == topology.right( path[k - first] ) )
-                res = true;
+                return res.store( true, std::memory_order_relaxed );
     } );
     return res;
 }

@@ -1580,15 +1580,17 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
-// where edges leave a point along one line, the predicates of the sweep can sort them around it not as the mesh does:
-// the mesh stays valid, and the face is reported
+// where edges leave a point along one line, the cut sorts them around it as the predicates of the sweeps do, and where a sweep has another order
+// (as with its own grid for the fill of a large hole, or with the rounded point of a crossing), the mesh stays valid, and the face is reported
 TEST( MRMesh, CutMeshEdgesOnOneLine )
 {
     const auto square = makeSquareOfTwoTriangles();
     auto in = [] ( float x, float y ) { return OneMeshIntersection{ 1_f, Vector3f( x, y, 0 ) }; };
     auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
     {
-        EXPECT_TRUE( cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } ).badFaces.test( 1_f ) );
+        const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
+        EXPECT_TRUE( cut.badFaces.none() );
+        EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
     const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) }, otherCorner{ 2_v, Vector3f( 10, 10, 0 ) };
@@ -1596,13 +1598,13 @@ TEST( MRMesh, CutMeshEdgesOnOneLine )
         { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), otherCorner } } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
         check( atCorner, mode );
-    // the edge from (1, 7) to (2, 8) twice, in a hole large enough for the sweep to plan its fill
+    // the edge from (1, 7) to (2, 8) twice, crossed by another contour
     check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
         { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
-    // the same from 3_v between crossing contours that are not split
-    check( { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
-        { .intersections = { corner, in( 1, 7 ), otherCorner } } }, CutMeshParameters::ForceFill::All );
 
+    // crossing contours that are not split, in a hole large enough for a sweep to plan its fill
+    EXPECT_TRUE( cutWithFourThreadsAndOne( square, { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
+        { .intersections = { corner, in( 1, 7 ), otherCorner } } }, { .forceFillMode = CutMeshParameters::ForceFill::All } ).badFaces.test( 1_f ) );
     // two segments along one line from 3_v, crossed by another contour
     auto mesh = square;
     EXPECT_FALSE( cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } ).has_value() );

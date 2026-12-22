@@ -58,6 +58,8 @@ struct SweepLinePredicates
     // whether the predicates met points they cannot tell apart, after which their answers are arbitrary (empty if they cannot fail);
     // findIntersections and makeMonotone check it after every event, the former also before the first one, and then stop with a failure
     std::function<bool()> failed;
+    // whether the vertices of the loops get their ids in the order of the ids in the mesh, which then break the ties in the same way
+    bool meshOrder{ false };
 };
 
 // the integer points of the sweep: those of the input vertices, and those of the crossings rounded to the grid
@@ -197,7 +199,7 @@ int dominantAxis( const Vector3f& normal )
 
 // the two axes kept by the projection along the axis most aligned with `normal`, ordered so that the 2D ccw
 // of the projection equals the 3D orientation around +normal (swapped when normal points the other way)
-static Vector2i projectionAxes( const Vector3f& normal )
+Vector2i projectionAxes( const Vector3f& normal )
 {
     const int dropAx = dominantAxis( normal );
     const Vector2i axes( ( dropAx + 1 ) % 3, ( dropAx + 2 ) % 3 );
@@ -212,7 +214,7 @@ static Vector2i projectionAxes( const Vector3f& normal )
 // `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
     SweepPoints* pts2, // storage for the dominant-axis projection that drives every predicate
-    std::function<Vector3d( VertId )> pointOf = {} )
+    std::function<Vector3d( VertId )> pointOf = {}, bool meshOrder = false )
 {
     auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
     {
@@ -234,6 +236,7 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
     auto toInt = getToIntConverter( box );
 
     SweepLinePredicates p;
+    p.meshOrder = meshOrder;
     setPts2Predicates( p, pts2 );
     p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
     {
@@ -1323,6 +1326,25 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
     tp_.vertReserve( numLoopEdges );
     tp_.edgeReserve( 2 * numLoopEdges );
 
+    auto isSwept = [&] ( const EdgeLoop& loop ) { return loop.size() >= ( params_.allowTwoEdgeLoops ? 2 : 3 ); };
+    Vector<VertId, VertId> inVerts; // with meshOrder: the mesh vertices of the loops, sorted
+    if ( predicates_.meshOrder )
+    {
+        for ( const auto& loop : loops )
+            if ( isSwept( loop ) )
+                for ( EdgeId e : loop )
+                    inVerts.push_back( inTp.org( e ) );
+        std::sort( inVerts.begin(), inVerts.end() );
+        inVerts.resize( std::unique( inVerts.begin(), inVerts.end() ) - inVerts.begin() );
+        tp_.vertResize( inVerts.size() );
+    }
+    auto addVert = [&] ( VertId inV, int cId, int pId )
+    {
+        const VertId v = predicates_.meshOrder ? VertId( std::lower_bound( inVerts.begin(), inVerts.end(), inV ) - inVerts.begin() ) : tp_.addVertId();
+        predicates_.addInputPoint( v, cId, pId );
+        return v;
+    };
+
     // a fresh dest vertex has exactly one mapped edge in its ring - the one just created - so the next
     // loop edge can skip the search below, unless it backtracks along the same undirected edge, which is
     // a re-traversal the dest search cannot see (orgRing0 skips the edge itself)
@@ -1400,8 +1422,7 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
             else
             {
                 // no ring edges at all
-                orgP = tp_.addVertId();
-                predicates_.addInputPoint( orgP, cId, pId );
+                orgP = addVert( inTp.org( inE ), cId, pId );
                 newPE = tp_.makeEdge();
                 tp_.setOrg( newPE, orgP );
             }
@@ -1431,9 +1452,8 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
             }
             else
             {
-                destP = tp_.addVertId();
                 // `pId + 1` can never reach `size` because loops are closed and we will always be in previous "if" block
-                predicates_.addInputPoint( destP, cId, pId + 1 );
+                destP = addVert( inTp.dest( inE ), cId, pId + 1 );
                 tp_.setOrg( newPE.sym(), destP );
                 prevFreshPE = newPE.sym();
                 prevInUE = inE.undirected();
@@ -1467,11 +1487,13 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
     for ( int loopId = 0; loopId < int( loops.size() ); ++loopId )
     {
         const auto& loop = loops[loopId];
-        if ( loop.size() < ( params_.allowTwoEdgeLoops ? 2 : 3 ) )
+        if ( !isSwept( loop ) )
             continue;
         for ( int lId = 0; lId < loop.size() && !multipleEdge_; ++lId )
             addNewEdge( loop[lId], loopId, lId );
     }
+    if ( multipleEdge_ )
+        return; // not all vertices have points
 
     // the sweep indexes windingInfo_ by every edge; those without an explicit modifier keep the sentinel
     windingInfo_.resize( tp_.undirectedEdgeSize() );
@@ -2020,7 +2042,7 @@ std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& 
 {
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf, true );
     } );
 }
 
@@ -2214,7 +2236,7 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
 {
     return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf, true );
     } );
 }
 

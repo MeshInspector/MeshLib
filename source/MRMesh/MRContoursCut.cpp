@@ -7,6 +7,7 @@
 #include "MRMeshDelone.h"
 #include "MR2DContoursTriangulation.h"
 #include "MRCutTrianglePredicates.h"
+#include "MRPrecisePredicates2.h"
 #include "MRRingIterator.h"
 #include "MRMeshFillHole.h"
 #include "MRTimer.h"
@@ -164,6 +165,8 @@ bool isNewPathEdge( const OneMeshContourView& contour, int i )
 bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, EdgeId e,
     const EdgeIntersectionData& l, const EdgeIntersectionData& r );
 
+Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
+
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
 {
     MR_TIMER;
@@ -232,6 +235,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     for ( const auto& [f, edges] : vertFaces )
         topology.setLeft( edges[0], {} );
 
+    const VertId firstNewVert( topology.vertSize() );
     // the contour and intersection at the other end of every path edge spliced at a mesh vertex, by the path edge from the vertex
     HashMap<EdgeId, std::pair<int, int>> spliceEnds;
     std::optional<CutTrianglePredicates> preds; // made on the first exact comparison, which Boolean contours never need
@@ -275,9 +279,26 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        const auto& pv = mesh.points[v];
-        const auto normal = cross( mesh.points[fv[( k + 1 ) % 3]] - pv, mesh.points[fv[( k + 2 ) % 3]] - pv );
-        const auto p = contours.intersection( c, i ).coordinate - pv;
+        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), which must sort the path edges around v in the same way:
+        // on the grid of the box of the face, which has all the loops of its holes, and with ids in the order that the new vertices get theirs
+        Box3d box;
+        for ( auto u : fv )
+            box.include( Vector3d( mesh.points[u] ) );
+        const auto toInt = getToIntConverter( box );
+        const auto axes = PlanarTriangulation::projectionAxes( cornersNormal( mesh, fv ) );
+        auto sweepPoint = [&] ( VertId u, const Vector3f& p )
+        {
+            const auto q = toInt( Vector3d( p ) );
+            return PreciseVertCoords2{ u, { q[axes.x], q[axes.y] } };
+        };
+        auto endOf = [&] ( int pc, int pi )
+        {
+            const auto& in = contours.intersection( pc, pi );
+            if ( const auto u = in.vert() )
+                return sweepPoint( u, mesh.points[u] );
+            const bool isFirst = contours[pc].closed && pi + 1 == contours[pc].intersections.size();
+            return sweepPoint( firstNewVert + contours.offsets[pc] + ( isFirst ? 0 : pi ), in.coordinate );
+        };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
         {
@@ -293,7 +314,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
                 else
                 {
                     const auto [yc, yi] = spliceEnds.at( y );
-                    if ( !( dot( cross( contours.intersection( yc, yi ).coordinate - pv, p ), normal ) > 0 ) )
+                    if ( !ccw( { sweepPoint( v, mesh.points[v] ), endOf( yc, yi ), endOf( c, i ) } ) )
                         break;
                 }
                 x = y;

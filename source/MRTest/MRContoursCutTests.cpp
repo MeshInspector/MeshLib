@@ -964,7 +964,7 @@ void withThreads( int n, F&& f )
 }
 
 // cuts the mesh with four threads and with one thread (which finds and fills the holes one after another), with the map of edges and,
-// if facesMap, of faces; expects valid and equal meshes and maps, and returns the cut with four threads
+// if facesMap, of faces; expects valid and equal meshes, maps, bad faces and paths, and returns the cut with four threads
 CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& contours, CutMeshParameters params, bool facesMap = true )
 {
     CutWithMaps cuts[2];
@@ -1717,8 +1717,11 @@ TEST( MRMesh, CutMeshIdsFollowContours )
         for ( int i = 0; i < numCopies; ++i )
         {
             const VertId v0( mesh.topology.vertSize() );
-            mesh.addMesh( squares );
-            squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
+            for ( int j = 0; j < 4; ++j ) // only the first one is cut: many more edges than intersections, as in most cuts
+            {
+                mesh.addMesh( squares );
+                squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
+            }
             auto atVert = [&] ( int v ) { return OneMeshIntersection( v0 + v, mesh.points[v0 + v] ); };
             auto onEdge = [&] ( int a, int b, float t ) { return onSide( mesh, v0 + a, v0 + b, t ); };
             // in the face to the left of edge ab, near a
@@ -1748,13 +1751,6 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                     onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true } } )
                 contours.push_back( contour );
         }
-        // many more edges than intersections, as in most cuts
-        for ( int i = 0; i < 3 * numCopies; ++i )
-        {
-            mesh.addMesh( squares );
-            squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
-        }
-
         EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
         const auto& topology = cut.mesh.topology;

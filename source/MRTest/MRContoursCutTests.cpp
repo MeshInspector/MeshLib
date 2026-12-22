@@ -1751,8 +1751,8 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
     }
 }
 
-// the ids of the new path edges and vertices follow the contours, in a small cut and in one large enough for several threads; in every copy
-// of the squares, the contours where some intersections make no new edge or vertex go before the others, whose ids a wrong count would shift
+// the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads;
+// the contours where some intersections make no new edge or vertex go first, so a wrong count there shifts the ids of all later contours
 TEST( MRMesh, CutMeshIdsFollowContours )
 {
     for ( int numCopies : { 1, 20 } )

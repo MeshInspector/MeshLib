@@ -51,8 +51,8 @@ jobs:
 
       - uses: ./.github/actions/locate-visual-studio
 
-      - name: Read the repository's vcpkg baseline
-        id: baseline
+      - name: Read the vcpkg baseline and MSVC toolset version
+        id: versions
         shell: bash
         run: |
           ref=$(jq -er '.configuration["default-registry"].baseline' thirdparty/vcpkg/vcpkg.json)
@@ -60,20 +60,28 @@ jobs:
           [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
+          if vs=$(cygpath -u "$VC_PATH") &&
+             raw=$(cat "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt") &&
+             [[ "$raw" =~ ^[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+            echo "prefix=msvc-iterator-abi-$ref-${BASH_REMATCH[1]}-" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Cannot determine MSVC toolset version. Skipping dependency cache."
+          fi
+
       - uses: actions/checkout@v7
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.ref }}
+          ref: ${{ steps.versions.outputs.ref }}
           path: vcpkg
           persist-credentials: false
 
       - uses: actions/cache/restore@v5
         id: packages
+        if: steps.versions.outputs.prefix != ''
         with:
           path: vcpkg-cache
-          key: msvc-iterator-abi-${{ steps.baseline.outputs.ref }}-${{ hashFiles('.github/workflows/msvc-iterator-abi.yml') }}
-          restore-keys: |
-            msvc-iterator-abi-${{ steps.baseline.outputs.ref }}-
+          key: ${{ steps.versions.outputs.prefix }}${{ hashFiles('.github/workflows/msvc-iterator-abi.yml') }}
+          restore-keys: ${{ steps.versions.outputs.prefix }}
 
       # Use the stock triplet and only MRMesh dependencies. The Windows PCH includes gtest.
       - name: Install x64-windows dependencies
@@ -88,7 +96,7 @@ jobs:
 
       # Keep dependencies even if the source or consumer fails to build.
       - uses: actions/cache/save@v5
-        if: steps.packages.outputs.cache-hit != 'true'
+        if: steps.versions.outputs.prefix != '' && steps.packages.outputs.cache-hit != 'true'
         with:
           path: vcpkg-cache
           key: ${{ steps.packages.outputs.cache-primary-key }}

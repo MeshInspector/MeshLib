@@ -54,7 +54,7 @@ struct CutMeshParameters
     /// \note Bad faces here mean faces where contours have intersections and cannot be cut and filled in a good way
     enum class ForceFill
     {
-        None, ///< if bad faces occur, nothing is filled, and the mesh can get unused face ids without entries in \ref CutMeshParameters::new2OldMap
+        None, ///< if bad faces occur, nothing is filled, and the mesh can get unused face ids
         All,  ///< bad faces are filled too, but their triangulation can be bad (may have self-intersections or tunnels)
         /// as All, but the contours are first split where they cross in bad faces (see \ref CutMeshResult::resultCut), found on the exact
         /// predicates consistent with the boolean with sortData, or on the float coordinates of the contours otherwise, whose rounding

@@ -982,6 +982,7 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
     EXPECT_TRUE( a.mesh.topology.edgePerFace() == b.mesh.topology.edgePerFace() && a.mesh.topology.edgePerVertex() == b.mesh.topology.edgePerVertex() );
     EXPECT_TRUE( a.new2Old == b.new2Old );
     EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
+    EXPECT_TRUE( a.badFaces == b.badFaces && a.badFaces.size() == b.badFaces.size() );
     return std::move( cuts[0] );
 }
 
@@ -1581,7 +1582,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
 
 // a contour starting at the point where another one crosses the diagonal only touches it for the search of crossings, but the cut orders
 // the two equal points on the diagonal by the contours, so in one order the contours cross in triangle 1_f and a path edge has the same hole
-// on both sides: every mode reports 1_f, and without force fill the holes are left without faces, also in the map
+// on both sides: every mode reports 1_f, and without force fill the holes are left without faces
 TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
 {
     const auto square = makeSquareOfTwoTriangles();
@@ -1591,16 +1592,18 @@ TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
     const OneMeshContour start{ .intersections = { onSquareSide( square, 0_v, 2_v, common ), onSquareSide( square, 0_v, 3_v, Vector3f( 0, 8, 0 ) ) } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
     {
-        for ( bool bad : { false, true } )
+        for ( auto part : { CutMeshParameters::FillPart::Both, CutMeshParameters::FillPart::Left, CutMeshParameters::FillPart::Right } )
         {
-            SCOPED_TRACE( testing::Message() << "mode " << int( mode ) << ", bad " << bad );
-            const auto cut = cutWithFourThreadsAndOne( square, bad ? OneMeshContours{ start, through } : OneMeshContours{ through, start },
-                { .forceFillMode = mode } );
-            EXPECT_EQ( cut.badFaces.count(), bad ? 1 : 0 );
-            EXPECT_EQ( cut.badFaces.test( 1_f ), bad );
-            const bool notFilled = bad && mode == CutMeshParameters::ForceFill::None;
-            EXPECT_EQ( cut.mesh.topology.numValidFaces() == 0, notFilled );
-            EXPECT_EQ( cut.new2Old.size(), ( notFilled ? square : cut.mesh ).topology.faceSize() );
+            for ( bool bad : { false, true } )
+            {
+                SCOPED_TRACE( testing::Message() << "mode " << int( mode ) << ", part " << int( part ) << ", bad " << bad );
+                const auto cut = cutWithFourThreadsAndOne( square, bad ? OneMeshContours{ start, through } : OneMeshContours{ through, start },
+                    { .fillPart = part, .forceFillMode = mode } );
+                EXPECT_EQ( cut.badFaces.count(), bad ? 1 : 0 );
+                EXPECT_EQ( cut.badFaces.test( 1_f ), bad );
+                EXPECT_EQ( cut.new2Old.size(), cut.mesh.topology.faceSize() );
+                EXPECT_EQ( cut.mesh.topology.numValidFaces() == 0, bad && mode == CutMeshParameters::ForceFill::None );
+            }
         }
     }
 }

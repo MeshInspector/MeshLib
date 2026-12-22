@@ -179,16 +179,27 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     const auto& offsets = contours.offsets;
     const auto& inters = contours.intersections;
 
-    // the intersections on old edges go to buckets of edges with neighbor ids, about one bucket per intersection:
+    // a small cut goes on this thread: a few intersections are not worth the tasks, and this thread then has the records of the cut edges
+    // in its cache for cutOneEdge
+    const bool inParallel = inters.size() >= 512;
+    auto forContourPieces = [&] ( const auto& f )
+    {
+        if ( inParallel )
+            return parallelForContourPieces( offsets, f );
+        for ( int c = 0; c < contours.size(); ++c )
+            f( c, offsets[c], offsets[c + 1] );
+    };
+
+    // the intersections on old edges go to buckets of edges with neighbor ids, about one bucket per intersection, or one for a small cut:
     // they are counted with the old faces, placed with the new vertices, and then every bucket is sorted on its own
-    const int bucketShift = std::bit_width( topology.undirectedEdgeSize() / ( inters.size() + 1 ) );
+    const int bucketShift = std::bit_width( topology.undirectedEdgeSize() / ( inParallel ? inters.size() + 1 : 1 ) );
     auto bucketOf = [bucketShift] ( EdgeId e ) { return int( e.undirected() ) >> bucketShift; };
     Vector<std::atomic<int>> buckets( ( topology.undirectedEdgeSize() >> bucketShift ) + 1 );
 
     // find the old face of every path edge before the topology changes
     BitSet atVerts( contours.size() ); // the contours with mesh vertices
     std::atomic<bool> noOldFace{ false };
-    parallelForContourPieces( offsets, [&] ( int c, int k0, int k1 )
+    forContourPieces( [&] ( int c, int k0, int k1 )
     {
         const int last = offsets[c + 1] - 1;
         // the last intersection of a closed contour is the first one, and a contour of one intersection is skipped
@@ -336,7 +347,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         const int n = int( contour.intersections.size() );
         if ( n < 2 )
             continue;
-        res.paths[c].resize( n - 1 );
+        resizeNoInit( res.paths[c], n - 1 ); // every element is written below
         int newEdges = n - 1;
         int newVerts = n - int( contour.closed ); // the last intersection of a closed contour is the first one
         if ( atVerts.test( c ) )
@@ -351,14 +362,17 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         next.edge += 2 * newEdges;
         next.vert += newVerts;
     }
-    topology.stopUpdatingValids(); // of the vertices, all new ones are valid
+    topology.stopUpdatingValids(); // the threads below would write the same valid bits and counters; all new vertices are valid
     std::ignore = topology.makeEdges( int( next.edge - oldEdgesSize ) / 2 );
     topology.vertResize( next.vert );
     if ( mesh.points.size() < topology.vertSize() )
         mesh.points.resizeNoInit( topology.vertSize() );
     int numEdgeInters = 0;
     for ( auto& b : buckets )
-        b = numEdgeInters += b; // the end of the bucket
+    {
+        numEdgeInters += b.load( std::memory_order_relaxed );
+        b.store( numEdgeInters, std::memory_order_relaxed ); // the end of the bucket
+    }
     res.edgeInters.resize( numEdgeInters );
 
     // places new vertex v of intersection i of contour c between the path edges to and from it
@@ -370,7 +384,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         if ( in && out )
             topology.splice( in, out );
         if ( const auto e = inter.edge() )
-            res.edgeInters[--buckets[bucketOf( e )]] = EdgeIntersectionData{
+            res.edgeInters[buckets[bucketOf( e )].fetch_sub( 1, std::memory_order_relaxed ) - 1] = EdgeIntersectionData{
                 .oldEdge = e.undirected(),
                 .interOnEdge = IntersectionData{ContourId( c ),IntersectionId( i )},
                 .newVert = v,
@@ -428,7 +442,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     }
 
     // the other contours touch only their new edges and vertices, and every vertex only its own ends of two edges, so they go in parallel
-    parallelForContourPieces( offsets, [&] ( int c, int k0, int k1 )
+    forContourPieces( [&] ( int c, int k0, int k1 )
     {
         auto& path = res.paths[c];
         const int numEdges = int( path.size() );
@@ -448,7 +462,8 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     } );
     topology.resumeUpdatingValids();
 
-    // group the intersections by edge, each group in the order along the edge
+    // group the intersections by edge, each group in the order along the edge;
+    // the order in a bucket before the sort depends on the threads, so the comparison must be a strict total order
     ParallelFor( buckets, [&] ( size_t b )
     {
         const int bucketEnd = b + 1 < buckets.size() ? int( buckets[b + 1] ) : numEdgeInters;

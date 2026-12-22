@@ -220,9 +220,7 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
     const auto ue = queue_[path.child].uedgeId();
     if ( !validInQueue_.uncheckedTest( ue ) )
         return;
-    // lambdas instead of loops over braced lists in the prefetch functions: MSVC 14.52 (VS 2026) executes only the first element
-    // of such a loop if its body contains nothing but loads and prefetches (14.44 of VS 2022 executes all of them)
-    const auto prefetchEnd = [&]( EdgeId e )
+    for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
     {
         topology.prefetchEdge( topology.next( e ).undirected() );
         topology.prefetchEdge( topology.prev( e ).undirected() );
@@ -234,9 +232,7 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
             topology.prefetchVert( v );
         if ( auto f = topology.left( e ) )
             topology.prefetchFace( f );
-    };
-    prefetchEnd( ue );
-    prefetchEnd( EdgeId( ue ).sym() );
+    }
     MR_PREFETCH( &outdated_.bits()[ size_t( ue ) / BitSet::bits_per_block ] );
 }
 
@@ -253,13 +249,11 @@ void MeshDecimator::prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const
     topology.prefetchEdge( topology.next( b.sym() ).undirected() );
 
     // two more edges are deleted with the collapsed one, and their flags are reset
-    const auto prefetchFlags = [&]( EdgeId x )
+    for ( EdgeId x : { a, b } )
     {
         MR_PREFETCH( &validInQueue_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
         MR_PREFETCH( &outdated_.bits()[ size_t( x.undirected() ) / BitSet::bits_per_block ] );
-    };
-    prefetchFlags( a );
-    prefetchFlags( b );
+    }
 
     // the rings of the opposite vertices lose one edge each
     if ( vl )
@@ -268,15 +262,9 @@ void MeshDecimator::prefetchCollapse_( EdgeId e, VertId vl, VertId vr ) const
         topology.prefetchVert( vr );
 
     // the faces sharing an edge with the deleted faces get two edges merged in one
-    const auto prefetchLeft = [&]( EdgeId x )
-    {
+    for ( EdgeId x : { topology.next( e ), topology.prev( e ).sym(), a, b.sym() } )
         if ( auto f = topology.left( x ) )
             topology.prefetchFace( f );
-    };
-    prefetchLeft( topology.next( e ) );
-    prefetchLeft( topology.prev( e ).sym() );
-    prefetchLeft( a );
-    prefetchLeft( b.sym() );
 }
 
 void MeshDecimator::prefetchRings_( EdgeId e ) const
@@ -284,8 +272,6 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     // canCollapse_ passes each ring edge by edge, where every step waits for the record of the previous edge;
     // here both rings are passed in both directions at once, so that the cache misses of four walks overlap
     const auto & topology = mesh_.topology;
-    // a lambda instead of a loop over a braced list, see the comment in prefetchNextTops_
-    const auto prefetchDest = [&]( EdgeId x ) { MR_PREFETCH( &mesh_.points[topology.dest( x )] ); };
     EdgeId n0 = e, p0 = e, n1 = e.sym(), p1 = e.sym();
     for ( int i = 0; i < 3; ++i ) // enough for the rings of 6 edges
     {
@@ -293,10 +279,8 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
         p0 = topology.prev( p0 );
         n1 = topology.next( n1 );
         p1 = topology.prev( p1 );
-        prefetchDest( n0 );
-        prefetchDest( p0 );
-        prefetchDest( n1 );
-        prefetchDest( p1 );
+        for ( EdgeId x : { n0, p0, n1, p1 } )
+            MR_PREFETCH( &mesh_.points[topology.dest( x )] );
     }
 }
 

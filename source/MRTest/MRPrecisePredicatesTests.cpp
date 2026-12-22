@@ -981,6 +981,13 @@ TEST( MRMesh, sosInSphere )
     // the query point coincides with a triangle point (distinct ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 4,0,3 ), vc( 2_v, 0,3,4 ), vc( 3_v, 3,4,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, 3,4,0 ), vc( 2_v, 4,0,3 ), vc( 1_v, 0,3,4 ), vc( 0_v, 3,4,0 ) }, 25 ), Out );
+    // a triangle point whose perturbation alone keeps the query on the sphere comes first, and the query is level with
+    // the center in z: the products of its perturbation and the next one decide
+    EXPECT_EQ( inSphere( { vc( 1_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 2_v, -1,-1,1 ), vc( 3_v, 0,0,0 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 2_v, 0,0,0 ), vc( 0_v, -1,-1,-1 ), vc( 3_v, -1,-1,1 ), vc( 1_v, 0,0,0 ) }, 2 ), In );
+    // the same, not level with the center in z: the first-order term of the next point decides
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, -1,-1,-1 ), vc( 2_v, -1,-1,0 ), vc( 3_v, -1,-1,-1 ) }, 2 ), Out );
+    EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 2_v, -1,-1,-1 ), vc( 3_v, -1,-1,0 ), vc( 1_v, -1,-1,-1 ) }, 2 ), In );
 
     // the first derivative vanishes for the smallest-id point: query coplanar with the center and two others
     EXPECT_EQ( inSphere( { vc( 0_v, -5,0,0 ), vc( 1_v, -4,-3,0 ), vc( 2_v, -4,0,-3 ), vc( 3_v, 4,0,3 ) }, 25 ), Out );
@@ -993,8 +1000,8 @@ TEST( MRMesh, sosInSphere )
     EXPECT_EQ( inSphere( { vc( 0_v, -2,1,1 ), vc( 1_v, 2,-1,-1 ), vc( 2_v, 1,1,-2 ), vc( 3_v, -1,-1,2 ) }, 9 ), In );
     EXPECT_EQ( inSphere( { vc( 3_v, -2,1,1 ), vc( 2_v, 2,-1,-1 ), vc( 1_v, 1,1,-2 ), vc( 0_v, -1,-1,2 ) }, 9 ), Out );
 
-    // rSq exactly equal to the squared circumradius in the plane z = 0: any perturbation
-    // enlarges the circumradius, so the perturbed sphere does not exist
+    // rSq exactly equal to the squared circumradius in the plane z = 0: the leading perturbation lifts (3,4,0), the triangle point of
+    // the smallest id, out of the plane and enlarges the circumradius, so the perturbed sphere does not exist (lifting (5,0,0) shrinks it)
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), InSphereResult::NoSphere );
 
     // no tie: same answers as the plain overload (rSq = 4 > squared circumradius 2)
@@ -1069,8 +1076,8 @@ TEST( MRMesh, sosInSphereDegenerate )
     EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 0_v, 4,0,0 ), vc( 1_v, 0,3,0 ) }, 25 ), In );
     EXPECT_EQ( inSphere( { vc( 0_v, 0,0,0 ), vc( 1_v, 0,0,0 ), vc( 2_v, 0,0,5 ), vc( 3_v, 0,3,0 ) }, 25 ), NoS ); // V along z: 4*rSq*(Vx^2+Vy^2) = 0 < |V|^4
 
-    // rSq exactly equal to the squared circumradius: the perturbation decides the existence;
-    // in the plane z = 0 any perturbation lifts a vertex and enlarges the circumradius
+    // rSq exactly equal to the squared circumradius: the perturbation decides the existence; in the plane z = 0 its leading
+    // part lifts the triangle point of the smallest id, which here enlarges the circumradius (in the right triangle for any ids)
     EXPECT_EQ( inSphere( { vc( 0_v, 5,0,0 ), vc( 1_v, 0,5,0 ), vc( 2_v, -5,0,0 ), vc( 3_v, 0,0,0 ) }, 25 ), NoS ); // even for the center point
     EXPECT_EQ( inSphere( { vc( 0_v, 3,4,0 ), vc( 1_v, 5,0,0 ), vc( 2_v, 0,-5,0 ), vc( 3_v, -3,-4,0 ) }, 25 ), NoS );
 
@@ -1112,6 +1119,14 @@ TEST( MRMesh, sosInSphereHighDegree )
 
     // the leading term of E has degree 65664 = 4 * 128^2 + 128
     EXPECT_EQ( inSphere( { vc( 3_v, 0,0,0 ), vc( 2_v, 0,0,0 ), vc( 1_v, -1,0,-1 ), vc( 0_v, -1,-1,0 ) }, 1 ), InSphereResult::Outside );
+}
+
+TEST( MRMesh, sosInSphereLowDegreeTie )
+{
+    // the slowest of 400'000 random calls on small grids when all terms up to cMaxEpsDeg are expanded (about 6'000 in E and 20'000 in G);
+    // the leading terms of A^2 W and E t^2 cancel at degree 6, and G decides at a low degree
+    auto vc = []( VertId id, int x, int y, int z ) { return PreciseVertCoords{ id, Vector3i{ x, y, z } }; };
+    EXPECT_EQ( inSphere( { vc( 0_v, -1,1,1 ), vc( 2_v, 0,0,-1 ), vc( 1_v, -1,1,1 ), vc( 3_v, 0,-1,0 ) }, 9 ), InSphereResult::Inside );
 }
 
 TEST( MRMesh, segmentIntersectionOrder2Scale )
@@ -1585,10 +1600,30 @@ TEST( MRMesh, segmentIntersectionOrder3c )
         PreciseVertCoords{  2_v, Vector3i( 1, 1,-1 ) }, PreciseVertCoords{  4_v, Vector3i(-1, 0, 1 ) }, PreciseVertCoords{ 14_v, Vector3i( 0, 0, 0 ) } }, false );
 }
 
+TEST( MRMesh, segmentIntersectionOrder3MaxDegree )
+{
+    // the leading term of nom has degree 16121196 = 27^5 + 3*27^4 + 9*27^3 + 27^2 + 3*27 + 9 = cMaxPolyDTriTri,
+    // the largest one found in random degenerate inputs; the terms of lower degrees do not decide the order
+    const std::array<PreciseVertCoords, 8> vs =
+    {
+        // s:
+        PreciseVertCoords{ 1_v, Vector3i( 0, 1, 0 ) }, PreciseVertCoords{ 6_v, Vector3i( 0, 1, 1 ) },
+        // ta:
+        PreciseVertCoords{ 2_v, Vector3i( 0, 1, 1 ) }, PreciseVertCoords{ 7_v, Vector3i( 0, 1, 1 ) }, PreciseVertCoords{ 0_v, Vector3i( 0, 0, 1 ) },
+        // tb:
+        PreciseVertCoords{ 5_v, Vector3i( 0, 1, 1 ) }, PreciseVertCoords{ 3_v, Vector3i( 0, 0, 1 ) }, PreciseVertCoords{ 4_v, Vector3i( 0, 1, 0 ) }
+    };
+    ASSERT_TRUE( doTriangleSegmentIntersect( { vs[2], vs[3], vs[4], vs[0], vs[1] } ) );
+    ASSERT_TRUE( doTriangleSegmentIntersect( { vs[5], vs[6], vs[7], vs[0], vs[1] } ) );
+    EXPECT_FALSE( segmentIntersectionOrder( vs ) );
+    EXPECT_TRUE(  segmentIntersectionOrder( { vs[0], vs[1], vs[5], vs[6], vs[7], vs[2], vs[3], vs[4] } ) ); // ta and tb swapped
+    EXPECT_TRUE(  segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5], vs[6], vs[7] } ) ); // s reversed
+}
+
 TEST( MRMesh, signOfProductsDiff )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P onePlusX( 1, 1, 1 );
     const P oneMinusX( 1, 1, -1 );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
@@ -1609,7 +1644,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 {
     using P = SparsePolynomial<std::int64_t, int, 1000>;
     using S = SignedProduct<P, P>;
-    const P one( std::vector<P::Term>{ { 0, 1 } } );
+    const P one( Vector<P::Term>{ { 0, 1 } } );
     const P a( 1, 1, 1, 2, 1 ); // 1 + x + x^2
     const P b( 1, 1, 2, 2, 3 ); // 1 + 2x + 3x^2 = the first three terms of a*a
     const P c( 0, 3, 2 ); // 2x^3, the next term of a*a
@@ -1636,7 +1671,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // factors with different coefficient types, multiplied in different types: the other branches of the multiplication
     using Q = SparsePolynomial<FastInt128, int, 1000>;
-    const Q qOne( std::vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
+    const Q qOne( Vector<Q::Term>{ { 0, FastInt128( 1 ) } } );
     const Q qa( FastInt128( 1 ), 1, FastInt128( 1 ), 2, FastInt128( 1 ) );
     const Q qb( FastInt128( 1 ), 1, FastInt128( 2 ), 2, FastInt128( 3 ) );
     const Q qc( FastInt128( 0 ), 3, FastInt128( 2 ) );
@@ -1650,7 +1685,7 @@ TEST( MRMesh, lowestTermOfSumOfProducts )
 
     // `from` takes no part in deducing the type of degrees, so an int works with int64 degrees
     using P64 = SparsePolynomial<std::int64_t, std::int64_t, 1000>;
-    const P64 one64( std::vector<P64::Term>{ { 0, 1 } } );
+    const P64 one64( Vector<P64::Term>{ { 0, 1 } } );
     const P64 a64( 1, 1, 1, 2, 1 );
     const P64 d64( 1, 1, 1, 2, 2 );
     EXPECT_EQ( lowestTermOfProductsDiff<std::int64_t>( a64, one64, one64, d64, 2 ), ( std::pair<std::int64_t, int>( 2, -1 ) ) );
@@ -1668,7 +1703,7 @@ TEST( MRMesh, mulAsMaxDeg )
     for ( int maxDeg = 0; maxDeg <= 10; ++maxDeg )
     {
         auto terms = full.get();
-        std::erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
+        erase_if( terms, [&] ( const P::Term& t ) { return t.first > maxDeg; } );
         EXPECT_EQ( mulAs<std::int64_t>( a, b, maxDeg ).get(), terms );
     }
 }
@@ -1897,14 +1932,13 @@ TEST( MRMesh, segmentIntersectionTriPlaneOrderFullDegen )
     while ( std::next_permutation( vs.begin(), vs.end() - 1, []( const auto & l, const auto & r ) { return l.id < r.id; } ) );
 }
 
-// some of the points at the origin and the others nearby, which the full degeneracy above does not cover: the terms of degrees
-// up to the experimentally found limits do not decide some of these orders (one in 150 pairs of crossed triangles here with
-// cMaxPolyDTriTri, as a counter in a temporary build found), and all terms do
+// some of the points at the origin and the others nearby, which the full degeneracy above does not cover: some of these orders
+// are decided only by the terms of high degrees, and the terms of degrees up to cMaxPolyDTriPlane do not decide some of them
 TEST( MRMesh, segmentIntersectionOrder3PartialDegen )
 {
     auto v = []( int id, int z ) { return PreciseVertCoords{ VertId( id ), Vector3i( 0, 0, z ) }; };
     const std::array<PreciseVertCoords, 8> vs = { v( 6, 0 ), v( 2, 0 ), v( 7, 0 ), v( 3, 0 ), v( 1, 0 ), v( 0, 0 ), v( 4, -1 ), v( 5, 0 ) };
-    EXPECT_TRUE(  segmentIntersectionOrder( vs ) ); // not decided by the terms of degrees up to cMaxPolyDTriTri
+    EXPECT_TRUE(  segmentIntersectionOrder( vs ) ); // decided only by the term of degree 15965352
     EXPECT_FALSE( segmentIntersectionOrder( { vs[1], vs[0], vs[2], vs[3], vs[4], vs[5], vs[6], vs[7] } ) );
     EXPECT_FALSE( segmentIntersectionOrder( { vs[0], vs[1], vs[5], vs[6], vs[7], vs[2], vs[3], vs[4] } ) );
     EXPECT_TRUE(  segmentIntersectionTriPlaneOrder( vs ) );
@@ -2062,7 +2096,7 @@ Order order( const std::array<PreciseVertCoords, 8> & vs )
 } // anonymous namespace
 
 // both predicates agree with the naive reference above on random inputs: in general position, degenerate ones, and degenerate ones
-// that the terms of degrees up to the limits (detail::cMaxPolyDTriTri, cMaxPolyDTriPlane) leave undecided
+// that the terms of degrees up to the limit cMaxPolyDTriPlane leave undecided; the terms up to cMaxPolyDTriTri decide all of them
 TEST( MRMesh, segmentIntersectionOrder3Reference )
 {
     // the degree limits of the predicates
@@ -2116,7 +2150,7 @@ TEST( MRMesh, segmentIntersectionOrder3Reference )
         case 2:
         {
             // all points on the z-axis, the segment with ids 2 and 7, and the triangles with ids 3, 6 and with 4, 5, each with one of 0, 1:
-            // segmentIntersectionOrder of a quarter of them needs the terms above cMaxDegTriTri
+            // segmentIntersectionOrder of a quarter of them needs the terms of degree 15945669, close to cMaxDegTriTri
             std::array<int, 8> ids = { 2, 7, 0, 3, 6, 1, 4, 5 };
             if ( gen() % 2 )
                 std::swap( ids[0], ids[1] );
@@ -2166,7 +2200,7 @@ TEST( MRMesh, segmentIntersectionOrder3Reference )
     EXPECT_GT( numOrders, cTrials / 40 );
     EXPECT_GT( numExact, cTrials / 400 );
     EXPECT_GT( numDegenerate, cTrials / 50 );
-    EXPECT_GT( numAboveTriTri, cTrials / 200 );
+    EXPECT_EQ( numAboveTriTri, 0 );
 }
 
 TEST( MRMesh, getToIntConverter )

@@ -273,7 +273,7 @@ bool startsAt( const SosStages & ps, const SosPointVerts & v, int s )
 template <typename C>
 SosPolyOf<C> sosCoord( const PointDegree & v, int i )
 {
-    std::vector<typename SosPolyOf<C>::Term> terms;
+    Vector<typename SosPolyOf<C>::Term> terms;
     if ( v.pt[i] != 0 )
         terms.emplace_back( 0, C( std::int64_t( v.pt[i] ) ) );
     if ( v.d != 0 )
@@ -289,7 +289,7 @@ template <typename To, typename From, typename MaxDeg = AllDegrees>
 SosPolyOf<To> convertPoly( const SosPolyOf<From> & p, MaxDeg maxDeg = {} )
 {
     static_assert( std::is_integral_v<MaxDeg> || std::is_same_v<MaxDeg, AllDegrees> ); // no other cap at compile time
-    std::vector<typename SosPolyOf<To>::Term> terms;
+    Vector<typename SosPolyOf<To>::Term> terms;
     terms.reserve( p.get().size() );
     for ( const auto & [deg, c] : p.get() )
     {
@@ -431,7 +431,7 @@ std::optional<SosFraction> sosPoint( const PreciseCutPoint & p, const Stage & st
         const auto x = st.at( v.idx[0] );
         res.nx = sosCoord<FastInt256>( x, kx );
         res.ny = sosCoord<FastInt256>( x, ky );
-        res.d = SosPoly256( std::vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
+        res.d = SosPoly256( Vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
         return res;
     }
     if ( p.isCrossing() )
@@ -943,7 +943,7 @@ bool onPlane( const std::array<PreciseVertCoords, 3> & t, const CutPoint & x )
 }
 
 /// the exact coordinates of point x in the integers of a crossing of two cuts
-WideCoords wideOf( const CutPoint & x, const std::vector<CrossingData> & crossings )
+WideCoords wideOf( const CutPoint & x, const Vector<CrossingData> & crossings )
 {
     if ( x.crossing >= 0 )
         return crossings[x.crossing].exact;
@@ -1017,13 +1017,14 @@ struct CutTrianglePredicates::Impl
     Vector<CutPoint, VertId> points;
 
     /// the data of the crossings of two cuts, which few points are
-    std::vector<CrossingData> crossings;
+    Vector<CrossingData> crossings;
 
     /// the directions from p to q of the points that coincide before the perturbation, found by the slower rules, while a sweep compares
     /// the same points often: from a side (the order of two crossings of it, or a plane line through a point on it), or by expanding
     /// the perturbation; the key is ( p << 32 ) | q for p < q, and a zero direction marks points that coincide after the perturbation too;
     /// a sweep sorts the points in parallel, hence the map with a mutex in every submap
-    phmap::parallel_flat_hash_map_m<std::uint64_t, Vector2i> dirs;
+    phmap::parallel_flat_hash_map_m<std::uint64_t, Vector2i, phmap::priv::hash_default_hash<std::uint64_t>,
+        phmap::priv::hash_default_eq<std::uint64_t>, Allocator<std::pair<const std::uint64_t, Vector2i>>> dirs;
 
     /// the orientations of the triangles with the vertices sorted by ids that the slower rules decide: 1 if counterclockwise,
     /// -1 otherwise; the sweep asks about the same triangles often; ccw may be called concurrently, but one mutex is enough,
@@ -1166,7 +1167,29 @@ std::optional<ShiftDef> shiftDefOf( const Points & points, VertId p )
     return res;
 }
 
-using SosPolyW = SosPolyOf<FastInt512>;
+/// 1 or -1 as the shift of the crossing r of an edge of plane P goes from that of the crossing x of another one toward the side of P where orient3d
+/// is true or false (see sideOfPlane_ and CutTrianglePredicates::shift_): with the segments in P, n.d drops out, and it is the sign of the perturbed
+/// volumes of P with the wedge vertices of r minus those of x, flipped where away; 0 if that is zero at every stage, as with the same wedge vertex
+/// off P in both, at a vertex of valence 3
+int shiftSideOnPlane( const std::array<PreciseVertCoords, 3> & plane, const ShiftDef & x, const ShiftDef & r )
+{
+    // a vertex of the plane has the weight at most 9 in a term of a volume, and the fourth one 13
+    SosVerts sv;
+    const std::array t{ sv.add( plane[0], 9 ), sv.add( plane[1], 9 ), sv.add( plane[2], 9 ) };
+    const std::array iw{ sv.add( r.w[0], 13 ), sv.add( r.w[1], 13 ), sv.add( x.w[0], 13 ), sv.add( x.w[1], 13 ) };
+    const auto ps = sv.stages();
+    return ps.firstStage( [&] ( int s ) -> std::optional<int>
+    {
+        VolumePoly<cMaxPolyDAll> v;
+        for ( int k = 0; k < 4; ++k )
+        {
+            // the volumes of x, and of r if away, with the first two vertices of the plane swapped, which negates them
+            const int i = ( k < 2 ? r.away[0] : !x.away[0] ) ? 1 : 0;
+            v += orient3dPoly<cMaxPolyDAll>( ps.at( t[i], s ), ps.at( t[1 - i], s ), ps.at( t[2], s ), ps.at( iw[k], s ) );
+        }
+        return v.empty() ? std::nullopt : std::optional<int>( sgn( v.get().front().second ) );
+    } ).value_or( 0 );
+}
 
 /// the indices among those of SosVerts of the vertices of the cut triangle and of the segment ab of the points defined alike
 struct GroupVerts
@@ -1204,8 +1227,10 @@ ShiftVerts addShift( SosVerts & r, const std::array<PreciseVertCoords, 3> & tri,
 /// c is 1 for the crossing of an edge
 struct SosShift
 {
-    std::array<SosPolyW, 2> num;
-    SosPolyW c;
+    // the coefficients of the numerators are below 2^228 and of c below 2^97 (see sosShift), so they are kept in 256 bits,
+    // and the products of the predicates take 512 and 1024 bits, not 1024 and 2048
+    std::array<SosPoly256, 2> num;
+    SosPoly256 c;
 };
 
 /// the perturbed shift of a point at stage st without the terms of degrees above maxDeg, with the vertices v of its definition s
@@ -1230,8 +1255,8 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     if ( !s.delta )
     {
         const auto S = numOf( wedge( 0 ) );
-        res.num = { convertPoly<FastInt512>( S[kx] ), convertPoly<FastInt512>( S[ky] ) };
-        res.c = SosPolyW( std::vector<SosPolyW::Term>{ { 0, FastInt512( 1 ) } } );
+        res.num = { S[kx], S[ky] };
+        res.c = SosPoly256( Vector<SosPoly256::Term>{ { 0, FastInt256( 1 ) } } );
         return res;
     }
     const auto uP = wedge( 0 ), uQ = wedge( 1 );
@@ -1244,9 +1269,9 @@ SosShift sosShift( const Stage & st, const GroupVerts & g, const ShiftDef & s, c
     const auto c = dot( nP, q ), k = dot( nQ, sub( uQ, uP ) );
     const auto tP = cross<Int128Mul256>( n, nP, maxDeg );
     const auto S = numOf( uP );
-    res.num = { mulAs<FastInt256>( S[kx], c, maxDeg ) + mulAs<FastInt256>( tP[kx], k, maxDeg ),
-        mulAs<FastInt256>( S[ky], c, maxDeg ) + mulAs<FastInt256>( tP[ky], k, maxDeg ) };
-    res.c = convertPoly<FastInt512>( c );
+    res.num = { convertPoly<FastInt256>( mulAs<FastInt256>( S[kx], c, maxDeg ) + mulAs<FastInt256>( tP[kx], k, maxDeg ) ),
+        convertPoly<FastInt256>( mulAs<FastInt256>( S[ky], c, maxDeg ) + mulAs<FastInt256>( tP[ky], k, maxDeg ) ) };
+    res.c = c;
     return res;
 }
 
@@ -1319,10 +1344,10 @@ auto sosAlike( const std::array<PreciseVertCoords, 3> & tri, const std::array<Pr
 
 /// the numerator of the difference of the perturbed shifts q - p, ( q.num * p.c - p.num * q.c ) / ( ( n.d ) * p.c * q.c ),
 /// below 2 * 2^228 * 2^97, without the terms of degrees above maxDeg
-std::array<SosPolyOf<FastInt1024>, 2> sosShiftDiff( const SosShift & p, const SosShift & q, std::int64_t maxDeg )
+std::array<SosPoly512, 2> sosShiftDiff( const SosShift & p, const SosShift & q, std::int64_t maxDeg )
 {
-    return { mulAs<FastInt512>( q.num[0], p.c, maxDeg ) - mulAs<FastInt512>( p.num[0], q.c, maxDeg ),
-        mulAs<FastInt512>( q.num[1], p.c, maxDeg ) - mulAs<FastInt512>( p.num[1], q.c, maxDeg ) };
+    return { mulAs<FastInt256>( q.num[0], p.c, maxDeg ) - mulAs<FastInt256>( p.num[0], q.c, maxDeg ),
+        mulAs<FastInt256>( q.num[1], p.c, maxDeg ) - mulAs<FastInt256>( p.num[1], q.c, maxDeg ) };
 }
 
 /// the sign of the lowest term of cross( a, b ) for the projected vectors a and b, or 0 if it has a degree above maxDeg,
@@ -1431,8 +1456,9 @@ void CutTrianglePredicates::addPoint( VertId v, const PreciseCutPoint & in )
     }
     auto & pt = points[v];
     // the point is set again: forget the orders found for its old definition; or a point with a wedge may change the shifts
-    // of the points defined alike as it, and so the orders found by them
-    if ( pt.def.seg[0].id.valid() || pt.def.isCrossing() || ( impl_->shifted.load( std::memory_order_relaxed ) && hasWedge( p ) ) )
+    // of the points defined alike as it, and so the orders found by them; and a crossing of two cuts on the line of a cut makes the bulge
+    // decide the triangles of two points defined alike on it with a third point there, which the second-order term decided without it
+    if ( pt.def.seg[0].id.valid() || pt.def.isCrossing() || ( impl_->shifted.load( std::memory_order_relaxed ) && ( hasWedge( p ) || p.isCrossing() ) ) )
         impl_->clearCaches();
     pt.def = p;
     pt.delta = delta;
@@ -1946,7 +1972,8 @@ std::optional<CutTrianglePredicates::Shift> CutTrianglePredicates::shift_( VertI
     auto crossingCoord = [&] ( const FastInt512 & x, const FastInt128 & t )
     {
         const auto tk = FastInt512( Int128Mul256( t ) * Int128Mul256( k ) );
-        return FastInt512( FastInt256( x ) * FastInt256( c ) ) + ( ndNegative ? -tk : tk );
+        // c stays in its two words: a product iterates over every word of its right argument
+        return FastInt512( FastInt256( x ) * c ) + ( ndNegative ? -tk : tk );
     };
     res.x = crossingCoord( res.x, tP[kx_] );
     res.y = crossingCoord( res.y, tP[ky_] );
@@ -2318,6 +2345,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     // grow with the vertices of the cuts and of r; with r defined alike on the line too, all terms are zero, and the bulge decides, as for other
     // points of one line; the vertices of the cut are ab and the third vertex of its triangle
     std::optional<Line> cut;
+    VertId cutEdge; // the crossing of the edge of the cut, which the crossing at the common edge moves from along the cut
     bool rOnCut = false;
     for ( const auto & [x, y] : { std::pair{ p, q }, std::pair{ q, p } } )
     {
@@ -2331,6 +2359,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             if ( onCut( y ) )
             {
                 cut = Line{ .plane = { ab[0], ab[1], points[x].thirds[k] } };
+                cutEdge = xs[k];
                 rOnCut = alikeR && onCut( r );
             }
         }
@@ -2347,7 +2376,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             const auto diff = sosShiftDiff( sh[0], sh[1], maxDeg );
             const std::array<SosPoly512, 2> e{ mulAs<FastInt256>( x[1].nx, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].nx, x[1].d, maxDeg ),
                 mulAs<FastInt256>( x[1].ny, x[0].d, maxDeg ) - mulAs<FastInt256>( x[0].ny, x[1].d, maxDeg ) };
-            if ( const int s = sosCross<FastInt1024, FastInt512>( diff, e, maxDeg ) )
+            if ( const int s = sosCross<FastInt512, FastInt512>( diff, e, maxDeg ) )
                 return ndSignOf( tri_, def ) * leadOf( sh[0].c ).second * leadOf( sh[1].c ).second * s;
             return {};
         }, &cutShort ).value_or( 0 );
@@ -2401,13 +2430,23 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
     const auto sr = shift_( r );
     if ( sr && !alikeR )
     {
-        // the shift of another multiple edge: only the exact shifts
+        // the shift of another edge: the exact shifts first
         if ( exact && sr->den != 0 )
         {
             auto scaled = [] ( const Shift & s ) { return Shift{ .x = s.x, .y = s.y, .den = FastInt256( s.den * s.scale ) }; };
             const auto fw = shiftDiff( scaled( *sp ), scaled( *sr ) ); // over den * scale below 2^96 * 2^97, so below 2 * 2^226 * 2^193
             if ( const int s = ( dx * fw.y - dy * fw.x ).sign() )
                 return s > 0;
+        }
+        // on the line of a cut, the crossing at the common edge moves from the crossing x of the edge of the cut along it, so the side of wr - wx
+        // decides with the order of p and q along it; r is on the plane of the cut, and so is its segment
+        if ( cut && !sr->def.delta )
+        {
+            const auto sx = shiftDefOf( points, cutEdge );
+            assert( sx && !sx->delta );
+            assert( hasVert( cut->plane, points[r].def.seg[0].id ) && hasVert( cut->plane, points[r].def.seg[1].id ) );
+            if ( const int side = shiftSideOnPlane( cut->plane, *sx, sr->def ) )
+                return along_( lineDirection_( *cut ), p, q ) == ( side > 0 );
         }
         fail_();
         return false;
@@ -2428,7 +2467,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
             return sosAlike<3, 0>( tri_, ab, kx_, ky_, { &sp->def, &sq->def, &sr->def }, { 2, 1, 1 }, {},
                 [&] ( const std::array<SosShift, 3> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
             {
-                if ( const int s = sosCross<FastInt1024, FastInt1024>( sosShiftDiff( sh[0], sh[1], maxDeg ), sosShiftDiff( sh[0], sh[2], maxDeg ), maxDeg ) )
+                if ( const int s = sosCross<FastInt512, FastInt512>( sosShiftDiff( sh[0], sh[1], maxDeg ), sosShiftDiff( sh[0], sh[2], maxDeg ), maxDeg ) )
                     return leadOf( sh[1].c ).second * leadOf( sh[2].c ).second * s;
                 return {};
             } ).value_or( 0 );
@@ -2436,7 +2475,7 @@ std::optional<bool> CutTrianglePredicates::ccwByShifts_( VertId a, VertId b, Ver
         return sosAlike<2, 0>( tri_, ab, kx_, ky_, { &sp->def, &sq->def }, { 2, 1 }, {},
             [&] ( const std::array<SosShift, 2> & sh, const auto &, std::int64_t maxDeg ) -> std::optional<int>
         {
-            if ( const int s = sosCross<FastInt1024, FastInt512>( sosShiftDiff( sh[0], sh[1], maxDeg ), sh[0].num, maxDeg ) )
+            if ( const int s = sosCross<FastInt512, FastInt256>( sosShiftDiff( sh[0], sh[1], maxDeg ), sh[0].num, maxDeg ) )
                 return -leadOf( sh[1].c ).second * s;
             return {};
         } ).value_or( 0 );

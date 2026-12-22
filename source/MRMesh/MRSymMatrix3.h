@@ -36,6 +36,9 @@ struct SymMatrix3
     constexpr T normSq() const noexcept;
     /// computes determinant of the matrix
     constexpr T det() const noexcept;
+    /// computes adjugate matrix, which is equal to det() * inverse() for not-degenerate matrix, and exists for degenerate matrix as well;
+    /// to solve a linear system, ( 1 / det() ) * ( adjugate() * b ) is faster than inverse() * b
+    constexpr SymMatrix3<T> adjugate() const noexcept;
     /// computes inverse matrix
     constexpr SymMatrix3<T> inverse() const noexcept { return inverse( det() ); }
     /// computes inverse matrix given determinant of this
@@ -51,6 +54,9 @@ struct SymMatrix3
         else
             return *this *= ( 1 / b );
     }
+
+    friend bool operator ==( const SymMatrix3 & a, const SymMatrix3 & b ) { return a.xx == b.xx && a.xy == b.xy && a.xz == b.xz && a.yy == b.yy && a.yz == b.yz && a.zz == b.zz; }
+    friend bool operator !=( const SymMatrix3 & a, const SymMatrix3 & b ) { return !( a == b ); }
 
     /// returns eigenvalues of the matrix in ascending order (diagonal matrix L), and
     /// optionally returns corresponding unit eigenvectors in the rows of orthogonal matrix V,
@@ -129,14 +135,6 @@ inline SymMatrix3<T> crossSquare( const Vector3<T> & a )
 }
 
 template <typename T>
-inline bool operator ==( const SymMatrix3<T> & a, const SymMatrix3<T> & b )
-    { return a.xx = b.xx && a.xy = b.xy && a.xz = b.xz && a.yy = b.yy && a.yz = b.yz && a.zz = b.zz; }
-
-template <typename T>
-inline bool operator !=( const SymMatrix3<T> & a, const SymMatrix3<T> & b )
-    { return !( a == b ); }
-
-template <typename T>
 inline SymMatrix3<T> operator +( const SymMatrix3<T> & a, const SymMatrix3<T> & b )
     { SymMatrix3<T> res{ a }; res += b; return res; }
 
@@ -173,10 +171,8 @@ constexpr T SymMatrix3<T>::normSq() const noexcept
 }
 
 template <typename T>
-constexpr SymMatrix3<T> SymMatrix3<T>::inverse( T det ) const noexcept
+constexpr SymMatrix3<T> SymMatrix3<T>::adjugate() const noexcept
 {
-    if ( det == 0 )
-        return {};
     SymMatrix3<T> res;
     res.xx = yy * zz - yz * yz;
     res.xy = xz * yz - xy * zz;
@@ -184,6 +180,15 @@ constexpr SymMatrix3<T> SymMatrix3<T>::inverse( T det ) const noexcept
     res.yy = xx * zz - xz * xz;
     res.yz = xz * xy - xx * yz;
     res.zz = xx * yy - xy * xy;
+    return res;
+}
+
+template <typename T>
+constexpr SymMatrix3<T> SymMatrix3<T>::inverse( T det ) const noexcept
+{
+    if ( det == 0 )
+        return {};
+    auto res = adjugate();
     res /= det; // one division for floating-point T
     return res;
 }

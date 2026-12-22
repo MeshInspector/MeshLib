@@ -15,6 +15,7 @@
 #include "MRMapEdge.h"
 #include "MRBitSet.h"
 #include "MRphmap.h"
+#include "MRMeshMetrics.h"
 #include <cfloat>
 
 namespace MR
@@ -333,7 +334,30 @@ Expected<HoleFillPlan> fillContours2DPlan( const Mesh& mesh, EdgeId holeEdgeId, 
     return res;
 }
 
-Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours )
+// fills the holes even if their boundary loops cross each other: the chords of addMonotoneChordsWithCrossings split them in monotone parts,
+// which are filled by the minimal area metric
+static void fillCrossingHoles( Mesh& mesh, const EdgePath& holesEdges, const Vector3f& normal )
+{
+    EdgeLoops loops;
+    for ( EdgeId e : holesEdges )
+        loops.push_back( trackRightBoundaryLoop( mesh.topology, e ) );
+    const EdgeId firstChord( mesh.topology.edgeSize() );
+    // if no chords fit, as for a contour inside another of the same orientation, the mesh is not changed, and every contour is filled alone
+    PlanarTriangulation::addMonotoneChordsWithCrossings( mesh, loops, normal );
+    const EdgeId chordsEnd( mesh.topology.edgeSize() );
+
+    // a part can pass a vertex twice, and then Simple, which only avoids the edges already in the mesh, can add two new ones on the same vertices
+    const FillHoleParams params{ .metric = getMinAreaMetric( mesh ), .multipleEdgesResolveMode = FillHoleParams::MultipleEdgesResolveMode::Strong };
+    // every part has a loop edge or a chord on its boundary, and is filled at the first of them
+    auto fill = [&] ( EdgeId e ) { if ( !mesh.topology.left( e ) ) fillHole( mesh, e, params ); };
+    for ( const auto& loop : loops )
+        for ( EdgeId e : loop )
+            fill( e );
+    for ( EdgeId e = firstChord; e < chordsEnd; ++e ) // both halves of every chord, as makeEdge only appends
+        fill( e );
+}
+
+Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& holeContours, const FillPlanarHoleParams& params )
 {
     MR_TIMER;
 
@@ -371,10 +395,14 @@ Expected<void> fillPlanarHole( ObjectMeshData& data, std::vector<EdgeLoop>& hole
     const auto fsz0 = tp.faceSize();
     if ( !holesEdges.empty() )
     {
+        // a failed fillContours2D leaves the mesh as it was, so the holes can still be filled if the contours cross (a self-intersecting mesh)
         auto fillSuccess = fillContours2D( mesh, holesEdges );
         if ( !fillSuccess.has_value() )
         {
-            return unexpected( "Cannot fill section: " + fillSuccess.error() );
+            if ( !params.crossingNormal )
+                return unexpected( "Cannot fill section: " + fillSuccess.error() );
+            fillCrossingHoles( mesh, holesEdges, *params.crossingNormal );
+            resizeAttributesToMesh( data ); // fillHole adds a vertex in a part it fills trivially (not seen in tests), left with default color and uv
         }
     }
 

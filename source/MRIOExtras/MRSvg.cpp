@@ -27,6 +27,7 @@
 
 #include <tinyxml2.h>
 
+#include <array>
 #include <bit>
 #include <cfloat>
 #include <charconv>
@@ -480,6 +481,8 @@ Expected<std::optional<Color>> parseColor( std::string_view str )
 struct Style
 {
     std::optional<Color> fill = Color::black();
+    // the id in fill url(#id) of a gradient, instead of a color
+    std::string_view fillGradient;
     float fillOpacity = 1.f;
     bool evenOdd = false;
     std::optional<Color> stroke;
@@ -523,7 +526,14 @@ Expected<void> applyProperty( Style& style, float& opacity, bool transformed, st
     if ( value.empty() && ( name == "fill" || name == "stroke" || name == "color" ) )
         return invalid();
     if ( name == "fill" )
-        return color( style.fill, style.currentFill );
+    {
+        style.fillGradient = value.starts_with( "url(#" ) && value.ends_with( ')' ) ? value.substr( 5, value.size() - 6 ) : std::string_view{};
+        if ( style.fillGradient.empty() )
+            return color( style.fill, style.currentFill );
+        style.fill.reset();
+        style.currentFill = false;
+        return {};
+    }
     if ( name == "stroke" )
         return color( style.stroke, style.currentStroke );
     // currentColor keeps the inherited color
@@ -739,10 +749,38 @@ void blendSpans( int y, int count, const FT_Span* spans, void* user )
     }
 }
 
-Expected<void> render( FT_Outline& outline, std::uint32_t color, Image& image )
+// a gradient: its position from 0 to 1 at a pixel gives the premultiplied color
+struct GradientPaint
 {
-    SpanPaint paint{ image, color };
-    FT_Raster_Params params{ .flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP, .gray_spans = blendSpans, .user = &paint,
+    Image& image;
+    // from pixels to the space of the gradient, where a linear one goes from x = 0 to x = 1 and a radial one from the origin to the unit circle
+    AffineXf2f xf;
+    bool radial = false;
+    std::array<std::uint32_t, 256> colors{};
+    // the color before the start, of the first stop, while colors[0] is of the last stop at offset 0
+    std::uint32_t before = 0;
+};
+
+void blendGradientSpans( int y, int count, const FT_Span* spans, void* user )
+{
+    const auto& paint = *static_cast<const GradientPaint*>( user );
+    auto* row = paint.image.pixels.data() + size_t( y ) * paint.image.resolution.x;
+    for ( int i = 0; i < count; ++i )
+        for ( int x = spans[i].x; x < spans[i].x + spans[i].len; ++x )
+        {
+            const auto p = paint.xf( Vector2f( x + 0.5f, y + 0.5f ) );
+            // the end colors spread beyond the ends
+            const auto t = paint.radial ? p.length() : p.x;
+            const auto c = t < 0.f ? paint.before : paint.colors[std::lround( std::min( t, 1.f ) * 255.f )];
+            const auto s = spans[i].coverage == 255 ? c : byteMul( c, spans[i].coverage );
+            row[x] = bit_cast<Color>( over( s, bit_cast<std::uint32_t>( row[x] ) ) );
+        }
+}
+
+// draws the outline with the span function, which gets the paint
+Expected<void> render( FT_Outline& outline, Image& image, FT_SpanFunc blend, void* paint )
+{
+    FT_Raster_Params params{ .flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP, .gray_spans = blend, .user = paint,
         .clip_box = { 0, 0, image.resolution.x, image.resolution.y } };
     // FreeType's rasterizer overflows 32-bit long on an edge of 32768 pixels or longer and never ends
     FT_BBox box;
@@ -754,7 +792,7 @@ Expected<void> render( FT_Outline& outline, std::uint32_t color, Image& image )
     return {};
 }
 
-Expected<void> fill( const Contours2f& contours, bool evenOdd, std::uint32_t color, Image& image )
+Expected<void> fill( const Contours2f& contours, bool evenOdd, Image& image, FT_SpanFunc blend, void* paint )
 {
     FT_Library library = freeType().library;
     const auto numPoints = std::accumulate( contours.begin(), contours.end(), size_t( 0 ), [] ( size_t s, const Contour2f& c ) { return s + c.size(); } );
@@ -773,7 +811,7 @@ Expected<void> fill( const Contours2f& contours, bool evenOdd, std::uint32_t col
         outline.contours[i] = std::remove_pointer_t<decltype( outline.contours )>( n - 1 );
     }
     outline.flags |= evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
-    return render( outline, color, image );
+    return render( outline, image, blend, paint );
 }
 
 // splits the contours into dashes by the pattern of dash and gap lengths, multiplied by scale; each contour starts the pattern at the offset
@@ -887,7 +925,8 @@ Expected<void> stroke( const Contours2f& contours, const Style& style, float sca
     outline.n_points = 0;
     outline.n_contours = 0;
     FT_Stroker_Export( stroker, &outline );
-    auto res = render( outline, color, image );
+    SpanPaint paint{ image, color };
+    auto res = render( outline, image, blendSpans, &paint );
     stroked = res.has_value();
     return res;
 }
@@ -944,6 +983,29 @@ public:
         collect( collect, svg_ );
         if ( styleSheet )
             return unexpected( "Unsupported SVG element style" );
+        const auto viewBox = this->viewBox();
+        if ( !viewBox )
+            return unexpected( viewBox.error() );
+        const auto size = viewBox->size();
+
+        // fit the view box in the center keeping its aspect ratio; flip Y axis since image rows go from bottom to top
+        const auto scale = std::min( float( resolution.x ) / size.x, float( resolution.y ) / size.y );
+        const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
+            * AffineXf2f::translation( -viewBox->center() );
+
+        if ( !freeType().stroker )
+            return unexpected( "Cannot initialize FreeType" );
+
+        auto image = transparentImage( resolution );
+        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
+            return unexpected( std::move( res.error() ) );
+        unpremultiply( image );
+        return image;
+    }
+
+    // the view box of the drawing, or its width and height if it has none; never empty
+    Expected<Box2f> viewBox() const
+    {
         // the view box is always fitted uniformly in the center
         if ( const char* aspect = svg_->Attribute( "preserveAspectRatio" ); aspect && trim( aspect ) != "xMidYMid" && trim( aspect ) != "xMidYMid meet" )
             return unexpected( "Unsupported SVG attribute preserveAspectRatio" );
@@ -972,20 +1034,7 @@ public:
         const auto size = viewBox.valid() ? viewBox.size() : Vector2f{};
         if ( !( size.x > 0.f && size.y > 0.f ) )
             return unexpected( "Empty SVG view box" );
-
-        // fit the view box in the center keeping its aspect ratio; flip Y axis since image rows go from bottom to top
-        const auto scale = std::min( float( resolution.x ) / size.x, float( resolution.y ) / size.y );
-        const auto xf = AffineXf2f::translation( Vector2f( resolution ) / 2.f ) * AffineXf2f::linear( Matrix2f::scale( scale, -scale ) )
-            * AffineXf2f::translation( -viewBox.center() );
-
-        if ( !freeType().stroker )
-            return unexpected( "Cannot initialize FreeType" );
-
-        auto image = transparentImage( resolution );
-        if ( auto res = render_( svg_, xf, {}, image, 0 ); !res )
-            return unexpected( std::move( res.error() ) );
-        unpremultiply( image );
-        return image;
+        return viewBox;
     }
 
 private:
@@ -1054,7 +1103,7 @@ private:
         // an element with opacity is drawn in a separate layer; a shape with only a fill or only a stroke, as a line whose fill draws nothing, gets the same image faster by taking the opacity into its paint
         opacity = std::clamp( opacity, 0.f, 1.f );
         float shapeOpacity = 1.f;
-        if ( shape && !( name != "line" && ( style.currentFill || style.fill ) && ( style.currentStroke || style.stroke ) ) )
+        if ( shape && !( name != "line" && ( style.currentFill || style.fill || !style.fillGradient.empty() ) && ( style.currentStroke || style.stroke ) ) )
             std::swap( opacity, shapeOpacity );
         std::optional<Image> layer;
         Image& target = opacity < 1.f ? layer.emplace( transparentImage( image.resolution ) ) : image;
@@ -1085,6 +1134,11 @@ private:
         }
         else
         {
+            // the bounding box in user space, which a gradient spans
+            Box2f box;
+            for ( const auto& contour : *contours )
+                for ( const auto& p : contour )
+                    box.include( p );
             for ( auto& contour : *contours )
                 for ( auto& p : contour )
                 {
@@ -1095,7 +1149,13 @@ private:
                 }
             if ( const auto color = style.currentFill ? style.color : style.fill )
             {
-                if ( auto res = fill( *contours, style.evenOdd, premultiplied( *color, style.fillOpacity, shapeOpacity ), target ); !res )
+                SpanPaint paint{ target, premultiplied( *color, style.fillOpacity, shapeOpacity ) };
+                if ( auto res = fill( *contours, style.evenOdd, target, blendSpans, &paint ); !res )
+                    return res;
+            }
+            else if ( !style.fillGradient.empty() )
+            {
+                if ( auto res = fillGradient_( *contours, style, box, xf, shapeOpacity, target ); !res )
                     return res;
             }
             if ( const auto color = style.currentStroke ? style.color : style.stroke )
@@ -1121,6 +1181,126 @@ private:
         if ( layer )
             blendLayer( image, *layer, opacity );
         return {};
+    }
+
+    // fills the contours in pixels with the gradient of style.fillGradient, which spans the bounding box of the shape in user space;
+    // only linear and radial gradients in bounding box units with the end colors spread beyond the ends are supported
+    Expected<void> fillGradient_( const Contours2f& contours, const Style& style, const Box2f& box, const AffineXf2f& xf, float shapeOpacity, Image& image ) const
+    {
+        const auto it = ids_.find( style.fillGradient );
+        const std::string_view name = it != ids_.end() ? it->second->Name() : "";
+        if ( name != "linearGradient" && name != "radialGradient" )
+            return unexpected( "Unsupported paint url(#" + std::string( style.fillGradient ) + ")" );
+        const XMLElement& gradient = *it->second;
+        for ( std::string_view attr : { "gradientUnits", "gradientTransform", "spreadMethod", "href", "xlink:href", "fr" } )
+            if ( const char* value = gradient.Attribute( attr.data() ) )
+                if ( !( attr == "gradientUnits" && trim( value ) == "objectBoundingBox" ) && !( attr == "spreadMethod" && trim( value ) == "pad" ) )
+                    return unexpected( "Unsupported SVG attribute " + std::string( attr ) );
+        // colors are interpolated in sRGB; the gradient inherits the property from its ancestors, and style declarations take precedence over attributes
+        for ( const XMLNode* node = &gradient; node && node->ToElement(); node = node->Parent() )
+        {
+            const auto* elem = node->ToElement();
+            std::string_view value = elem->Attribute( "color-interpolation" ) ? elem->Attribute( "color-interpolation" ) : "";
+            for ( const auto& [prop, v] : styleDeclarations( elem ) )
+                if ( prop == "color-interpolation" )
+                    value = v;
+            value = trim( value );
+            if ( value.empty() || value == "inherit" )
+                continue;
+            if ( value != "sRGB" && value != "auto" )
+                return unexpected( "Unsupported SVG attribute color-interpolation" );
+            break;
+        }
+        // a number or a percentage
+        const auto fraction = [] ( std::string_view value ) -> Expected<float>
+        {
+            value = trim( value );
+            const bool percent = value.ends_with( '%' );
+            return parser::parseNumber( percent ? value.substr( 0, value.size() - 1 ) : value ).transform( [percent] ( float v ) { return percent ? v / 100.f : v; } );
+        };
+        const auto attribute = [&] ( const char* attr, float def ) { const char* v = gradient.Attribute( attr ); return v ? fraction( v ) : def; };
+
+        // the colors with opacities at the offsets, which do not decrease
+        struct Stop { float offset; Color color; };
+        std::vector<Stop> stops;
+        for ( const auto* elem = gradient.FirstChildElement( "stop" ); elem; elem = elem->NextSiblingElement( "stop" ) )
+        {
+            std::string_view color = "black", opacity = "1";
+            if ( const char* v = elem->Attribute( "stop-color" ) )
+                color = v;
+            if ( const char* v = elem->Attribute( "stop-opacity" ) )
+                opacity = v;
+            for ( const auto& [prop, value] : styleDeclarations( elem ) )
+            {
+                if ( prop == "stop-color" )
+                    color = value;
+                else if ( prop == "stop-opacity" )
+                    opacity = value;
+            }
+            const auto offset = fraction( elem->Attribute( "offset" ) ? elem->Attribute( "offset" ) : "0" );
+            const auto c = parseColor( trim( color ) );
+            const auto a = parser::parseNumber( trim( opacity ) );
+            if ( !offset || !c || !*c || !a )
+                return unexpected( !offset ? offset.error() : !c ? c.error() : !a ? a.error() : "Invalid stop-color none" );
+            stops.push_back( { std::max( std::clamp( *offset, 0.f, 1.f ), stops.empty() ? 0.f : stops.back().offset ),
+                Color( ( *c )->r, ( *c )->g, ( *c )->b, int( std::lround( 255.f * std::clamp( *a, 0.f, 1.f ) ) ) ) } );
+        }
+        // nothing is drawn without stops, or in an empty bounding box
+        if ( stops.empty() || !box.valid() || !( box.size().x > 0.f && box.size().y > 0.f ) )
+            return {};
+
+        // from the space of the gradient to that of the bounding box, which is mapped on the unit square
+        AffineXf2f toBox;
+        if ( name == "linearGradient" )
+        {
+            const auto x1 = attribute( "x1", 0.f ), y1 = attribute( "y1", 0.f ), x2 = attribute( "x2", 1.f ), y2 = attribute( "y2", 0.f );
+            if ( !x1 || !y1 || !x2 || !y2 )
+                return unexpected( !x1 ? x1.error() : !y1 ? y1.error() : !x2 ? x2.error() : y2.error() );
+            const Vector2f d( *x2 - *x1, *y2 - *y1 );
+            toBox = { Matrix2f::fromColumns( d, Vector2f( -d.y, d.x ) ), Vector2f( *x1, *y1 ) };
+        }
+        else
+        {
+            const auto cx = attribute( "cx", 0.5f ), cy = attribute( "cy", 0.5f ), r = attribute( "r", 0.5f );
+            if ( !cx || !cy || !r )
+                return unexpected( !cx ? cx.error() : !cy ? cy.error() : r.error() );
+            // a focal point off the center is not supported
+            const auto fx = attribute( "fx", *cx ), fy = attribute( "fy", *cy );
+            if ( !fx || !fy || *fx != *cx || *fy != *cy )
+                return unexpected( std::string( "Unsupported SVG attribute " ) + ( !fx || *fx != *cx ? "fx" : "fy" ) );
+            if ( *r < 0.f )
+                return unexpected( "Invalid r " + std::string( gradient.Attribute( "r" ) ) );
+            toBox = { Matrix2f::scale( *r ), Vector2f( *cx, *cy ) };
+        }
+        const auto toPixels = xf * AffineXf2f::translation( box.min ) * AffineXf2f::linear( Matrix2f::scale( box.size() ) ) * toBox;
+        // a gradient of zero length or radius has the last color, as one so small that the inverse transform overflows
+        const auto toGradient = toPixels.inverse();
+        const auto finite = [] ( const Vector2f& v ) { return std::isfinite( v.x ) && std::isfinite( v.y ); };
+        if ( toPixels.A.det() == 0.f || !finite( toGradient.A.x ) || !finite( toGradient.A.y ) || !finite( toGradient.b ) )
+        {
+            SpanPaint paint{ image, premultiplied( stops.back().color, style.fillOpacity, shapeOpacity ) };
+            return fill( contours, style.evenOdd, image, blendSpans, &paint );
+        }
+        GradientPaint paint{ image, toGradient, name == "radialGradient" };
+        paint.before = premultiplied( stops.front().color, style.fillOpacity, shapeOpacity );
+        for ( int i = 0; i < int( paint.colors.size() ); ++i )
+        {
+            // the last stop at or before t, interpolated to the next one
+            const float t = float( i ) / ( paint.colors.size() - 1 );
+            size_t k = 0;
+            while ( k + 1 < stops.size() && stops[k + 1].offset <= t )
+                ++k;
+            auto c = stops[k].color;
+            if ( k + 1 < stops.size() && t > stops[k].offset )
+            {
+                const auto f = ( t - stops[k].offset ) / ( stops[k + 1].offset - stops[k].offset );
+                const auto& n = stops[k + 1].color;
+                const auto mix = [f] ( int a, int b ) { return int( std::lround( a + f * ( b - a ) ) ); };
+                c = Color( mix( c.r, n.r ), mix( c.g, n.g ), mix( c.b, n.b ), mix( c.a, n.a ) );
+            }
+            paint.colors[i] = premultiplied( c, style.fillOpacity, shapeOpacity );
+        }
+        return fill( contours, style.evenOdd, image, blendGradientSpans, &paint );
     }
 #endif
 
@@ -1510,6 +1690,14 @@ Expected<Image> fromSvg( const char* data, size_t size, const Vector2i& resoluti
     if ( !loader )
         return unexpected( loader.error() );
     return loader.rasterize( resolution );
+}
+
+Expected<Vector2f> getSvgViewBoxSize( const char* data, size_t size )
+{
+    LinesLoad::SvgLoader loader( data, size );
+    if ( !loader )
+        return unexpected( loader.error() );
+    return loader.viewBox().transform( [] ( const Box2f& box ) { return box.size(); } );
 }
 
 } // namespace MR::ImageLoad

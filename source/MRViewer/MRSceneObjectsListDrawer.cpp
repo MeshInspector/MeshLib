@@ -13,10 +13,10 @@
 #include "MRMesh/MRObject.h"
 #include "MRMesh/MRObjectsAccess.h"
 #include "MRMesh/MRSceneRoot.h"
+#include "MRMesh/MRVector.h"
 #include "MRPch/MRSpdlog.h"
 #include "imgui_internal.h"
 #include "imgui.h"
-#include <stack>
 #include <iterator>
 #include "MRCommandLoop.h"
 #include "MRI18n.h"
@@ -309,7 +309,7 @@ void SceneObjectsListDrawer::drawObjectsList_()
     };
 
     int currentDepth = 0;
-    std::stack<std::shared_ptr<Object>> objDepthStack;
+    Vector<std::shared_ptr<Object>> objDepthStack;
 
     SkippableRenderer skippableRenderer;
 
@@ -353,8 +353,8 @@ void SceneObjectsListDrawer::drawObjectsList_()
                     for ( ; currentDepth > nextDepth; --currentDepth )
                     {
                         if ( needDragDropTarget_() )
-                            skippableRenderer.draw( getDrawDropTargetHeight_(), itemSpacingY, [&] { makeDragDropTarget_( *objDepthStack.top(), false, true, "0" ); } );
-                        objDepthStack.pop();
+                            skippableRenderer.draw( getDrawDropTargetHeight_(), itemSpacingY, [&] { makeDragDropTarget_( *objDepthStack.back(), false, true, "0" ); } );
+                        objDepthStack.pop_back();
                         ImGui::Unindent();
                     }
                 }
@@ -369,7 +369,7 @@ void SceneObjectsListDrawer::drawObjectsList_()
         {
             ImGui::Indent();
             if ( i > 0 )
-                objDepthStack.push( all[i - 1] );
+                objDepthStack.push_back( all[i - 1] );
             ++currentDepth;
             assert( currentDepth == getDepth( i ) );
         }
@@ -427,8 +427,8 @@ void SceneObjectsListDrawer::drawObjectsList_()
         for ( ; currentDepth > nextDepth; --currentDepth )
         {
             if ( needDragDropTarget_() )
-                skippableRenderer.draw( getDrawDropTargetHeight_(), itemSpacingY, [&] { makeDragDropTarget_(*objDepthStack.top(), false, true, "0"); });
-            objDepthStack.pop();
+                skippableRenderer.draw( getDrawDropTargetHeight_(), itemSpacingY, [&] { makeDragDropTarget_(*objDepthStack.back(), false, true, "0"); });
+            objDepthStack.pop_back();
             ImGui::Unindent();
         }
     }
@@ -479,19 +479,13 @@ void SceneObjectsListDrawer::drawObjectVisibilityCheckbox_( Object& object, cons
     const auto& viewerRef = getViewerInstance();
     // Visibility checkbox
     bool isVisible = object.isVisible( viewerRef.viewport().id );
-    auto ctx = ImGui::GetCurrentContext();
-    assert( ctx );
-    auto window = ctx->CurrentWindow;
-    assert( window );
-    auto diff = ImGui::GetStyle().FramePadding.y - cCheckboxPadding * UI::scale();
-    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + diff );
+    UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
     if ( UI::checkbox( ( "##VisibilityCheckbox" + uniqueStr ).c_str(), &isVisible ) )
     {
         object.setVisible( isVisible, viewerRef.viewport().id );
         if ( deselectNewHiddenObjects_ && !object.isVisible( viewerRef.getPresentViewports() ) )
             object.select( false );
     }
-    window->DC.CursorPosPrevLine.y -= diff;
     ImGui::SameLine();
 }
 

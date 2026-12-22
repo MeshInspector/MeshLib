@@ -9,7 +9,6 @@
 #include <cassert>
 #include <limits>
 #include <type_traits>
-#include <vector>
 
 namespace MR
 {
@@ -122,7 +121,7 @@ constexpr std::int64_t cMaxPolyDAll = std::numeric_limits<std::int64_t>::max();
 /// in the tests and in a random sweep of degenerate inputs; the terms of higher degrees are not stored to save computation time,
 /// and if they are not enough to decide, the predicates repeat the computation with all terms (cMaxPolyDAll);
 /// the tests count the inputs above them, so they live here rather than in MRPrecisePredicates3.cpp
-constexpr std::int64_t cMaxPolyDTriTri   = 15'943'959; // segmentIntersectionOrder
+constexpr std::int64_t cMaxPolyDTriTri   = 16'121'196; // segmentIntersectionOrder: the largest leading degree of nom in 8 million random degenerate calls
 constexpr std::int64_t cMaxPolyDTriPlane = 430'486'893; // segmentIntersectionTriPlaneOrder: it reaches the polynomial path with all three largest ids in the plane
 
 /// the points of a predicate with the degrees of their perturbation, which moves them in stages: at stage s = 1, ..., numStages()
@@ -211,7 +210,7 @@ template <std::int64_t M>
     // the determinant is the sum over 6 permutations of the signed products of three elements, each product has up to 27 monomials;
     // the product of the last terms of three elements (eps^(13*degD) with the sign of permutation) is excluded, since 6 of them cancel one another
     constexpr int perms[6][4] = { { 0, 1, 2, 1 }, { 1, 2, 0, 1 }, { 2, 0, 1, 1 }, { 0, 2, 1, -1 }, { 2, 1, 0, -1 }, { 1, 0, 2, -1 } };
-    std::vector<typename VolumePoly<M>::Term> terms;
+    Vector<typename VolumePoly<M>::Term> terms;
     terms.reserve( 6 * 26 );
     for ( const auto & p : perms )
     {

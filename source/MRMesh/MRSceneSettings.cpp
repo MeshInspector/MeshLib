@@ -38,6 +38,18 @@ void SceneSettings::set( StringType type, std::string value )
     instance_().stringSettings_[int( type )] = std::move( value );
 }
 
+static float sUIScale = 1;
+
+float SceneSettings::getUIScale()
+{
+    return sUIScale;
+}
+
+void SceneSettings::setUIScale( float scale )
+{
+    sUIScale = scale;
+}
+
 SceneSettings::ShadingMode SceneSettings::getDefaultShadingMode()
 {
     return instance_().defaultShadingMode_;
@@ -73,6 +85,7 @@ SceneSettings::SceneSettings()
     floatSettings_[int( FloatType::FeatureLineWidth )] = 3;
     floatSettings_[int( FloatType::FeatureSubLineWidth )] = 2;
     floatSettings_[int( FloatType::AmbientCoefSelectedObj )] = 2.5f;
+    floatSettings_[int( FloatType::PointCloudPointSize )] = 5;
 
     // .PLY format is the most compact among other formats with zero compression costs
     stringSettings_[int( StringType::MeshSerializeFormat )] = ".ply";

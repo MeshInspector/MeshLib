@@ -108,7 +108,7 @@ struct OneMeshContours
         size_t c = 0;
         [[nodiscard]] OneMeshContourView operator*() const { return ( *contours )[c]; }
         ConstIterator& operator++() { ++c; return *this; }
-        [[nodiscard]] bool operator==( const ConstIterator& ) const = default;
+        [[nodiscard]] friend bool operator==( const ConstIterator&, const ConstIterator& ) = default;
     };
     [[nodiscard]] ConstIterator begin() const { return { this, 0 }; }
     [[nodiscard]] ConstIterator end() const { return { this, size() }; }

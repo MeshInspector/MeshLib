@@ -1,8 +1,12 @@
 # How to use MeshLib .NET bindings in Wasm?
 
-MeshLib has a separate binary distribution for Wasm. The MeshLib NuGet package does not support Wasm. (In particular, because at the time of writing Nuget-for-Unity [doesn't support targeting Wasm](https://github.com/GlitchEnzo/NuGetForUnity/pull/756).)
+MeshLib has separate binary distributions for Wasm. The MeshLib NuGet package does not include them. (In particular, because at the time of writing Nuget-for-Unity [doesn't support targeting Wasm](https://github.com/GlitchEnzo/NuGetForUnity/pull/756).)
 
-Instead we provide a separate archive named `meshlib_vA.B.C.D_dotnet-wasm.zip`. Get it from the [Releases page](https://github.com/MeshInspector/MeshLib/releases).
+Instead we provide, on the [Releases page](https://github.com/MeshInspector/MeshLib/releases):
+
+  * for Unity (WebGL), an archive named `meshlib_vA.B.C.D_unity-wasm.zip` (`meshlib_vA.B.C.D_dotnet-wasm.zip` in older releases),
+
+  * for .NET (`browser-wasm`), a NuGet package `MeshLib.Wasm_vA.B.C.D.nupkg`, also published as [MeshLib.Wasm](https://www.nuget.org/packages/MeshLib.Wasm) on nuget.org, see [below](#instructions-for-net-browser-wasm-blazor-webassembly).
 
 ## Instructions for Unity
 
@@ -20,15 +24,15 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
 
 ### Add the Wasm version
 
-  1. Unzip `meshlib_vA.B.C.D_dotnet-wasm.zip` and drag the contents into `Assets` in unity. They can be placed anywhere, but avoid putting them into `Packages/`, as Nuget-for-Unity can delete some files from there.
+  1. Unzip `meshlib_vA.B.C.D_unity-wasm.zip` and drag the contents into `Assets` in unity. They can be placed anywhere, but avoid putting them into `Packages/`, as Nuget-for-Unity can delete some files from there.
 
-  2. Click on `meshlib_vA.B.C.D_dotnet-wasm/MRDotNet2Static.dll`.
+  2. Click on `meshlib_unity-wasm/MRDotNet2Static.dll`.
 
      * On the right panel, uncheck `Any Platform`, and enable only `Include Platforms`->`WebGL`.
 
      * Click `Apply`.
 
-  3. Open `meshlib_vA.B.C.D_dotnet-wasm/native/emsdk-X.Y.Z/singlethreaded/` or `.../multithreaded/`.
+  3. Open `meshlib_unity-wasm/native/emsdk-X.Y.Z/singlethreaded/` or `.../multithreaded/`.
 
      The `emsdk-X.Y.Z` version must match your Unity version. Consult [this table](https://docs.unity3d.com/6000.7/Documentation/Manual/webgl-native-plugins-with-emscripten.html) for which Unity version corresponds to which EMSDK version.
 
@@ -47,3 +51,15 @@ If you also have installed MeshLib in Nuget-for-Unity (which is a good idea to b
        Similarly, delete or disable all other `emsdk-X.Y.Z` versions, other than the one you're using.
 
      * To disable them (as an alternative to deleting the files), open the respective directory, select all files there (`.a` files), uncheck `Any Platform` and uncheck all platforms.
+
+## Instructions for .NET (`browser-wasm`, Blazor WebAssembly)
+
+The package `MeshLib.Wasm` contains the static libraries, the assembly `lib/netstandard2.0/MRDotNet2Wasm.dll` and `build/` linking the libraries.
+
+  1. Install the workload: `dotnet workload install wasm-tools` (or e.g. `wasm-tools-net10` if the target framework is older than the SDK). Without it the package stops the build with an error.
+
+  2. Add `<PackageReference Include="MeshLib.Wasm" Version="A.B.C.D" />` to the project instead of `MeshLib`. Nothing else is needed: the package has the managed assembly `MRDotNet2Wasm.dll` with the same API (except for STEP, TIFF and PDF files), and the libraries are linked into `dotnet.native.wasm`.
+
+     A project built both for `browser-wasm` and for other platforms needs a condition on each of the two references, because the assemblies of the two packages define the same types.
+
+The libraries are built by Emscripten 3.1.38, which is right for .NET 8, 9 and 10 (Emscripten 3.1.34 and 3.1.56). The ones without threads are linked, or the ones with threads if `WasmEnableThreads` is `true`. Only the single-threaded build with .NET 9 and 10 is tested; `test_nuget/WasmTestProj` is the project of that test.

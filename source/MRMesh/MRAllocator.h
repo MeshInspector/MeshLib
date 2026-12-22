@@ -84,9 +84,9 @@ struct MR_BIND_IGNORE Allocator
     }
 #endif
     [[nodiscard]] Allocator select_on_container_copy_construction() const noexcept { return *this; }
-};
 
-template <typename T, typename U>
-[[nodiscard]] inline bool operator ==( const Allocator<T> &, const Allocator<U> & ) noexcept { return true; }
+    template <typename U>
+    [[nodiscard]] friend bool operator ==( const Allocator &, const Allocator<U> & ) noexcept { return true; }
+};
 
 } // namespace MR

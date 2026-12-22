@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package>
+	<metadata>
+		<id>MeshLib.Wasm</id>
+		<version>$VERSION</version>
+		<authors>AMV Consulting</authors>
+		<owners>AMV Consulting</owners>
+		<projectUrl>https://meshlib.io</projectUrl>
+		<description>Mesh processing library: WebAssembly static libraries for .NET (browser-wasm), built by Emscripten</description>
+		<releaseNotes>https://github.com/MeshInspector/MeshLib/releases</releaseNotes>
+		<copyright>$COPYRIGHT</copyright>
+		<dependencies>
+			<group targetFramework="netstandard2.0"/>
+		</dependencies>
+		<icon>images/MeshInspector_icon.png</icon>
+		<license type="file">LICENSE.txt</license>
+		<readme>docs/readme.md</readme>
+	</metadata>
+	<files>
+		<file src="./macos/MeshInspector_icon.png" target="images/"></file>
+		<file src="LICENSE.txt" target=""></file>
+		<file src="THIRD-PARTY-NOTICES.txt" target=""></file>
+		<file src="./scripts/nuget_patch/wasm_readme.md" target="docs/readme.md"></file>
+		<file src="./scripts/nuget_patch/MeshLib.Wasm.targets" target="build/"></file>
+		<file src="./scripts/nuget_patch/MeshLib.Wasm.targets" target="buildTransitive/"></file>
+		<file src="./scripts/nuget_patch/wasm_setjmp_helpers.c" target="build/MeshLibC2Cuda.c"></file>
+$FILES
+	</files>
+</package>

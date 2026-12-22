@@ -2,6 +2,9 @@
 #include <MRMesh/MRBitSetParallelFor.h>
 #include <MRMesh/MRParallelFor.h>
 #include <atomic>
+#include <bit>
+#include <cstdint>
+#include <vector>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -204,12 +207,161 @@ TEST( MRMesh, BitSetAtomicTestSet )
         expected.set( bitOf( i ) );
 
     // every bit is set twice (by i and i + n), and exactly one of the two calls must find it unset
-    VertBitSet bs( n );
-    std::atomic<size_t> firstSets{ 0 };
-    ParallelFor( size_t( 0 ), 2 * n, [&] ( size_t i )
+    for ( bool quick : { false, true } )
     {
-        if ( i % n % 3 == 0 && !bs.atomicTestSet( bitOf( i % n ) ) )
-            ++firstSets;
+        VertBitSet bs( n );
+        std::atomic<size_t> firstSets{ 0 };
+        ParallelFor( size_t( 0 ), 2 * n, [&] ( size_t i )
+        {
+            if ( i % n % 3 != 0 )
+                return;
+            const auto v = bitOf( i % n );
+            if ( !( quick ? bs.atomicTestSetQuick( v ) : bs.atomicTestSet( v ) ) )
+                ++firstSets;
+        } );
+        EXPECT_EQ( bs, expected );
+        EXPECT_EQ( firstSets, expected.count() );
+    }
+}
+
+TEST( MRMesh, BitSetAtomicTestReset )
+{
+    for ( bool quick : { false, true } )
+    {
+        VertBitSet bs( 70 );
+        auto testReset = [&] ( VertId v ) { return quick ? bs.atomicTestResetQuick( v ) : bs.atomicTestReset( v ); };
+
+        bs.set( 65_v );
+        EXPECT_TRUE( bs.atomicTest( 65_v ) );
+        EXPECT_FALSE( bs.atomicTest( 64_v ) );
+        EXPECT_FALSE( bs.atomicTest( 70_v ) );
+        EXPECT_FALSE( bs.atomicTest( 1000_v ) );
+        EXPECT_TRUE( testReset( 65_v ) );
+        EXPECT_FALSE( bs.atomicTest( 65_v ) );
+        EXPECT_FALSE( testReset( 65_v ) );
+        // beyond the size, but within the last block
+        EXPECT_FALSE( testReset( 70_v ) );
+        EXPECT_FALSE( testReset( 1000_v ) );
+        EXPECT_EQ( bs, VertBitSet( 70 ) );
+
+        // every bit is reset twice (by i and i + n), and exactly one of the two calls must find it set
+        constexpr size_t n = 1 << 20;
+        bs = VertBitSet( n );
+        bs.set();
+        std::atomic<size_t> firstResets{ 0 };
+        ParallelFor( size_t( 0 ), 2 * n, [&] ( size_t i )
+        {
+            if ( testReset( VertId( ( i % n * 7919 ) % n ) ) )
+                ++firstResets;
+        } );
+        EXPECT_TRUE( bs.none() );
+        EXPECT_EQ( firstResets, n );
+    }
+}
+
+TEST( MRMesh, BitSetCountRangeAndNthSetBit )
+{
+    // several blocks, the last one is not full
+    constexpr size_t n = 5 * BitSet::bits_per_block + 17;
+    BitSet bs( n );
+    std::vector<size_t> setBits;
+    std::uint64_t x = 12345;
+    for ( size_t i = 0; i < n; ++i )
+    {
+        x = x * 6364136223846793005ull + 1442695040888963407ull;
+        // the block #2 is empty, the block #3 is full
+        const auto block = i / BitSet::bits_per_block;
+        if ( block != 2 && ( block == 3 || ( x >> 40 ) % 3 == 0 ) )
+        {
+            bs.set( i );
+            setBits.push_back( i );
+        }
+    }
+    EXPECT_EQ( bs.count(), setBits.size() );
+
+    // prefix[i] is the number of set bits before i
+    std::vector<size_t> prefix( n + 1, 0 );
+    for ( size_t i = 0; i < n; ++i )
+        prefix[i + 1] = prefix[i] + bs.test( i );
+    for ( size_t from = 0; from <= n; from += ( from % 64 < 3 || from % 64 > 60 ) ? 1 : 7 )
+        for ( size_t to = from; to <= n; to += ( to % 64 < 3 || to % 64 > 60 ) ? 1 : 5 )
+            ASSERT_EQ( bs.countInRange( from, to - from ), prefix[to] - prefix[from] ) << from << ' ' << to;
+
+    // the range is cut by the size of the bitset
+    EXPECT_EQ( bs.countInRange( 0, n + 1000 ), setBits.size() );
+    EXPECT_EQ( bs.countInRange( 0, ~size_t( 0 ) ), setBits.size() );
+    EXPECT_EQ( bs.countInRange( n - 1, ~size_t( 0 ) ), size_t( bs.test( n - 1 ) ) );
+    EXPECT_EQ( bs.countInRange( n, 10 ), size_t( 0 ) );
+    EXPECT_EQ( bs.countInRange( n + 1000, 10 ), size_t( 0 ) );
+    EXPECT_EQ( BitSet().countInRange( 0, 10 ), size_t( 0 ) );
+
+    for ( size_t i = 0; i < setBits.size(); ++i )
+        ASSERT_EQ( bs.nthSetBit( i ), setBits[i] );
+    EXPECT_EQ( bs.nthSetBit( setBits.size() ), BitSet::npos );
+    EXPECT_EQ( bs.nthSetBit( ~size_t( 0 ) ), BitSet::npos );
+    EXPECT_EQ( BitSet().nthSetBit( 0 ), BitSet::npos );
+
+    VertBitSet vs( 100 );
+    vs.set( 10_v, 30, true );
+    EXPECT_EQ( vs.count(), size_t( 30 ) );
+    EXPECT_EQ( vs.countInRange( 5_v, 10 ), size_t( 5 ) );
+    EXPECT_EQ( vs.countInRange( 35_v, 100 ), size_t( 5 ) );
+    EXPECT_EQ( vs.nthSetBit( 29 ), 39_v );
+}
+
+TEST( MRMesh, BitSetSetBits )
+{
+    BitSet b( 130 );
+    b.setBits( 60, 0b1010 ).setBits( 61, 0b111 ).setBits( 62, 0 );
+    EXPECT_EQ( b.count(), size_t( 3 ) );
+    EXPECT_FALSE( b.test( 60 ) );
+    EXPECT_TRUE( b.test( 61 ) && b.test( 62 ) && b.test( 63 ) );
+    b.setBits( 64, ~BitSet::block_type( 0 ) );
+    b.setBits( 128, 0b10 );
+    EXPECT_EQ( b.count(), size_t( 3 + 64 + 1 ) );
+    EXPECT_TRUE( b.test( 64 ) && b.test( 127 ) && !b.test( 128 ) && b.test( 129 ) );
+
+    VertBitSet vs( 10 );
+    vs.setBits( 3_v, 0b101 );
+    EXPECT_EQ( vs.count(), size_t( 2 ) );
+    EXPECT_TRUE( vs.test( 3_v ) && !vs.test( 4_v ) && vs.test( 5_v ) );
+}
+
+TEST( MRMesh, BitSetAtomicTestSetBits )
+{
+    BitSet b( 130 );
+    EXPECT_EQ( b.atomicTestSetBits( 60, 0b1010 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 61, 0b111 ), BitSet::block_type( 0b101 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 62, 0 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 64, ~BitSet::block_type( 0 ) ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 128, 0b11 ), BitSet::block_type( 0 ) );
+    EXPECT_EQ( b.atomicTestSetBits( 129, 0b1 ), BitSet::block_type( 0b1 ) );
+    EXPECT_EQ( b.count(), size_t( 3 + 64 + 2 ) );
+    EXPECT_FALSE( b.test( 60 ) );
+    EXPECT_TRUE( b.test( 61 ) && b.test( 62 ) && b.test( 63 ) && b.test( 64 ) && b.test( 127 ) && b.test( 128 ) && b.test( 129 ) );
+
+    // every element owns two neighbor bits, which are always in one block;
+    // odd multiplier scatters consecutive indices, so different threads hit bits of the same blocks
+    constexpr size_t n = 1 << 20;
+    auto elemOf = [] ( size_t i ) { return ( i * 7919 ) % n; };
+    auto bitsOf = [] ( size_t i ) { return BitSet::block_type( ( i * 2654435761u ) >> 13 ) & 3; };
+
+    constexpr size_t numRounds = 3;
+    BitSet expected( 2 * n );
+    for ( size_t i = 0; i < numRounds * n; ++i )
+        for ( int k = 0; k < 2; ++k )
+            if ( bitsOf( i ) & ( BitSet::block_type( 1 ) << k ) )
+                expected.set( 2 * elemOf( i ) + k );
+
+    // every element is updated numRounds times, and every bit must be found unset by exactly one of the calls setting it
+    BitSet bs( 2 * n );
+    std::atomic<size_t> firstSets{ 0 };
+    ParallelFor( size_t( 0 ), numRounds * n, [&] ( size_t i )
+    {
+        const auto bits = bitsOf( i );
+        const auto old = bs.atomicTestSetBits( 2 * elemOf( i ), bits );
+        EXPECT_EQ( old & ~BitSet::block_type( 3 ), BitSet::block_type( 0 ) );
+        firstSets += (size_t)std::popcount( bits & ~old );
     } );
     EXPECT_EQ( bs, expected );
     EXPECT_EQ( firstSets, expected.count() );

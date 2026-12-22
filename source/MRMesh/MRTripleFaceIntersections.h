@@ -14,7 +14,7 @@ struct FaceFaceFace
     FaceId cFace;
     FaceFaceFace( FaceId a, FaceId b, FaceId c ) : aFace( a ), bFace( b ), cFace( c ) {}
     FaceFaceFace() {};
-    auto operator<=>( const FaceFaceFace& rhs ) const = default;
+    friend auto operator<=>( const FaceFaceFace& a, const FaceFaceFace& b ) = default;
 };
 
 /// given all self-intersection contours on a mesh, finds all intersecting triangle triples (every two triangles from a triple intersect);

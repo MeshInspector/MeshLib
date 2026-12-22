@@ -1,10 +1,11 @@
 #pragma once
 #include "exports.h"
 #include "MRMesh/MRExpected.h"
+#include "MRMesh/MRQueue.h"
 #include <atomic>
 #include <chrono>
-#include <queue>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <condition_variable>
 #include <mutex>
@@ -60,7 +61,7 @@ public:
         using std::runtime_error::runtime_error;
     };
 
-    // Execute all commands from loop
+    // Executes all commands whose start position is reached, including the ones appended meanwhile
     MRVIEWER_API static void processCommands();
 
     // when the main thread last looked for commands to execute in `processCommands`;
@@ -113,7 +114,7 @@ private:
     bool queueClosed_{ false }; // marked true in `removeCommands`
     std::string closeReason_; // why the queue was closed, if known
     std::atomic<std::thread::id> mainThreadId_; // not guarded by `mutex_`: read inside viewer event callbacks
-    std::queue<std::shared_ptr<Command>> commands_;
+    Queue<std::shared_ptr<Command>> commands_;
     std::chrono::steady_clock::time_point lastProcessTime_;
     std::mutex mutex_;
 };

@@ -40,8 +40,10 @@ struct SweepLinePredicates
 {
     // strict order of vertices along the sweep direction (sweep advances toward the greater vertex)
     std::function<bool( VertId l, VertId r )> less;
-    // whether two vertices share exactly the same position
-    std::function<bool( VertId l, VertId r )> samePos;
+    // whether two vertices have the same coordinate along the sweep direction
+    std::function<bool( VertId l, VertId r )> sameX;
+    // whether the coordinate of l across the sweep direction is smaller than that of r; vertices of one x and y share a position
+    std::function<bool( VertId l, VertId r )> lessY;
     // orientation predicate, equivalent to MR::ccw( { a, b, c } )
     std::function<bool( VertId a, VertId b, VertId c )> ccw;
     // orientation of b around pivot relative to the direction the sweep arrives from
@@ -99,9 +101,13 @@ static void setPts2Predicates( SweepLinePredicates& p, SweepPoints* pts2 )
             return false;
         return smallerX( pts2->sweepPoint( l ), pts2->sweepPoint( r ) );
     };
-    p.samePos = [pts2] ( VertId l, VertId r )
+    p.sameX = [pts2] ( VertId l, VertId r )
     {
-        return pts2->pts[l] == pts2->pts[r];
+        return pts2->pts[l].x == pts2->pts[r].x;
+    };
+    p.lessY = [pts2] ( VertId l, VertId r )
+    {
+        return pts2->pts[l].y < pts2->pts[r].y;
     };
     p.ccw = [pts2] ( VertId a, VertId b, VertId c )
     {
@@ -370,8 +376,8 @@ struct SweepLineParams
     WholeEdgeMap* outPatchMap{ nullptr };
 
     /// optional output: the chords makeMonotone() adds, in creation order. Because makeEdge() only
-    /// appends, chord k is the undirected edge patchToInEdges.size() + k - but only while nothing is
-    /// injected between the loop edges and the chords (i.e. findIntersections() found no intersection)
+    /// appends and injectIntersections() maps the parts of the edges it splits in outPatchMap too,
+    /// chord k is the undirected edge outPatchMap->size() + k if outPatchMap is set
     Vector<MonotoneChord>* outChords{ nullptr };
 };
 
@@ -421,6 +427,9 @@ private:
     // merge same points on base mesh
     void mergeSamePoints_();
     void mergeSinglePare_( VertId unique, VertId same );
+    // during the merge: the traversals of the contours along the even half-edge of ue, folded into its winding modifier (unset: one)
+    int mergedTraversals_( UndirectedEdgeId ue ) const
+        { return ue < windingInfo_.size() && windingInfo_[ue].windingModifier != INT_MAX ? windingInfo_[ue].windingModifier : 1; }
 
     // merging same vertices can make multiple edges, so clear it and update winding modifiers for merged edges
     void removeMultipleAfterMerge_();
@@ -547,6 +556,7 @@ public:
         Vector<EdgeId> startVertLowestRight;
         // sorted vertices
         Vector<VertId> sortedVerts;
+        Vector<VertId> sameXRun; // scratch of mergeSamePoints_(): the vertices of one x
         // edges that are intersected by sweep line ordered by position
         Vector<SweepEdgeInfo> activeSweepEdges;
         // ordered events after intersection stage
@@ -576,6 +586,7 @@ private:
     Vector<VertId>& startVerts_ = cache_.startVerts;
     Vector<EdgeId>& startVertLowestRight_ = cache_.startVertLowestRight;
     Vector<VertId>& sortedVerts_ = cache_.sortedVerts;
+    Vector<VertId>& sameXRun_ = cache_.sameXRun;
     Vector<SweepEdgeInfo>& activeSweepEdges_ = cache_.activeSweepEdges;
     Vector<Event>& events_ = cache_.events;
     Vector<SweepEdgeInfo>& rightGoingCache_ = cache_.rightGoingCache;
@@ -782,6 +793,13 @@ void SweepLineQueue::injectIntersections( IntersectionsMap* interMap )
         // winding modifiers of new parts should be same as old parts
         windingInfo_[ll.undirected()].windingModifier = windingInfo_[inter.lower.undirected()].windingModifier;
         windingInfo_[ul.undirected()].windingModifier = windingInfo_[inter.upper.undirected()].windingModifier;
+        // the new parts copy the same input edges in the same directions (as the oddity above)
+        if ( auto* p2in = params_.outPatchMap )
+        {
+            const EdgeId inL = ( *p2in )[inter.lower.undirected()], inU = ( *p2in )[inter.upper.undirected()];
+            p2in->autoResizeSet( ll.undirected(), inL );
+            p2in->autoResizeSet( ul.undirected(), inU );
+        }
 
         auto& otfnL = oldToFirstNewEdgeMap[inter.lower.undirected()];
         if ( !otfnL )
@@ -1493,20 +1511,42 @@ void SweepLineQueue::mergeSamePoints_()
         return;
     }
 
-    int prevUnique = 0;
-    for ( int i = 1; i < sortedVerts_.size(); ++i )
+    // equal points have one x, but other points of that x can lie between them in the sweep order (x, then id):
+    // order every run of one x by y, then by the sweep order, and merge each group of equal points into its first vertex
+    for ( int begin = 0; begin < sortedVerts_.size(); )
     {
-        bool sameIntCoord = predicates_.samePos( sortedVerts_[i], sortedVerts_[prevUnique] );
-        if ( !sameIntCoord )
+        int end = begin + 1;
+        while ( end < sortedVerts_.size() && predicates_.sameX( sortedVerts_[begin], sortedVerts_[end] ) )
+            ++end;
+        if ( end - begin > 1 )
         {
-            prevUnique = i;
-            continue;
+            sameXRun_.assign( sortedVerts_.begin() + begin, sortedVerts_.begin() + end );
+            std::sort( sameXRun_.begin(), sameXRun_.end(), [&] ( VertId l, VertId r )
+            {
+                return predicates_.lessY( l, r ) || ( !predicates_.lessY( r, l ) && predicates_.less( l, r ) );
+            } );
+            for ( int unique = 0, i = 1; i < sameXRun_.size(); ++i )
+            {
+                if ( predicates_.lessY( sameXRun_[unique], sameXRun_[i] ) )
+                    unique = i;
+                else
+                    mergeSinglePare_( sameXRun_[unique], sameXRun_[i] );
+            }
         }
-        mergeSinglePare_( sortedVerts_[prevUnique], sortedVerts_[i] );
+        begin = end;
     }
 
     windingInfo_.resize( tp_.undirectedEdgeSize() );
     removeMultipleAfterMerge_();
+
+    // the merges counted the traversals of folded edges along their even half-edges; the sweep adds the winding of an edge
+    // by its direction in the sweep order, where ties of x are decided by ids, final only now
+    for ( UndirectedEdgeId ue( 0 ); ue < windingInfo_.size(); ++ue )
+    {
+        auto& m = windingInfo_[ue].windingModifier;
+        if ( m != INT_MAX && !tp_.isLoneEdge( ue ) && !predicates_.less( tp_.org( ue ), tp_.dest( ue ) ) )
+            m = -m;
+    }
 }
 
 void SweepLineQueue::mergeSinglePare_( VertId unique, VertId same )
@@ -1560,25 +1600,9 @@ void SweepLineQueue::mergeSinglePare_( VertId unique, VertId same )
         auto uDest = tp_.dest( minEUnique );
         if ( uDest == tp_.dest( eSame ) )
         {
-            auto meuUndir = minEUnique.undirected();
-            auto esUndir = eSame.undirected();
-            auto& uWM = windingInfo_.autoResizeAt( meuUndir ).windingModifier;
-            int8_t lessFactor = 0;
-            if ( uWM == INT_MAX )
-            {
-                lessFactor = predicates_.less( unique, uDest ) ? 1 : -1;
-                uWM = minEUnique.even() ? lessFactor : -lessFactor;
-            }
-            int evenAddition = INT_MAX;
-            if ( esUndir < windingInfo_.size() )
-                evenAddition = windingInfo_[esUndir].windingModifier;
-            if ( evenAddition == INT_MAX )
-            {
-                if ( lessFactor == 0 )
-                    lessFactor = predicates_.less( same, uDest ) ? 1 : -1;
-                evenAddition = eSame.even() ? lessFactor : -lessFactor;
-            }
-            uWM += evenAddition;
+            const int sameTraversals = mergedTraversals_( eSame.undirected() );
+            auto& uWM = windingInfo_.autoResizeAt( minEUnique.undirected() ).windingModifier;
+            uWM = mergedTraversals_( minEUnique.undirected() ) + ( minEUnique.even() == eSame.even() ? sameTraversals : -sameTraversals );
             tp_.splice( tp_.prev( eSame ), eSame );
             tp_.splice( tp_.prev( eSame.sym() ), eSame.sym() );
             if ( tp_.next( minEUnique ) == minEUnique && eSame == sameEdges.back() ) // nothing left to splice
@@ -1622,14 +1646,14 @@ void SweepLineQueue::removeMultipleAfterMerge_()
         }
         assert( multiplesFromThis.size() > 1 );
 
-        auto& edgeInfo = windingInfo_[multiplesFromThis.front().undirected()];
-        edgeInfo.windingModifier = 1;
+        auto& traversals = windingInfo_[multiplesFromThis.front().undirected()].windingModifier;
+        traversals = mergedTraversals_( multiplesFromThis.front().undirected() );
         bool uniqueIsOdd = int( multiplesFromThis.front() ) & 1;
         for ( int i = 1; i < multiplesFromThis.size(); ++i )
         {
             auto e = multiplesFromThis[i];
             bool isMEOdd = int( e ) & 1;
-            edgeInfo.windingModifier += ( ( uniqueIsOdd == isMEOdd ) ? 1 : -1 );
+            traversals += ( uniqueIsOdd == isMEOdd ) ? mergedTraversals_( e.undirected() ) : -mergedTraversals_( e.undirected() );
             tp_.splice( tp_.prev( e ), e );
             tp_.splice( tp_.prev( e.sym() ), e.sym() );
             assert( tp_.isLoneEdge( e ) );
@@ -1988,6 +2012,62 @@ std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& 
     } );
 }
 
+bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+{
+    SweepLineQueue::Cache cache;
+    WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
+    Vector<MonotoneChord> chords;
+    SweepLineQueue triangulator( cache, mesh.topology, meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer ), loops,
+        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+    auto& tp = cache.tp;
+    const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
+    if ( !triangulator.findIntersections() )
+        return false;
+    triangulator.injectIntersections( nullptr ); // the parts of the loop edges between the crossings join patchToInEdges
+    if ( !triangulator.makeMonotone() )
+        return false;
+
+    // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
+    auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
+    // a chord lands in the wedge left of each of its anchors, which must be a hole of the mesh. So an anchor moves forward along its face to the
+    // first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see initMeshByLoops_: both sides of a bridge are holes)
+    auto meshAnchor = [&] ( EdgeId a )
+    {
+        for ( EdgeId g : leftRing( tp, a ) )
+            if ( chordOf( g ) >= 0 || ( g.even() && tp.org( g ) < firstCrossing ) )
+                return g;
+        return EdgeId{};
+    };
+    // before the mesh changes, the chords are taken out from the last, so that the left ring of an anchor of chord k is the face that it splits
+    for ( int k = int( chords.size() ) - 1; k >= 0; --k )
+    {
+        // makeEdge() only appends, and the parts of the loop edges come before the chords, so chord k is the k-th edge past them
+        assert( chords[k].edge.undirected() == patchToInEdges.size() + k );
+        for ( EdgeId c : { chords[k].edge, chords[k].edge.sym() } )
+            tp.splice( tp.prev( c ), c );
+        chords[k].anchor1 = meshAnchor( chords[k].anchor1 );
+        chords[k].anchor2 = meshAnchor( chords[k].anchor2 );
+        if ( !chords[k].anchor1 || !chords[k].anchor2 )
+            return false;
+    }
+
+    // the mesh edges at both ends of every chord: its halves, or its anchors if makeBridgeEdge does not add it, as it would join a vertex
+    // with itself or two vertices joined by an edge of the mesh or an earlier chord
+    Vector<std::array<EdgeId, 2>> ends( chords.size() );
+    auto meshEdge = [&] ( EdgeId patch )
+    {
+        const int k = chordOf( patch );
+        return k < 0 ? mapEdge( patchToInEdges, patch ) : ends[k][patch.odd() != chords[k].edge.odd()];
+    };
+    for ( int k = 0; k < int( chords.size() ); ++k )
+    {
+        const EdgeId a1 = meshEdge( chords[k].anchor1 ), a2 = meshEdge( chords[k].anchor2 );
+        const EdgeId e = makeBridgeEdge( mesh.topology, a1, a2 );
+        ends[k] = e ? std::array{ e, e.sym() } : std::array{ a1, a2 };
+    }
+    return true;
+}
+
 // the exact predicates on the vertices of the loops of one cut triangle, for a sweep over them
 struct LoopPoints
 {
@@ -1999,7 +2079,7 @@ struct LoopPoints
 };
 
 // sets the points of all vertices of the loops, and the sweep predicates on them in p; false if the predicates fail on the points;
-// samePos and point stay empty: the sweep on loops merges no points and triangulates nothing here, so it never calls them
+// sameX, lessY and point stay empty: the sweep on loops merges no points and triangulates nothing here, so it never calls them
 static bool setLoopPredicates( SweepLinePredicates& p, LoopPoints& lp, const Mesh& mesh, const EdgeLoops& loops,
     const std::array<PreciseVertCoords, 3>& tri, const std::function<PreciseCutPoint( VertId )>& pointOf )
 {

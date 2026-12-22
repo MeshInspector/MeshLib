@@ -541,10 +541,8 @@ Expected<Data> makeData( const Mesh& mesh )
 Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmoothSurfacesSettings& settings, const ProgressCallback& progress )
 {
     MR_TIMER;
-    auto d = makeData( mp.mesh );
-    if ( !d )
-        return unexpected( std::move( d.error() ) );
-    d->settings = settings;
+    MR_TRY_ASSIGN( d, makeData( mp.mesh ) );
+    d.settings = settings;
 
     const auto& topology = mp.mesh.topology;
     Region reg;
@@ -553,15 +551,15 @@ Expected<FittedSmoothSurface> fitSmoothSurface( const MeshPart& mp, const FitSmo
             reg.faces.push_back( f );
     if ( reg.faces.empty() )
         return unexpected( "Region is empty" );
-    completeRegion( *d, reg, [&]( FaceId f ) { return !mp.region || mp.region->test( f ); } );
+    completeRegion( d, reg, [&]( FaceId f ) { return !mp.region || mp.region->test( f ); } );
 
-    auto cands = fitAnalytic( *d, reg );
-    auto fit = select( *d, cands );
+    auto cands = fitAnalytic( d, reg );
+    auto fit = select( d, cands );
     if ( !reportProgress( progress, 0.1f ) )
         return unexpectedOperationCanceled();
-    d->bsplineThreshold = settings.bsplineThreshold;
-    if ( settings.allowBSplines && d->bsplineThreshold > 0 )
-        if ( auto res = improveByBSpline( *d, reg, cands, fit, subprogress( progress, 0.1f, 1.0f ) ); !res )
+    d.bsplineThreshold = settings.bsplineThreshold;
+    if ( settings.allowBSplines && d.bsplineThreshold > 0 )
+        if ( auto res = improveByBSpline( d, reg, cands, fit, subprogress( progress, 0.1f, 1.0f ) ); !res )
             return unexpected( std::move( res.error() ) );
     if ( !reportProgress( progress, 1.0f ) )
         return unexpectedOperationCanceled();
@@ -572,10 +570,8 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
     const FitSmoothSurfacesSettings& settings, const ProgressCallback& progress )
 {
     MR_TIMER;
-    auto d = makeData( mesh );
-    if ( !d )
-        return unexpected( std::move( d.error() ) );
-    d->settings = settings;
+    MR_TRY_ASSIGN( d, makeData( mesh ) );
+    d.settings = settings;
 
     Vector<Region, RegionId> regs;
     for ( FaceId f : mesh.topology.getValidFaces() )
@@ -594,15 +590,15 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
     {
         if ( regs[r].faces.empty() )
             return;
-        completeRegion( *d, regs[r], [&]( FaceId f ) { return getAt( face2region, f ) == r; } );
-        cands[r] = fitAnalytic( *d, regs[r] );
-        fits[r] = select( *d, cands[r] );
+        completeRegion( d, regs[r], [&]( FaceId f ) { return getAt( face2region, f ) == r; } );
+        cands[r] = fitAnalytic( d, regs[r] );
+        fits[r] = select( d, cands[r] );
         regs[r].releaseAnalyticData();
     }, subprogress( progress, 0.0f, 0.5f ) ) )
         return unexpectedOperationCanceled();
 
-    d->bsplineThreshold = settings.bsplineThreshold;
-    if ( !( d->bsplineThreshold > 0 ) )
+    d.bsplineThreshold = settings.bsplineThreshold;
+    if ( !( d.bsplineThreshold > 0 ) )
     {
         // the noise of the mesh: most regions are expected to have analytic surfaces; the lower median, so that a freeform region does not raise
         // the threshold above itself, of the regions with enough vertices, since the surfaces of the smaller ones pass near all their vertices
@@ -617,9 +613,9 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
         {
             const auto median = rms.begin() + ( rms.size() - 1 ) / 2;
             std::nth_element( rms.begin(), median, rms.end() );
-            d->bsplineThreshold = 2.5 * *median;
+            d.bsplineThreshold = 2.5 * *median;
         }
-        d->bsplineThreshold = std::max( d->bsplineThreshold, 1e-6 * d->diag );
+        d.bsplineThreshold = std::max( d.bsplineThreshold, 1e-6 * d.diag );
     }
 
     if ( settings.allowBSplines )
@@ -646,7 +642,7 @@ Expected<Vector<FittedSmoothSurface, RegionId>> fitSmoothSurfaces( const Mesh& m
         {
             if ( regs[r].faces.empty() || canceled )
                 return;
-            if ( !improveByBSpline( *d, regs[r], cands[r], fits[r], regionProgress ) )
+            if ( !improveByBSpline( d, regs[r], cands[r], fits[r], regionProgress ) )
                 canceled = true;
         }, report );
         if ( !completed || canceled )

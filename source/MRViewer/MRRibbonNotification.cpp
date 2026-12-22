@@ -538,15 +538,15 @@ void RibbonNotifier::requestClosestRedraw_()
 #endif
 }
 
-bool RibbonNotification::operator==( const RibbonNotification& other ) const
+bool operator==( const RibbonNotification& a, const RibbonNotification& b )
 {
     return
-        header == other.header &&
-        text == other.text &&
-        buttonName == other.buttonName &&
-        type == other.type &&
-        !onButtonClick  &&
-        !other.onButtonClick;
+        a.header == b.header &&
+        a.text == b.text &&
+        a.buttonName == b.buttonName &&
+        a.type == b.type &&
+        !a.onButtonClick &&
+        !b.onButtonClick;
 }
 
 }

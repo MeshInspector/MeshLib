@@ -7,6 +7,7 @@
 #include "MRVector.h"
 #include "MRPch/MRBindingMacros.h"
 #include <atomic>
+#include <bit>
 #include <functional>
 #include <iosfwd>
 #include <iterator>
@@ -115,6 +116,33 @@ public:
     MR_BIND_OVERLOAD_SUFFIX(bit) BitSet & set( IndexType n ) { assert( n < size() ); blocks_[blockIndex_( n )] |= bitMask_( n ); return * this; }
     MR_BIND_OVERLOAD_SUFFIX(all) MRMESH_API BitSet & set();
 
+    /// sets several bits located in one block by one operation: bit (n+i) is set if i-th bit of \p bits is set;
+    /// all set bits of \p bits must correspond to the bits of the same block as n-th bit, and be within the size of the bitset
+    BitSet & setBits( IndexType n, block_type bits )
+    {
+        assert( n < size() );
+        const auto shift = bitIndex_( n );
+        const auto mask = bits << shift;
+        assert( ( mask >> shift ) == bits ); // all bits are in one block
+        assert( !bits || n + ( std::bit_width( bits ) - 1 ) < size() );
+        blocks_[blockIndex_( n )] |= mask;
+        return * this;
+    }
+
+    /// returns n-th bit (false if n is beyond the size, as in test); unlike test, it is safe to call simultaneously with atomic modifications
+    /// of any bits of the same bitset from other threads, provided no other modification of the bitset (including resizing) is performed in parallel
+    [[nodiscard]] bool atomicTest( IndexType n ) const
+    {
+        if ( n >= size() )
+            return false;
+#ifdef __cpp_lib_atomic_ref
+        // before C++26 std::atomic_ref does not support const objects
+        return std::atomic_ref<block_type>( const_cast<block_type &>( blocks_[blockIndex_( n )] ) ).load( std::memory_order_relaxed ) & bitMask_( n );
+#else
+        return __atomic_load_n( &blocks_[blockIndex_( n )], __ATOMIC_RELAXED ) & bitMask_( n );
+#endif
+    }
+
     /// sets n-th bit and returns its previous value; it is safe to call simultaneously from several threads for any bits of the same bitset,
     /// provided no other modification of the bitset (including resizing) is performed in parallel
     bool atomicTestSet( IndexType n )
@@ -126,6 +154,49 @@ public:
 #else
         return __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED ) & mask;
 #endif
+    }
+
+    /// resets n-th bit and returns its previous value (false if n is beyond the size, as in reset);
+    /// it is safe to call simultaneously from several threads for any bits of the same bitset, also together with atomicTestSet,
+    /// provided no other modification of the bitset (including resizing) is performed in parallel
+    bool atomicTestReset( IndexType n )
+    {
+        if ( n >= size() )
+            return false;
+        const auto mask = bitMask_( n );
+#ifdef __cpp_lib_atomic_ref
+        return std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_and( ~mask, std::memory_order_relaxed ) & mask;
+#else
+        return __atomic_fetch_and( &blocks_[blockIndex_( n )], ~mask, __ATOMIC_RELAXED ) & mask;
+#endif
+    }
+
+    /// same as atomicTestSet, but first reads the bit and does not write if it is already set;
+    /// faster if the bit is often set already, and slightly slower otherwise
+    bool atomicTestSetQuick( IndexType n ) { assert( n < size() ); return atomicTest( n ) || atomicTestSet( n ); }
+
+    /// same as atomicTestReset, but first reads the bit and does not write if it is not set;
+    /// faster if the bit is often not set, and slightly slower otherwise
+    bool atomicTestResetQuick( IndexType n ) { return atomicTest( n ) && atomicTestReset( n ); }
+
+    /// sets several bits located in one block by one atomic operation: bit (n+i) is set if i-th bit of \p bits is set;
+    /// returns the previous values of these bits in the same form (i-th bit of the result is the previous value of bit (n+i));
+    /// all set bits of \p bits must correspond to the bits of the same block as n-th bit, and be within the size of the bitset;
+    /// it is safe to call simultaneously from several threads for any bits of the same bitset,
+    /// provided no other modification of the bitset (including resizing) is performed in parallel
+    block_type atomicTestSetBits( IndexType n, block_type bits )
+    {
+        assert( n < size() );
+        const auto shift = bitIndex_( n );
+        const auto mask = bits << shift;
+        assert( ( mask >> shift ) == bits ); // all bits are in one block
+        assert( !bits || n + ( std::bit_width( bits ) - 1 ) < size() );
+#ifdef __cpp_lib_atomic_ref
+        const auto old = std::atomic_ref<block_type>( blocks_[blockIndex_( n )] ).fetch_or( mask, std::memory_order_relaxed );
+#else
+        const auto old = __atomic_fetch_or( &blocks_[blockIndex_( n )], mask, __ATOMIC_RELAXED );
+#endif
+        return ( old & mask ) >> shift;
     }
 
     MRMESH_API BitSet & reset( IndexType n, size_type len );
@@ -156,6 +227,9 @@ public:
     /// subtracts b from this, considering that bits in b are shifted right on bShiftInBlocks*bits_per_block
     MRMESH_API BitSet & subtract( const BitSet & b, int bShiftInBlocks );
 
+    /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
+    MRMESH_API friend bool operator ==( const BitSet & a, const BitSet & b );
+
     /// returns true if all bits in this container are set
     [[nodiscard]] MRMESH_API bool all() const;
 
@@ -167,6 +241,9 @@ public:
 
     /// computes the number of set bits in the whole set
     [[nodiscard]] MRMESH_API size_type count() const noexcept;
+
+    /// computes the number of set bits in the range [n, n + len); all bits after size() are considered as not-set
+    [[nodiscard]] MRMESH_API size_type countInRange( IndexType n, size_type len ) const noexcept;
 
     /// the numbers of set bits and of non-empty blocks
     struct Counts { size_type bits = 0; size_type blocks = 0; };
@@ -307,7 +384,13 @@ public:
     MR_BIND_OVERLOAD_SUFFIX() TypedBitSet & set( IndexType n, bool val ) { base::set( n, val ); return * this; } // Not using a default argument for `val` to get better C bindings.
     MR_BIND_OVERLOAD_SUFFIX(bit) TypedBitSet & set( IndexType n ) { base::set( n ); return * this; }
     MR_BIND_OVERLOAD_SUFFIX(all) TypedBitSet & set() { base::set(); return * this; }
+    TypedBitSet & setBits( IndexType n, block_type bits ) { base::setBits( n, bits ); return * this; }
+    [[nodiscard]] bool atomicTest( IndexType n ) const { return base::atomicTest( n ); }
     bool atomicTestSet( IndexType n ) { return base::atomicTestSet( n ); }
+    bool atomicTestReset( IndexType n ) { return base::atomicTestReset( n ); }
+    bool atomicTestSetQuick( IndexType n ) { return base::atomicTestSetQuick( n ); }
+    bool atomicTestResetQuick( IndexType n ) { return base::atomicTestResetQuick( n ); }
+    block_type atomicTestSetBits( IndexType n, block_type bits ) { return base::atomicTestSetBits( n, bits ); }
     TypedBitSet & reset( IndexType n, size_type len ) { base::reset( n, len ); return * this; }
     TypedBitSet & reset( IndexType n ) { base::reset( n ); return * this; }
     TypedBitSet & reset() { base::reset(); return * this; }
@@ -316,6 +399,8 @@ public:
     TypedBitSet & flip() { base::flip(); return * this; }
     [[nodiscard]] bool test( IndexType n ) const { return base::test( n ); }
     [[nodiscard]] bool test_set( IndexType n, bool val = true ) { return base::test_set( n, val ); }
+
+    [[nodiscard]] size_type countInRange( IndexType n, size_type len ) const noexcept { return base::countInRange( n, len ); }
 
     [[nodiscard]] IndexType find_first() const { return IndexType( base::find_first() ); }
     [[nodiscard]] IndexType find_next( IndexType pos ) const { return IndexType( base::find_next( pos ) ); }
@@ -386,6 +471,12 @@ public:
     [[nodiscard]] static IndexType beginId() { return IndexType{ size_t( 0 ) }; }
     [[nodiscard]] IndexType endId() const { return IndexType{ size() }; }
 
+    /// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
+    [[nodiscard]] friend bool operator ==( const TypedBitSet & a, const TypedBitSet & b ) { return static_cast<const BitSet &>( a ) == static_cast<const BitSet &>( b ); }
+    /// prohibit comparison of unrelated sets
+    template <typename U>
+    friend void operator ==( const TypedBitSet & a, const TypedBitSet<U> & b ) = delete;
+
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto begin( const TypedBitSet & a ) { return SetBitIteratorT<TypedBitSet>(a); }
     [[nodiscard]] MR_BIND_IGNORE_PY friend auto end( const TypedBitSet & ) { return SetBitIteratorT<TypedBitSet>(); }
 };
@@ -396,15 +487,6 @@ public:
 {
     return bs.heapBytes();
 }
-
-/// compare that two bit sets have the same set bits (they can be equal even if sizes are distinct but last bits are off)
-[[nodiscard]] MRMESH_API bool operator == ( const BitSet & a, const BitSet & b );
-template <typename I>
-[[nodiscard]] inline bool operator == ( const TypedBitSet<I> & a, const TypedBitSet<I> & b )
-    { return static_cast<const BitSet &>( a ) == static_cast<const BitSet &>( b ); }
-/// prohibit comparison of unrelated sets
-template <typename T, typename U>
-void operator == ( const TypedBitSet<T> & a, const TypedBitSet<U> & b ) = delete;
 
 template <typename I>
 [[nodiscard]] inline std::function<bool( I )> makePredicate( const TypedBitSet<I> * bitset )

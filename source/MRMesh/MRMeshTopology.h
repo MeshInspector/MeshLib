@@ -117,6 +117,14 @@ public:
     /// hints the processor to load the records of both half-edges of ue, e.g. some faces ahead in a loop reading them
     MR_BIND_IGNORE void prefetchEdge( UndirectedEdgeId ue ) const { assert(ue.valid()); MR_PREFETCH( &edges_[EdgeId( ue )] ); }
 
+    /// hints the processor to load what is kept for the vertex outside of the half-edge records: the edge with this origin and its validity,
+    /// e.g. before the vertex is deleted or its ring is changed
+    MR_BIND_IGNORE void prefetchVert( VertId v ) const { assert(v.valid()); MR_PREFETCH( &edgePerVertex_[v] ); if ( updateValids_ ) MR_PREFETCH( &validVerts_.bits()[ size_t( v ) / BitSet::bits_per_block ] ); }
+
+    /// hints the processor to load what is kept for the face outside of the half-edge records: the edge with this left face and its validity,
+    /// e.g. before the face is deleted or its ring is changed
+    MR_BIND_IGNORE void prefetchFace( FaceId f ) const { assert(f.valid()); MR_PREFETCH( &edgePerFace_[f] ); if ( updateValids_ ) MR_PREFETCH( &validFaces_.bits()[ size_t( f ) / BitSet::bits_per_block ] ); }
+
 
     /// sets new origin to the full origin ring including this edge;
     /// edgePerVertex_ table is updated accordingly
@@ -542,7 +550,7 @@ public:
     MRMESH_API Expected<void> read( std::istream& s, ProgressCallback callback = {} );
 
     /// compare that two topologies are exactly the same
-    [[nodiscard]] MRMESH_API bool operator ==( const MeshTopology & b ) const;
+    MRMESH_API friend bool operator ==( const MeshTopology & a, const MeshTopology & b );
 
     /// These function are for parallel mesh creation from different threads. If you are not sure, do not use them.
     /// \details resizes all internal vectors and sets the numbers of valid elements in preparation for addPackedPart;
@@ -564,6 +572,11 @@ public:
 
     /// stops updating validVerts(), validFaces(), numValidVerts(), numValidFaces() for parallel processing of mesh parts
     MRMESH_API void stopUpdatingValids();
+
+    /// resumes updating validVerts(), validFaces(), numValidVerts(), numValidFaces() after stopUpdatingValids(), if since then only
+    /// vertices and faces were added, all valid, and the others kept their validity; unlike computeValidsFromEdges(), it takes the time
+    /// of the new elements only; not after resizeBeforeParallelAdd(), which resizes the valid sets: then use computeValidsFromEdges()
+    MRMESH_API void resumeUpdatingValids();
 
     /// returns whether the methods validVerts(), validFaces(), numValidVerts(), numValidFaces() can be called
     [[nodiscard]] bool updatingValids() const { return updateValids_; }
@@ -619,9 +632,9 @@ private:
         VertId org;  ///< vertex at the origin of the edge
         FaceId left; ///< face at the left of the edge
 
-        bool operator ==( const HalfEdgeRecord& b ) const
+        friend bool operator ==( const HalfEdgeRecord& a, const HalfEdgeRecord& b )
         {
-            return next == b.next && prev == b.prev && org == b.org && left == b.left;
+            return a.next == b.next && a.prev == b.prev && a.org == b.org && a.left == b.left;
         }
         HalfEdgeRecord() noexcept = default;
         explicit HalfEdgeRecord( NoInit ) noexcept : next( noInit ), prev( noInit ), org( noInit ), left( noInit ) {}

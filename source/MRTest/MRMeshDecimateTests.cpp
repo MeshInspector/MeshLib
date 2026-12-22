@@ -19,6 +19,9 @@
 #include <MRPch/MRSpdlog.h>
 #include <map>
 #include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
 #include <cfloat>
 #include <cstring>
 #include <random>
@@ -85,15 +88,19 @@ TEST( MRMesh, MeshDecimateParallel )
 // without optimizeVertexPos all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
 // reveals an operation lost in the update; too slow for Debug
 #ifdef NDEBUG
-TEST( MRMesh, MeshDecimateLargeQueue )
+namespace
 {
-    // about 0.5% of decimations give a wrong result under Rosetta, so 2000 of them almost surely include one
-    const int cNumRuns = 2000;
+
+// decimates copies of the same sphere until the first wrong result, the given number of runs or the given time
+void repeatLargeQueueDecimation( int maxRuns, double maxSeconds )
+{
     const int cNumVerts = 2000000;
     const int cNumDeleted = 600000;
     const auto sphere = makeSphere( { .numMeshVertices = cNumVerts } );
     Mesh first;
-    for ( int run = 0; run < cNumRuns; ++run )
+    const auto start = std::chrono::steady_clock::now();
+    int run = 0;
+    for ( ; run < maxRuns && std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count() < maxSeconds; ++run )
     {
         auto mesh = sphere;
         const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
@@ -118,7 +125,7 @@ TEST( MRMesh, MeshDecimateLargeQueue )
             first = mesh;
         else
             EXPECT_TRUE( mesh == first );
-        if ( HasFailure() )
+        if ( ::testing::Test::HasFailure() )
         {
             spdlog::error( "wrong result in run {}", run );
             return;
@@ -126,6 +133,102 @@ TEST( MRMesh, MeshDecimateLargeQueue )
         if ( ( run + 1 ) % 50 == 0 )
             spdlog::info( "{} runs are correct", run + 1 );
     }
+    spdlog::info( "all {} runs are correct", run );
+}
+
+// compares two equal arrays of points in this thread for the given time, with the given number of other threads
+// computing something of their own; no MeshLib function and no TBB is called here
+void repeatPointsComparison( double maxSeconds, int numBusyThreads )
+{
+    const size_t cNumPoints = 2000000;
+    std::vector<Vector3f> a( cNumPoints );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> dist( -1.0f, 1.0f );
+    for ( auto & p : a )
+        p = Vector3f( dist( gen ), dist( gen ), dist( gen ) );
+    const std::vector<Vector3f> b = a;
+
+    std::atomic<bool> stop{ false };
+    std::vector<std::thread> busyThreads;
+    for ( int t = 0; t < numBusyThreads; ++t )
+    {
+        busyThreads.emplace_back( [&stop, t]
+        {
+            // private data of the thread
+            std::vector<Vector3f> mine( 100000 );
+            std::mt19937 myGen( 100 + t );
+            std::uniform_real_distribution<float> myDist( -1.0f, 1.0f );
+            float sum = 0;
+            while ( !stop.load( std::memory_order_relaxed ) )
+            {
+                for ( auto & p : mine )
+                    p = Vector3f( myDist( myGen ), myDist( myGen ), myDist( myGen ) );
+                for ( size_t i = 0; i + 1 < mine.size(); ++i )
+                    if ( mine[i] != mine[i + 1] )
+                        sum += dot( mine[i], mine[i + 1] );
+            }
+            spdlog::info( "busy thread {} finished with sum {}", t, sum );
+        } );
+    }
+
+    size_t numWrong = 0;
+    size_t numPasses = 0;
+    const auto start = std::chrono::steady_clock::now();
+    auto nextReport = 60.0;
+    for (;;)
+    {
+        const double sec = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+        if ( sec >= maxSeconds )
+            break;
+        if ( sec >= nextReport )
+        {
+            spdlog::info( "{} passes over {} points in {:.0f} sec, {} wrong comparisons", numPasses, cNumPoints, sec, numWrong );
+            nextReport += 60;
+        }
+        for ( size_t i = 0; i < cNumPoints; ++i )
+        {
+            if ( a[i] != b[i] )
+            {
+                ++numWrong;
+                const bool sameBytes = std::memcmp( &a[i], &b[i], sizeof( Vector3f ) ) == 0;
+                if ( numWrong <= 100 )
+                    spdlog::error( "pass {}: point {} compared as different, its bytes are {}", numPasses, i, sameBytes ? "equal" : "different" );
+            }
+        }
+        ++numPasses;
+    }
+    stop = true;
+    for ( auto & t : busyThreads )
+        t.join();
+    spdlog::info( "total {} passes over {} points, {} wrong comparisons", numPasses, cNumPoints, numWrong );
+    EXPECT_EQ( numWrong, 0 );
+}
+
+} //anonymous namespace
+
+TEST( MRMesh, MeshDecimateLargeQueue )
+{
+    // about 0.5% of decimations give a wrong result under Rosetta, so 2000 of them almost surely include one
+    repeatLargeQueueDecimation( 2000, 70 * 60 );
+}
+
+// control: the same decimations with all parallel algorithms limited to one thread, where no race condition is possible
+TEST( MRMesh, MeshDecimateLargeQueueOneThread )
+{
+    tbb::global_control oneThread( tbb::global_control::max_allowed_parallelism, 1 );
+    repeatLargeQueueDecimation( 2000, 55 * 60 );
+}
+
+// control: no decimation at all, only the comparison of equal points in one thread
+TEST( MRMesh, RosettaPointsComparison )
+{
+    repeatPointsComparison( 12 * 60, 0 );
+}
+
+// control: the same comparison, with other threads loading the remaining cores
+TEST( MRMesh, RosettaPointsComparisonBusyThreads )
+{
+    repeatPointsComparison( 12 * 60, std::max( 1, int( std::thread::hardware_concurrency() ) - 1 ) );
 }
 #endif
 

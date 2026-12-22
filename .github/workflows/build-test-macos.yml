@@ -41,7 +41,7 @@ on:
 jobs:
   macos-build-test:
     name: macos-build-test (${{ matrix.arch }}, ${{ matrix.config }}, ${{ matrix.lib-source }})
-    timeout-minutes: 150
+    timeout-minutes: 200
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -193,13 +193,27 @@ jobs:
         if: ${{ matrix.cross-osx-arch == 'x86_64' }}
         run: lipo -archs build/${{ matrix.config }}/bin/libMRMesh.dylib | grep -qx x86_64
 
-      - name: Unit Tests
-        env:
-          GTEST_OUTPUT: 'xml:unit_tests_report_gtest.xml'
-        timeout-minutes: 75
+      # each step repeats one test; the steps are ordered from the one with the least of MeshLib inside
+      - name: Control - comparison of equal points in one thread
+        timeout-minutes: 15
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
-          ./build/${{ matrix.config }}/bin/MRTest
+          ./build/${{ matrix.config }}/bin/MRTest --gtest_filter=MRMesh.RosettaPointsComparison
+
+      - name: Control - comparison of equal points with busy threads
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: ./build/${{ matrix.config }}/bin/MRTest --gtest_filter=MRMesh.RosettaPointsComparisonBusyThreads
+
+      - name: Control - decimation in one thread
+        if: ${{ !cancelled() }}
+        timeout-minutes: 65
+        run: ./build/${{ matrix.config }}/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueueOneThread
+
+      - name: Unit Tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 75
+        run: ./build/${{ matrix.config }}/bin/MRTest
 
       - name: Get and build C bindings
         if: ${{ inputs.mrbind_c }}

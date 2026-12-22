@@ -118,6 +118,7 @@ static Slices2D prepareSlices( const MeshXf& mesh, const Box3f& worldBox, float 
     return res;
 }
 
+// text nodes are written without escaping, see RawTextPrinter
 static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem::path& file )
 {
     // tinyxml2 opens a file by narrow name, which does not support Unicode names on Windows
@@ -126,8 +127,8 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
         return unexpected( fmt::format( "Cannot open file for writing {}", utf8string( file ) ) );
     RawTextPrinter printer( fp );
     doc.Print( &printer );
-    if ( doc.Error() )
-        return unexpected( fmt::format( "Cannot save {}: {}", utf8string( file.filename() ), doc.ErrorStr() ) );
+    if ( std::fflush( fp ) != 0 || std::ferror( fp ) ) // the printer ignores failed writes
+        return unexpected( fmt::format( "Cannot write file {}", utf8string( file ) ) );
     return {};
 }
 
@@ -135,6 +136,8 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
 // the mesh is decimated before if maxError > 0
 static std::string formatMesh( MeshXf meshXf, float maxError, const Vector3f& origin )
 {
+    if ( !meshXf.mesh )
+        return "<vertices/><triangles/>";
     Mesh decimated;
     if ( maxError > 0 )
     {
@@ -151,7 +154,7 @@ static std::string formatMesh( MeshXf meshXf, float maxError, const Vector3f& or
     for ( auto v : validVerts )
     {
         const auto pos = meshXf.xf( mesh.points[v] ) - origin;
-        fmt::format_to( out, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n", pos.x, pos.y, pos.z );
+        fmt::format_to( out, "<vertex x=\"{:.3f}\" y=\"{:.3f}\" z=\"{:.3f}\"/>\n", pos.x, pos.y, pos.z );
     }
     res += "</vertices>\n<triangles>\n";
     const bool mirrored = meshXf.xf.A.det() < 0; // the triangles must stay outward after a mirroring transform

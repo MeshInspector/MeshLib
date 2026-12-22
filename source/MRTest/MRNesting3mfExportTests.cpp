@@ -71,6 +71,7 @@ TEST( MRIOExtras, Nesting3mfFullMeshes )
 
     const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
     ASSERT_EQ( objs.size(), params.meshes.size() );
+    // the tolerances below allow for coordinates saved with 3 decimals
     for ( ObjId i( 0 ); i < params.meshes.size(); ++i )
     {
         const auto& src = *params.meshes[i].mesh;
@@ -81,10 +82,10 @@ TEST( MRIOExtras, Nesting3mfFullMeshes )
         ASSERT_EQ( res.topology.numValidVerts(), src.topology.numValidVerts() );
         VertId resV( 0 );
         for ( auto v : src.topology.getValidVerts() )
-            EXPECT_LT( distance( resXf( res.points[resV++] ), srcXf( src.points[v] ) ), 1e-4f );
-        EXPECT_NEAR( res.area(), src.area(), 1e-4 * src.area() );
+            EXPECT_LT( distance( resXf( res.points[resV++] ), srcXf( src.points[v] ) ), 1e-3f );
+        EXPECT_NEAR( res.area(), src.area(), 1e-3 * src.area() );
         // triangles stay outward, also after the mirroring transform
-        EXPECT_NEAR( res.volume(), src.volume(), 1e-4 * std::abs( src.volume() ) );
+        EXPECT_NEAR( res.volume(), src.volume(), 1e-3 * std::abs( src.volume() ) );
     }
 }
 
@@ -125,6 +126,22 @@ TEST( MRIOExtras, Nesting3mfFullMeshesDecimated )
     {
         EXPECT_LT( m->meshPtr()->topology.numValidFaces(), torus.topology.numValidFaces() );
         EXPECT_NEAR( m->meshPtr()->volume(), torus.volume(), 0.05 * torus.volume() );
+    }
+}
+
+// a null mesh is allowed with and without fullMeshes
+TEST( MRIOExtras, Nesting3mfNullMesh )
+{
+    Nesting::Nesting3mfParams params;
+    params.meshes.resize( 1 );
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( bool( folder ) );
+    for ( bool fullMeshes : { false, true } )
+    {
+        params.fullMeshes = params.decimateFullMeshes = fullMeshes;
+        params.decimateMaxError = 0.01f;
+        auto exported = Nesting::exportNesting3mf( folder / "nest.3mf", params );
+        EXPECT_TRUE( exported.has_value() ) << exported.error();
     }
 }
 

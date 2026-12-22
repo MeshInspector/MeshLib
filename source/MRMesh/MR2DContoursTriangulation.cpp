@@ -211,11 +211,13 @@ Vector2i projectionAxes( const Vector3f& normal )
 // predicates via setPts2Predicates). point() restores each output vertex's exact original mesh position
 // through `patchToInEdges`, the patch->input edge map (no separate coordinate copy, no projection round-trip).
 // `mesh`, `loops` and `patchToInEdges` only need to outlive the run; the map may be filled after construction.
-// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
+// `givenToInt` is the converter of the caller, who compares the same points with the mesh ids for the ties, or null for the one of the box of the loops.
+// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set (only with `givenToInt`).
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
     SweepPoints* pts2, // storage for the dominant-axis projection that drives every predicate
-    std::function<Vector3d( VertId )> pointOf = {}, bool meshOrder = false )
+    const ConvertToIntVector* givenToInt = nullptr, std::function<Vector3d( VertId )> pointOf = {} )
 {
+    assert( givenToInt || !pointOf );
     auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
     {
         return pointOf ? pointOf( mesh.topology.org( e ) ) : Vector3d( mesh.orgPnt( e ) );
@@ -224,8 +226,9 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
     int pointsSize = 0;
     for ( const auto& loop : loops )
     {
-        for ( EdgeId e : loop )
-            box.include( pnt( e ) );
+        if ( !givenToInt )
+            for ( EdgeId e : loop )
+                box.include( pnt( e ) );
         if ( loop.size() >= 3 )
             pointsSize += int( loop.size() );
     }
@@ -233,10 +236,10 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
     const auto axes = projectionAxes( normal );
     pts2->clear();
     pts2->pts.reserve( pointsSize );
-    auto toInt = getToIntConverter( box );
+    auto toInt = givenToInt ? *givenToInt : getToIntConverter( box );
 
     SweepLinePredicates p;
-    p.meshOrder = meshOrder;
+    p.meshOrder = givenToInt != nullptr;
     setPts2Predicates( p, pts2 );
     p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
     {
@@ -2034,15 +2037,18 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
-    return getMonotonePlan( mesh, loops, normal, {} );
+    return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
+    {
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
+    } );
 }
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
+    const ConvertToIntVector& toInt, const std::function<Vector3d( VertId )>& pointOf )
 {
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf, true );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, &toInt, pointOf );
     } );
 }
 
@@ -2232,11 +2238,11 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
 }
 
 std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
+    const ConvertToIntVector& toInt, const std::function<Vector3d( VertId )>& pointOf )
 {
     return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf, true );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, &toInt, pointOf );
     } );
 }
 

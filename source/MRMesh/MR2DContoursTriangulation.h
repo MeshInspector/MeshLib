@@ -10,6 +10,7 @@ namespace MR
 
 struct PreciseVertCoords;
 struct PreciseCutPoint;
+struct ConvertToIntVector;
 class CutTrianglePredicates;
 
 namespace PlanarTriangulation
@@ -165,10 +166,11 @@ MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loo
  */
 MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal );
 
-/// same as above with \p pointOf the coordinates of the vertices of the loops for the predicates instead of the points of \p mesh, if set;
-/// the predicates take the points on the integer grid of the box of the loops, projected on \ref projectionAxes, with the mesh ids for the ties
+/// same as above for a caller comparing the same points: the predicates take them converted by \p toInt (its box must have all the points of
+/// the loops), projected on \ref projectionAxes, and with the mesh ids for the ties
+/// \param pointOf the coordinates of the vertices of the loops instead of the points of \p mesh, if set
 MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf );
+    const ConvertToIntVector& toInt, const std::function<Vector3d( VertId )>& pointOf = {} );
 
 /// same as above for the region of one triangle of a mesh cut by the boolean (the loops of all the holes of the triangle),
 /// on the exact predicates of \ref CutTrianglePredicates, which never contradict the boolean's ones, so the loops are disjoint
@@ -188,13 +190,13 @@ MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const M
     const std::array<PreciseVertCoords, 3>& tri, const std::function<PreciseCutPoint( VertId )>& pointOf,
     const std::function<std::array<PreciseVertCoords, 3>( UndirectedEdgeId )>& cutOf );
 
-/// same as above on the float predicates of getMonotonePlan( mesh, loops, normal ), projected counterclockwise around \p normal (oriented as
+/// same as above on the float predicates of getMonotonePlan( mesh, loops, normal, toInt ), projected counterclockwise around \p normal (oriented as
 /// the triangle), which sets the sweep and left and right; the rounding, also of the crossings, can add or remove one near another point or edge,
 /// and a side edge crossing another edge is a usual pair; std::nullopt on a multiple edge, or if the edges go around a vertex in another order
 /// than in \p mesh (as edges along one line can)
 /// \param pointOf the coordinates of the vertices of the loops instead of the points of \p mesh, if set
 MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf = {} );
+    const ConvertToIntVector& toInt, const std::function<Vector3d( VertId )>& pointOf = {} );
 
 /// the axis that the projection of the float predicates above drops: of the largest square of the components of \p normal, the first of equal ones
 MR_BIND_IGNORE MRMESH_API int dominantAxis( const Vector3f& normal );

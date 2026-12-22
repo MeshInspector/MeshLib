@@ -167,6 +167,16 @@ bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, Edg
 
 Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
 
+// the converter of the points of a face for all the float predicates on them, which then sort the edges around a vertex in the same way;
+// its box is larger than the face for the sides moved outward, see movedSidesPoints
+ConvertToIntVector faceToInt( const Mesh& mesh, const ThreeVertIds& verts )
+{
+    Box3d box;
+    for ( auto v : verts )
+        box.include( Vector3d( mesh.points[v] ) );
+    return getToIntConverter( box.expanded( box.size() / 16.0 ) );
+}
+
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
 {
     MR_TIMER;
@@ -279,12 +289,8 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), which must sort the path edges around v in the same way:
-        // on the grid of the box of the face, which has all the loops of its holes, and with ids in the order that the new vertices get theirs
-        Box3d box;
-        for ( auto u : fv )
-            box.include( Vector3d( mesh.points[u] ) );
-        const auto toInt = getToIntConverter( box );
+        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), with ids in the order that the new vertices get theirs
+        const auto toInt = faceToInt( mesh, fv );
         const auto axes = PlanarTriangulation::projectionAxes( cornersNormal( mesh, fv ) );
         auto sweepPoint = [&] ( VertId u, const Vector3f& p )
         {
@@ -697,11 +703,12 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
         // corners on one line give no normal, so no plane to connect the islands in: the plan stays empty, and the face is reported
         if ( normal == Vector3f() )
             return;
-        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, toInt );
         // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
         if ( !plans[i] || plans[i]->items.empty() )
             if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
-                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, pointOf );
+                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, toInt, pointOf );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -851,7 +858,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
         };
-        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal, toInt );
         if ( !insideOnly( res ) )
         {
             // std::nullopt comes from a multiple edge, or where the edges go around a vertex not as in the mesh: the face stays reported
@@ -862,7 +870,7 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
             if ( !pointOf )
                 return;
-            res = PlanarTriangulation::findCrossings( mesh, loops, normal, pointOf );
+            res = PlanarTriangulation::findCrossings( mesh, loops, normal, toInt, pointOf );
             if ( !insideOnly( res ) )
                 return;
         }

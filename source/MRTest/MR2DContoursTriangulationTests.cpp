@@ -671,7 +671,7 @@ TEST( MRMesh, PlanarTriangulationFindCrossings )
     EXPECT_FALSE( res.has_value() );
 
     // the same crossings on the float predicates
-    res = PlanarTriangulation::findCrossings( mesh, { outerLoop, a, b, c }, Vector3f( 0, 0, 1 ) );
+    res = PlanarTriangulation::findCrossings( mesh, { outerLoop, a, b, c }, Vector3f( 0, 0, 1 ), getToIntConverter( Box3d( mesh.computeBoundingBox() ) ) );
     ASSERT_TRUE( res.has_value() );
     EXPECT_EQ( res, PlanarTriangulation::findCrossings( mesh, { outerLoop, a, b, c }, tri, pointOf, cutOf ) );
 

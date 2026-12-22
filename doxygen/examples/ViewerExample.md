@@ -1,4 +1,4 @@
-# Viewer Example {#ExampleViewer}
+# Viewer {#ExampleViewer}
 
 Example of using Viewer
 

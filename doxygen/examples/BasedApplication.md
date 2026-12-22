@@ -1,4 +1,4 @@
-# Basing your application on MeshLib {#BasedApplication}
+# C++ Application Based on MeshLib {#BasedApplication}
 
 <div class="tabbed">
  

@@ -167,14 +167,16 @@ bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, Edg
 
 Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
 
-// the converter of the points of a face for all the float predicates on them, which then sort the edges around a vertex in the same way;
-// its box is larger than the face for the sides moved outward, see movedSidesPoints
+// the converter of the points of a face for the float predicates of spliceAtVert and of the sweeps, which then sort the edges around a vertex
+// in the same way; its box is larger than the face for the sides moved outward (see movedSidesPoints), and for the points a few float ulps outside
 ConvertToIntVector faceToInt( const Mesh& mesh, const ThreeVertIds& verts )
 {
     Box3d box;
     for ( auto v : verts )
         box.include( Vector3d( mesh.points[v] ) );
-    return getToIntConverter( box.expanded( box.size() / 16.0 ) );
+    const auto size = box.size();
+    const double ulps = 4 * std::numeric_limits<float>::epsilon() * std::max( box.min.length(), box.max.length() );
+    return getToIntConverter( box.expanded( Vector3d::diagonal( std::max( std::max( { size.x, size.y, size.z } ) / 16, ulps ) ) ) );
 }
 
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
@@ -289,7 +291,8 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), with ids in the order that the new vertices get theirs
+        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), with ids in the order that the new vertices get theirs;
+        // no path edge here ends at a mesh vertex, since an edge of the old mesh is already in place
         const auto toInt = faceToInt( mesh, fv );
         const auto axes = PlanarTriangulation::projectionAxes( cornersNormal( mesh, fv ) );
         auto sweepPoint = [&] ( VertId u, const Vector3f& p )
@@ -299,11 +302,8 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         };
         auto endOf = [&] ( int pc, int pi )
         {
-            const auto& in = contours.intersection( pc, pi );
-            if ( const auto u = in.vert() )
-                return sweepPoint( u, mesh.points[u] );
             const bool isFirst = contours[pc].closed && pi + 1 == contours[pc].intersections.size();
-            return sweepPoint( firstNewVert + contours.offsets[pc] + ( isFirst ? 0 : pi ), in.coordinate );
+            return sweepPoint( firstNewVert + contours.offsets[pc] + ( isFirst ? 0 : pi ), contours.intersection( pc, pi ).coordinate );
         };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
@@ -657,14 +657,14 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
 // (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
 std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
 {
-    const int dropAx = PlanarTriangulation::dominantAxis( normal );
+    const auto axes = PlanarTriangulation::projectionAxes( normal );
     const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
     const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
     double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
     for ( int i = 0; i < 3; ++i )
     {
         maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-        maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
+        maxAbs = std::max( { maxAbs, std::abs( t[i][axes.x] ), std::abs( t[i][axes.y] ) } );
         maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
     }
     const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
@@ -862,11 +862,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         auto res = PlanarTriangulation::findCrossings( mesh, loops, normal, toInt );
         if ( !insideOnly( res ) )
         {
-            // std::nullopt comes from a multiple edge, or where the edges go around a vertex not as in the mesh: the face stays reported
-            if ( !res )
-                return;
-            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
-            // once more with the sides moved outward
+            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints)
+            // or goes around a corner not as in the mesh: once more with the sides moved outward
             const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
             if ( !pointOf )
                 return;

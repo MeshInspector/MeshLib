@@ -188,7 +188,7 @@ static const Vector<int>& getContourSizes( const Contours2f& contours, Vector<in
     return sizes;
 }
 
-int dominantAxis( const Vector3f& normal )
+static int dominantAxis( const Vector3f& normal )
 {
     int res = 0;
     for ( int i = 1; i < 3; ++i )

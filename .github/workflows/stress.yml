@@ -62,7 +62,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: ${{ runner.temp }}/controls
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -70,6 +69,7 @@ jobs:
           path: ${{ runner.temp }}/controls
       - name: Prepare x64 tests
         id: setup
+        working-directory: ${{ runner.temp }}/controls
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
           sw_vers
@@ -79,24 +79,28 @@ jobs:
       - name: RosettaPointsComparison
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 15
+        working-directory: ${{ runner.temp }}/controls
         run: |
           export DYLD_LIBRARY_PATH="$PWD/build/Release/bin:$PWD/vcpkg_installed/x64-cross-osx-meshlib/lib"
           ./build/Release/bin/MRTest --gtest_filter=MRMesh.RosettaPointsComparison
       - name: RosettaPointsComparisonBusyThreads
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 15
+        working-directory: ${{ runner.temp }}/controls
         run: |
           export DYLD_LIBRARY_PATH="$PWD/build/Release/bin:$PWD/vcpkg_installed/x64-cross-osx-meshlib/lib"
           ./build/Release/bin/MRTest --gtest_filter=MRMesh.RosettaPointsComparisonBusyThreads
       - name: MeshDecimateLargeQueueOneThread
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 65
+        working-directory: ${{ runner.temp }}/controls
         run: |
           export DYLD_LIBRARY_PATH="$PWD/build/Release/bin:$PWD/vcpkg_installed/x64-cross-osx-meshlib/lib"
           ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueueOneThread
       - name: MeshDecimateLargeQueue
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 75
+        working-directory: ${{ runner.temp }}/controls
         run: |
           export DYLD_LIBRARY_PATH="$PWD/build/Release/bin:$PWD/vcpkg_installed/x64-cross-osx-meshlib/lib"
           ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueue

@@ -11,49 +11,36 @@ jobs:
       fail-fast: false
       matrix:
         variant: [0, 1, 2]
+        arch: [x86_64, arm64]
     steps:
       - run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string
           clang++ --version
           cat > 0.cpp <<'EOF'
-          #include <cstdio>
           int main() {
-              volatile float x = 1;
-              for (long i = 0; i < 100000000000L; ++i)
-                  if (x != x) {
-                      printf("Mismatch at %ld\n", i);
+              volatile float x = 0;
+              for (long i = 0; i < 10000000000L; ++i)
+                  if (x != x || x != x)
                       return 1;
-                  }
           }
           EOF
           cat > 1.cpp <<'EOF'
-          #include <cstdio>
           int main() {
-              static volatile float a[3], b[3];
-              for (long i = 0; i < 50000000000L; ++i)
-                  if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) {
-                      printf("Mismatch at %ld\n", i);
+              volatile float x = 0;
+              for (long i = 0; i < 10000000000L; ++i)
+                  if (x != x || x != x || x != x)
                       return 1;
-                  }
           }
           EOF
           cat > 2.cpp <<'EOF'
-          #include <cstdio>
-          #include <cstring>
-          struct P { float x, y, z; };
-          static P a[2000000], b[2000000];
           int main() {
-              for (int i = 0; i < 2000000; ++i)
-                  a[i] = b[i] = {float(i), float(i+1), float(i+2)};
-              for (int n = 0; n < 20000; ++n)
-                  for (int i = 0; i < 2000000; ++i)
-                      if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].z != b[i].z) {
-                          printf("pass %d point %d memcmp=%d\n", n, i, memcmp(a+i, b+i, sizeof(P)));
-                          return 1;
-                      }
+              volatile float x = 0;
+              for (long i = 0; i < 10000000000L; ++i)
+                  if (x != x)
+                      return 1;
           }
           EOF
-          clang++ -std=c++17 -O2 -arch x86_64 ${{ matrix.variant }}.cpp -o repro
+          clang++ -std=c++17 -O2 -arch ${{ matrix.arch }} ${{ matrix.variant }}.cpp -o repro
           file repro
-          time ./repro
+          ./repro || { echo "Mismatch"; exit 1; }

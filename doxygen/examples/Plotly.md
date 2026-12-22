@@ -1,4 +1,4 @@
-# Plotly visualization {#ExamplePlotly}
+# Plotly Visualization {#ExamplePlotly}
 
 Using plotly to visualize mesh
 

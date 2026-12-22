@@ -1,4 +1,4 @@
-# Laplacian deformation Example {#ExampleLaplacian}
+# Mesh Laplacian Deformation {#ExampleLaplacian}
 
 Example of using Laplacian deformer
 

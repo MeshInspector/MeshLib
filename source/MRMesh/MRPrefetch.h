@@ -14,5 +14,8 @@
 #elif defined(_M_ARM64)
 #define MR_PREFETCH( p ) __prefetch( p )
 #else
-#define MR_PREFETCH( p ) _mm_prefetch( (const char *)( p ), _MM_HINT_T0 )
+// MSVC for x64 can keep the prefetches of the first iteration only when it unrolls a loop, the bug report is closed without a fix:
+// https://developercommunity.visualstudio.com/t/VC-generates-wrong-code-when-unrolling/424788
+// the compiler barrier prevents such unrolling, and produces no instructions itself
+#define MR_PREFETCH( p ) do { _mm_prefetch( (const char *)( p ), _MM_HINT_T0 ); _WriteBarrier(); } while ( false )
 #endif

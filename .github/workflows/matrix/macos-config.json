@@ -18,9 +18,13 @@
       "llvm-keg-version": "22.1.8_2",
       "cxx-compiler-template": "LLVM_PREFIX/bin/clang++",
       "c-compiler-template": "LLVM_PREFIX/bin/clang",
-      "runner": "macos-15",
-      "instance": "macos-15",
-      "xcode-version": "16.4",
+      "runner": [
+        "self-hosted",
+        "macos",
+        "arm64",
+        "build"
+      ],
+      "instance": "self-hosted-arm",
       "cross-osx-arch": "x86_64",
       "vcpkg-triplet": "x64-cross-osx-meshlib"
     },

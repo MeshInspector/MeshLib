@@ -15,8 +15,10 @@ come from vcpkg. The tests run the result under Rosetta.
   on Intel macOS 12, 15 and 26, and checks that every binary in it is x86_64 and runs on
   macOS 12.
 
-Both builds run on GitHub's `macos-15`. Their cross-only steps have a condition on
-`matrix.cross-osx-arch`.
+The package is built on our self-hosted Mac with the labels `[self-hosted, macos, arm64, build]`:
+its tests gave wrong results under Rosetta in the virtual machine of GitHub's `macos-15`.
+The wheels are built on GitHub's `macos-15`. The cross-only steps of both builds have a
+condition on `matrix.cross-osx-arch`.
 
 ## How it works
 
@@ -40,8 +42,7 @@ Both builds run on GitHub's `macos-15`. Their cross-only steps have a condition 
 
 ## Self-hosted runners
 
-We plan to run these builds on our own Apple Silicon Macs, with `macos-15` as a fallback.
-Runner selection is a separate change.
+The package is already built on one of our own Apple Silicon Macs, see above.
 
 [`provision-runner.sh`](provision-runner.sh) prepares such a Mac. Run it as the CI account,
 without sudo. It checks the Command Line Tools and Rosetta, and installs the arm64 cmake and

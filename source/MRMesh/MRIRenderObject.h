@@ -39,6 +39,8 @@ struct BaseRenderParams
 
 /// Common rendering parameters for meshes (both for primary rendering and for the picker;
 /// the picker uses this as is while the primary rendering adds more fields).
+/// To keep precision far from world origin, Viewport gives viewMatrix, modelMatrix and clipPlane relative to a point near the camera target:
+/// viewMatrix * modelMatrix is always model to camera space, but modelMatrix alone can differ from object's worldXf() in translation.
 struct ModelBaseRenderParams : BaseRenderParams
 {
     const Matrix4f& modelMatrix;

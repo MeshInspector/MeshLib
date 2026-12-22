@@ -40,4 +40,35 @@ TEST( MRViewer, FindCameraLookingFaces )
     }
 }
 
+TEST( MRViewer, ProjectFarFromWorldOrigin )
+{
+    // typical georeferenced coordinates in meters, where the distance between neighbor float values is 0.25 along Y
+    const Vector3f farCenter( 323142.875f, 3135387.f, 826.125f );
+    for ( bool orthographic : { true, false } )
+    {
+        Viewport nearViewport, farViewport;
+        for ( auto [viewport, center] : { std::pair( &nearViewport, Vector3f() ), std::pair( &farViewport, farCenter ) } )
+        {
+            viewport->setViewportRect( ViewportRectangle( { 0, 0 }, { 1000, 1000 } ) );
+            viewport->cameraLookAlong( Vector3f( 1, 1, -1 ), Vector3f( 1, 1, 2 ) );
+            auto params = viewport->getParameters();
+            params.orthographic = orthographic;
+            params.cameraZoom = 0.3f;
+            params.cameraTranslation = -center;
+            viewport->setParameters( params );
+            viewport->setupView();
+        }
+
+        for ( const auto& shift : { Vector3f(), Vector3f( 1, 2, -1 ), Vector3f( -2, 0.25f, 3 ), Vector3f( 3, -1.75f, 0.5f ) } )
+        {
+            const auto nearPixel = nearViewport.projectToViewportSpace( shift );
+            const auto farPixel = farViewport.projectToViewportSpace( farCenter + shift );
+            EXPECT_LT( ( nearPixel - farPixel ).length(), 0.01f );
+            EXPECT_LT( ( nearViewport.worldToCameraSpace( shift ) - farViewport.worldToCameraSpace( farCenter + shift ) ).length(), 1e-4f );
+            EXPECT_LE( ( farViewport.unprojectFromViewportSpace( farPixel ) - ( farCenter + shift ) ).length(), 0.3f );
+        }
+        EXPECT_LE( ( farViewport.getCameraPoint() - farCenter - nearViewport.getCameraPoint() ).length(), 0.3f );
+    }
+}
+
 } //namespace MR

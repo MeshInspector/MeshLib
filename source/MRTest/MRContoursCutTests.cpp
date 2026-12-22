@@ -947,7 +947,7 @@ void checkSquareCutMaps( const Mesh& cut, const FaceMap& new2Old, const NewEdges
 }
 
 // a mesh cut with the maps of its new faces and edges
-struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; CutMeshResult res; };
+struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; std::vector<EdgePath> paths; };
 
 // calls f in a task arena of n threads, also where the processor has fewer: then with n > 1 cutMesh finds and fills the holes in parallel
 // on any machine; in Emscripten builds n > 1 means the threads there are, since extra TBB workers would hang later tests
@@ -974,16 +974,19 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
         cut.mesh = mesh;
         params.new2OldMap = facesMap ? &cut.new2Old : nullptr;
         params.new2oldEdgesMap = &cut.new2OldEdges;
-        withThreads( oneThread ? 1 : 4, [&] { cut.res = cutMesh( cut.mesh, contours, params ); } );
+        CutMeshResult res;
+        withThreads( oneThread ? 1 : 4, [&] { res = cutMesh( cut.mesh, contours, params ); } );
+        cut.badFaces = std::move( res.fbsWithContourIntersections );
+        cut.paths = std::move( res.resultCut );
         EXPECT_TRUE( cut.mesh.topology.checkValidity() );
     }
     const auto& [a, b] = cuts;
     EXPECT_TRUE( a.mesh == b.mesh );
     EXPECT_TRUE( a.mesh.topology.edgePerFace() == b.mesh.topology.edgePerFace() && a.mesh.topology.edgePerVertex() == b.mesh.topology.edgePerVertex() );
-    EXPECT_TRUE( a.res.resultCut == b.res.resultCut && a.res.fbsWithContourIntersections == b.res.fbsWithContourIntersections );
     EXPECT_TRUE( a.new2Old == b.new2Old );
     EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
     EXPECT_TRUE( a.badFaces == b.badFaces && a.badFaces.size() == b.badFaces.size() );
+    EXPECT_TRUE( a.paths == b.paths );
     return std::move( cuts[0] );
 }
 
@@ -1559,7 +1562,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
     auto side = [&] ( VertId a, VertId b, float x, float y ) { return onSquareSide( square, a, b, Vector3f( x, y, 0 ) ); };
     auto check = [&] ( const OneMeshContours& contours, bool bad )
     {
-        const auto forced = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = CutMeshParameters::ForceFill::All } ).res.fbsWithContourIntersections;
+        const auto forced = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = CutMeshParameters::ForceFill::All } ).badFaces;
         EXPECT_EQ( forced.count(), bad ? 1 : 0 );
         EXPECT_EQ( forced.test( 0_f ), bad );
     };
@@ -1697,7 +1700,7 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
         for ( bool facesMap : { true, false } )
         {
             SCOPED_TRACE( testing::Message() << "fill part " << int( part ) << ( facesMap ? ", faces and edges maps" : ", edges map only" ) );
-            EXPECT_TRUE( cutWithFourThreadsAndOne( mesh, contours, { .fillPart = part }, facesMap ).res.fbsWithContourIntersections.none() );
+            EXPECT_TRUE( cutWithFourThreadsAndOne( mesh, contours, { .fillPart = part }, facesMap ).badFaces.none() );
         }
     }
 }
@@ -1755,15 +1758,15 @@ TEST( MRMesh, CutMeshIdsFollowContours )
         EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
         const auto& topology = cut.mesh.topology;
-        EXPECT_TRUE( cut.res.fbsWithContourIntersections.none() );
+        EXPECT_TRUE( cut.badFaces.none() );
         EXPECT_NEAR( cut.mesh.area(), mesh.area(), 1e-5 * mesh.area() ); // no overlaps from a wrong order of intersections along an edge
-        ASSERT_EQ( cut.res.resultCut.size(), contours.size() );
+        ASSERT_EQ( cut.paths.size(), contours.size() );
         EdgeId nextEdge( mesh.topology.edgeSize() );
         VertId nextVert( mesh.topology.vertSize() );
         for ( size_t c = 0; c < contours.size(); ++c )
         {
             const auto [in, closed] = contours[c];
-            const auto& path = cut.res.resultCut[c];
+            const auto& path = cut.paths[c];
             ASSERT_EQ( path.size(), in.empty() ? 0 : in.size() - 1 );
             if ( path.empty() )
                 continue;

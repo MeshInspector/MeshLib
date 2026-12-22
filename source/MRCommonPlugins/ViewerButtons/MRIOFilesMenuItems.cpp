@@ -183,6 +183,10 @@ EMSCRIPTEN_KEEPALIVE void emsAddFilesToScene( int count, const char** filenames,
         hierarchyRoot["Errors"] = errors;
         hierarchyRoot["Warnings"] = warnings;
         auto hierarchyLine = hierarchyRoot.toStyledString();
+        // the scene may have changed outside a frame (in the single-threaded build files finish loading there),
+        // so the cache may still hold the last frame's selection; the page may call into the viewer (e.g. open a tool on the loaded objects)
+        // as soon as it is notified, before the next frame refreshes it
+        SceneCache::invalidateAll();
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdollar-in-identifier-extension"
         EM_ASM( emplace_file_in_local_FS_and_open_notifier[$0]( UTF8ToString($1) ), contextId, hierarchyLine.c_str() );

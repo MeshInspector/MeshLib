@@ -171,27 +171,51 @@ Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
 // of the normal and rounded to integers in the box of the corners, with the ids of the mesh vertices for the ties
 struct FaceGrid
 {
-    std::function<Vector3d( VertId )> coords;
     Vector2i axes;
+    Vector3d center;
+    double scale = 0; // to the center, see point
     Box3d box;
     ConvertToIntVector toInt;
+    std::array<Vector2i64, 3> corners;
 
-    FaceGrid( const Mesh& mesh, const ThreeVertIds& corners, std::function<Vector3d( VertId )> coordsOf ) :
-        coords( std::move( coordsOf ) ), axes( PlanarTriangulation::projectionAxes( cornersNormal( mesh, corners ) ) )
+    FaceGrid( const Mesh& mesh, const ThreeVertIds& verts ) : axes( PlanarTriangulation::projectionAxes( cornersNormal( mesh, verts ) ) )
     {
-        for ( auto v : corners )
-            box.include( coords( v ) );
+        const Triangle3d t{ Vector3d( mesh.points[verts[0]] ), Vector3d( mesh.points[verts[1]] ), Vector3d( mesh.points[verts[2]] ) };
+        center = ( t[0] + t[1] + t[2] ) / 3.0;
+        double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
+        for ( int i = 0; i < 3; ++i )
+        {
+            box.include( t[i] );
+            maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
+            maxAbs = std::max( { maxAbs, std::abs( t[i][axes.x] ), std::abs( t[i][axes.y] ) } );
+            maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
+        }
         toInt = getToIntConverter( box );
+        for ( int i = 0; i < 3; ++i )
+            corners[i] = Vector2i64( project( t[i] ) );
+        // a point near a side goes inward by at least 4 * FLT_EPSILON times the largest corner coordinate on the axes, more than the rounding of
+        // a point on a side to floats, and by up to maxCenterToCorner / minCenterToSide times as much along the side: not in a face where
+        // that ratio is above 8, nor in one a few dozen float ulps across, where the scale is above 1/16
+        const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
+        const double s = 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide;
+        if ( maxCenterToCorner <= 8 * minCenterToSide && s <= 1.0 / 16 )
+            scale = s;
     }
-    FaceGrid( const Mesh& mesh, const ThreeVertIds& corners ) :
-        FaceGrid( mesh, corners, [&mesh] ( VertId v ) { return Vector3d( mesh.points[v] ); } ) {}
-
-    PreciseVertCoords2 point( VertId v, const Vector3d& p ) const
+    Vector2i project( const Vector3d& p ) const
     {
         const auto q = toInt( box.getBoxClosestPointTo( p ) );
-        return { v, Vector2i( q[axes.x], q[axes.y] ) };
+        return { q[axes.x], q[axes.y] };
     }
-    PreciseVertCoords2 point( VertId v ) const { return point( v, coords( v ) ); }
+    // the point p of vertex v; a face point that the rounding put on a side or outside goes back inside, otherwise its edges would cross the side
+    PreciseVertCoords2 point( VertId v, const Vector3f& p, bool isFacePoint ) const
+    {
+        const Vector3d d( p );
+        const auto res = project( d );
+        for ( int i = 0; isFacePoint && i < 3; ++i )
+            if ( cross( corners[( i + 1 ) % 3] - corners[i], Vector2i64( res ) - corners[i] ) <= 0 )
+                return { v, project( d + ( center - d ) * scale ) };
+        return { v, res };
+    }
 };
 
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
@@ -311,9 +335,11 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         auto endOf = [&] ( int pc, int pi )
         {
             const auto& in = contours.intersection( pc, pi );
+            if ( in.vert() )
+                return grid.point( in.vert(), mesh.points[in.vert()], false );
             if ( contours[pc].closed && pi + 1 == contours[pc].intersections.size() )
                 pi = 0;
-            return grid.point( in.vert() ? in.vert() : firstNewVert + contours.offsets[pc] + pi, Vector3d( in.coordinate ) );
+            return grid.point( firstNewVert + contours.offsets[pc] + pi, in.coordinate, in.isFace() );
         };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
@@ -330,7 +356,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
                 else
                 {
                     const auto [yc, yi] = spliceEnds.at( y );
-                    if ( !ccw( { grid.point( v ), endOf( yc, yi ), endOf( c, i ) } ) )
+                    if ( !ccw( { grid.point( v, mesh.points[v], false ), endOf( yc, yi ), endOf( c, i ) } ) )
                         break;
                 }
                 x = y;
@@ -523,10 +549,15 @@ struct ExactCutPoints
     // the definition of vertex v without sortData
     PreciseSweepPoint2 point( const FaceGrid& grid, VertId v ) const
     {
+        auto at = [&] ( VertId u )
+        {
+            const auto it = vertInters.find( u );
+            return grid.point( u, mesh.points[u], it != vertInters.end() && contours.intersection( it->second.first, it->second.second ).isFace() );
+        };
         if ( v < firstCrossing )
-            return { { grid.point( v ) } };
+            return { { at( v ) } };
         const auto& [a, b, c, d] = crossingEnds[v - firstCrossing];
-        return { { grid.point( a ), grid.point( b ), grid.point( c ), grid.point( d ) } };
+        return { { at( a ), at( b ), at( c ), at( d ) } };
     }
 
     // the definition of vertex v on the loops of face cf with precise corners tri
@@ -668,39 +699,6 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
     return res;
 }
 
-// the coordinates of the vertices on the loops of face cf for the float predicates with the sides moved outward: a face point on a side
-// in floats can be outside the face for the sweep, whose exact predicates tell it from the side by the ids, and then its edge crosses the side;
-// the corners and the contour points on the sides (the vertices of the loops but the face points and the crossings, see isPointOf) are scaled
-// from the center of the corners, which moves every side out by at least 4 * FLT_EPSILON times the largest corner coordinate on the axes
-// that the predicates keep, and by at least 1/sqrt(3) of that in their projection, so that a face point up to about 1.5 ulps of that coordinate
-// off a side is strictly inside; every point moves by up to maxCenterToCorner / minCenterToSide times as much, also along the sides, which
-// turns the inner edges, so a face where that ratio is above 8 gets none (an empty function), as does one where the scale is above 1/16
-// (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
-std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
-{
-    const int dropAx = PlanarTriangulation::dominantAxis( normal );
-    const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
-    const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
-    double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
-    for ( int i = 0; i < 3; ++i )
-    {
-        maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-        maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
-        maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
-    }
-    const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
-    const double scale = 4 * std::numeric_limits<float>::epsilon() * maxAbs / minCenterToSide;
-    if ( maxCenterToCorner > 8 * minCenterToSide || scale > 1.0 / 16 )
-        return {};
-    return [&mesh, &exact, center, scale] ( VertId v )
-    {
-        const Vector3d p( mesh.points[v] );
-        const auto it = exact.vertInters.find( v );
-        const bool inside = it != exact.vertInters.end() && exact.contours.intersection( it->second.first, it->second.second ).isFace();
-        return inside ? p : p + ( p - center ) * scale;
-    };
-}
-
 // adds the chords that split the holes of the faces (bounded by all their loops together) in monotone parts, on the exact predicates
 // consistent with the boolean if exact has sortData; the faces where that fails are added to badFaces, and put back if removed here
 void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<EdgeLoops>& faceLoops, const BitSet& removedHere,
@@ -718,20 +716,11 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
             plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, tri, [&] ( VertId v ) { return exact.point( cf, tri, v ); } );
             return;
         }
-        // the loops go counterclockwise around the normal of the face, of which only the dominant component and its sign matter
-        const auto normal = cornersNormal( mesh, cf.verts );
         // corners on one line give no normal, so no plane to connect the islands in: the plan stays empty, and the face is reported
-        if ( normal == Vector3f() )
+        if ( cornersNormal( mesh, cf.verts ) == Vector3f() )
             return;
-        auto planOn = [&] ( const FaceGrid& grid )
-        {
-            return PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
-        };
-        plans[i] = planOn( FaceGrid( mesh, cf.verts ) );
-        // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
-        if ( !plans[i] || plans[i]->items.empty() )
-            if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
-                plans[i] = planOn( FaceGrid( mesh, cf.verts, pointOf ) );
+        const FaceGrid grid( mesh, cf.verts );
+        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -873,34 +862,13 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             return;
         }
         // as in addMonotoneChords; the float sweep takes the sides as other edges, so a crossing with a side (or a path along it) leaves the face as it is
-        const auto normal = cornersNormal( mesh, cf.verts );
-        if ( normal == Vector3f() )
+        if ( cornersNormal( mesh, cf.verts ) == Vector3f() )
             return;
         auto inside = [&] ( EdgeId e ) { return e.undirected() >= firstNewEdge && edgeCuts.contains( e.undirected() ); };
-        auto insideOnly = [&] ( const std::optional<Vector<EdgePair>>& r )
-        {
-            return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
-        };
-        auto searchOn = [&] ( const FaceGrid& grid )
-        {
-            return PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
-        };
-        auto res = searchOn( FaceGrid( mesh, cf.verts ) );
-        if ( !insideOnly( res ) )
-        {
-            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
-            if ( !res )
-                return;
-            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
-            // once more with the sides moved outward
-            const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
-            if ( !pointOf )
-                return;
-            res = searchOn( FaceGrid( mesh, cf.verts, pointOf ) );
-            if ( !insideOnly( res ) )
-                return;
-        }
-        crossings[k] = std::move( res );
+        const FaceGrid grid( mesh, cf.verts );
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
+        if ( res && std::all_of( res->begin(), res->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } ) )
+            crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;
@@ -1535,7 +1503,8 @@ bool crossesInFace( FaceCrossingsBuffers& buf, const Mesh& mesh, const OneMeshCo
     {
         const auto& s = segs[buf.defs[p] / 2];
         const auto e = preRes.paths[s.c][s.i];
-        buf.pts[p] = grid.point( buf.defs[p] % 2 ? mesh.topology.dest( e ) : mesh.topology.org( e ) );
+        const auto v = buf.defs[p] % 2 ? mesh.topology.dest( e ) : mesh.topology.org( e );
+        buf.pts[p] = grid.point( v, mesh.points[v], contours.intersection( s.c, s.i + buf.defs[p] % 2 ).isFace() );
     }
     return PlanarTriangulation::hasCrossing( buf.ends, buf.pts, buf.sweepCache() );
 }

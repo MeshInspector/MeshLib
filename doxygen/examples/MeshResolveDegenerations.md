@@ -1,4 +1,4 @@
-# Fixing Mesh Degeneracies {#ExampleMeshFixDegeneracies}
+# Mesh Fix Degeneracies {#ExampleMeshFixDegeneracies}
 
 Example of fixing degenerated faces
 

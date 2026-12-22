@@ -1,4 +1,4 @@
-# Detect collisions of two meshes {#ExampleDetectCollisions}
+# Detect Collisions {#ExampleDetectCollisions}
 
 Following code presents example of finding collision triangles of two meshes
 

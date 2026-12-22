@@ -1,4 +1,4 @@
-# Triangulation of a regular Numpy grid {#ExampleNumpyTriangulation}
+# Numpy Triangulation {#ExampleNumpyTriangulation}
 
 Triangulation of regular numpy grid
 

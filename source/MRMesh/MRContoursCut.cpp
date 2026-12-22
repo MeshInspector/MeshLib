@@ -164,7 +164,7 @@ bool isNewPathEdge( const OneMeshContourView& contour, int i )
 bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, EdgeId e,
     const EdgeIntersectionData& l, const EdgeIntersectionData& r );
 
-PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
+PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData, bool oneThread )
 {
     MR_TIMER;
     auto& topology = mesh.topology;
@@ -180,11 +180,11 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     const auto& inters = contours.intersections;
 
     // a small cut goes on this thread: a few intersections are not worth the tasks, and this thread then has the records of the cut edges
-    // in its cache for cutOneEdge
-    const bool inParallel = inters.size() >= 512;
+    // in its cache for cutOneEdge; with oneThread (the caller has no more) the tasks would only slow the loops down
+    const bool smallCut = inters.size() < 512;
     auto forContourPieces = [&] ( const auto& f )
     {
-        if ( inParallel )
+        if ( !oneThread && !smallCut )
             return parallelForContourPieces( offsets, f );
         for ( int c = 0; c < contours.size(); ++c )
             f( c, offsets[c], offsets[c + 1] );
@@ -192,7 +192,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
 
     // the intersections on old edges go to buckets of edges with neighbor ids, about one bucket per intersection, or one for a small cut:
     // they are counted with the old faces, placed with the new vertices, and then every bucket is sorted on its own
-    const int bucketShift = std::bit_width( topology.undirectedEdgeSize() / ( inParallel ? inters.size() + 1 : 1 ) );
+    const int bucketShift = int( std::bit_width( topology.undirectedEdgeSize() / ( smallCut ? 1 : inters.size() + 1 ) ) );
     auto bucketOf = [bucketShift] ( EdgeId e ) { return int( e.undirected() ) >> bucketShift; };
     Vector<std::atomic<int>> buckets( ( topology.undirectedEdgeSize() >> bucketShift ) + 1 );
 
@@ -371,7 +371,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     for ( auto& b : buckets )
     {
         numEdgeInters += b.load( std::memory_order_relaxed );
-        b.store( numEdgeInters, std::memory_order_relaxed ); // the end of the bucket
+        b.store( numEdgeInters, std::memory_order_relaxed ); // the end of the bucket, and its beginning once all intersections are placed
     }
     res.edgeInters.resize( numEdgeInters );
 
@@ -2061,7 +2061,8 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
 
     auto loneFaces = findLoneFaces( mesh.topology, contours );
     const auto firstNewEdge = UndirectedEdgeId( mesh.topology.undirectedEdgeSize() );
-    auto preRes = doPreCutMesh( mesh, contours, params.sortData );
+    const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
+    auto preRes = doPreCutMesh( mesh, contours, params.sortData, oneThread );
     // under force fill, the faces where the contours really cross (touching is fine) are bad too, found before the old edges are cut;
     // to split the contours where they cross in these faces, their sides are needed before the cut
     Vector<CutFace> crossingFaces;
@@ -2103,7 +2104,6 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
-    const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
     findCutHoles( mesh.topology, preRes, firstNewEdge, params, oneThread, holeRepresentativeEdges, oldFaces );
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )

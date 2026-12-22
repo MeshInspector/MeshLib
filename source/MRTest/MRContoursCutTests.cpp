@@ -980,7 +980,7 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
     const auto& [a, b] = cuts;
     EXPECT_TRUE( a.mesh == b.mesh );
     EXPECT_TRUE( a.mesh.topology.edgePerFace() == b.mesh.topology.edgePerFace() && a.mesh.topology.edgePerVertex() == b.mesh.topology.edgePerVertex() );
-    EXPECT_TRUE( a.res.resultCut == b.res.resultCut );
+    EXPECT_TRUE( a.res.resultCut == b.res.resultCut && a.res.fbsWithContourIntersections == b.res.fbsWithContourIntersections );
     EXPECT_TRUE( a.new2Old == b.new2Old );
     EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
     return std::move( cuts[0] );
@@ -1716,11 +1716,18 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                     onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true } } )
                 contours.push_back( contour );
         }
+        // many more edges than intersections, as in most cuts
+        for ( int i = 0; i < 3 * numCopies; ++i )
+        {
+            mesh.addMesh( squares );
+            squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
+        }
 
         EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
         const auto& topology = cut.mesh.topology;
         EXPECT_TRUE( cut.res.fbsWithContourIntersections.none() );
+        EXPECT_NEAR( cut.mesh.area(), mesh.area(), 1e-5 * mesh.area() ); // no overlaps from a wrong order of intersections along an edge
         ASSERT_EQ( cut.res.resultCut.size(), contours.size() );
         EdgeId nextEdge( mesh.topology.edgeSize() );
         VertId nextVert( mesh.topology.vertSize() );

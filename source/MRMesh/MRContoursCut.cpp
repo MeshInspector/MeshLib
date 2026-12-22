@@ -7,6 +7,7 @@
 #include "MRMeshDelone.h"
 #include "MR2DContoursTriangulation.h"
 #include "MRCutTrianglePredicates.h"
+#include "MRPrecisePredicates2.h"
 #include "MRRingIterator.h"
 #include "MRMeshFillHole.h"
 #include "MRTimer.h"
@@ -164,6 +165,23 @@ bool isNewPathEdge( const OneMeshContourView& contour, int i )
 bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, EdgeId e,
     const EdgeIntersectionData& l, const EdgeIntersectionData& r );
 
+Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
+
+// projects the points of a face to the integer grid of all the float predicates on them, which then find the same crossings and sort the edges
+// around a vertex in the same way; its box is larger than the face for the points outside: on the sides moved outward (see movedSidesPoints),
+// or a few float ulps off a tiny face
+auto faceToInt( const Mesh& mesh, const ThreeVertIds& verts )
+{
+    Box3d box;
+    for ( auto v : verts )
+        box.include( Vector3d( mesh.points[v] ) );
+    return [toInt = getToIntConverter( box.expanded( box.size() ) ), axes = PlanarTriangulation::projectionAxes( cornersNormal( mesh, verts ) )] ( const auto& p )
+    {
+        const auto q = toInt( p );
+        return Vector2i( q[axes.x], q[axes.y] );
+    };
+}
+
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
 {
     MR_TIMER;
@@ -275,9 +293,14 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        const auto& pv = mesh.points[v];
-        const auto normal = cross( mesh.points[fv[( k + 1 ) % 3]] - pv, mesh.points[fv[( k + 2 ) % 3]] - pv );
-        const auto p = contours.intersection( c, i ).coordinate - pv;
+        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), with ids after v in the order that the new vertices get theirs;
+        // no path edge here ends at a mesh vertex, since an edge of the old mesh is already in place
+        const auto toInt = faceToInt( mesh, fv );
+        auto endOf = [&] ( int pc, int pi )
+        {
+            const bool isFirst = contours[pc].closed && pi + 1 == contours[pc].intersections.size();
+            return PreciseVertCoords2{ v + 1 + contours.offsets[pc] + ( isFirst ? 0 : pi ), toInt( contours.intersection( pc, pi ).coordinate ) };
+        };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
         {
@@ -293,7 +316,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
                 else
                 {
                     const auto [yc, yi] = spliceEnds.at( y );
-                    if ( !( dot( cross( contours.intersection( yc, yi ).coordinate - pv, p ), normal ) > 0 ) )
+                    if ( !ccw( { PreciseVertCoords2{ v, toInt( mesh.points[v] ) }, endOf( yc, yi ), endOf( c, i ) } ) )
                         break;
                 }
                 x = y;
@@ -630,14 +653,14 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
 // (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
 std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
 {
-    const int dropAx = PlanarTriangulation::dominantAxis( normal );
+    const auto axes = PlanarTriangulation::projectionAxes( normal );
     const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
     const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
     double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
     for ( int i = 0; i < 3; ++i )
     {
         maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-        maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
+        maxAbs = std::max( { maxAbs, std::abs( t[i][axes.x] ), std::abs( t[i][axes.y] ) } );
         maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
     }
     const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
@@ -676,11 +699,12 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
         // corners on one line give no normal, so no plane to connect the islands in: the plan stays empty, and the face is reported
         if ( normal == Vector3f() )
             return;
-        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return toInt( mesh.points[v] ); } );
         // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
         if ( !plans[i] || plans[i]->items.empty() )
             if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
-                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, pointOf );
+                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return toInt( pointOf( v ) ); } );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -830,22 +854,15 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
         };
-        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return toInt( mesh.points[v] ); } );
+        // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints)
+        // or goes around a corner not as in the mesh: once more with the sides moved outward
         if ( !insideOnly( res ) )
-        {
-            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
-            if ( !res )
-                return;
-            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
-            // once more with the sides moved outward
-            const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
-            if ( !pointOf )
-                return;
-            res = PlanarTriangulation::findCrossings( mesh, loops, normal, pointOf );
-            if ( !insideOnly( res ) )
-                return;
-        }
-        crossings[k] = std::move( res );
+            if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
+                res = PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return toInt( pointOf( v ) ); } );
+        if ( insideOnly( res ) )
+            crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;
@@ -1413,7 +1430,7 @@ struct FaceCrossingsBuffers
     Vector<std::pair<VertId, int>> keys; // the vertex of every end of a segment and the end, 2 * segment + k
     Vector<int> defs; // an end at every point
     Vector<TwoVertIds> ends; // the points of every segment
-    VertCoords xyz; // the coordinates of the points without sortData
+    Vector<Vector2i, VertId> pts; // the integer points without sortData
     std::optional<CutTrianglePredicates> preds; // made on the first face with sortData
     std::unique_ptr<PlanarTriangulation::ISweepLineCache> cache; // made on the first face that needs it
 
@@ -1470,16 +1487,16 @@ bool crossesInFace( FaceCrossingsBuffers& buf, const Mesh& mesh, const OneMeshCo
             buf.ends.size() > PlanarTriangulation::cMaxSegmentsInPairs ? buf.sweepCache() : nullptr );
     }
 
-    const auto normal = cornersNormal( mesh, verts );
-    if ( normal == Vector3f() )
+    if ( cornersNormal( mesh, verts ) == Vector3f() )
         return true; // corners on one line give no plane to find the crossings in, so the face is bad, as in addMonotoneChords
-    buf.xyz.resize( buf.defs.size() );
-    for ( VertId p( 0 ); p < buf.xyz.size(); ++p )
+    const auto toInt = faceToInt( mesh, verts );
+    buf.pts.resize( buf.defs.size() );
+    for ( VertId p( 0 ); p < buf.pts.size(); ++p )
     {
         const auto& s = segs[buf.defs[p] / 2];
-        buf.xyz[p] = contours.intersection( s.c, s.i + buf.defs[p] % 2 ).coordinate;
+        buf.pts[p] = toInt( contours.intersection( s.c, s.i + buf.defs[p] % 2 ).coordinate );
     }
-    return PlanarTriangulation::hasCrossing( buf.ends, buf.xyz, normal, buf.sweepCache() );
+    return PlanarTriangulation::hasCrossing( buf.ends, buf.pts, buf.sweepCache() );
 }
 
 // finds the old faces of the mesh where two segments of the contours cross, right after doPreCutMesh; two segments with a common end,

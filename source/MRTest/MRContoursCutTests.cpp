@@ -1579,6 +1579,32 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
+// where edges leave a point along one line, the exact predicates of the sweep can sort them around it not as the mesh does,
+// and then the face is reported instead of a sweep on a broken ring
+TEST( MRMesh, CutMeshEdgesOnOneLine )
+{
+    const auto square = makeSquareOfTwoTriangles();
+    auto in = [] ( float x, float y ) { return OneMeshIntersection{ 1_f, Vector3f( x, y, 0 ) }; };
+    auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
+    {
+        EXPECT_TRUE( cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } ).badFaces.test( 1_f ) );
+    };
+    // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
+    const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) };
+    const OneMeshContours atCorner{ { .intersections = { in( 2, 8 ), in( 3, 7 ) } },
+        { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), { 2_v, Vector3f( 10, 10, 0 ) } } } };
+    for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
+        check( atCorner, mode );
+    // the edge from (1, 7) to (2, 8) twice, in a hole large enough for the sweep to plan its fill
+    check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
+        { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
+
+    // two segments along one line from 3_v, crossed by another contour
+    auto mesh = square;
+    (void)cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+
 // the map of faces has an entry for every face id of the cut mesh, invalid for a face deleted before the cut, also after the last valid one
 // and if the cut adds no faces
 TEST( MRMesh, CutMeshFacesMapDeletedFace )

@@ -832,11 +832,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
         if ( !insideOnly( res ) )
         {
-            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
-            if ( !res )
-                return;
             // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
-            // once more with the sides moved outward
+            // once more with the sides moved outward, which can also sort the edges around a corner as the mesh does
             const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
             if ( !pointOf )
                 return;

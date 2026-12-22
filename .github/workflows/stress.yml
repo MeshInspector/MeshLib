@@ -1,78 +1,52 @@
-name: Stress decimation test
-on: push
+name: Rosetta comparison on macOS 26
+on:
+  push:
+    branches: [codex/rosetta-macos-26]
 permissions:
-  contents: read
+  actions: read
 jobs:
-  build:
-    name: build x64
-    runs-on: macos-15
-    timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x64, copy: 1 }
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      VCPKG_TRIPLET: ${{ matrix.arch == 'x64' && 'x64-cross-osx-meshlib' || 'arm64-osx-meshlib' }}
+  compare:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - if: ${{ matrix.arch == 'x64' }}
-        run: ./macos/crossplatform-builds/setup-ci-environment.sh
-      - run: bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh --vcpkg
-      - uses: ./.github/actions/install-llvm-pgo-keg
-      - uses: ./.github/actions/setup-vcpkg-macos
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_UPGRADE: '1'
-        with:
-          vcpkg-version: "2026.10.16"
-          vcpkg-triplet: ${{ env.VCPKG_TRIPLET }}
-          c-compiler: /usr/bin/clang
-          cxx-compiler: /usr/bin/clang++
-          toolchain: xcode16.4
-      - name: Build
+      - name: Machine
         run: |
-          export PATH="$PWD/vcpkg_installed/${VCPKG_TRIPLET}/tools/python3:$PATH"
-          if [ ${{ matrix.arch }} = x64 ]; then
-            export CMAKE_CXX_COMPILER="$(brew --prefix)/Cellar/llvm-pgo/22.1.8_2/bin/clang++"
-            EXTRA=-DMR_PLATFORM=APPLE_x86_64
-          else
-            export CMAKE_CXX_COMPILER=/usr/bin/clang++
-          fi
-          export MR_CMAKE_OPTIONS="-DMESHLIB_BUILD_MRMESH_PY_LEGACY=OFF -DMR_CXX_STANDARD=23 -DMESHLIB_BUILD_GENERATED_C_BINDINGS=OFF -DMR_PCH_USE_EXTRA_HEADERS=ON -DMRVOXELS_UNITY_BUILD=ON $EXTRA"
-          ./scripts/build_source.sh
-        env:
-          MESHLIB_BUILD_RELEASE: 'ON'
-          MESHLIB_BUILD_DEBUG: 'OFF'
-          MESHLIB_USE_VCPKG: 'ON'
-          VCPKG_MANIFEST_MODE: 'ON'
-          MR_CMAKE_BUILD_OPTIONS: --target MRTest
-      - run: |
-          otool -L build/Release/bin/libMRMesh.dylib | head -30
-          tar -czf /tmp/bin.tgz build/Release/bin $(find vcpkg_installed/$VCPKG_TRIPLET/lib -name "*.dylib*") $(find vcpkg_installed/$VCPKG_TRIPLET -path "*Python*" -name "*.dylib*")
-      - uses: actions/upload-artifact@v4
-        with: { name: bin, path: /tmp/bin.tgz, retention-days: 1 }
-  stress:
-    needs: build
-    name: same x64 build on ${{ matrix.runner }} ${{ matrix.copy }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ macos-15-intel, macos-15 ]
-        copy: [ 1, 2 ]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu
+          echo "virtual machine (kern.hv_vmm_present): $(sysctl -n kern.hv_vmm_present)"
+          if arch -x86_64 /usr/bin/true; then echo "Rosetta is available"; else echo "Rosetta is NOT available"; exit 1; fi
+
+      # no checkout: everything is in the temporary directory of the runner, the workspace is not touched
       - uses: actions/download-artifact@v4
-        with: { name: bin, path: /tmp }
-      - run: tar -xzf /tmp/bin.tgz
-      - if: ${{ matrix.runner == 'macos-15' }}
-        run: ./macos/crossplatform-builds/setup-ci-environment.sh
-      - name: Stress
+        with:
+          name: rosetta-compare
+          github-token: ${{ github.token }}
+          run-id: 51151511174
+          path: ${{ runner.temp }}/rosetta-compare
+
+      - name: Check binaries
         run: |
-          sysctl -n machdep.cpu.brand_string hw.ncpu
-          lipo -archs build/Release/bin/libMRMesh.dylib
-          STRESS_SECONDS=2400 ./build/Release/bin/MRTest --gtest_filter=MRMesh.MeshDecimateLargeQueue 2>&1 | grep -aE "STRESS|OK|FAILED|rror|dyld"
-          exit ${PIPESTATUS[0]}
+          cd "$RUNNER_TEMP/rosetta-compare"
+          chmod +x compare-x64 compare-arm64
+          shasum -a 256 compare-x64 compare-arm64
+
+      - name: x64 under Rosetta, one thread
+        timeout-minutes: 15
+        run: |
+          "$RUNNER_TEMP/rosetta-compare/compare-x64" 720 0
+
+      - name: x64 under Rosetta, with busy threads
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          "$RUNNER_TEMP/rosetta-compare/compare-x64" 720 $(( $(sysctl -n hw.ncpu) - 1 ))
+
+      - name: native arm64, one thread
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          "$RUNNER_TEMP/rosetta-compare/compare-arm64" 180 0
+
+      - name: Clean up
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/rosetta-compare"

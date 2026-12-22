@@ -383,10 +383,6 @@ struct SweepLineParams
     /// if set, the loops of 2 edges (a slit: one edge taken both ways) are swept too, otherwise skipped; shorter loops are always skipped
     bool allowTwoEdgeLoops{ false };
 
-    /// if set, the run fails where the predicates sort the edges of the loops around a vertex not as the input mesh does,
-    /// since then the wedges of the sweep are not the ones of the mesh
-    bool sameRings{ false };
-
     /// optional out per-face winding numbers
     Vector<int, FaceId>* outFaceWinding{ nullptr };
 
@@ -442,8 +438,6 @@ private:
     void initMeshBySegments_( const Vector<TwoVertIds>& segments );
     // two different loop edges join the same two vertices: coincident segments the sweep cannot order, so the run fails
     bool multipleEdge_{ false };
-    // set by initMeshByLoops_ if the ring of a vertex differs from the one of the input mesh, see SweepLineParams::sameRings
-    bool differentRing_{ false };
     // merge same points on base mesh
     void mergeSamePoints_();
     void mergeSinglePare_( VertId unique, VertId same );
@@ -698,7 +692,7 @@ MeshTopology* SweepLineQueue::runTopology( IntersectionsMap* interMap )
 
 bool SweepLineQueue::findIntersections()
 {
-    if ( multipleEdge_ || differentRing_ || predicatesFailed_() )
+    if ( multipleEdge_ || predicatesFailed_() )
         return false;
     stage_ = Stage::Intersections;
     events_.clear();
@@ -1343,18 +1337,20 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
     EdgeId prevFreshPE;
     UndirectedEdgeId prevInUE;
 
-    // the ring edge to splice lone edge `e` (directed from the shared vertex toward baseV) right after: the one angularly closest
-    // to `e` clockwise in the whole ring of `n`, since `n`, which maps the next edge of the input ring, can be elsewhere for the predicates
-    // (as where the edges are on one line), and the sweep needs every ring sorted by them
+    // the ring edge to splice lone edge `e` (directed from the shared vertex toward baseV) right after:
+    // the one angularly closest to `e` clockwise among `n` and its ring predecessor - enough candidates,
+    // because `n` is angularly adjacent to `e` (it maps the input-mesh ring neighbor) and the ring being
+    // built stays angularly sorted by induction
     auto findCCWPrev = [&] ( EdgeId e, EdgeId n, VertId baseV )->EdgeId
     {
-        findClosestCache_.assign( 1, e );
-        for ( auto r : orgRing( tp_, n ) )
-            findClosestCache_.push_back( r );
-        const auto p = findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )];
-        if ( params_.sameRings && tp_.next( p ) != n )
-            differentRing_ = true;
-        return p;
+        auto p = tp_.prev( n );
+        if ( p == n )
+            return n;
+        findClosestCache_.clear();
+        findClosestCache_.push_back( e );
+        findClosestCache_.push_back( n );
+        findClosestCache_.push_back( p );
+        return findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )];
     };
 
     auto addNewEdge = [&] ( EdgeId inE, int cId, int pId )
@@ -1960,7 +1956,7 @@ MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeL
     }
     // copy the boundary sub-topology from the mesh: shared vertices and slit edges arrive already shared
     SweepLineQueue triangulator( cacheImpl, mesh.topology, meshSpacePredicates( mesh, loops, normal, outPatchMap, &cacheImpl.pts2Buffer ), loops,
-        { .abortWhenIntersect = true, .sameRings = true, .outPatchMap = &outPatchMap } );
+        { .abortWhenIntersect = true, .outPatchMap = &outPatchMap } );
     return triangulator.runTopology();
 }
 
@@ -1976,7 +1972,7 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
     WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
     Vector<MonotoneChord> chords;
     SweepLineQueue triangulator( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
     if ( !triangulator.findIntersections() )
         return {};
     // passing findIntersections here means there is nothing to inject, so monotonation can run at
@@ -2181,7 +2177,7 @@ static std::optional<Vector<EdgePair>> findCrossingsImpl( const Mesh& mesh, cons
     WholeEdgeMap patchToInEdges;
     // abortWhenIntersect is not set, so the sweep finds all crossings, in the order of the sweep; their points are not injected in its edges
     SweepLineQueue sweep( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges } );
+        { .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges } );
     if ( !sweep.findIntersections() )
         return {};
     Vector<EdgePair> res;

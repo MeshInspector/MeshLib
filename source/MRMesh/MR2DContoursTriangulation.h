@@ -138,8 +138,7 @@ MRMESH_API std::optional<Mesh> triangulateDisjointContours( const Mesh& mesh, co
 /// same as triangulateDisjointContours( mesh, loops, normal, &outPatchMap ) above, but returns only the
 /// patch connectivity, which lives inside \p cache until the next run on it, and no vertex coordinates;
 /// intended for planning
-/// \return nullptr if the loops self-intersect, or their edges go around a vertex in another order than in \p mesh (as edges along one line can);
-/// an empty topology if \p loops is empty
+/// \return nullptr if the loops self-intersect; an empty topology if \p loops is empty
 // This is skipped in the bindings: the result points inside the cache and must not outlive it.
 MR_BIND_IGNORE MRMESH_API MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, WholeEdgeMap& outPatchMap, ISweepLineCache& cache );
 
@@ -159,8 +158,7 @@ MRMESH_API bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loo
  *        cut along contours (the parts between the contours that cross its sides, and both sides of every island), since an edge
  *        taken both ways adds zero winding
  * @param normal the orientation the region is monotone around, see \ref triangulateDisjointContours
- * @return std::nullopt if the loops intersect, their edges go around a vertex in another order than in \p mesh (as edges along one line can),
- *         or a chord would land in a face instead of a hole, so that
+ * @return std::nullopt if the loops intersect or a chord would land in a face instead of a hole, so that
  *         the caller can fall back on filling every loop separately; otherwise a plan with numTris == 0
  *         for \ref executeHoleFillPlan, which then only adds edges (empty if already monotone, a no-op).
  *         Validate it with \ref isFillingMultipleEdgeFree, since a chord may duplicate an off-loop mesh edge
@@ -183,15 +181,13 @@ MR_BIND_IGNORE MRMESH_API std::optional<HoleFillPlan> getMonotonePlan( const Mes
 
 /// finds the crossings of the loops of one triangle cut by the boolean on the exact predicates above, in the order of the sweep and along every
 /// edge, each as two edges directed along it, the first passing from right to left of the second, with \p cutOf the triangle of the other mesh
-/// along every inner edge (invalid ids along a side); std::nullopt if a side edge crosses another edge, on a multiple edge, if the edges go
-/// around a vertex in another order than in \p mesh, or if predicates fail
+/// along every inner edge (invalid ids along a side); std::nullopt if a side edge crosses another edge, on a multiple edge, or if predicates fail
 MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops,
     const std::array<PreciseVertCoords, 3>& tri, const std::function<PreciseCutPoint( VertId )>& pointOf,
     const std::function<std::array<PreciseVertCoords, 3>( UndirectedEdgeId )>& cutOf );
 
 /// same as above on the points that \p pointOf gives for the vertices of the loops, none of them a crossing, projected counterclockwise around
-/// the normal of the triangle, which sets the sweep and left and right; a side edge crossing another edge is a usual pair; std::nullopt on
-/// a multiple edge, or if the edges go around a vertex in another order than in \p mesh
+/// the normal of the triangle, which sets the sweep and left and right; a side edge crossing another edge is a usual pair; std::nullopt on a multiple edge
 MR_BIND_IGNORE MRMESH_API std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops,
     const std::function<PreciseSweepPoint2( VertId )>& pointOf );
 

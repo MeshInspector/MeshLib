@@ -164,41 +164,33 @@ bool isNewPathEdge( const OneMeshContourView& contour, int i )
 bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, EdgeId e,
     const EdgeIntersectionData& l, const EdgeIntersectionData& r );
 
-// the corners in doubles
-Triangle3d cornersOf( const Mesh& mesh, const ThreeVertIds& verts )
-{
-    return { Vector3d( mesh.points[verts[0]] ), Vector3d( mesh.points[verts[1]] ), Vector3d( mesh.points[verts[2]] ) };
-}
+Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
 
-// the unit normal of a triangle of the mesh, or zero if its corners are on one line: the corners in doubles give a normal free of the rounding
-// of the points inside the triangle, which a sum over them would add; normalized before the conversion to float, which could flush it
-// to zero or overflow at extreme scales
-Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts )
-{
-    const auto normal = dirDblArea( cornersOf( mesh, verts ) );
-    return normal == Vector3d() ? Vector3f() : Vector3f( normal.normalized() );
-}
-
-// the points of one face without sortData for the predicates: projected along the main axis of its normal and rounded to integers in the box
-// of its corners, with the ids of the mesh vertices for the ties, so that the order of the path edges around a vertex, the check
-// for crossings and the sweeps never contradict one another
+// the points of one face for all its predicates without sortData, so that they never contradict one another: projected along the main axis
+// of the normal and rounded to integers in the box of the corners, with the ids of the mesh vertices for the ties
 struct FaceGrid
 {
+    std::function<Vector3d( VertId )> coords;
+    Vector2i axes;
     Box3d box;
     ConvertToIntVector toInt;
-    Vector2i axes;
 
-    FaceGrid( const Triangle3d& corners, const Vector3f& normal ) : axes( PlanarTriangulation::projectionAxes( normal ) )
+    FaceGrid( const Mesh& mesh, const ThreeVertIds& corners, std::function<Vector3d( VertId )> coordsOf ) :
+        coords( std::move( coordsOf ) ), axes( PlanarTriangulation::projectionAxes( cornersNormal( mesh, corners ) ) )
     {
-        for ( const auto& p : corners )
-            box.include( p );
+        for ( auto v : corners )
+            box.include( coords( v ) );
         toInt = getToIntConverter( box );
     }
+    FaceGrid( const Mesh& mesh, const ThreeVertIds& corners ) :
+        FaceGrid( mesh, corners, [&mesh] ( VertId v ) { return Vector3d( mesh.points[v] ); } ) {}
+
     PreciseVertCoords2 point( VertId v, const Vector3d& p ) const
     {
         const auto q = toInt( box.getBoxClosestPointTo( p ) );
         return { v, Vector2i( q[axes.x], q[axes.y] ) };
     }
+    PreciseVertCoords2 point( VertId v ) const { return point( v, coords( v ) ); }
 };
 
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
@@ -313,13 +305,14 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        const FaceGrid grid( cornersOf( mesh, fv ), cornersNormal( mesh, fv ) );
-        // the end of a path edge, with the id of its vertex, or a one in the same order for a vertex not made yet
-        auto endOf = [&] ( const std::pair<int, int>& ci )
+        const FaceGrid grid( mesh, fv );
+        // the end of a path edge, with ids in the order that the new vertices get theirs
+        auto endOf = [&] ( int pc, int pi )
         {
-            const auto& in = contours.intersection( ci.first, ci.second );
-            const bool isLast = contours[ci.first].closed && ci.second + 1 == contours[ci.first].intersections.size();
-            return grid.point( in.vert() ? in.vert() : firstNewVert + contours.offsets[ci.first] + ( isLast ? 0 : ci.second ), Vector3d( in.coordinate ) );
+            const auto& in = contours.intersection( pc, pi );
+            if ( contours[pc].closed && pi + 1 == contours[pc].intersections.size() )
+                pi = 0;
+            return grid.point( in.vert() ? in.vert() : firstNewVert + contours.offsets[pc] + pi, Vector3d( in.coordinate ) );
         };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
@@ -328,9 +321,17 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             int n = 2;
             for ( auto y = topology.next( x ); y >= oldEdgesSize; y = topology.next( y ), ++n )
             {
-                if ( !( byPreds ? preds->ccw( VertId( 0 ), VertId( n ), VertId( 1 ) )
-                    : ccw( { grid.point( v, Vector3d( mesh.points[v] ) ), endOf( spliceEnds.at( y ) ), endOf( { c, i } ) } ) ) )
-                    break;
+                if ( byPreds )
+                {
+                    if ( !preds->ccw( VertId( 0 ), VertId( n ), VertId( 1 ) ) )
+                        break;
+                }
+                else
+                {
+                    const auto [yc, yi] = spliceEnds.at( y );
+                    if ( !ccw( { grid.point( v ), endOf( yc, yi ), endOf( c, i ) } ) )
+                        break;
+                }
                 x = y;
             }
             return x;
@@ -492,6 +493,16 @@ Vector<CutFace> findLoneFaces( const MeshTopology& topology, const OneMeshContou
     return res;
 }
 
+// the unit normal of a triangle of the mesh, or zero if its corners are on one line: the corners in doubles give a normal free of the rounding
+// of the points inside the triangle, which a sum over them would add; normalized before the conversion to float, which could flush it
+// to zero or overflow at extreme scales
+Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts )
+{
+    const auto& p = mesh.points;
+    const auto normal = dirDblArea( Triangle3d{ Vector3d( p[verts[0]] ), Vector3d( p[verts[1]] ), Vector3d( p[verts[2]] ) } );
+    return normal == Vector3d() ? Vector3f() : Vector3f( normal.normalized() );
+}
+
 // the exact definitions of the vertices on the hole loops of the faces that contours go inside, consistent with the boolean,
 // if sortData is given
 struct ExactCutPoints
@@ -503,23 +514,18 @@ struct ExactCutPoints
     VertId firstCrossing;
     // the contour point of every vertex of the paths inside the faces, as {contour, point}
     HashMap<VertId, std::pair<int, int>> vertInters;
-    // the definition of every vertex at a crossing of the paths, from firstCrossing on, if sortData is given
+    // the definition of every vertex at a crossing of the paths, from firstCrossing on
     Vector<PreciseCutPoint> crossings;
-    // the ends of the two path edges crossing there, directed along the sweep that found them
+    // the same without sortData: the ends of the two path edges, directed along the sweep that found the crossing
     Vector<std::array<VertId, 4>> crossingEnds;
 
-    // the points of the vertices on the loops of a face with the given corners and normal for the predicates without sortData,
-    // with the coordinates that coords gives for the vertices but the crossings
-    std::function<PreciseSweepPoint2( VertId )> gridPoints( const Triangle3d& corners, const Vector3f& normal, std::function<Vector3d( VertId )> coords ) const
+    // the definition of vertex v without sortData
+    PreciseSweepPoint2 point( const FaceGrid& grid, VertId v ) const
     {
-        return [this, grid = FaceGrid( corners, normal ), coords = std::move( coords )] ( VertId v ) -> PreciseSweepPoint2
-        {
-            auto at = [&] ( VertId u ) { return grid.point( u, coords( u ) ); };
-            if ( v < firstCrossing )
-                return { { at( v ) } };
-            const auto& [a, b, c, d] = crossingEnds[v - firstCrossing];
-            return { { at( a ), at( b ), at( c ), at( d ) } };
-        };
+        if ( v < firstCrossing )
+            return { { grid.point( v ) } };
+        const auto& [a, b, c, d] = crossingEnds[v - firstCrossing];
+        return { { grid.point( a ), grid.point( b ), grid.point( c ), grid.point( d ) } };
     }
 
     // the definition of vertex v on the loops of face cf with precise corners tri
@@ -672,7 +678,7 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
 std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
 {
     const int dropAx = PlanarTriangulation::dominantAxis( normal );
-    const auto t = cornersOf( mesh, cf.verts );
+    const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
     const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
     double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
     for ( int i = 0; i < 3; ++i )
@@ -692,18 +698,6 @@ std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutF
         const bool inside = it != exact.vertInters.end() && exact.contours.intersection( it->second.first, it->second.second ).isFace();
         return inside ? p : p + ( p - center ) * scale;
     };
-}
-
-// calls the search with the points of the vertices on the loops of face cf without sortData, and once more with the sides moved outward
-// if isDone is false for its result: a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints)
-template <typename Search, typename IsDone>
-auto searchOnGrid( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact, Search&& search, IsDone&& isDone )
-{
-    auto res = search( exact.gridPoints( cornersOf( mesh, cf.verts ), normal, [&mesh] ( VertId v ) { return Vector3d( mesh.points[v] ); } ) );
-    if ( !isDone( res ) )
-        if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
-            res = search( exact.gridPoints( { pointOf( cf.verts[0] ), pointOf( cf.verts[1] ), pointOf( cf.verts[2] ) }, normal, pointOf ) );
-    return res;
 }
 
 // adds the chords that split the holes of the faces (bounded by all their loops together) in monotone parts, on the exact predicates
@@ -728,9 +722,15 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
         // corners on one line give no normal, so no plane to connect the islands in: the plan stays empty, and the face is reported
         if ( normal == Vector3f() )
             return;
-        plans[i] = searchOnGrid( mesh, cf, normal, exact,
-            [&] ( const auto& pointOf ) { return PlanarTriangulation::getMonotonePlan( mesh, loops, pointOf ); },
-            [] ( const auto& plan ) { return plan && !plan->items.empty(); } );
+        auto planOn = [&] ( const FaceGrid& grid )
+        {
+            return PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
+        };
+        plans[i] = planOn( FaceGrid( mesh, cf.verts ) );
+        // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
+        if ( !plans[i] || plans[i]->items.empty() )
+            if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
+                plans[i] = planOn( FaceGrid( mesh, cf.verts, pointOf ) );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -880,10 +880,26 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
         };
-        auto res = searchOnGrid( mesh, cf, normal, exact,
-            [&] ( const auto& pointOf ) { return PlanarTriangulation::findCrossings( mesh, loops, pointOf ); }, insideOnly );
-        if ( insideOnly( res ) )
-            crossings[k] = std::move( res );
+        auto searchOn = [&] ( const FaceGrid& grid )
+        {
+            return PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return exact.point( grid, v ); } );
+        };
+        auto res = searchOn( FaceGrid( mesh, cf.verts ) );
+        if ( !insideOnly( res ) )
+        {
+            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
+            if ( !res )
+                return;
+            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
+            // once more with the sides moved outward
+            const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
+            if ( !pointOf )
+                return;
+            res = searchOn( FaceGrid( mesh, cf.verts, pointOf ) );
+            if ( !insideOnly( res ) )
+                return;
+        }
+        crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;
@@ -1492,11 +1508,14 @@ bool crossesInFace( FaceCrossingsBuffers& buf, const Mesh& mesh, const OneMeshCo
     const auto normal = cornersNormal( mesh, verts );
     if ( normal == Vector3f() )
         return true; // corners on one line give no plane to find the crossings in, so the face is bad, as in addMonotoneChords
-    const FaceGrid grid( cornersOf( mesh, verts ), normal );
-    buf.pts.clear();
-    for ( size_t x = 0; x < buf.keys.size(); ++x )
-        if ( const auto v = buf.keys[x].first; x == 0 || v != buf.keys[x - 1].first )
-            buf.pts.push_back( grid.point( v, Vector3d( mesh.points[v] ) ) );
+    const FaceGrid grid( mesh, verts );
+    buf.pts.resize( buf.defs.size() );
+    for ( VertId p( 0 ); p < buf.pts.size(); ++p )
+    {
+        const auto& s = segs[buf.defs[p] / 2];
+        const auto e = preRes.paths[s.c][s.i];
+        buf.pts[p] = grid.point( buf.defs[p] % 2 ? mesh.topology.dest( e ) : mesh.topology.org( e ) );
+    }
     return PlanarTriangulation::hasCrossing( buf.ends, buf.pts, buf.sweepCache() );
 }
 

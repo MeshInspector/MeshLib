@@ -1580,7 +1580,7 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
-// where edges leave a point along one line, the mesh has them in the order that the exact predicates of the sweep give them
+// where edges leave a point along one line, the mesh has them in the order that the predicates of the sweep give them
 TEST( MRMesh, CutMeshEdgesOnOneLine )
 {
     const auto square = makeSquareOfTwoTriangles();
@@ -1588,24 +1588,22 @@ TEST( MRMesh, CutMeshEdgesOnOneLine )
     auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
     {
         const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
-        if ( cut.badFaces.any() )
-            return false;
+        EXPECT_TRUE( cut.badFaces.none() );
         EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
-        return true;
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
     const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) };
     const OneMeshContours atCorner{ { .intersections = { in( 2, 8 ), in( 3, 7 ) } },
         { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), { 2_v, Vector3f( 10, 10, 0 ) } } } };
     for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
-        EXPECT_TRUE( check( atCorner, mode ) );
-    // the edge from (1, 7) to (2, 8) twice, in a hole large enough for the sweep to plan its fill
+        check( atCorner, mode );
+    // the edge from (1, 7) to (2, 8) twice, crossed by another contour
     check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
         { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, CutMeshParameters::ForceFill::SplitCrossings );
 
     // two segments along one line from 3_v, crossed by another contour
     auto mesh = square;
-    (void)cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } );
+    EXPECT_TRUE( cutMeshByContours( mesh, { { { 1, 8, 0 }, { 0, 10, 0 }, { 3, 4, 0 }, { 3, 7, 0 } }, { { 2, 6, 0 }, { 7, 9, 0 } } } ).has_value() );
     EXPECT_TRUE( mesh.topology.checkValidity() );
 }
 

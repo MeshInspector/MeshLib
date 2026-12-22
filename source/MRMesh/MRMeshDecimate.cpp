@@ -220,7 +220,8 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
     const auto ue = queue_[path.child].uedgeId();
     if ( !validInQueue_.uncheckedTest( ue ) )
         return;
-    // lambdas instead of loops over braced lists in the prefetch functions, see the comment in prefetchRings_
+    // lambdas instead of loops over braced lists in the prefetch functions: MSVC 14.52 (VS 2026) executes only the first element
+    // of such a loop if its body contains nothing but loads and prefetches (14.44 of VS 2022 executes all of them)
     const auto prefetchEnd = [&]( EdgeId e )
     {
         topology.prefetchEdge( topology.next( e ).undirected() );
@@ -283,7 +284,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     // canCollapse_ passes each ring edge by edge, where every step waits for the record of the previous edge;
     // here both rings are passed in both directions at once, so that the cache misses of four walks overlap
     const auto & topology = mesh_.topology;
-    // no loop over a braced list here: some compilers put the list on the stack, and the stores there wait for the loaded values
+    // a lambda instead of a loop over a braced list, see the comment in prefetchNextTops_
     const auto prefetchDest = [&]( EdgeId x ) { MR_PREFETCH( &mesh_.points[topology.dest( x )] ); };
     EdgeId n0 = e, p0 = e, n1 = e.sym(), p1 = e.sym();
     for ( int i = 0; i < 3; ++i ) // enough for the rings of 6 edges

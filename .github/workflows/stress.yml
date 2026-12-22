@@ -1,52 +1,59 @@
-name: Rosetta comparison on macOS 26
+name: Minimal Rosetta comparison
 on:
   push:
-    branches: [codex/rosetta-macos-26]
-permissions:
-  actions: read
+    branches: [codex/rosetta-minimal]
+permissions: {}
 jobs:
-  compare:
+  repro:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [0, 1, 2]
     steps:
-      - name: Machine
-        run: |
+      - run: |
           sw_vers
-          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu
-          echo "virtual machine (kern.hv_vmm_present): $(sysctl -n kern.hv_vmm_present)"
-          if arch -x86_64 /usr/bin/true; then echo "Rosetta is available"; else echo "Rosetta is NOT available"; exit 1; fi
-
-      # no checkout: everything is in the temporary directory of the runner, the workspace is not touched
-      - uses: actions/download-artifact@v4
-        with:
-          name: rosetta-compare
-          github-token: ${{ github.token }}
-          run-id: 51151511174
-          path: ${{ runner.temp }}/rosetta-compare
-
-      - name: Check binaries
-        run: |
-          cd "$RUNNER_TEMP/rosetta-compare"
-          chmod +x compare-x64 compare-arm64
-          shasum -a 256 compare-x64 compare-arm64
-
-      - name: x64 under Rosetta, one thread
-        timeout-minutes: 15
-        run: |
-          "$RUNNER_TEMP/rosetta-compare/compare-x64" 720 0
-
-      - name: x64 under Rosetta, with busy threads
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: |
-          "$RUNNER_TEMP/rosetta-compare/compare-x64" 720 $(( $(sysctl -n hw.ncpu) - 1 ))
-
-      - name: native arm64, one thread
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          "$RUNNER_TEMP/rosetta-compare/compare-arm64" 180 0
-
-      - name: Clean up
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/rosetta-compare"
+          sysctl -n machdep.cpu.brand_string
+          clang++ --version
+          cat > 0.cpp <<'EOF'
+          #include <cstdio>
+          int main() {
+              volatile float x = 1;
+              for (long i = 0; i < 100000000000L; ++i)
+                  if (x != x) {
+                      printf("Mismatch at %ld\n", i);
+                      return 1;
+                  }
+          }
+          EOF
+          cat > 1.cpp <<'EOF'
+          #include <cstdio>
+          int main() {
+              static volatile float a[3], b[3];
+              for (long i = 0; i < 50000000000L; ++i)
+                  if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) {
+                      printf("Mismatch at %ld\n", i);
+                      return 1;
+                  }
+          }
+          EOF
+          cat > 2.cpp <<'EOF'
+          #include <cstdio>
+          #include <cstring>
+          struct P { float x, y, z; };
+          static P a[2000000], b[2000000];
+          int main() {
+              for (int i = 0; i < 2000000; ++i)
+                  a[i] = b[i] = {float(i), float(i+1), float(i+2)};
+              for (int n = 0; n < 20000; ++n)
+                  for (int i = 0; i < 2000000; ++i)
+                      if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].z != b[i].z) {
+                          printf("pass %d point %d memcmp=%d\n", n, i, memcmp(a+i, b+i, sizeof(P)));
+                          return 1;
+                      }
+          }
+          EOF
+          clang++ -std=c++17 -O2 -arch x86_64 ${{ matrix.variant }}.cpp -o repro
+          file repro
+          time ./repro

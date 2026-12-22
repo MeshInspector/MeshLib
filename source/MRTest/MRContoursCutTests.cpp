@@ -1672,6 +1672,60 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
     }
 }
 
+// the new path edges and vertices follow the contours, whether or not these go through mesh vertices: a path across a corner,
+// a path from a mesh vertex along an edge and then across faces, a closed contour around a vertex, and a path that ends in a mesh vertex
+TEST( MRMesh, CutMeshIdsFollowContours )
+{
+    const Mesh mesh = makeSquares3x3();
+    const auto& topology = mesh.topology;
+    auto onEdge = [&] ( VertId a, VertId b, float t )
+    {
+        return OneMeshIntersection( topology.findEdge( a, b ), ( 1 - t ) * mesh.points[a] + t * mesh.points[b] );
+    };
+    auto atVert = [&] ( VertId v ) { return OneMeshIntersection( v, mesh.points[v] ); };
+    OneMeshContours contours{
+        { .intersections = { onEdge( 0_v, 1_v, 0.5f ), onEdge( 0_v, 5_v, 0.4f ), onEdge( 0_v, 4_v, 0.5f ) } },
+        { .intersections = { atVert( 3_v ), atVert( 7_v ), onEdge( 6_v, 11_v, 0.5f ), onEdge( 10_v, 11_v, 0.5f ), onEdge( 15_v, 11_v, 0.5f ) } },
+        { .intersections = { onEdge( 9_v, 10_v, 0.3f ), onEdge( 9_v, 14_v, 0.3f ), onEdge( 9_v, 13_v, 0.3f ), onEdge( 9_v, 8_v, 0.3f ),
+            onEdge( 9_v, 4_v, 0.3f ), onEdge( 9_v, 5_v, 0.3f ), onEdge( 9_v, 10_v, 0.3f ) }, .closed = true },
+        { .intersections = { onEdge( 8_v, 4_v, 0.5f ), onEdge( 8_v, 9_v, 0.2f ), onEdge( 8_v, 13_v, 0.5f ), atVert( 12_v ) } } };
+
+    Mesh cut = mesh;
+    const auto res = cutMesh( cut, contours );
+    EXPECT_TRUE( cut.topology.checkValidity() );
+    EXPECT_TRUE( res.fbsWithContourIntersections.none() );
+    ASSERT_EQ( res.resultCut.size(), contours.size() );
+    EdgeId nextEdge( topology.edgeSize() );
+    VertId nextVert( topology.vertSize() );
+    for ( size_t c = 0; c < contours.size(); ++c )
+    {
+        const auto& in = contours[c].intersections;
+        const auto& path = res.resultCut[c];
+        ASSERT_EQ( path.size() + 1, in.size() );
+        for ( size_t i = 0; i < in.size(); ++i )
+        {
+            const bool last = i == path.size();
+            const auto v = last ? cut.topology.dest( path.back() ) : cut.topology.org( path[i] );
+            if ( last && contours[c].closed )
+                EXPECT_EQ( v, cut.topology.org( path.front() ) );
+            else
+                EXPECT_EQ( v, in[i].isVert() ? in[i].vert() : nextVert++ ) << "contour " << c << ", intersection " << i;
+            EXPECT_EQ( cut.points[v], in[i].coordinate );
+            if ( last )
+                continue;
+            if ( in[i].isVert() && in[i + 1].isVert() )
+                EXPECT_EQ( path[i], topology.findEdge( in[i].vert(), in[i + 1].vert() ) );
+            else
+            {
+                EXPECT_EQ( path[i], nextEdge ) << "contour " << c << ", path edge " << i;
+                nextEdge += 2;
+            }
+        }
+    }
+    EXPECT_EQ( cut.topology.vertSize(), size_t( nextVert ) );
+    EXPECT_EQ( cut.topology.numValidVerts(), int( nextVert ) );
+}
+
 namespace
 {
 

@@ -167,7 +167,7 @@ bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, Edg
 
 Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
 
-// the converter of the points of a face for the float predicates of spliceAtVert and of the sweeps, which then sort the edges around a vertex
+// the converter of the points of a face for all the float predicates on them, which then find the same crossings and sort the edges around a vertex
 // in the same way; its box is larger than the face for the sides moved outward (see movedSidesPoints), and for the points a few float ulps outside
 ConvertToIntVector faceToInt( const Mesh& mesh, const ThreeVertIds& verts )
 {
@@ -1505,7 +1505,7 @@ bool crossesInFace( FaceCrossingsBuffers& buf, const Mesh& mesh, const OneMeshCo
         const auto& s = segs[buf.defs[p] / 2];
         buf.xyz[p] = contours.intersection( s.c, s.i + buf.defs[p] % 2 ).coordinate;
     }
-    return PlanarTriangulation::hasCrossing( buf.ends, buf.xyz, normal, buf.sweepCache() );
+    return PlanarTriangulation::hasCrossing( buf.ends, buf.xyz, normal, faceToInt( mesh, verts ), buf.sweepCache() );
 }
 
 // finds the old faces of the mesh where two segments of the contours cross, right after doPreCutMesh; two segments with a common end,

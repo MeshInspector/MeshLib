@@ -213,10 +213,10 @@ constexpr size_t cMaxSegmentsInPairs = 32;
 MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicates& preds, ISweepLineCache* cache = nullptr );
 
 /// same as above for the points that \p segments index given by their coordinates, projected along the axis most aligned with \p normal
-/// and rounded to integers as \ref triangulateDisjointContours does; distinct points rounded to the same position are told apart by their ids, not merged;
+/// and rounded to integers by \p toInt (its box must have all the points); distinct points rounded to the same position are told apart by their ids, not merged;
 /// if all the points are at one position, no segments cross; \p cache also keeps the projected points between calls
 MR_BIND_IGNORE MRMESH_API bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal,
-    ISweepLineCache* cache = nullptr );
+    const ConvertToIntVector& toInt, ISweepLineCache* cache = nullptr );
 
 }
 }

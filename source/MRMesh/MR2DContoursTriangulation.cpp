@@ -2291,21 +2291,17 @@ bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicate
     return hasCrossingT( segments, preds, cache );
 }
 
-bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal, ISweepLineCache* cache )
+bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal, const ConvertToIntVector& toInt, ISweepLineCache* cache )
 {
-    Box3f box;
-    for ( const auto& q : points )
-        box.include( q );
-    if ( box.size() == Vector3f() )
+    if ( std::all_of( points.begin(), points.end(), [&] ( const Vector3f& q ) { return q == points.front(); } ) )
         return false; // all points in one position
     SweepPoints localPts; // without a cache, which the sweep alone makes for more segments
     auto& pts = cache ? static_cast<SweepLineQueue::Cache&>( *cache ).pts2Buffer : localPts;
     pts.clear();
-    const auto toInt = getToIntConverter( Box3d( box ) );
     const auto axes = projectionAxes( normal );
     for ( const auto& q : points )
     {
-        const auto i = toInt( q );
+        const auto i = toInt( Vector3d( q ) );
         pts.pts.push_back( { i[axes.x], i[axes.y] } );
     }
     SweepLinePredicates p;

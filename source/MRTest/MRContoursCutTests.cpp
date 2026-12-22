@@ -1579,6 +1579,31 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
+// a contour starting at the point where another one crosses the diagonal only touches it for the search of crossings, but the cut orders
+// the two equal points on the diagonal by the contours, so in one order the contours cross in triangle 1_f and a path edge has the same hole
+// on both sides: every mode reports 1_f, and without force fill the holes get no faces
+TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
+{
+    const auto square = makeSquareOfTwoTriangles();
+    const Vector3f common( 6, 6, 0 );
+    const OneMeshContour through{ .intersections = { onSquareSide( square, 2_v, 3_v, Vector3f( 9, 10, 0 ) ), onSquareSide( square, 2_v, 0_v, common ),
+        onSquareSide( square, 2_v, 1_v, Vector3f( 10, 2, 0 ) ) } };
+    const OneMeshContour start{ .intersections = { onSquareSide( square, 0_v, 2_v, common ), onSquareSide( square, 0_v, 3_v, Vector3f( 0, 8, 0 ) ) } };
+    for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
+    {
+        for ( bool bad : { false, true } )
+        {
+            SCOPED_TRACE( testing::Message() << "mode " << int( mode ) << ", bad " << bad );
+            const auto cut = cutWithFourThreadsAndOne( square, bad ? OneMeshContours{ start, through } : OneMeshContours{ through, start },
+                { .forceFillMode = mode } );
+            EXPECT_EQ( cut.badFaces.count(), bad ? 1 : 0 );
+            EXPECT_EQ( cut.badFaces.test( 1_f ), bad );
+            EXPECT_EQ( cut.new2Old.size(), cut.mesh.topology.faceSize() );
+            EXPECT_EQ( cut.mesh.topology.faceSize() == square.topology.faceSize(), bad && mode == CutMeshParameters::ForceFill::None );
+        }
+    }
+}
+
 // the map of faces has an entry for every face id of the cut mesh, invalid for a face deleted before the cut, also after the last valid one
 // and if the cut adds no faces
 TEST( MRMesh, CutMeshFacesMapDeletedFace )

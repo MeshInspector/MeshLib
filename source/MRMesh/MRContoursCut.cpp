@@ -25,6 +25,7 @@
 #include "MRTwoLineSegmDist.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
+#include <atomic>
 #include <bit>
 #include <numeric>
 #include <span>
@@ -1329,12 +1330,28 @@ void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
     } );
 }
 
-// Checks if cut mesh has valid loops in intersections
-// if error occurs returns bad faces bit set, otherwise returns empty one
-FaceBitSet getBadFacesAfterCut( const MeshTopology& topology, const PreCutResult& preRes )
+// whether a path edge has the same hole on both sides, once findCutHoles has given every hole its own face;
+// if none has, addBadFacesAfterCut finds no bad faces
+bool hasHoleOnBothSides( const MeshTopology& topology, const PreCutResult& preRes )
 {
     MR_TIMER;
-    FaceBitSet badFacesBS( topology.getValidFaces().size() );
+    std::atomic<bool> res{ false };
+    parallelForContourPieces( *preRes.offsets, [&] ( int c, int k0, int k1 )
+    {
+        const auto& path = preRes.paths[c];
+        const int first = ( *preRes.offsets )[c];
+        k1 = std::min( k1, first + int( path.size() ) ); // the last intersection of a contour starts no path edge
+        for ( int k = k0; k < k1; ++k )
+            if ( preRes.oldEdgesInfo[k].left && topology.left( path[k - first] ) == topology.right( path[k - first] ) )
+                res = true;
+    } );
+    return res;
+}
+
+// Checks if cut mesh has valid loops in intersections, adds the old faces of invalid ones to badFaces
+void addBadFacesAfterCut( const MeshTopology& topology, const PreCutResult& preRes, FaceBitSet& badFaces )
+{
+    MR_TIMER;
     EdgeBitSet visited( topology.edgeSize() );
     // whether the path from e on through the points of two edges ends at a point of one edge
     auto dangles = [&] ( EdgeId e )
@@ -1371,11 +1388,10 @@ FaceBitSet getBadFacesAfterCut( const MeshTopology& topology, const PreCutResult
             {
                 visited.set( e );
                 if ( e == e0.sym() && !dangles( e0 ) && !dangles( e0.sym() ) )
-                    badFacesBS.autoResizeSet( oldf );
+                    badFaces.autoResizeSet( oldf );
             }
         }
     }
-    return badFacesBS;
 }
 
 // segment i of contour c, from intersection i to i + 1: a new path edge in old face f
@@ -2009,15 +2025,24 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     FaceBitSet badLoneFaces;
     connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badLoneFaces );
 
-    res.fbsWithContourIntersections = getBadFacesAfterCut( mesh.topology, preRes ) | badLoneFaces | res.fbsWithContourIntersections;
-    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && res.fbsWithContourIntersections.any() )
-        return res;
+    auto& badFaces = res.fbsWithContourIntersections;
+    badFaces |= badLoneFaces;
+    badFaces.resize( mesh.topology.getValidFaces().size() );
+    const bool forceFill = params.forceFillMode != CutMeshParameters::ForceFill::None;
+    if ( !forceFill ) // before the holes get faces: with bad faces, the mesh and the maps are left without them
+    {
+        addBadFacesAfterCut( mesh.topology, preRes, badFaces );
+        if ( badFaces.any() )
+            return res;
+    }
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
     const bool oneThread = tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
     findCutHoles( mesh.topology, preRes, firstNewEdge, params, oneThread, holeRepresentativeEdges, oldFaces );
+    if ( forceFill && hasHoleOnBothSides( mesh.topology, preRes ) )
+        addBadFacesAfterCut( mesh.topology, preRes, badFaces );
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

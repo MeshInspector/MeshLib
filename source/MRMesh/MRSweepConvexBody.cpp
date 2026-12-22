@@ -3,10 +3,10 @@
 #include "MRAffineXf3.h"
 #include "MRBitSet.h"
 #include "MRBox.h"
-#include "MRContoursStitch.h"
 #include "MRConvexHull.h"
 #include "MRFixSelfIntersections.h"
 #include "MRMatrix3.h"
+#include "MRMeshExtrude.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRParallelFor.h"
@@ -43,12 +43,10 @@ Mesh sweepAlongSegment( const Mesh& body, const Vector3f& from, const Vector3f& 
         if ( dot( cross( Vector3d( b - a ), Vector3d( c - a ) ), move ) < 0 )
             back.set( f );
     }
-    const auto border = findLeftBoundary( res.topology, back ).front();
-    const auto cut = cutAlongEdgeLoop( res, border );
-    const auto front = getIncidentVerts( res.topology, res.topology.getValidFaces() - back );
+    makeDegenerateBandAroundRegion( res, back );
+    const auto backVerts = getIncidentVerts( res.topology, back );
     for ( auto v : res.topology.getValidVerts() )
-        res.points[v] += front.test( v ) ? to : from;
-    stitchHoles( res, border.front(), cut.front().sym() );
+        res.points[v] += backVerts.test( v ) ? from : to;
     return res;
 }
 
@@ -74,12 +72,10 @@ Mesh sweepTurnedAlongSegment( const Mesh& body, const Matrix3f& rot, const Vecto
         if ( dot( normal, move ) < -cLateral * normal.length() * move.length() )
             back.set( f );
     }
-    const auto border = findLeftBoundary( res.topology, back ).front();
-    const auto cut = cutAlongEdgeLoop( res, border );
-    const auto front = getIncidentVerts( res.topology, res.topology.getValidFaces() - back );
+    makeDegenerateBandAroundRegion( res, back );
+    const auto backVerts = getIncidentVerts( res.topology, back );
     for ( auto v : res.topology.getValidVerts() )
-        res.points[v] = ( front.test( v ) ? to : from ) + rot * res.points[v];
-    stitchHoles( res, border.front(), cut.front().sym() );
+        res.points[v] = ( backVerts.test( v ) ? from : to ) + rot * res.points[v];
     return res;
 }
 
@@ -119,11 +115,12 @@ std::vector<Vector3f> findCorners( const Mesh& body )
 Mesh hullOfTwoPoses( const std::vector<Vector3f>& corners, const Vector3f& a, const Matrix3f& rotA, const Vector3f& b, const Matrix3f& rotB )
 {
     std::vector<Vector3f> points;
-    for ( const auto& p : corners )
+    resizeNoInit( points, 2 * corners.size() );
+    ParallelFor( corners, [&] ( size_t i )
     {
-        points.push_back( a + rotA * p );
-        points.push_back( b + rotB * p );
-    }
+        points[2 * i + 0] = a + rotA * corners[i];
+        points[2 * i + 1] = b + rotB * corners[i];
+    } );
     // the points on the axis of a turn repeat, and makeConvexHull keeps every copy of a point as its own vertex
     std::sort( points.begin(), points.end(), [] ( const Vector3f& p, const Vector3f& q )
     {
@@ -183,7 +180,6 @@ Expected<Mesh> uniteSweeps( const Vector<Mesh, size_t>& sweeps, const SweepConve
     auto united = uniteManyMeshes( meshes, {
         .fixDegenerations = true,
         .maxAllowedError = params.tolerance,
-        .nestedComponentsMode = NestedComponenetsMode::Union,
         .progressCb = subprogress( params.cb, 0.5f, 0.75f ),
     } );
     if ( united || united.error() == stringOperationCanceled() )

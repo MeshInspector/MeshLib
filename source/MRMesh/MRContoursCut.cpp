@@ -1416,12 +1416,32 @@ void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
     } );
 }
 
+// whether a path edge has the same hole on both sides, once findCutHoles has given every hole its own face;
+// if none has, getBadFacesAfterCut finds no bad faces
+bool hasHoleOnBothSides( const MeshTopology& topology, const PreCutResult& preRes )
+{
+    MR_TIMER;
+    std::atomic<bool> res{ false };
+    parallelForContourPieces( *preRes.offsets, [&] ( int c, int k0, int k1 )
+    {
+        if ( res.load( std::memory_order_relaxed ) )
+            return;
+        const auto& path = preRes.paths[c];
+        const int first = ( *preRes.offsets )[c];
+        k1 = std::min( k1, first + int( path.size() ) ); // the last intersection of a contour starts no path edge
+        for ( int k = k0; k < k1; ++k )
+            if ( preRes.oldEdgesInfo[k].left && topology.left( path[k - first] ) == topology.right( path[k - first] ) )
+                return res.store( true, std::memory_order_relaxed );
+    } );
+    return res;
+}
+
 // Checks if cut mesh has valid loops in intersections
 // if error occurs returns bad faces bit set, otherwise returns empty one
 FaceBitSet getBadFacesAfterCut( const MeshTopology& topology, const PreCutResult& preRes )
 {
     MR_TIMER;
-    FaceBitSet badFacesBS( topology.getValidFaces().size() );
+    FaceBitSet badFacesBS;
     EdgeBitSet visited( topology.edgeSize() );
     // whether the path from e on through the points of two edges ends at a point of one edge
     auto dangles = [&] ( EdgeId e )
@@ -2094,17 +2114,24 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     // the crossing contours are split at the crossings, so that the holes of their faces can be filled as usual, and the faces are not reported
     if ( !crossingFaces.empty() )
         insertCrossings( mesh, crossingFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, loneFaces, res.fbsWithContourIntersections );
-    FaceBitSet badLoneFaces;
-    connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badLoneFaces );
-
-    res.fbsWithContourIntersections = getBadFacesAfterCut( mesh.topology, preRes ) | badLoneFaces | res.fbsWithContourIntersections;
-    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && res.fbsWithContourIntersections.any() )
-        return res;
+    auto& badFaces = res.fbsWithContourIntersections;
+    connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badFaces );
+    badFaces.resize( mesh.topology.getValidFaces().size() );
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
+    const auto firstHoleFace = mesh.topology.faceSize();
     findCutHoles( mesh.topology, preRes, firstNewEdge, params, oneThread, holeRepresentativeEdges, oldFaces );
+    if ( hasHoleOnBothSides( mesh.topology, preRes ) )
+        badFaces |= getBadFacesAfterCut( mesh.topology, preRes );
+    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && badFaces.any() )
+    {
+        // leave the holes without faces; the ids of their faces cannot be taken back
+        for ( FaceId f( firstHoleFace ); f < mesh.topology.faceSize(); ++f )
+            mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
+        return res;
+    }
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, oneThread, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

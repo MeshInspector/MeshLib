@@ -1,4 +1,4 @@
-# Mesh export {#ExampleMeshExport}
+# Export Raw Triangles {#ExampleMeshExport}
 
 Export example of points and triangles from mesh (e.g. for rendering)
 

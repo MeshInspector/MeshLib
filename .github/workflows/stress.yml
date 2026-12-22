@@ -1,39 +1,14 @@
-name: Minimal Rosetta comparison
+name: Minimal Rosetta comparison on hosted and physical Macs
 on:
   push:
     branches: [codex/rosetta-minimal]
 permissions: {}
 jobs:
-  repro:
+  build:
     runs-on: macos-26
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [0, 1, 2]
-        arch: [x86_64, arm64]
     steps:
       - run: |
-          sw_vers
-          sysctl -n machdep.cpu.brand_string
-          clang++ --version
-          cat > 0.cpp <<'EOF'
-          int main() {
-              volatile float x = 0;
-              for (long i = 0; i < 10000000000L; ++i)
-                  if (x != x || x != x)
-                      return 1;
-          }
-          EOF
-          cat > 1.cpp <<'EOF'
-          int main() {
-              volatile float x = 0;
-              for (long i = 0; i < 10000000000L; ++i)
-                  if (x != x || x != x || x != x)
-                      return 1;
-          }
-          EOF
-          cat > 2.cpp <<'EOF'
+          cat > repro.cpp <<'EOF'
           int main() {
               volatile float x = 0;
               for (long i = 0; i < 10000000000L; ++i)
@@ -41,6 +16,39 @@ jobs:
                       return 1;
           }
           EOF
-          clang++ -std=c++17 -O2 -arch ${{ matrix.arch }} ${{ matrix.variant }}.cpp -o repro
+          clang++ --version
+          clang++ -std=c++17 -O2 -arch x86_64 -mmacosx-version-min=12.0 repro.cpp -o repro
+          shasum -a 256 repro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repro
+          path: repro
+  test:
+    needs: build
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: [self-hosted, macOS, our-macos-15]
+          - runner: [self-hosted, macos, arm64, build]
+          - runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: repro
+          path: ${{ runner.temp }}/minimal
+      - working-directory: ${{ runner.temp }}/minimal
+        run: |
+          sw_vers
+          sysctl machdep.cpu.brand_string kern.hv_vmm_present
+          chmod +x repro
           file repro
-          ./repro || { echo "Mismatch"; exit 1; }
+          shasum -a 256 repro
+          arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated
+          for i in 1 2 3; do
+            echo "Trial $i"
+            arch -x86_64 ./repro || { echo "exit=$?"; exit 1; }
+            echo "Passed"
+          done

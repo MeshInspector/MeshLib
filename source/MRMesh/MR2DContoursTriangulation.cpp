@@ -2022,7 +2022,7 @@ bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const V
     WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
     Vector<MonotoneChord> chords;
     SweepLineQueue triangulator( cache, mesh.topology, meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer ), loops,
-        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
     auto& tp = cache.tp;
     const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
     if ( !triangulator.findIntersections() )

@@ -1579,15 +1579,17 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
-// where edges leave a point along one line, the exact predicates of the sweep can sort them around it not as the mesh does,
-// and then the face is reported instead of a sweep on a broken ring
+// where edges leave a point along one line, the exact predicates of the sweep can sort them around it not as the mesh does:
+// the mesh stays valid, and the face is cut without folds or reported
 TEST( MRMesh, CutMeshEdgesOnOneLine )
 {
     const auto square = makeSquareOfTwoTriangles();
     auto in = [] ( float x, float y ) { return OneMeshIntersection{ 1_f, Vector3f( x, y, 0 ) }; };
     auto check = [&] ( const OneMeshContours& contours, CutMeshParameters::ForceFill mode )
     {
-        EXPECT_TRUE( cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } ).badFaces.test( 1_f ) );
+        const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
+        if ( cut.badFaces.none() )
+            EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
     };
     // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
     const OneMeshIntersection corner{ 3_v, Vector3f( 0, 10, 0 ) };

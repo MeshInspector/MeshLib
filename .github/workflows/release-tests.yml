@@ -25,7 +25,8 @@ jobs:
     outputs:
       version_tag: ${{ steps.get-latest-tag.outputs.tag }}
       # --extra-index-url: TestPyPI does not mirror numpy
-      pip_options: ${{ inputs.index == 'test' && format('-i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib=={0}', inputs.version) || format('meshlib=={0}', steps.get-latest-tag.outputs.tag) }}
+      # .*: the latest tag can be the short v3.2.0, while PyPI has 3.2.0.75
+      pip_options: ${{ inputs.index == 'test' && format('-i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib=={0}', inputs.version) || format('meshlib=={0}.*', steps.get-latest-tag.outputs.tag) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

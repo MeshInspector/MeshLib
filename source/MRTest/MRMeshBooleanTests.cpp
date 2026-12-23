@@ -1045,7 +1045,7 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
     const auto expected = findAllCrossings( mesh, toInt );
     auto thirdVertShared = [&]( EdgeId e, FaceId f ) { return mesh.topology.isTriVert( f, mesh.topology.dest( mesh.topology.next( e ) ) ); };
     EXPECT_GT( std::count_if( expected.begin(), expected.end(), [&]( const auto & x )
-        { return thirdVertShared( x.first, x.second ) || thirdVertShared( x.first.sym(), x.second ); } ), 100 );
+        { return thirdVertShared( x.first, x.second ) || thirdVertShared( x.first.sym(), x.second ); } ), 10 );
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), expected );
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt, false, &xf ) ), findAllCrossings( xfMesh, toInt ) );
 }

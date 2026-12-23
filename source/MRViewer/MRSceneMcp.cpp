@@ -391,6 +391,21 @@ static std::string mimeForExt( std::string_view ext )
     return "application/octet-stream";
 }
 
+static nlohmann::json mcpSceneSaveObject( const nlohmann::json& args )
+{
+    const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
+    runOnMainThread( [&]
+    {
+        auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
+        if ( !objEx )
+            throw std::runtime_error( objEx.error() );
+        auto saved = ObjectSave::toAnySupportedFormat( **objEx, path );
+        if ( !saved )
+            throw std::runtime_error( saved.error() );
+    } );
+    return nlohmann::json::object( { { "path", utf8string( path ) } } );
+}
+
 static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
 {
     nlohmann::json out = nlohmann::json::object();
@@ -401,54 +416,40 @@ static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
             throw std::runtime_error( objEx.error() );
         auto obj = *objEx;
 
-        if ( args.contains( "filePath" ) )
-        {
-            const auto path = pathFromUtf8( args["filePath"].get<std::string>() );
-            auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
-            if ( !saved )
-                throw std::runtime_error( saved.error() );
-            out["path"] = utf8string( path );
-            return;
-        }
-        if ( args.contains( "extension" ) )
-        {
-            std::string ext = args["extension"].get<std::string>();
-            if ( !ext.empty() && ext.front() != '.' )
-                ext.insert( ext.begin(), '.' );
+        std::string ext = args.at( "extension" ).get<std::string>();
+        if ( !ext.empty() && ext.front() != '.' )
+            ext.insert( ext.begin(), '.' );
 
-            UniqueTemporaryFolder tmp{};
-            const std::string fileName = obj->name() + ext;
-            const std::filesystem::path path = tmp / pathFromUtf8( fileName );
-            auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
-            if ( !saved )
-                throw std::runtime_error( saved.error() );
-            std::ifstream in( path, std::ios::binary );
-            const auto bytes = readCharBuffer( in );
-            if ( !bytes )
-                throw std::runtime_error( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
+        UniqueTemporaryFolder tmp{};
+        const std::string fileName = obj->name() + ext;
+        const std::filesystem::path path = tmp / pathFromUtf8( fileName );
+        auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
+        if ( !saved )
+            throw std::runtime_error( saved.error() );
+        std::ifstream in( path, std::ios::binary );
+        const auto bytes = readCharBuffer( in );
+        if ( !bytes )
+            throw std::runtime_error( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
 
-            // MCP-spec embedded-resource block. URN form because the resource is
-            // ephemeral (regenerated per call) — the URI is an identity label, not
-            // a fetchable location. Media type is the registered model/* for known
-            // mesh formats, `application/octet-stream` otherwise.
-            const std::string normExt = ext.front() == '.' ? ext.substr( 1 ) : ext;
-            const std::string urn = fmt::format( "urn:meshinspector:object:{}:{}",
-                args.at( "id" ).get<uint64_t>(), normExt );
-            out = nlohmann::json{
-                { "content", nlohmann::json::array( {
-                    {
-                        { "type", "resource" },
-                        { "resource", {
-                            { "uri",      urn },
-                            { "mimeType", mimeForExt( ext ) },
-                            { "blob",     encode64( ( const std::uint8_t* )bytes->data(), bytes->size() ) },
-                        } },
-                    },
-                } ) },
-            };
-            return;
-        }
-        throw std::runtime_error( "scene_getObject requires either `filePath` or `extension`." );
+        // MCP-spec embedded-resource block. URN form because the resource is
+        // ephemeral (regenerated per call) — the URI is an identity label, not
+        // a fetchable location. Media type is the registered model/* for known
+        // mesh formats, `application/octet-stream` otherwise.
+        const std::string normExt = ext.front() == '.' ? ext.substr( 1 ) : ext;
+        const std::string urn = fmt::format( "urn:meshinspector:object:{}:{}",
+            args.at( "id" ).get<uint64_t>(), normExt );
+        out = nlohmann::json{
+            { "content", nlohmann::json::array( {
+                {
+                    { "type", "resource" },
+                    { "resource", {
+                        { "uri",      urn },
+                        { "mimeType", mimeForExt( ext ) },
+                        { "blob",     encode64( ( const std::uint8_t* )bytes->data(), bytes->size() ) },
+                    } },
+                },
+            } ) },
+        };
     } );
     return out;
 }
@@ -637,21 +638,32 @@ MR_ON_INIT{
 
     server.addTool(
         /*id*/  "scene_getObject",
-        /*name*/"Serialize scene object (to file or inline resource)",
+        /*name*/"Serialize scene object (inline resource)",
         /*desc*/std::string( kSceneIdSemantics ) +
-                "Serialize an object to an STL/OBJ/PLY/etc. format. Pass `filePath` (server-side path; format "
-                "selected by extension) — response is `{path: <written-path>}`. Or pass `extension` (e.g. `\"stl\"`) "
-                "to receive the bytes inline as an MCP embedded-resource content block "
+                "Serialize an object to the format given by `extension` (e.g. `\"stl\"`, `\"obj\"`, `\"ply\"`) "
+                "and return the bytes inline as an MCP embedded-resource content block "
                 "(`content[0].resource.blob` is the base64 payload; `mimeType` is the registered model/* "
                 "media type for known mesh formats, `application/octet-stream` otherwise). Some clients accept only "
-                "images inline (Claude chat rejects the block as an unsupported image); use `filePath` there.",
+                "images inline (Claude chat rejects the block as an unsupported image); use `scene_saveObject` there.",
         /*input_schema*/Schema::Object{}
-            .addMember(    "id",        Schema::Number{} )
-            .addMemberOpt( "filePath",  Schema::String{} )
-            .addMemberOpt( "extension", Schema::String{} ),
-        /*output_schema*/Schema::Object{}
-            .addMemberOpt( "path", Schema::String{} ),
-        /*func*/mcpSceneGetObject
+            .addMember( "id",        Schema::Number{} )
+            .addMember( "extension", Schema::String{} ),
+        /*output_schema*/Schema::Object{},
+        /*func*/mcpSceneGetObject,
+        /*effect*/ToolEffect::ReadOnly
+    );
+
+    server.addTool(
+        /*id*/  "scene_saveObject",
+        /*name*/"Save scene object to file",
+        /*desc*/std::string( kSceneIdSemantics ) +
+                "Serialize an object to a file at `filePath` (server-side path; format selected by extension, e.g. `.stl`, "
+                "`.obj`, `.ply`; an existing file is overwritten). Returns `{path: <written-path>}`.",
+        /*input_schema*/Schema::Object{}
+            .addMember( "id",       Schema::Number{} )
+            .addMember( "filePath", Schema::String{} ),
+        /*output_schema*/Schema::Object{}.addMember( "path", Schema::String{} ),
+        /*func*/mcpSceneSaveObject
     );
 
     server.addTool(

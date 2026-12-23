@@ -250,24 +250,48 @@ jobs:
           build-bin-dir: ./build/${{ matrix.config }}/bin
           arch: ${{ matrix.cross-osx-arch }}
 
+      # Rosetta sometimes computes wrong results, see macos/crossplatform-builds/README.md,
+      # so the tests of the x86_64 build run on an Intel runner in the job macos-x64-test.
+      - name: Pack the x86_64 build for the tests
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        run: |
+          tar -czf macos_x64_test_build.tar.gz \
+            .venv \
+            build/${{ matrix.config }}/bin \
+            $(find "vcpkg_installed/${VCPKG_TRIPLET}/lib" -maxdepth 1 \( -name '*.dylib' -o -name 'python3*' \)) \
+            "vcpkg_installed/${VCPKG_TRIPLET}/tools/python3"
+          ls -lh macos_x64_test_build.tar.gz
+
+      - name: Upload the x86_64 build for the tests
+        if: ${{ matrix.cross-osx-arch == 'x86_64' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: MacosTestBuild_x64
+          path: macos_x64_test_build.tar.gz
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
       - name: Unit Tests
+        if: ${{ !matrix.cross-osx-arch }}
         env:
           GTEST_OUTPUT: 'xml:unit_tests_report_gtest.xml'
         timeout-minutes: 10
         run: ./build/${{ matrix.config }}/bin/MRTest --with-python-tests
 
       - name: C Unit Tests
-        if: ${{ inputs.mrbind_c }}
+        if: ${{ inputs.mrbind_c && !matrix.cross-osx-arch }}
         timeout-minutes: 10
         run: ./build/${{ matrix.config }}/bin/MRTestC2
 
       - name: Python Sanity Tests
+        if: ${{ !matrix.cross-osx-arch }}
         timeout-minutes: 8
         working-directory: ./build/${{ matrix.config }}/bin
         run: python3 -u ./../../../scripts/run_python_test_script.py -d '../test_python' -a ' --junit-xml=../unit_tests_report_pytest.xml'
 
       - name: Python Regression Tests
-        if: ${{ inputs.internal_build }}
+        if: ${{ inputs.internal_build && !matrix.cross-osx-arch }}
         env:
           RUN_CUDA_ARG: "--run-cuda=negative --junit-xml=../unit_tests_report_regression.xml"
         uses: ./.github/actions/python-regression-tests
@@ -278,6 +302,7 @@ jobs:
           upload_test_artifacts: ${{ inputs.upload_test_artifacts }}
 
       - name: Generate Test Performance Report
+        if: ${{ !matrix.cross-osx-arch }}
         continue-on-error: true
         run: |
           scripts/junit_to_csv.py unit_tests_report.csv unit_tests_report_*.xml
@@ -398,3 +423,65 @@ jobs:
           path: ./patched_content/*
           retention-days: 1
           overwrite: true
+
+  # the tests of the x86_64 build, which macos-build-test makes on an arm64 runner
+  macos-x64-test:
+    name: macos-x64-test
+    needs: macos-build-test
+    if: ${{ contains(inputs.config_matrix, 'cross-osx-arch') }}
+    timeout-minutes: 45
+    runs-on: macos-15-intel
+    permissions:
+      id-token: write # This is required for requesting the JWT
+      contents: read  # This is required for actions/checkout
+    env:
+      VCPKG_TRIPLET: x64-cross-osx-meshlib
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download the build
+        uses: actions/download-artifact@v8
+        with:
+          name: MacosTestBuild_x64
+
+      # the libraries and .venv refer to each other by absolute paths, which are the same on all GitHub-hosted runners
+      - name: Unpack the build
+        run: |
+          tar -xzf macos_x64_test_build.tar.gz
+          rm macos_x64_test_build.tar.gz
+          echo "$PWD/vcpkg_installed/${VCPKG_TRIPLET}/tools/python3" >> $GITHUB_PATH
+          echo "$PWD/.venv/bin" >> $GITHUB_PATH
+
+      - name: Unit Tests
+        env:
+          GTEST_OUTPUT: 'xml:unit_tests_report_gtest.xml'
+        timeout-minutes: 10
+        run: ./build/Release/bin/MRTest --with-python-tests
+
+      - name: C Unit Tests
+        if: ${{ inputs.mrbind_c }}
+        timeout-minutes: 10
+        run: ./build/Release/bin/MRTestC2
+
+      - name: Python Sanity Tests
+        timeout-minutes: 8
+        working-directory: ./build/Release/bin
+        run: python3 -u ./../../../scripts/run_python_test_script.py -d '../test_python' -a ' --junit-xml=../unit_tests_report_pytest.xml'
+
+      - name: Python Regression Tests
+        if: ${{ inputs.internal_build }}
+        env:
+          RUN_CUDA_ARG: "--run-cuda=negative --junit-xml=../unit_tests_report_regression.xml"
+        uses: ./.github/actions/python-regression-tests
+        with:
+          build_config: Release
+          smoke: false
+          test_artifacts_path: macos/x64
+          upload_test_artifacts: ${{ inputs.upload_test_artifacts }}
+
+      - name: Generate Test Performance Report
+        continue-on-error: true
+        run: |
+          scripts/junit_to_csv.py unit_tests_report.csv unit_tests_report_*.xml
+          cat unit_tests_report.csv

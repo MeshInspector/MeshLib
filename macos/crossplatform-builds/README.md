@@ -2,7 +2,7 @@
 
 The Intel (`x86_64`) macOS package and wheels are built on Apple Silicon runners. cmake,
 ninja and clang run as native arm64 programs and produce x86_64 code. The dependencies
-come from vcpkg. The tests run the result under Rosetta.
+come from vcpkg. The unit and Python tests run on an Intel runner.
 
 ## In CI
 
@@ -14,6 +14,11 @@ come from vcpkg. The tests run the result under Rosetta.
 - [`test-distribution.yml`](../../.github/workflows/test-distribution.yml) tests the package
   on Intel macOS 12, 15 and 26, and checks that every binary in it is x86_64 and runs on
   macOS 12.
+- The job `macos-x64-test` of `build-test-macos.yml` runs the unit and Python tests of the
+  x64 build on `macos-15-intel`. They do not run under Rosetta on the build machine: there
+  the test `MRMesh.MeshDecimateLargeQueue` got a wrong result in about 0.5% of its runs (48
+  of 8686), including equal numbers compared as different. The same binaries had no failure
+  in 2192 runs on Intel, and a native arm64 build had none in 2905 runs.
 
 Both builds run on GitHub's `macos-15`. Their cross-only steps have a condition on
 `matrix.cross-osx-arch`.

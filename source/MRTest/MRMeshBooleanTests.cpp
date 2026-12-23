@@ -29,6 +29,7 @@
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <random>
 #include <tuple>
 
 namespace MR
@@ -970,6 +971,37 @@ TEST( MRMesh, EmbedStructureLoneTerrainContour )
     EXPECT_GT( numTerrainFaces, 0 );
 }
 
+// all crossings of an edge and a triangle without common vertices, with the edge directed as in findSelfCollidingEdgeTrisPrecise
+static std::vector<std::pair<EdgeId, FaceId>> findAllCrossings( const Mesh& mesh, const ConvertToIntVector& toInt )
+{
+    std::vector<std::pair<EdgeId, FaceId>> res;
+    auto pvc = [&]( VertId v ) { return PreciseVertCoords{ v, toInt( mesh.points[v] ) }; };
+    for ( auto ue : undirectedEdges( mesh.topology ) )
+    {
+        const EdgeId e = ue;
+        const auto o = mesh.topology.org( e ), d = mesh.topology.dest( e );
+        for ( auto f : mesh.topology.getValidFaces() )
+        {
+            if ( mesh.topology.isTriVert( f, o ) || mesh.topology.isTriVert( f, d ) )
+                continue;
+            const auto t = mesh.topology.getTriVerts( f );
+            if ( auto isect = doTriangleSegmentIntersect( { pvc( t[0] ), pvc( t[1] ), pvc( t[2] ), pvc( o ), pvc( d ) } ) )
+                res.emplace_back( isect.dIsLeftFromABC ? e : e.sym(), f );
+        }
+    }
+    std::sort( res.begin(), res.end() );
+    return res;
+}
+
+static std::vector<std::pair<EdgeId, FaceId>> toSortedPairs( const std::vector<EdgeTri>& crossings )
+{
+    std::vector<std::pair<EdgeId, FaceId>> res;
+    for ( const auto & et : crossings )
+        res.emplace_back( et.edge, et.tri );
+    std::sort( res.begin(), res.end() );
+    return res;
+}
+
 // two triangles sharing two vertices but not the edge between them (multiple edges connect the vertices) can meet only along
 // the segment between these vertices, so findSelfCollidingEdgeTrisPrecise skips them as the triangles with a shared edge,
 // but still finds all crossings of other edges and triangles
@@ -977,28 +1009,6 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseMultipleEdges )
 {
     Mesh mesh = makeMeshWithMultipleEdge();
     ASSERT_EQ( findMultipleEdges( mesh.topology ).value().size(), 1 );
-
-    // all crossings of an edge and a triangle without common vertices, with the edge directed as in findSelfCollidingEdgeTrisPrecise
-    auto findAllCrossings = [&mesh]( const ConvertToIntVector & toInt )
-    {
-        std::vector<std::pair<EdgeId, FaceId>> res;
-        auto pvc = [&]( VertId v ) { return PreciseVertCoords{ v, toInt( mesh.points[v] ) }; };
-        for ( auto ue : undirectedEdges( mesh.topology ) )
-        {
-            const EdgeId e = ue;
-            const auto o = mesh.topology.org( e ), d = mesh.topology.dest( e );
-            for ( auto f : mesh.topology.getValidFaces() )
-            {
-                if ( mesh.topology.isTriVert( f, o ) || mesh.topology.isTriVert( f, d ) )
-                    continue;
-                const auto t = mesh.topology.getTriVerts( f );
-                if ( auto isect = doTriangleSegmentIntersect( { pvc( t[0] ), pvc( t[1] ), pvc( t[2] ), pvc( o ), pvc( d ) } ) )
-                    res.emplace_back( isect.dIsLeftFromABC ? e : e.sym(), f );
-            }
-        }
-        std::sort( res.begin(), res.end() );
-        return res;
-    };
 
     // first the closed mesh without self-intersections; then apex 6_v of the second part is moved through the first part,
     // and triangle 1_v, 2_v, 3_v with the multiple edge gets two crossings: its edge 2_v-3_v crosses triangle 5_v, 6_v, 4_v,
@@ -1011,15 +1021,33 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseMultipleEdges )
             mesh.invalidateCaches();
         }
         const auto toInt = getVectorConverters( mesh ).toInt;
-        const auto expected = findAllCrossings( toInt );
+        const auto expected = findAllCrossings( mesh, toInt );
         EXPECT_EQ( expected.size(), crossing ? 2 : 0 );
-
-        std::vector<std::pair<EdgeId, FaceId>> found;
-        for ( const auto & et : findSelfCollidingEdgeTrisPrecise( mesh, toInt ) )
-            found.emplace_back( et.edge, et.tri );
-        std::sort( found.begin(), found.end() );
-        EXPECT_EQ( found, expected );
+        EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), expected );
     }
+}
+
+// a sphere with its vertices moved by about the length of an edge: many triangles cross their neighbors with one common vertex,
+// and all these crossings are found among many more such neighbors that do not cross
+TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 300 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.2f, 0.2f );
+    for ( auto & p : mesh.points )
+        p += Vector3f( shift( gen ), shift( gen ), shift( gen ) );
+    mesh.invalidateCaches();
+    const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 2, 3 ).normalized(), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
+    Mesh xfMesh = mesh;
+    xfMesh.transform( xf );
+    const auto toInt = getVectorConverters( mesh, mesh, &xf ).toInt;
+
+    const auto expected = findAllCrossings( mesh, toInt );
+    auto thirdVertShared = [&]( EdgeId e, FaceId f ) { return mesh.topology.isTriVert( f, mesh.topology.dest( mesh.topology.next( e ) ) ); };
+    EXPECT_GT( std::count_if( expected.begin(), expected.end(), [&]( const auto & x )
+        { return thirdVertShared( x.first, x.second ) || thirdVertShared( x.first.sym(), x.second ); } ), 100 );
+    EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), expected );
+    EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt, false, &xf ) ), findAllCrossings( xfMesh, toInt ) );
 }
 
 // two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested

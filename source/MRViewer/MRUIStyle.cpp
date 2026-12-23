@@ -1542,10 +1542,12 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
         {
             static std::string searchStr; // shared by all combos, since only one of them can be open
             if ( appearing )
-            {
                 searchStr.clear();
+            // return the focus to the field after Enter, dragging the scrollbar, or a click in a blank area
+            if ( !ImGui::IsAnyItemActive() )
                 ImGui::SetKeyboardFocusHere();
-            }
+            // the field gets the focus with a delay, do not let the viewer process the keys meanwhile
+            ImGui::SetNextFrameWantCaptureKeyboard( true );
 
             // the size does not depend on the search string, otherwise the popup would jump during typing
             constexpr int cMaxVisibleOptions = 8;
@@ -1560,11 +1562,10 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
             foldedSearch = foldToUtf32( searchStr );
             const bool searchEdited = ImGui::IsItemEdited();
 
-            // hides the key from the code after this combo in the same frame, e.g. from a default button or from closing the tool by Escape
-            auto consumeKey = []( ImGuiKey key ) { ImGui::SetKeyOwner( key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockThisFrame ); };
+            // hides the key from other code until it is released, e.g. from a default button or from closing the tool by Escape
+            auto consumeKey = []( ImGuiKey key ) { ImGui::SetKeyOwner( key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease ); };
             if ( enterPressed )
             {
-                ImGui::SetKeyboardFocusHere( -1 ); // Enter takes the focus from the field, return it for the case when the list stays open
                 consumeKey( ImGuiKey_Enter );
                 consumeKey( ImGuiKey_KeypadEnter );
             }

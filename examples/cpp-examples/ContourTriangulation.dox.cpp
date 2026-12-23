@@ -19,7 +19,8 @@ int main()
         std::cerr << imageLoadRes.error() << "\n";
         return 1; // error while loading file
     }
-    auto dmRes = MR::convertImageToDistanceMap( *imageLoadRes );
+    // zero threshold keeps black pixels valid, otherwise the iso-lines would be open near them, and only closed contours can be triangulated
+    auto dmRes = MR::convertImageToDistanceMap( *imageLoadRes, 0.0f );
     if ( !dmRes.has_value() )
     {
         std::cerr << dmRes.error() << "\n";

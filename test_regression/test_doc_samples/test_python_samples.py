@@ -7,7 +7,6 @@ from helpers.meshlib_helpers import compare_mesh, compare_meshes_similarity, com
 from pytest_check import check
 from test_compiled_samples import EXAMPLES, prepare_inputs, printed_numbers
 
-import math
 import shutil
 import runpy
 
@@ -168,9 +167,7 @@ def test_python_doc_samples_shared_inputs(tmp_path, monkeypatch, capsys, name, n
     printed = printed_numbers(capsys.readouterr().out)
     if name == "CollisionPrecise":
         assert printed, "no collisions found"
-    last = printed[len(printed) - len(numbers):]
-    assert len(last) == len(numbers) and all(
-        math.isclose(a, b, rel_tol=1e-3) for a, b in zip(last, numbers)), f"printed {last}, expected {numbers}"
+    assert printed[len(printed) - len(numbers):] == pytest.approx(numbers, rel=1e-3)
 
     for out, ref in outputs.items():
         mesh = mrmeshpy.loadMesh(tmp_path / out)

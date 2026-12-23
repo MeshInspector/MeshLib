@@ -175,6 +175,23 @@ TEST( MRMesh, SerializeObjectNameCutOnSpace )
     EXPECT_EQ( m->meshPtr()->topology.numValidFaces(), 12 );
 }
 
+// the name of the saved object may not be a valid file name
+TEST( MRMesh, SerializeObjectNameNotFileName )
+{
+    UniqueTemporaryFolder f;
+    const auto mruPath = f / "name.mru";
+    for ( const auto& name : { std::string( "../SerializeObjectNameNotFileName" ), std::string( "a:b?" ), std::string( 300, 'x' ) } )
+    {
+        Object o;
+        o.setName( name );
+        const auto s = serializeObjectTree( o, mruPath );
+        ASSERT_TRUE( s.has_value() ) << s.error();
+        const auto l = loadSceneFromAnySupportedFormat( mruPath );
+        ASSERT_TRUE( l.has_value() ) << l.error();
+        EXPECT_EQ( l->obj->name(), name );
+    }
+}
+
 TEST( MRMesh, SerializeSharedObjectMesh )
 {
     auto cubeMesh = std::make_shared<Mesh>( makeCube() );

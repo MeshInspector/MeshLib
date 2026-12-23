@@ -237,7 +237,8 @@ Expected<void> serializeObjectTree( const Object& object, const std::filesystem:
     auto & saveModelFutures = expectedSaveModelFutures.value();
 
     assert( !object.name().empty() );
-    auto paramsFile = scenePath / asU8String( object.name() + ".json" );
+    // object's name is not used here because it may not be a valid file name
+    auto paramsFile = scenePath / "scene.json";
     if ( !serializeJsonValue( root, paramsFile ) )
         return unexpected( "Cannot write parameters " + utf8string( paramsFile ) );
 

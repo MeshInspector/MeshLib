@@ -16,6 +16,7 @@
 #include <MRMesh/MRCylinder.h>
 #include <MRMesh/MR2DContoursTriangulation.h>
 #include <MRMesh/MRMakeSphereMesh.h>
+#include <MRMesh/MRMovementBuildBody.h>
 #include <MRMesh/MRSurfacePath.h>
 #include <MRMesh/MRRegularGridMesh.h>
 #include <MRMesh/MRFillContourByGraphCut.h>
@@ -2158,6 +2159,37 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
         for ( auto f : cut.topology.getValidFaces() )
             EXPECT_TRUE( cut.topology.isLeftTri( cut.topology.edgeWithLeft( f ) ) ) << "face " << f;
     } ) );
+}
+
+// selfBoolean of two spheres, one rotated a bit, whose sheets cross along many closed contours, and of a sweep with sharp turns beside them,
+// whose contours are closed through the folds at their ends: no two contours share a vertex, so with four threads the pairs of contours
+// are cut and stitched in parallel, with the same result as with one thread, which takes them one after another
+TEST( MRMesh, SelfBooleanInParallel )
+{
+    Mesh mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    Mesh sphere = mesh;
+    sphere.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), 0.01f ) ) );
+    mesh.addMesh( sphere );
+    Contour3f circle;
+    for ( int i = 0; i <= 16; ++i )
+        circle.push_back( 0.15f * Vector3f( std::cos( i % 16 * PI_F / 8 ), std::sin( i % 16 * PI_F / 8 ), 0.f ) );
+    mesh.addMesh( makeMovementBuildBody( { circle }, { { { 3.f, 0.f, 0.f }, { 4.f, 0.f, 0.f }, { 3.2f, 0.3f, 0.f }, { 3.f, 0.f, 0.f } } } ) );
+
+    Mesh results[2];
+    FaceMap new2Old[2];
+    for ( int oneThread = 0; oneThread < 2; ++oneThread )
+        withThreads( oneThread ? 1 : 4, [&]
+        {
+            auto res = selfBoolean( mesh, &new2Old[oneThread] );
+            ASSERT_TRUE( res.has_value() ) << res.error();
+            results[oneThread] = std::move( *res );
+        } );
+    const auto& [a, b] = results;
+    EXPECT_TRUE( a.topology.checkValidity() );
+    EXPECT_EQ( a.topology.findNumHoles(), 0 );
+    EXPECT_TRUE( a == b );
+    EXPECT_TRUE( a.topology.edgePerFace() == b.topology.edgePerFace() && a.topology.edgePerVertex() == b.topology.edgePerVertex() );
+    EXPECT_TRUE( new2Old[0] == new2Old[1] );
 }
 
 TEST( MRMesh, OrientContoursEvenOdd )

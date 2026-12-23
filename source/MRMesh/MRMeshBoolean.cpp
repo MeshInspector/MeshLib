@@ -19,6 +19,7 @@
 #include "MRContoursStitch.h"
 #include "MREdgePaths.h"
 #include "MRPch/MRSpdlog.h"
+#include "MRPch/MRTBB.h"
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
@@ -125,6 +126,35 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
     for ( auto t : res )
         split( t.sym() );
     return res;
+}
+
+// the same for a loop whose vertices are on no other loop and only once on this one, with the new edges and vertices made in advance:
+// firstEdge + 2 * i next to loop[i], and firstVert + i at its origin
+EdgeLoop cutAlongSeparateLoop( Mesh& mesh, const EdgeLoop& loop, EdgeId firstEdge, VertId firstVert )
+{
+    auto& tp = mesh.topology;
+    EdgeLoop res( loop.size() );
+    for ( int i = 0; i < loop.size(); ++i )
+    {
+        const auto e = loop[i];
+        res[i] = firstEdge + 2 * i;
+        tp.splice( e, res[i] );
+        tp.splice( tp.prev( e.sym() ), res[i].sym() );
+    }
+    auto last = res.back();
+    for ( int i = 0; i < loop.size(); ++i )
+    {
+        tp.splice( loop[i], last.sym() );
+        last = res[i];
+        tp.setOrg( last, firstVert + i );
+        mesh.points[firstVert + i] = mesh.orgPnt( loop[i] );
+    }
+    return res;
+}
+
+bool isOneThread()
+{
+    return tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
 }
 
 } //anonymous namespace
@@ -336,10 +366,15 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
     VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
+    bool separateLoops = true; // no vertex, new or old, is left twice
     for ( const auto& path : cutRes.resultCut )
         for ( auto e : path )
-            if ( const auto v = mesh.topology.org( e ); v >= firstNewVert && leftOnce.test_set( v ) )
-                crossings.set( v );
+            if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) )
+            {
+                separateLoops = false;
+                if ( v >= firstNewVert )
+                    crossings.set( v );
+            }
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
         return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
@@ -385,30 +420,33 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    size_t cutEdges = 0; // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
-    for ( const auto& path : cutRes.resultCut ) // empty for the dropped contours
-        cutEdges += path.size();
+    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    Vector<int> firstNew( cutRes.resultCut.size() + 1 ); // the number of the edges in the paths before each one
+    for ( int c = 0; c < cutRes.resultCut.size(); ++c )
+        firstNew[c + 1] = firstNew[c] + int( cutRes.resultCut[c].size() ); // empty for the dropped contours
+    const int cutEdges = firstNew.back();
     mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
     mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
     mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
-    EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
-    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
+    // cuts the paths of contours f and f + 1 by cut( contour ), which returns the new edges, and stitches the cuts crosswise
+    auto cutAndStitch = [&] ( int f, auto&& cut )
     {
         if ( changes[f].dropped )
-            continue;
+            return;
+        const int s = f + 1;
         if ( !contours[s].empty() ) // isClosed( contours[f] )
         {
             const auto& leftLoopF = cutRes.resultCut[f];
-            auto rightLoopF = cutAlongEdges( mesh, leftLoopF, holes );
+            auto rightLoopF = cut( f );
             const auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
-            auto rightLoopS = cutAlongEdges( mesh, leftLoopS, holes );
+            auto rightLoopS = cut( s );
             stitchContours( mesh.topology, leftLoopF, rightLoopS );
             stitchContours( mesh.topology, leftLoopS, rightLoopF );
         }
         else
         {
             auto& leftFirstLoop = cutRes.resultCut[f];
-            auto rightFirstLoop = cutAlongEdges( mesh, leftFirstLoop, holes );
+            auto rightFirstLoop = cut( f );
             EdgePath leftSecondPart( leftFirstLoop.begin() + leftFirstLoop.size() / 2, leftFirstLoop.end() );
             leftFirstLoop.resize( leftSecondPart.size() );
             reverse( leftSecondPart );
@@ -420,6 +458,29 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             stitchContours( mesh.topology, leftFirstLoop, leftSecondPart );
             stitchContours( mesh.topology, rightSecondPart, rightFirstLoop );
         }
+    };
+    const int numPairs = int( contours.size() / 2 );
+    // in parallel the valid vertices are found anew by passes over the whole mesh, which must cost less than the cuts
+    if ( separateLoops && numPairs > 1 && cutEdges >= 512 && size_t( cutEdges ) >= mesh.topology.vertSize() / 64 && !isOneThread() )
+    {
+        // no two pairs share a vertex, so no face has edges of two pairs: a pair changes only the rings of its vertices and the faces at its edges
+        const auto firstEdge = mesh.topology.makeEdges( cutEdges );
+        const VertId firstVert( mesh.topology.vertSize() );
+        mesh.topology.stopUpdatingValids();
+        mesh.topology.vertResize( firstVert + cutEdges );
+        mesh.points.resize( firstVert + cutEdges );
+        ParallelFor( 0, numPairs, [&] ( int pair )
+        {
+            cutAndStitch( 2 * pair, [&] ( int c )
+                { return cutAlongSeparateLoop( mesh, cutRes.resultCut[c], firstEdge + 2 * firstNew[c], firstVert + firstNew[c] ); } );
+        } );
+        mesh.topology.computeValidsFromEdges(); // the stitches have deleted vertices
+    }
+    else
+    {
+        EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts, until the stitches close them
+        for ( int pair = 0; pair < numPairs; ++pair )
+            cutAndStitch( 2 * pair, [&] ( int c ) { return cutAlongEdges( mesh, cutRes.resultCut[c], holes ); } );
     }
 
     if ( outNew2Old )

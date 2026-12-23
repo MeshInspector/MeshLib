@@ -22,8 +22,9 @@ namespace
 
 // Tells apart the builds of the backend: the modification time of its executable.
 // Written to the cache file's `stamp` field after each successful prime; compared
-// on startup to decide whether the existing cache is still good. To force a
-// re-prime, delete the cache dir.
+// on startup to decide whether the existing cache is still good. An incremental
+// developer build may change the tools, which are in libraries, and keep the
+// executable: delete the cache dir then to force a re-prime.
 std::string backendStamp( const Config& cfg )
 {
     std::error_code ec;
@@ -207,10 +208,12 @@ void loadCachedTools( const Config& cfg )
 void updateCachedTools( const Config& cfg, const std::vector<nlohmann::json>& tools )
 {
     auto& cachedTools = getCachedTools();
-    if ( cachedTools == tools )
+    const auto cache = cachePath( cfg );
+    const auto stamp = backendStamp( cfg );
+    if ( cachedTools == tools && cacheStampMatches( cache, stamp ) )
         return;
     cachedTools = tools;
-    writeCache( cachePath( cfg ), { { "stamp", backendStamp( cfg ) }, { "tools", tools } } );
+    writeCache( cache, { { "stamp", stamp }, { "tools", tools } } );
 }
 
 } // namespace MR::McpGateway

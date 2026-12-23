@@ -4,6 +4,7 @@ The data is copied in bulk through NumPy views of the memory of MeshLib containe
 """
 
 import os
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -18,6 +19,8 @@ __all__ = [
     'getNumpyFaces',
     'toNumpyArray',
     'getNumpyVerts',
+    'NumpyProjections',
+    'getNumpyProjections',
     'getNumpyBitSet',
     'getNumpyMeanCurvature',
     'getNumpyCurvature',
@@ -42,6 +45,8 @@ def _view(vec, typestr, shape):
     """A NumPy array sharing the memory of `std::vector` `vec` (or of `MR::Vector` over one)."""
     if not hasattr(vec, 'data_pointer'):
         vec = vec.vec
+    if 0 in shape: # the data pointer of an empty vector can be null
+        return np.empty(shape, dtype=typestr)
     return np.asarray(_Memory(vec, typestr, shape))
 
 
@@ -257,6 +262,9 @@ returns numpy array shapes [num faces,3] which represents vertices of mesh valid
     return res
 
 
+_scalars = (_mr.ConstVertScalars, _mr.ConstFaceScalars, _mr.ConstEdgeScalars, _mr.ConstUndirectedEdgeScalars, _mr.Const_std_vector_float)
+
+
 def toNumpyArray(coords):
     """toNumpyArray(*args, **kwargs)
 Overloaded function.
@@ -272,7 +280,13 @@ returns numpy array shapes [num coords,3] which represents coordinates from give
 3. toNumpyArray(coords: meshlib.mrmeshpy.std_vector_Vector3_float) -> numpy.ndarray[numpy.float32]
 
 returns numpy array shapes [num coords,3] which represents coordinates from given vector
+
+4. toNumpyArray(scalars: meshlib.mrmeshpy.VertScalars | FaceScalars | EdgeScalars | UndirectedEdgeScalars | std_vector_float) -> numpy.ndarray[numpy.float32]
+
+returns numpy array shapes [num scalars] with the values from given vector, e.g. from findSignedDistances
 """
+    if isinstance(coords, _scalars):
+        return _copied(_view(coords, '<f4', (coords.size(),)))
     if not isinstance(coords, (_mr.ConstVertCoords, _mr.ConstFaceNormals, _mr.ConstContour3f)):
         raise TypeError("toNumpyArray(): incompatible function arguments")
     return _copied(_view(coords, '<f4', (coords.size(), 3)))
@@ -284,6 +298,41 @@ def getNumpyVerts(mesh):
 returns numpy array shapes [num verts,3] which represents coordinates of all mesh points (including invalid ones)
 """
     return toNumpyArray(mesh.points)
+
+
+NumpyProjections = namedtuple('NumpyProjections', ['faces', 'points', 'barycentrics', 'distSq'])
+
+
+def getNumpyProjections(projections):
+    """getNumpyProjections(projections: meshlib.mrmeshpy.std_vector_MeshProjectionResult) -> NumpyProjections
+
+returns named tuple of numpy arrays with the results of PointsToMeshProjector.findProjections:
+faces - int32 [num projections], the face containing each projection, or -1 if it was not found (then the other values are not meaningful);
+points - float32 [num projections,3], the closest points on the mesh;
+barycentrics - float32 [num projections,3], the weights of the face vertices in the order of getNumpyFaces;
+distSq - float32 [num projections], squared distances to the closest points
+"""
+    if not isinstance(projections, _mr.Const_std_vector_MeshProjectionResult):
+        raise TypeError("getNumpyProjections(): incompatible function arguments")
+    n = projections.size()
+    res = _mr.MeshProjectionResult
+    row = projections.element_type_byte_size // 4
+    ints = _view(projections, '<i4', (n, row))
+    floats = ints.view('<f4')
+    face = (res._offsetof_proj + _mr.PointOnFace._offsetof_face) // 4
+    point = (res._offsetof_proj + _mr.PointOnFace._offsetof_point) // 4
+    a = (res._offsetof_tp + _mr.TriPointf._offsetof_a) // 4
+    b = (res._offsetof_tp + _mr.TriPointf._offsetof_b) // 4
+
+    barycentrics = np.empty((n, 3), dtype=np.float32)
+    def fill(begin, end):
+        r = floats[begin:end]
+        out = barycentrics[begin:end]
+        out[:, 1] = r[:, a]
+        out[:, 2] = r[:, b]
+        out[:, 0] = 1 - out[:, 1] - out[:, 2]
+    _parallel(n, fill, _MIN_CHUNK // 3)
+    return NumpyProjections(_copied(ints[:, face]), _copied(floats[:, point:point + 3]), barycentrics, _copied(floats[:, res._offsetof_distSq // 4]))
 
 
 def getNumpyBitSet(bitset):

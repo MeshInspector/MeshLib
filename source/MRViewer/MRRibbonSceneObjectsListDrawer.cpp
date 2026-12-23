@@ -63,10 +63,12 @@ void RibbonSceneObjectsListDrawer::drawCustomObjectPrefixInScene_( const Object&
     const auto& fontManager = ribbonMenu_->getFontManager();
 
     auto imageSize = ImGui::GetFrameHeight() - 2 * UI::scale();
+    // the icons are drawn for 16 pixels
+    const float iconSize = std::round( 16 * UI::scale() );
     std::string name = obj.typeName();
     if ( opened && name == Object::StaticTypeName() )
         name += "_open";
-    auto* imageIcon = RibbonIcons::findByName( name, imageSize,
+    auto* imageIcon = RibbonIcons::findByName( name, iconSize,
                                                RibbonIcons::ColorType::White,
                                                RibbonIcons::IconType::ObjectTypeIcon );
 
@@ -83,8 +85,12 @@ void RibbonSceneObjectsListDrawer::drawCustomObjectPrefixInScene_( const Object&
     }
     else
     {
-        auto multColor = ImGui::GetStyleColorVec4( ImGuiCol_Text );
-        ImGui::Image( *imageIcon, ImVec2( imageSize, imageSize ), multColor );
+        // in the middle of the square at whole pixels, so that the linear texture filter keeps it sharp
+        const auto pos = ImGui::GetCursorScreenPos();
+        const ImVec2 min( std::round( pos.x + ( imageSize - iconSize ) / 2 ), std::round( pos.y + ( imageSize - iconSize ) / 2 ) );
+        ImGui::GetWindowDrawList()->AddImage( imageIcon->getImTextureId(), min, ImVec2( min.x + iconSize, min.y + iconSize ),
+            ImVec2( 0, 1 ), ImVec2( 1, 0 ), ImGui::GetColorU32( ImGuiCol_Text ) );
+        ImGui::Dummy( ImVec2( imageSize, imageSize ) );
     }
     ImGui::SameLine();
 }
@@ -315,7 +321,7 @@ void RibbonSceneObjectsListDrawer::drawEyeButton_( Object& object, const std::st
 
     const float cFrameHeight = ImGui::GetFrameHeight();
     const float cImageHeight = 24 * UI::scale();
-    auto* imageIcon = RibbonIcons::findByName( isVisible ? "Ribbon Scene Show all" : "Ribbon Scene Hide all", cFrameHeight, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
+    auto* imageIcon = RibbonIcons::findByName( isVisible ? "Ribbon Scene Show all" : "Ribbon Scene Hide all", cImageHeight, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
     if ( !imageIcon )
     {
         drawObjectVisibilityCheckbox_( object, uniqueStr );

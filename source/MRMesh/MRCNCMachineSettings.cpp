@@ -57,20 +57,20 @@ void CNCMachineSettings::setFeedrateIdle( float feedrateIdle )
     feedrateIdle_ = std::clamp( feedrateIdle, 0.f, 100000.f );
 }
 
-bool CNCMachineSettings::operator==( const CNCMachineSettings& rhs )
+bool operator==( const CNCMachineSettings& a, const CNCMachineSettings& b )
 {
-    if ( rotationAxesOrder_ != rhs.rotationAxesOrder_ )
+    if ( a.rotationAxesOrder_ != b.rotationAxesOrder_ )
         return false;
-    for ( int i = 0; i < rotationAxesOrder_.size(); ++i )
+    for ( int i = 0; i < a.rotationAxesOrder_.size(); ++i )
     {
-        if ( getRotationAxis( rotationAxesOrder_[i] ) != rhs.getRotationAxis( rhs.rotationAxesOrder_[i] ) )
+        if ( a.getRotationAxis( a.rotationAxesOrder_[i] ) != b.getRotationAxis( b.rotationAxesOrder_[i] ) )
             return false;
-        if ( getRotationLimits( rotationAxesOrder_[i] ) != rhs.getRotationLimits( rhs.rotationAxesOrder_[i] ) )
+        if ( a.getRotationLimits( a.rotationAxesOrder_[i] ) != b.getRotationLimits( b.rotationAxesOrder_[i] ) )
             return false;
     }
-    if ( feedrateIdle_ != rhs.feedrateIdle_ )
+    if ( a.feedrateIdle_ != b.feedrateIdle_ )
         return false;
-    if ( homePosition_ != rhs.homePosition_ )
+    if ( a.homePosition_ != b.homePosition_ )
         return false;
     return true;
 }

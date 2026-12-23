@@ -13,6 +13,7 @@
 #include <MRMesh/MRMeshCollide.h>
 #include <MRMesh/MRMeshCollidePrecise.h>
 #include <MRMesh/MRMeshFixer.h>
+#include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRIntersectionContour.h>
 #include <MRMesh/MRAABBTree.h>
@@ -24,6 +25,7 @@
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRUniteManyMeshes.h>
 #include <MRMesh/MRMovementBuildBody.h>
+#include <MRMesh/MRFixSelfIntersections.h>
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -451,12 +453,21 @@ TEST( MRMesh, BooleanPreCutExactCut )
 static void expectSelfBooleanFaceMap( const Mesh& mesh, const Mesh& res, const FaceMap& new2Old )
 {
     ASSERT_EQ( new2Old.size(), res.topology.faceSize() );
+    // the faces of the multiple edges, which selfBoolean may split, keeping the id of a face for one of its parts
+    FaceBitSet split( mesh.topology.faceSize() );
+    const auto multipleEdges = findMultipleEdges( mesh.topology ).value();
+    for ( const auto& [u, v] : multipleEdges )
+        for ( auto e : orgRing( mesh.topology, u ) )
+            if ( mesh.topology.dest( e ) == v )
+                for ( auto f : { mesh.topology.left( e ), mesh.topology.right( e ) } )
+                    if ( f )
+                        split.set( f );
     Vector<double, FaceId> partsArea( mesh.topology.faceSize(), 0. );
     for ( auto f : res.topology.getValidFaces() )
     {
         const auto old = new2Old[f];
         ASSERT_TRUE( mesh.topology.hasFace( old ) );
-        EXPECT_TRUE( f < mesh.topology.faceSize() ? old == f : !res.topology.hasFace( old ) );
+        EXPECT_TRUE( f < mesh.topology.faceSize() ? old == f : !res.topology.hasFace( old ) || split.test( old ) );
         partsArea[old] += res.area( f );
     }
     for ( auto f : mesh.topology.getValidFaces() )
@@ -611,17 +622,36 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
 }
 
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
-// without volume; its crossings with the cube are alike for both triangles, so no cut can resolve them: selfBoolean removes the part,
-// which leaves the cube as it was, also turned inside out or flattened
+// without volume, a copy of that part away from the cube, and a doubled hexagon through the cube: two fans of four triangles from
+// its first vertex glued along its sides, whose fins appear one after another as those before them are eliminated; the crossings
+// with the cube are alike for both sheets of a part, so no cut can resolve them: selfBoolean removes all these parts, which leaves
+// the cube as it was, also turned inside out or flattened
 TEST( MRMesh, SelfBooleanTwinTriangles )
 {
+    VertCoords points;
+    Triangulation fan;
+    for ( int i = 0; i < 6; ++i )
+    {
+        points.emplace_back( 1 + 0.5f * std::cos( float( i ) * PI_F / 3 ), 0.3f, 0.5f * std::sin( float( i ) * PI_F / 3 ) );
+        if ( i >= 2 )
+            fan.push_back( { 0_v, VertId( i - 1 ), VertId( i ) } );
+    }
+    Mesh hexagon = Mesh::fromTriangles( std::move( points ), fan );
+    const Mesh sheet = hexagon;
+    const auto border = trackRightBoundaryLoop( hexagon.topology, hexagon.topology.findHoleRepresentiveEdges()[0] );
+    hexagon.addMeshPart( sheet, true, { border }, { border } );
+
     for ( bool flip : { false, true } )
     {
         for ( float zScale : { 1.f, 1e-3f } )
         {
             Mesh mesh = makeCube( Vector3f::diagonal( 2.f ), Vector3f::diagonal( -1.f ) );
-            mesh.addMesh( Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
-                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } ) );
+            Mesh pillow = Mesh::fromTriangles( { Vector3f( 1.6f, -0.4f, 1.8f ), Vector3f( 0.3f, -1.3f, -0.9f ), Vector3f( 0.5f, 1.7f, -1.3f ) },
+                { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+            mesh.addMesh( pillow );
+            pillow.transform( AffineXf3f::translation( Vector3f( 10.f, 0.f, 0.f ) ) );
+            mesh.addMesh( pillow );
+            mesh.addMesh( hexagon );
             if ( flip )
                 mesh.topology.flipOrientation();
             mesh.transform( AffineXf3f::linear( Matrix3f::scale( 1.f, 1.f, zScale ) ) );
@@ -740,9 +770,43 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
     EXPECT_EQ( res->topology.findNumHoles(), 0 );
 }
 
+// two tetrahedra on the segment 0_v-1_v, joined crosswise along it into one closed sheet: each of its two edges there has a face of both,
+// and the small tetrahedron is in the dihedral angle of the big one, so the sheets cross along the double edge, where the search sees
+// no crossing until selfBoolean splits one of the edges; also with a slab crossing the double edge, where the contours of the slab
+// with both sheets cross
+TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
+{
+    auto at = [] ( float degrees, float r ) { return Vector3f( r * std::cos( degrees * PI_F / 180 ), r * std::sin( degrees * PI_F / 180 ), 1.f ); };
+    const Mesh tetrahedra = Mesh::fromTriangles( { { 0, 0, 0 }, { 0, 0, 2 }, at( 0, 1 ), at( 40, 0.3f ), at( 80, 0.3f ), at( 120, 1 ) },
+        { { 0_v, 2_v, 1_v }, { 1_v, 4_v, 0_v }, { 0_v, 3_v, 1_v }, { 1_v, 5_v, 0_v }, { 0_v, 5_v, 2_v }, { 1_v, 2_v, 5_v }, { 0_v, 4_v, 3_v }, { 1_v, 3_v, 4_v } } );
+    ASSERT_EQ( findMultipleEdges( tetrahedra.topology )->size(), 1 );
+    Mesh pierced = tetrahedra;
+    pierced.addMesh( makeCube( Vector3f( 2.f, 2.f, 0.2f ), Vector3f( -1.f, -1.f, 0.6f ) ) );
+    for ( const Mesh& mesh : { tetrahedra, pierced } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
+    // the tetrahedra apart: 0.3^2 * sin( 40 degrees ) / 3 and sqrt( 3 ) / 6
+    const auto res = selfBoolean( tetrahedra );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    std::vector<double> volumes;
+    for ( const auto& component : MeshComponents::getAllComponents( *res ) )
+        volumes.push_back( res->volume( &component ) );
+    std::sort( volumes.begin(), volumes.end() );
+    ASSERT_EQ( volumes.size(), 2 );
+    EXPECT_NEAR( volumes[0], 0.03 * std::sin( 40 * PI / 180 ), 1e-6 );
+    EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
+}
+
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
 // edges 0_v-1_v and 0_v-2_v, which both triangles share, cross it at two points, on a closed lone contour of two points; it has zero area
-// and is dropped, so the boolean and selfBoolean give valid closed meshes
+// and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes; selfBoolean of the lens
+// alone, where they cross nothing, eliminates them too
 TEST( MRMesh, BooleanTwoPointLoneContour )
 {
     const Mesh lens = makeMeshWithMultipleEdge();
@@ -762,10 +826,56 @@ TEST( MRMesh, BooleanTwoPointLoneContour )
 
     Mesh both = cube;
     both.addMesh( lens );
-    const auto res = selfBoolean( both );
-    ASSERT_TRUE( res.has_value() ) << res.error();
-    EXPECT_TRUE( res->topology.checkValidity() );
-    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    for ( const Mesh& mesh : { both, lens } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        EXPECT_EQ( res->topology.numValidFaces(), mesh.topology.numValidFaces() - 2 ); // the lens alone: 10 -> 8
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
+}
+
+// the lens (see makeMeshWithMultipleEdge) without the faces beyond its multiple edge, or without all faces but the two triangles of the same
+// vertices, which then hang from the rest at 1_v and 2_v or are alone, with no faces beyond their third edges, next to two crossing cubes:
+// selfBoolean deletes both triangles rather than merge their third edges into an edge without faces, and so does the fix of the
+// self-intersections by selfBoolean, which needs a face on a side of every edge of the result; without the face beyond one third edge only
+// (with 3_v), the third edges are merged into a boundary edge of the hole that this face leaves
+TEST( MRMesh, SelfBooleanOpenFin )
+{
+    for ( int open : { 1, 2, 3 } ) // deleted: the face beyond one third edge, the faces beyond both, all faces but the two triangles
+    {
+        Mesh mesh = makeMeshWithMultipleEdge();
+        FaceBitSet fin( mesh.topology.faceSize() ), del( mesh.topology.faceSize() );
+        for ( auto f : mesh.topology.getValidFaces() )
+        {
+            if ( mesh.topology.isTriVert( f, 0_v ) )
+                fin.set( f );
+            else if ( open == 3 || ( mesh.topology.isTriVert( f, 1_v ) && mesh.topology.isTriVert( f, 2_v ) && ( open == 2 || mesh.topology.isTriVert( f, 3_v ) ) ) )
+                del.set( f );
+        }
+        mesh.deleteFaces( del );
+        Mesh cube = makeCube( Vector3f::diagonal( 2.f ), Vector3f( 2.f, -1.f, -1.f ) );
+        mesh.addMesh( cube );
+        cube.transform( AffineXf3f::translation( Vector3f( 0.7f, 0.4f, 0.3f ) ) );
+        mesh.addMesh( cube );
+
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+        for ( auto f : fin )
+            EXPECT_FALSE( new2Old[f] ); // and no parts, see expectSelfBooleanFaceMap
+        for ( auto e : undirectedEdges( res->topology ) )
+            EXPECT_TRUE( res->topology.left( e ) || res->topology.right( e ) );
+        EXPECT_EQ( res->topology.findNumHoles(), open == 3 ? 0 : 1 );
+
+        EXPECT_TRUE( SelfIntersections::fix( mesh, { .method = SelfIntersections::Settings::Method::SelfBoolean } ).has_value() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+    }
 }
 
 // a corner of a small cube, or the lowest vertex of a small sphere, lies exactly on a big triangle of a cube, the rest of it outside;
@@ -1153,6 +1263,94 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
     for ( auto f : res->topology.getValidFaces() )
         EXPECT_EQ( res->topology.getFaceDegree( f ), 3 );
     checkNew2OldFaces( *res, new2old, meshes );
+}
+
+
+// every boolean rounds all vertices of its result to the integer grid of its converters;
+// with the same converters, the next boolean does not move the vertices far from its cut
+TEST( MRMesh, BooleanChainGivenConverters )
+{
+    const auto conv = getCoordinateConverters( Box3d( Vector3d::diagonal( -1.5 ), Vector3d::diagonal( 1.5 ) ) );
+    const auto subtractCube = [&conv] ( const Mesh& a, const Vector3f& center, float size )
+    {
+        const auto b = makeCube( Vector3f::diagonal( size ), center - Vector3f::diagonal( size / 2 ) );
+        auto res = boolean( a, b, BooleanOperation::DifferenceAB, { .converters = &conv } );
+        EXPECT_TRUE( res.valid() ) << res.errorString;
+        return std::move( res.mesh );
+    };
+    const auto first = subtractCube( makeUVSphere( 1, 48, 48 ), { 0.9f, 0, 0 }, 0.5f );
+    const auto second = subtractCube( first, { 0, -0.9f, 0 }, 0.7f );
+
+    const auto less = [] ( const Vector3f& a, const Vector3f& b ) { return std::tie( a.x, a.y, a.z ) < std::tie( b.x, b.y, b.z ); };
+    std::vector<Vector3f> secondPoints;
+    for ( auto v : second.topology.getValidVerts() )
+        secondPoints.push_back( second.points[v] );
+    std::sort( secondPoints.begin(), secondPoints.end(), less );
+
+    int numFar = 0, numMoved = 0;
+    for ( auto v : first.topology.getValidVerts() )
+    {
+        const auto p = first.points[v];
+        if ( p.y <= -0.4f )
+            continue; // near the second cube
+        ++numFar;
+        if ( !std::binary_search( secondPoints.begin(), secondPoints.end(), p, less ) )
+            ++numMoved;
+    }
+    EXPECT_GT( numFar, 1000 );
+    EXPECT_EQ( numMoved, 0 );
+
+    // this cube sticks out of the box of the converters
+    const auto big = makeCube( Vector3f::diagonal( 1.f ), Vector3f( 1.f, 0.f, 0.f ) );
+    const auto res = boolean( second, big, BooleanOperation::DifferenceAB, { .converters = &conv } );
+    EXPECT_FALSE( res.valid() );
+}
+
+// all booleans of uniteManyMeshes round to one integer grid, so a vertex far from all cuts is rounded once
+TEST( MRMesh, UniteManyMeshesOneGrid )
+{
+    std::vector<Mesh> spheres;
+    for ( int i = 0; i < 8; ++i )
+    {
+        spheres.push_back( makeUVSphere( 1, 32, 32 ) );
+        spheres.back().transform( AffineXf3f::translation( Vector3f( 1.5f * i, 0.1f * i, 0 ) ) );
+    }
+    std::vector<const Mesh*> meshes;
+    Box3d box;
+    for ( const auto& s : spheres )
+    {
+        meshes.push_back( &s );
+        box.include( Box3d( s.computeBoundingBox() ) );
+    }
+    const auto res = uniteManyMeshes( meshes, { .nestedComponentsMode = NestedComponenetsMode::Union } );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+
+    const auto less = [] ( const Vector3f& a, const Vector3f& b ) { return std::tie( a.x, a.y, a.z ) < std::tie( b.x, b.y, b.z ); };
+    std::vector<Vector3f> resPoints;
+    for ( auto v : res->topology.getValidVerts() )
+        resPoints.push_back( res->points[v] );
+    std::sort( resPoints.begin(), resPoints.end(), less );
+
+    const auto conv = getCoordinateConverters( box );
+    int numFar = 0, numMoved = 0;
+    for ( int i = 0; i < 8; ++i )
+    {
+        for ( auto v : spheres[i].topology.getValidVerts() )
+        {
+            const auto p = spheres[i].points[v];
+            bool isFar = true;
+            for ( int j = std::max( 0, i - 1 ); j <= std::min( 7, i + 1 ); ++j )
+                if ( j != i && ( p - Vector3f( 1.5f * j, 0.1f * j, 0 ) ).length() < 1.1f )
+                    isFar = false;
+            if ( !isFar )
+                continue;
+            ++numFar;
+            if ( !std::binary_search( resPoints.begin(), resPoints.end(), conv.toFloat( conv.toInt( p ) ), less ) )
+                ++numMoved;
+        }
+    }
+    EXPECT_GT( numFar, 3000 );
+    EXPECT_EQ( numMoved, 0 );
 }
 
 } //namespace MR

@@ -19,8 +19,8 @@ struct FmtField
     std::string_view name; ///< for {name}
     std::string_view spec; ///< after the colon
 
-    bool operator ==( const FmtField& ) const = default;
-    bool operator <( const FmtField& r ) const { return std::tie( index, name, spec ) < std::tie( r.index, r.name, r.spec ); }
+    friend bool operator ==( const FmtField&, const FmtField& ) = default;
+    friend bool operator <( const FmtField& a, const FmtField& b ) { return std::tie( a.index, a.name, a.spec ) < std::tie( b.index, b.name, b.spec ); }
 };
 
 /// returns the fields of a format string of fmt::format, or nothing if the string is not a valid one

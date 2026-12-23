@@ -7,8 +7,10 @@
 #include "MRFastInt.h"
 #include "MRHighPrecision.h"
 #include "MRVector2.h"
+#include "MRVector4.h"
 #include "MRBox.h"
 #include "MRDivRound.h"
+#include <bit>
 #include <optional>
 
 namespace MR
@@ -154,10 +156,452 @@ std::optional<bool> segmentIntersectionOrderDegenerate( const PerturbationStages
     }, M );
 }
 
-/// the same from the terms of degrees not above M, which are enough for most inputs, or else from all terms
-template <std::int64_t M>
-bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs )
+/// the determinant of the matrix with the given rows, which is orient3dVolume( a, b, c, d ) for the rows ( point, 1 );
+/// its 2x2 minors of two rows are exact in 64 bits for the points within the range of ConvertToIntVector and unit axes
+FastInt128 det4( const Vector4i64 & a, const Vector4i64 & b, const Vector4i64 & c, const Vector4i64 & d )
 {
+    auto minor2 = []( const Vector4i64 & p, const Vector4i64 & q, int i, int j ) { return Int64Mul128( p[i] * q[j] - p[j] * q[i] ); };
+    return minor2( a, b, 0, 1 ) * minor2( c, d, 2, 3 ) - minor2( a, b, 0, 2 ) * minor2( c, d, 1, 3 ) + minor2( a, b, 0, 3 ) * minor2( c, d, 1, 2 )
+         + minor2( a, b, 1, 2 ) * minor2( c, d, 0, 3 ) - minor2( a, b, 1, 3 ) * minor2( c, d, 0, 2 ) + minor2( a, b, 2, 3 ) * minor2( c, d, 0, 1 );
+}
+
+/// the sign of the leading term of nom = taOrg * tbDest - tbOrg * taDest of the perturbed points (s=01, ta=234, tb=567), whose exact value is zero,
+/// or 0 if it is not among the first maxTerms terms that are not zero by structure;
+/// a volume is affine in every its point, so the coefficient of nom at a degree of eps is nom with some points replaced by the axes z, y, x
+/// (see PointDegree), summed over the ways to get that degree from two copies of a vertex shared by ta and tb;
+/// a volume without replaced points keeps its exact value from v, so a product with such a zero volume is zero by structure
+int leadingNomSign( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v, int maxTerms )
+{
+    // the replacements of a point: 0 - none, 1, 2, 3 - axes z, y, x with the weights 1, 3, 9;
+    // the replacements of two copies of a shared vertex in the order of increasing sum of weights: 0, 1, 2, 3, 4, 6, 9, 10, 12, 18
+    struct SharedOption
+    {
+        int num;
+        int copies[2][2];
+    };
+    static constexpr SharedOption sharedOptions[10] =
+    {
+        { 1, { { 0, 0 } } }, { 2, { { 1, 0 }, { 0, 1 } } }, { 1, { { 1, 1 } } }, { 2, { { 2, 0 }, { 0, 2 } } }, { 2, { { 1, 2 }, { 2, 1 } } },
+        { 1, { { 2, 2 } } }, { 2, { { 3, 0 }, { 0, 3 } } }, { 2, { { 1, 3 }, { 3, 1 } } }, { 2, { { 2, 3 }, { 3, 2 } } }, { 1, { { 3, 3 } } }
+    };
+
+    // distinct ids in the increasing order, that is of decreasing perturbation
+    struct Rank
+    {
+        int pts[2];
+        int numPts;
+    };
+    int order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    for ( int i = 1; i < 8; ++i )
+        for ( int j = i; j > 0 && vs[order[j]].id < vs[order[j - 1]].id; --j )
+            std::swap( order[j], order[j - 1] );
+    Rank ranks[8];
+    int numRanks = 0;
+    int sharedRanks[2] = {}, numShared = 0;
+    for ( int i = 0; i < 8; ++i )
+    {
+        if ( i > 0 && vs[order[i]].id == vs[order[i - 1]].id )
+        {
+            assert( numShared < 2 && ranks[numRanks - 1].numPts == 1 );
+            ranks[numRanks - 1].pts[1] = order[i];
+            ranks[numRanks - 1].numPts = 2;
+            sharedRanks[numShared++] = numRanks - 1;
+        }
+        else
+            ranks[numRanks++] = { { order[i], -1 }, 1 };
+    }
+
+    Vector4i64 h[8];
+    int axes[8] = {}; // the replacement of every point
+    unsigned replaced = 0; // bit n is set if point n is replaced by an axis
+    auto replace = [&]( int n, int axis )
+    {
+        h[n] = axis == 0 ? Vector4i64( vs[n].pt.x, vs[n].pt.y, vs[n].pt.z, 1 ) : Vector4i64( axis == 3, axis == 2, axis == 1, 0 );
+        axes[n] = axis;
+        replaced = axis == 0 ? replaced & ~( 1u << n ) : replaced | ( 1u << n );
+    };
+    for ( int n = 0; n < 8; ++n )
+        replace( n, 0 );
+
+    // the volumes taOrg, taDest, tbOrg, tbDest: their points, the same as a bit mask, and their exact values
+    static constexpr int cVolPts[4][4] = { { 2, 3, 4, 0 }, { 2, 3, 4, 1 }, { 5, 6, 7, 0 }, { 5, 6, 7, 1 } };
+    static constexpr unsigned cVolMasks[4] = { 0b00011101, 0b00011110, 0b11100001, 0b11100010 };
+    const FastInt128 exact[4] = { v.taOrg, v.taDest, v.tbOrg, v.tbDest };
+
+    // the volume with one point replaced by an axis is a component of its gradient by that point, found on first use:
+    // volume( a, b, c, d ) = ( a - d ) . ( ( b - d ) x ( c - d ) ) does not change if all points move together,
+    // so its gradient by a is ( b - d ) x ( c - d ), cyclic in a, b, c, and by d is ( c - a ) x ( b - a )
+    struct Gradient
+    {
+        FastInt128 c[3]; // by axes z, y, x
+        bool found = false;
+    };
+    Gradient grads[4][4];
+    auto gradient = [&]( int vol, int row ) -> const Gradient &
+    {
+        auto & g = grads[vol][row];
+        if ( g.found )
+            return g;
+        const int * p = cVolPts[vol];
+        auto diff = [&]( int i, int j ) { return Vector3i64( vs[p[i]].pt ) - Vector3i64( vs[p[j]].pt ); };
+        const auto u = row < 3 ? diff( ( row + 1 ) % 3, 3 ) : diff( 2, 0 );
+        const auto w = row < 3 ? diff( ( row + 2 ) % 3, 3 ) : diff( 1, 0 );
+        g.c[2] = Int64Mul128( u.y ) * Int64Mul128( w.z ) - Int64Mul128( u.z ) * Int64Mul128( w.y );
+        g.c[1] = Int64Mul128( u.z ) * Int64Mul128( w.x ) - Int64Mul128( u.x ) * Int64Mul128( w.z );
+        g.c[0] = Int64Mul128( u.x ) * Int64Mul128( w.y ) - Int64Mul128( u.y ) * Int64Mul128( w.x );
+        g.found = true;
+        return g;
+    };
+    auto volume = [&]( int vol ) -> FastInt128
+    {
+        const unsigned r = replaced & cVolMasks[vol];
+        if ( !r )
+            return exact[vol];
+        const int * p = cVolPts[vol];
+        if ( r & ( r - 1 ) ) // more than one replaced point
+            return det4( h[p[0]], h[p[1]], h[p[2]], h[p[3]] );
+        const int n = std::countr_zero( r );
+        const int row = p[0] == n ? 0 : p[1] == n ? 1 : p[2] == n ? 2 : 3;
+        return gradient( vol, row ).c[axes[n] - 1];
+    };
+    auto product = [&]( int vol0, int vol1 )
+    {
+        const auto x = volume( vol0 );
+        if ( x == 0 )
+            return FastInt256( 0 );
+        const auto y = volume( vol1 );
+        if ( y == 0 )
+            return FastInt256( 0 );
+        return Int128Mul256( x ) * Int128Mul256( y );
+    };
+    auto nom = [&] { return product( 0, 3 ) - product( 2, 1 ); };
+
+    // whether nom is zero by structure: each of its products has a volume without replaced points and with zero exact value
+    auto zeroProduct = [&]( int vol0, int vol1 )
+    {
+        return ( !( replaced & cVolMasks[vol0] ) && exact[vol0] == 0 ) || ( !( replaced & cVolMasks[vol1] ) && exact[vol1] == 0 );
+    };
+    auto zeroNom = [&] { return zeroProduct( 0, 3 ) && zeroProduct( 2, 1 ); };
+
+    // the options of all ranks are the digits of a number, which grows together with the degree;
+    // the terms that are zero by structure are skipped without counting, but not more than cMaxSkips of them
+    constexpr int cMaxSkips = 256;
+    int digits[8] = {};
+    for ( int t = 0, skips = 0; t < maxTerms && skips < cMaxSkips; )
+    {
+        int k = 0;
+        for ( ; k < numRanks && digits[k] + 1 == ( ranks[k].numPts == 1 ? 4 : 10 ); ++k )
+        {
+            digits[k] = 0;
+            for ( int i = 0; i < ranks[k].numPts; ++i )
+                replace( ranks[k].pts[i], 0 );
+        }
+        if ( k == numRanks )
+            break;
+        ++digits[k];
+        if ( ranks[k].numPts == 1 )
+            replace( ranks[k].pts[0], digits[k] );
+
+        FastInt256 coeff( 0 );
+        bool zero = true; // whether all summands of the term are zero by structure
+        auto add = [&]
+        {
+            if ( zeroNom() )
+                return;
+            zero = false;
+            coeff += nom();
+        };
+        if ( numShared == 0 )
+            add();
+        else
+        {
+            const auto & r0 = ranks[sharedRanks[0]];
+            const auto & o0 = sharedOptions[digits[sharedRanks[0]]];
+            for ( int i0 = 0; i0 < o0.num; ++i0 )
+            {
+                replace( r0.pts[0], o0.copies[i0][0] );
+                replace( r0.pts[1], o0.copies[i0][1] );
+                if ( numShared == 1 )
+                {
+                    add();
+                    continue;
+                }
+                const auto & r1 = ranks[sharedRanks[1]];
+                const auto & o1 = sharedOptions[digits[sharedRanks[1]]];
+                for ( int i1 = 0; i1 < o1.num; ++i1 )
+                {
+                    replace( r1.pts[0], o1.copies[i1][0] );
+                    replace( r1.pts[1], o1.copies[i1][1] );
+                    add();
+                }
+            }
+        }
+        if ( zero )
+        {
+            ++skips;
+            continue;
+        }
+        ++t;
+        if ( coeff != 0 )
+            return coeff > 0 ? 1 : -1;
+    }
+    return 0;
+}
+
+/// the lowest term of a perturbed volume: its degree of eps and its coefficient
+struct LowestTerm
+{
+    std::int64_t deg = 0;
+    FastInt128 coeff;
+};
+
+/// whether replacements a[0..n-1] of points (0 - none, 1, 2, 3 - axes z, y, x) can give a nonzero determinant of a volume:
+/// at most three points are replaced, by different axes
+constexpr bool validReplacements( const int * a, int n )
+{
+    int num = 0, used = 0;
+    for ( int i = 0; i < n; ++i )
+    {
+        if ( !a[i] )
+            continue;
+        if ( used & ( 1 << a[i] ) )
+            return false;
+        used |= 1 << a[i];
+        ++num;
+    }
+    return num > 0 && num <= 3;
+}
+
+/// the weights of the replacements: 0 - none, 1, 2, 3 - axes z, y, x
+constexpr int cReplacementWeight[4] = { 0, 1, 3, 9 };
+
+template <int N>
+constexpr int numReplacements()
+{
+    int n = 0;
+    for ( int code = 1; code < ( 1 << ( 2 * N ) ); ++code )
+    {
+        int a[N] = {};
+        for ( int i = 0; i < N; ++i )
+            a[i] = ( code >> ( 2 * i ) ) & 3;
+        n += validReplacements( a, N );
+    }
+    return n;
+}
+
+/// the replacements of N points sorted by increasing id that can give a nonzero term, in the order of increasing degree,
+/// that is of the weights 0, 1, 3, 9 of the replacements from the point with the largest id down: increasing codes give it,
+/// since the digits 0..3 have increasing weights and the last point is the most significant digit of both
+template <int N>
+constexpr auto cReplacements = []
+{
+    std::array<std::array<std::uint8_t, N>, numReplacements<N>()> res{};
+    int n = 0;
+    for ( int code = 1; code < ( 1 << ( 2 * N ) ); ++code )
+    {
+        int a[N] = {};
+        for ( int i = 0; i < N; ++i )
+            a[i] = ( code >> ( 2 * i ) ) & 3;
+        if ( !validReplacements( a, N ) )
+            continue;
+        for ( int i = 0; i < N; ++i )
+            res[n][i] = std::uint8_t( a[i] );
+        ++n;
+    }
+    return res;
+}();
+
+/// the number of points with smaller ids for every point: the degrees 27^rank order the terms of a volume and of a product of two volumes
+/// as the degrees of perturbationStages do, since the weights of a point in such a term stay below 27
+void idRanks( const std::array<PreciseVertCoords, 8> & vs, int * rank )
+{
+    for ( int i = 0; i < 8; ++i )
+    {
+        int r = 0;
+        for ( int j = 0; j < 8; ++j )
+            r += vs[j].id < vs[i].id;
+        rank[i] = r;
+    }
+}
+
+/// the positions of points vs[p[0..N-1]] in the order of increasing id
+template <int N>
+std::array<int, N> sortedById( const std::array<PreciseVertCoords, 8> & vs, const int * p )
+{
+    std::array<int, N> sorted;
+    for ( int i = 0; i < N; ++i )
+        sorted[i] = i;
+    for ( int i = 1; i < N; ++i )
+        for ( int j = i; j > 0 && vs[p[sorted[j]]].id < vs[p[sorted[j - 1]]].id; --j )
+            std::swap( sorted[j], sorted[j - 1] );
+    return sorted;
+}
+
+constexpr std::int64_t cPow27[8] = { 1, 27, 729, 19683, 531441, 14348907, 387420489, 10460353203 };
+
+#ifndef NDEBUG
+/// the row of the determinant of a volume for a point, or for the axis that replaces it
+Vector4i64 volumeRow( const Vector3i & pt, int axis )
+{
+    return axis == 0 ? Vector4i64( pt.x, pt.y, pt.z, 1 ) : Vector4i64( axis == 3, axis == 2, axis == 1, 0 );
+}
+#endif
+
+/// the determinant of the rows of points pt[0..3] (see volumeRow) with the points of nonzero axis[i] replaced by those axes,
+/// by the Laplace expansion along the replaced rows: a cofactor, a difference of two coordinates or 1, with a sign
+FastInt128 replacedVolume( const Vector3i * const * pt, const int * axis )
+{
+    int parity = 0;
+    unsigned usedCols = 0; // the columns x, y, z = 0, 1, 2 of the replaced rows
+    int u[4] = {}, nu = 0; // the rows not replaced
+    for ( int i = 0; i < 4; ++i )
+    {
+        if ( !axis[i] )
+        {
+            u[nu++] = i;
+            continue;
+        }
+        const int c = 3 - axis[i];
+        parity += i + c + std::popcount( usedCols >> ( c + 1 ) ); // the inversions with the columns of the rows above
+        usedCols |= 1u << c;
+    }
+    assert( nu >= 1 && nu <= 3 );
+    FastInt128 m( 1 );
+    if ( nu == 2 )
+    {
+        const int g = std::countr_zero( ~usedCols & 7u );
+        m = FastInt128( std::int64_t( ( *pt[u[0]] )[g] ) - ( *pt[u[1]] )[g] );
+    }
+    else if ( nu == 3 )
+    {
+        const int c = std::countr_zero( usedCols );
+        const int g0 = c == 0 ? 1 : 0, g1 = c == 2 ? 1 : 2;
+        const auto & p0 = *pt[u[0]];
+        const auto & p1 = *pt[u[1]];
+        const auto & p2 = *pt[u[2]];
+        m = Int64Mul128( std::int64_t( p1[g0] ) - p0[g0] ) * Int64Mul128( std::int64_t( p2[g1] ) - p0[g1] )
+          - Int64Mul128( std::int64_t( p2[g0] ) - p0[g0] ) * Int64Mul128( std::int64_t( p1[g1] ) - p0[g1] );
+    }
+    assert( ( parity & 1 ? -m : m ) == det4( volumeRow( *pt[0], axis[0] ), volumeRow( *pt[1], axis[1] ), volumeRow( *pt[2], axis[2] ), volumeRow( *pt[3], axis[3] ) ) );
+    return parity & 1 ? -m : m;
+}
+
+/// the lowest term of the perturbed volume of points vs[p[0..3]] (the same as orient3dVolume of them, which is zero),
+/// with the degrees of the points 27^rank[n] as in perturbationStages
+LowestTerm lowestVolumeTerm( const std::array<PreciseVertCoords, 8> & vs, const int * p, const int * rank )
+{
+    const auto sorted = sortedById<4>( vs, p );
+    // the pairs of sorted positions with coincident points: a determinant that keeps both of them is zero
+    unsigned coincident = 0;
+    for ( int i = 0; i < 4; ++i )
+        for ( int j = i + 1; j < 4; ++j )
+            if ( vs[p[sorted[i]]].pt == vs[p[sorted[j]]].pt )
+                coincident |= 1u << ( 4 * i + j );
+    for ( const auto & r : cReplacements<4> )
+    {
+        bool zero = false;
+        for ( int i = 0; i < 4 && coincident && !zero; ++i )
+            for ( int j = i + 1; j < 4 && !zero; ++j )
+                zero = !r[i] && !r[j] && ( coincident & ( 1u << ( 4 * i + j ) ) );
+        if ( zero )
+            continue;
+        int axis[4] = {};
+        std::int64_t deg = 0;
+        for ( int j = 0; j < 4; ++j )
+        {
+            axis[sorted[j]] = r[j];
+            deg += cReplacementWeight[r[j]] * cPow27[rank[p[sorted[j]]]];
+        }
+        const Vector3i * pt[4] = { &vs[p[0]].pt, &vs[p[1]].pt, &vs[p[2]].pt, &vs[p[3]].pt };
+        const auto d = replacedVolume( pt, axis );
+        if ( d != 0 )
+            return { deg, d };
+    }
+    assert( false ); // three points replaced by different axes give a nonzero determinant
+    return {};
+}
+
+/// the coefficient of the lowest term of the difference of the perturbed volumes of plane pb=567 with s[0] and with s[1],
+/// whose exact value is zero; its terms with both ends of s replaced are zero, since each volume has only one of them
+FastInt128 lowestVolumeDiffCoeff( const std::array<PreciseVertCoords, 8> & vs )
+{
+    static constexpr int cPts[5] = { 5, 6, 7, 0, 1 };
+    const auto sorted = sortedById<5>( vs, cPts );
+    for ( const auto & r : cReplacements<5> )
+    {
+        int axis[5] = {};
+        for ( int j = 0; j < 5; ++j )
+            axis[sorted[j]] = r[j];
+        if ( axis[3] && axis[4] )
+            continue;
+        FastInt128 d( 0 );
+        if ( !axis[4] )
+        {
+            const Vector3i * pt[4] = { &vs[5].pt, &vs[6].pt, &vs[7].pt, &vs[0].pt };
+            d += replacedVolume( pt, axis );
+        }
+        if ( !axis[3] )
+        {
+            const Vector3i * pt[4] = { &vs[5].pt, &vs[6].pt, &vs[7].pt, &vs[1].pt };
+            const int a[4] = { axis[0], axis[1], axis[2], axis[4] };
+            d -= replacedVolume( pt, a );
+        }
+        if ( d != 0 )
+            return d;
+    }
+    return FastInt128( 0 ); // only for s[0] and s[1] with the same id
+}
+
+/// the order of the intersections when they coincide exactly, from the lowest terms of the four volumes, whose products give
+/// the lowest terms of the two products in nom = taOrg * tbDest - tbOrg * taDest; nullopt if those cancel
+std::optional<bool> segmentIntersectionOrderByLowestTerms( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v )
+{
+    static constexpr int cVolPts[4][4] = { { 2, 3, 4, 0 }, { 2, 3, 4, 1 }, { 5, 6, 7, 0 }, { 5, 6, 7, 1 } };
+    const FastInt128 exact[4] = { v.taOrg, v.taDest, v.tbOrg, v.tbDest };
+    // the denominator is negative if s[0] is on different sides of ta and tb
+    auto order = [] ( int nomSign, bool posTaOrg, bool posTbOrg ) -> std::optional<bool>
+    {
+        if ( !nomSign )
+            return {};
+        return ( nomSign > 0 ) == ( posTaOrg == posTbOrg );
+    };
+    // all volumes are not zero: the first terms of nom are those of the point with the smallest id along z, y, x
+    if ( exact[0] != 0 && exact[1] != 0 && exact[2] != 0 && exact[3] != 0 )
+        return order( leadingNomSign( vs, v, 3 ), exact[0] > 0, exact[2] > 0 );
+    int rank[8];
+    idRanks( vs, rank );
+    LowestTerm t[4];
+    for ( int k = 0; k < 4; ++k )
+        t[k] = exact[k] != 0 ? LowestTerm{ 0, exact[k] } : lowestVolumeTerm( vs, cVolPts[k], rank );
+    const std::int64_t degP = t[0].deg + t[3].deg, degQ = t[2].deg + t[1].deg;
+    int nomSign = 0;
+    if ( degP != degQ )
+    {
+        const bool pos = degP < degQ ? ( t[0].coeff > 0 ) == ( t[3].coeff > 0 ) : ( t[2].coeff > 0 ) != ( t[1].coeff > 0 );
+        nomSign = pos ? 1 : -1;
+    }
+    else
+    {
+        const auto diff = Int128Mul256( t[0].coeff ) * Int128Mul256( t[3].coeff ) - Int128Mul256( t[2].coeff ) * Int128Mul256( t[1].coeff );
+        nomSign = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+    }
+    return order( nomSign, t[0].coeff > 0, t[2].coeff > 0 );
+}
+
+/// the same from the first terms of nom found directly, which are enough for most inputs, or else from the polynomials:
+/// first with the terms of degrees not above M, then with all terms; v are the exact volumes
+template <std::int64_t M>
+bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> & vs, const SegmentVolumes & v )
+{
+    // if all exact volumes are zero then the terms of nom with one replaced point are zero as well, and the leading term is rarely among the first ones
+    constexpr int cMaxDirectTerms = 16;
+    const bool tryDirect = v.taOrg != 0 || v.taDest != 0 || v.tbOrg != 0 || v.tbDest != 0;
+    if ( const int nomSign = tryDirect ? leadingNomSign( vs, v, cMaxDirectTerms ) : 0 )
+    {
+        // the denominator is negative if s[0] is on different sides of ta and tb
+        const bool sameSide = orient3d( { vs[2], vs[3], vs[4], vs[0] } ) == orient3d( { vs[5], vs[6], vs[7], vs[0] } );
+        return ( nomSign > 0 ) == sameSide;
+    }
     const auto ps = perturbationStages( vs );
     if ( const auto res = segmentIntersectionOrderDegenerate<M>( ps ) )
         return *res;
@@ -166,37 +610,13 @@ bool segmentIntersectionOrderDegenerate( const std::array<PreciseVertCoords, 8> 
     return res.value_or( false );
 }
 
-/// whether the leading term of the difference of the perturbed volumes of plane pb=567 with s[0] and with s[1] is positive,
-/// from the terms of degrees not above M, or nullopt if they are all zero; the caller must have checked that the exact volumes are equal
-template <std::int64_t M>
-std::optional<bool> volumeDiffPositive( const PerturbationStages & ps )
-{
-    return ps.firstStage( [&] ( int s ) -> std::optional<bool>
-    {
-        // the difference is zero at the previous stage (at the first stage: the difference of the exact volumes),
-        // so it stays zero unless one of its points moves at this stage
-        if ( !ps.startsAt( 0, s ) && !ps.startsAt( 1, s ) && !ps.startsAt( 5, s ) && !ps.startsAt( 6, s ) && !ps.startsAt( 7, s ) )
-            return {};
-        const auto pb0 = ps.at( 5, s ), pb1 = ps.at( 6, s ), pb2 = ps.at( 7, s );
-        const auto diff = orient3dPoly<M>( pb0, pb1, pb2, ps.at( 0, s ) ) - orient3dPoly<M>( pb0, pb1, pb2, ps.at( 1, s ) );
-        if ( diff.empty() )
-            return {};
-        return diff.isPositive();
-    }, M );
-}
-
 /// segmentIntersectionTriPlaneOrder for segment s=01 parallel to plane pb=567, with the perturbed volumes of pb with both ends
-/// of the sign o0: whether the line of s crosses pb after s[1], i.e. s[1] is closer to pb than s[0], from the terms of degrees
-/// not above M, which are enough for most inputs, or else from all terms
-template <std::int64_t M>
+/// of the sign o0: whether the line of s crosses pb after s[1], i.e. s[1] is closer to pb than s[0]
 bool parallelSegmentOrder( const std::array<PreciseVertCoords, 8> & vs, bool o0 )
 {
-    const auto ps = perturbationStages( vs );
-    if ( const auto pos = volumeDiffPositive<M>( ps ) )
-        return *pos == o0;
-    const auto pos = volumeDiffPositive<cMaxPolyDAll>( ps );
-    assert( pos ); // only invalid input makes the perturbed volumes equal, e.g. s[0] and s[1] with the same id
-    return pos && *pos == o0;
+    const auto c = lowestVolumeDiffCoeff( vs );
+    assert( c != 0 ); // only invalid input makes the perturbed volumes equal, e.g. s[0] and s[1] with the same id
+    return c != 0 && ( c > 0 ) == o0;
 }
 
 } // anonymous namespace
@@ -357,16 +777,24 @@ bool segmentIntersectionOrder( const std::array<PreciseVertCoords, 8> & vs )
     if ( auto res = segmentIntersectionOrderExact( v ) )
         return *res;
 
-    // the intersection points coincide exactly, and the perturbation of the points decides;
-    // shared vertices are on both planes, so only not-shared vertices define the side of a triangle
+    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes,
+    // but with shared vertices, which stay on both planes, those often vanish, and the one-side rules below decide cheaper
     const auto sp = findSharedPoints( vs );
+    if ( sp.numShared == 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
+
+    // shared vertices are on both planes, so only not-shared vertices define the side of a triangle
     if ( auto sideA = oneSideOfPlane( vs, 5, 6, 7, sp.otherA, 3 - sp.numShared ) )
         return *sideA == ( v.tbOrg != 0 ? v.tbOrg > 0 : orient3dDegenerate( vs[5], vs[6], vs[7], vs[0] ) ); // ta is on one side of tb's plane
     if ( auto sideB = oneSideOfPlane( vs, 2, 3, 4, sp.otherB, 3 - sp.numShared ) )
         return *sideB == ( v.taDest != 0 ? v.taDest > 0 : orient3dDegenerate( vs[2], vs[3], vs[4], vs[1] ) ); // tb is on one side of ta's plane
+    if ( sp.numShared != 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
 
     // triangles ta and tb intersect one another
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriTri>( vs, v );
 }
 
 bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & vs )
@@ -386,7 +814,7 @@ bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & 
             return ( volumeOrg > volumeDest ) == o0;
 
         // s is parallel to pb, and the perturbation of the points decides, which end of s is closer to pb
-        return parallelSegmentOrder<cMaxPolyDTriPlane>( vs, o0 );
+        return parallelSegmentOrder( vs, o0 );
     }
 
     // segment s crosses plane pb
@@ -400,13 +828,20 @@ bool segmentIntersectionTriPlaneOrder( const std::array<PreciseVertCoords, 8> & 
     if ( auto res = segmentIntersectionOrderExact( v ) )
         return *res;
 
-    // the intersection points coincide exactly, and the perturbation of the points decides
+    // the intersection points coincide exactly, and the perturbation of the points decides: mostly the lowest terms of the volumes,
+    // but with shared vertices the one-side rule decides cheaper (see segmentIntersectionOrder)
     const auto sp = findSharedPoints( vs );
+    if ( sp.numShared == 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
     if ( auto sideA = oneSideOfPlane( vs, 5, 6, 7, sp.otherA, 3 - sp.numShared ) )
         return *sideA == o0; // ta is on one side of pb
+    if ( sp.numShared != 0 )
+        if ( auto res = segmentIntersectionOrderByLowestTerms( vs, v ) )
+            return *res;
 
     // pb is infinite, so even if all its three points are on one side of ta, pb can cross s on either side of s^ta
-    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs );
+    return segmentIntersectionOrderDegenerate<cMaxPolyDTriPlane>( vs, v );
 }
 
 ConvertToIntVector getToIntConverter( const Box3d& box )
@@ -434,6 +869,27 @@ ConvertToFloatVector getToFloatConverter( const Box3d& box )
     double range = maxDim > 0 ? maxDim / cRangeIntMax : 1;
 
     return ConvertToFloatVector{ range, center };
+}
+
+CoordinateConverters getCoordinateConverters( const Box3d& box )
+{
+    return { getToIntConverter( box ), getToFloatConverter( box ) };
+}
+
+bool isInIntRange( const ConvertToIntVector& conv, const Box3d& box )
+{
+    if ( !box.valid() )
+        return true;
+    // the corners of the box of getToIntConverter itself are mapped to +-cRangeIntMax / 2 up to rounding errors
+    constexpr double maxCoord = cRangeIntMax / 2 + 1;
+    for ( int i = 0; i < 3; ++i )
+    {
+        const double lo = ( box.min[i] - conv.center[i] ) * conv.invRange;
+        const double hi = ( box.max[i] - conv.center[i] ) * conv.invRange;
+        if ( !( std::abs( lo ) <= maxCoord && std::abs( hi ) <= maxCoord ) )
+            return false;
+    }
+    return true;
 }
 
 Vector<Vector3i, VertId> computeIntCoords( const ConvertToIntVector& conv,

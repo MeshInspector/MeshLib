@@ -28,6 +28,13 @@ struct Nesting3mfParams
     /// 0 - no decimation, >0 - used directly as the slice decimation max error
     float decimateMaxError = 0.f;
 
+    /// false - the mesh of each object is its bounding box, so only the slices give its shape;
+    /// true - the mesh of each object is the nested mesh itself
+    bool fullMeshes = false;
+
+    /// if fullMeshes, whether the saved meshes are decimated with decimateMaxError
+    bool decimateFullMeshes = false;
+
     /// optional image of all meshes in nest
     const Image* image = nullptr;
 

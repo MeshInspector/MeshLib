@@ -13,6 +13,7 @@ struct DirectoryIterator
     std::error_code & ec;
     DirectoryIterator & operator ++() { it.increment( ec ); return * this; }
     auto operator *() const { return *it; }
+    [[nodiscard]] friend bool operator !=( const DirectoryIterator & a, const std::filesystem::directory_iterator & b ) { return !a.ec && a.it != b; }
 };
 
 /// object of this struct can be passed to range-based-for to enumerate all entries in a filesystem directory
@@ -44,6 +45,7 @@ struct DirectoryRecursiveIterator
     std::error_code & ec;
     DirectoryRecursiveIterator & operator ++() { it.increment( ec ); return * this; }
     auto operator *() const { return *it; }
+    [[nodiscard]] friend bool operator !=( const DirectoryRecursiveIterator & a, const std::filesystem::recursive_directory_iterator & b ) { return !a.ec && a.it != b; }
 };
 
 /// object of this struct can be passed to range-based-for to enumerate all entries in a filesystem directory
@@ -70,15 +72,5 @@ struct DirectoryRecursive
 
 /// given file name without final extension, finds in the same folder an existing file with same stem and any extension
 [[nodiscard]] MRMESH_API std::filesystem::path findPathWithExtension( const std::filesystem::path & pathWithoutExtension );
-
-[[nodiscard]] inline bool operator !=( const DirectoryIterator & a, const std::filesystem::directory_iterator & b )
-{
-    return !a.ec && a.it != b;
-}
-
-[[nodiscard]] inline bool operator !=( const DirectoryRecursiveIterator & a, const std::filesystem::recursive_directory_iterator & b )
-{
-    return !a.ec && a.it != b;
-}
 
 } // namespace MR

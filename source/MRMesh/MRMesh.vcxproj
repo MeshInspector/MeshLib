@@ -203,6 +203,7 @@
     <ClInclude Include="MRParabola.h" />
     <ClInclude Include="MRBestFitParabola.h" />
     <ClInclude Include="MRParallel.h" />
+    <ClInclude Include="MRParallelCompact.h" />
     <ClInclude Include="MRParallelMinMax.h" />
     <ClInclude Include="MRPartialChangeMeshAction.h" />
     <ClInclude Include="MRPartMappingAdapters.h" />
@@ -271,7 +272,9 @@
     <ClInclude Include="MRPrecipitationSimulator.h" />
     <ClInclude Include="MRPrecisePredicates2.h" />
     <ClInclude Include="MRPrimitiveMapsComposition.h" />
+    <ClInclude Include="MRCacheLinePriorityQueue.h" />
     <ClInclude Include="MRPriorityQueue.h" />
+    <ClInclude Include="MRQueue.h" />
     <ClInclude Include="MRPrism.h" />
     <ClInclude Include="MRGridPlate.h" />
     <ClInclude Include="MRProgressReadWrite.h" />
@@ -778,6 +781,10 @@
     <ClCompile Include="MRUniformSampling.cpp" />
     <ClCompile Include="MRUniqueThreadSafeOwner.cpp" />
     <ClCompile Include="MRQuadraticForm.cpp" />
+    <ClCompile Include="MRQuadraticFormSumMinValue.cpp">
+      <!-- SLP vectorization makes sumMinValue slower: https://github.com/llvm/llvm-project/issues/253696 -->
+      <AdditionalOptions Condition="'$(PlatformToolset)'=='ClangCL'">/clang:-fno-slp-vectorize %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="MRFreeFormDeformer.cpp" />
     <ClCompile Include="MRSurfaceDistance.cpp" />
     <ClCompile Include="MRStringConvert.cpp" />

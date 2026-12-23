@@ -1350,7 +1350,13 @@
     <ClInclude Include="MRRadiusCompensation.h">
       <Filter>Source Files\Gcode</Filter>
     </ClInclude>
+    <ClInclude Include="MRCacheLinePriorityQueue.h">
+      <Filter>Source Files\Basic</Filter>
+    </ClInclude>
     <ClInclude Include="MRPriorityQueue.h">
+      <Filter>Source Files\Basic</Filter>
+    </ClInclude>
+    <ClInclude Include="MRQueue.h">
       <Filter>Source Files\Basic</Filter>
     </ClInclude>
     <ClInclude Include="MRSurfaceLineOffset.h">
@@ -1394,6 +1400,9 @@
     </ClInclude>
     <ClInclude Include="MRMeshDoubleLayer.h">
       <Filter>Source Files\AABBTree</Filter>
+    </ClInclude>
+    <ClInclude Include="MRParallelCompact.h">
+      <Filter>Source Files\Basic</Filter>
     </ClInclude>
     <ClInclude Include="MRParallelMinMax.h">
       <Filter>Source Files\Basic</Filter>
@@ -1659,6 +1668,9 @@
       <Filter>Source Files\Math</Filter>
     </ClCompile>
     <ClCompile Include="MRQuadraticForm.cpp">
+      <Filter>Source Files\Math</Filter>
+    </ClCompile>
+    <ClCompile Include="MRQuadraticFormSumMinValue.cpp">
       <Filter>Source Files\Math</Filter>
     </ClCompile>
     <ClCompile Include="MRTriDist.cpp">

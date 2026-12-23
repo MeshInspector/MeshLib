@@ -41,7 +41,7 @@ public:
             if ( v0 > v1 )
                 std::swap( v0, v1 );
         }
-        auto operator <=>( const EndVertices& ) const = default;
+        friend auto operator <=>( const EndVertices&, const EndVertices& ) = default;
     };
     using EndsPerEdge = Vector<EndVertices, EdgeId>;
 

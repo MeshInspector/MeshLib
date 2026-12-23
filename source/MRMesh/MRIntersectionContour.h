@@ -38,7 +38,7 @@ MRMESH_API ContinuousContours orderIntersectionContours( const MeshTopology& top
 ///    a. isEdgeATriB() = true:  the intersected edge is directed from negative half-space of the intersected triangle to its positive half-space,
 ///    b. isEdgeATriB() = false: the intersected edge is directed from positive half-space of the intersected triangle to its negative half-space.
 /// 4. Contours [2*i] and [2*i+1]
-///    a. have equal lengths and pass via the same intersections but in opposite order,
+///    a. have equal lengths and pass via the same intersections but in opposite order, starting from the same intersection if closed,
 ///    b. each intersection is present in two contours with different values of isEdgeATriB() flag, and opposite directions of the intersected edge.
 /// 5. Orientation of contours:
 ///    a. first element of even (0,2,...) contours has isEdgeATriB() = true, left of even contours goes inside (consequence of 3a),

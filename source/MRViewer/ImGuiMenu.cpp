@@ -113,6 +113,7 @@
 #include "MRPch/MRWinapi.h"
 
 #include <bitset>
+#include <utility>
 
 namespace
 {
@@ -203,6 +204,21 @@ void ImGuiMenu::init( MR::Viewer* _viewer )
     setupShortcuts_();
 }
 
+static ImGuiPlatformWindowCreateFun sPlatformWindowCreateCallback = nullptr;
+static void ( *sBackendCreateWindow )( ImGuiViewport* ) = nullptr;
+
+static void createPlatformWindow( ImGuiViewport* viewport )
+{
+    sBackendCreateWindow( viewport );
+    if ( sPlatformWindowCreateCallback )
+        sPlatformWindowCreateCallback( ( GLFWwindow* )viewport->PlatformHandle );
+}
+
+ImGuiPlatformWindowCreateFun setImGuiPlatformWindowCreateCallback( ImGuiPlatformWindowCreateFun callback )
+{
+    return std::exchange( sPlatformWindowCreateCallback, callback );
+}
+
 void ImGuiMenu::initBackend()
 {
     if ( !viewer || !viewer->isGLInitialized() )
@@ -215,6 +231,11 @@ void ImGuiMenu::initBackend()
 #endif
     rescaleStyle_();
     ImGui_ImplGlfw_InitForOpenGL( viewer->window, false );
+    if ( auto& platformIO = ImGui::GetPlatformIO(); platformIO.Platform_CreateWindow )
+    {
+        sBackendCreateWindow = platformIO.Platform_CreateWindow;
+        platformIO.Platform_CreateWindow = createPlatformWindow;
+    }
     ImGui_ImplOpenGL3_Init( glsl_version );
 
     // init emscripten resize, fullscreen, mouse scroll callback
@@ -254,6 +275,33 @@ bool isKeyEventReserved( ImGuiKey key )
 static bool hasGlfwBackend()
 {
     return ImGui::GetIO().BackendPlatformUserData != nullptr;
+}
+
+// X11 window managers can move a viewport window themselves, e.g. to keep it on screen after ImGui enlarged it,
+// but ImGui's GLFW backend ignores position events right after its own glfwSetWindowPos/Size,
+// then ImGui keeps the old position and reads the mouse with an offset;
+// so the OS window position is taken when it differs from ImGui's one in the same way two frames in a row
+void ImGuiMenu::syncMovedViewports_()
+{
+    std::vector<ViewportPositions> cur;
+    if ( ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable && getWindowSystem() == WindowSystem::X11 )
+    {
+        const auto& viewports = ImGui::GetPlatformIO().Viewports;
+        for ( int i = 1; i < viewports.Size; ++i ) // the main viewport is the application window
+        {
+            auto* vp = viewports[i];
+            auto* window = (GLFWwindow*)vp->PlatformHandle;
+            if ( !window || vp->PlatformRequestMove || glfwGetWindowAttrib( window, GLFW_ICONIFIED ) )
+                continue;
+            int x = 0, y = 0;
+            glfwGetWindowPos( window, &x, &y );
+            const ViewportPositions p{ vp->ID, vp->Pos, Vector2f( float( x ), float( y ) ) };
+            if ( p.os != p.imgui && std::find( prevViewportPositions_.begin(), prevViewportPositions_.end(), p ) != prevViewportPositions_.end() )
+                vp->PlatformRequestMove = true; // ImGui::NewFrame() will read the position from the OS window
+            cur.push_back( p );
+        }
+    }
+    prevViewportPositions_ = std::move( cur );
 }
 
 // makes ImGui see `mods` (GLFW_MOD_* bits) held in this frame, in addition to the real keyboard; call right after ImGui::NewFrame()
@@ -387,6 +435,7 @@ void ImGuiMenu::startFrame()
     }
 
     restoreKeyModifiers( realKeyModifiers_ ); // in case the previous frame was not finished
+    syncMovedViewports_();
     ImGui::NewFrame();
     if ( auto mods = UI::TestEngine::createValue( "##key_modifiers", testKeyModifiers_, 0, 15, true, { .ignoreBlockingModal = true } ) )
         testKeyModifiers_ = *mods;
@@ -2923,14 +2972,8 @@ float ImGuiMenu::drawTransform_()
             ImGui::SameLine( 0, ImGui::GetStyle().ItemInnerSpacing.x );
         }
 
-        auto ctx = ImGui::GetCurrentContext();
-        assert( ctx );
-        auto window = ctx->CurrentWindow;
-        assert( window );
-        auto diff = ImGui::GetStyle().FramePadding.y - cCheckboxPadding * UI::scale();
-        ImGui::SetCursorPosY( ImGui::GetCursorPosY() + diff );
+        UI::alignCheckBoxToFramePadding( ImGui::GetStyle().FramePadding.y );
         UI::checkbox( _tr( "Uni-scale" ), &uniformScale_ );
-        window->DC.CursorPosPrevLine.y -= diff;
         UI::setTooltipIfHovered( _tr( "Selects between uniform scaling or separate scaling along each axis" ) );
         ImGui::PopItemWidth();
 

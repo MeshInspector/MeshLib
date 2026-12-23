@@ -11,6 +11,11 @@ inputs:
     description: >
       Absolute path of the directory with the MeshLib and MeshLibC2 shared
       libraries, for linking and for the dynamic loader when running.
+  target:
+    required: false
+    default: ''
+    description: >
+      A Rust target triple to cross-compile for. Empty: the host.
   windows-vsdevcmd:
     required: false
     default: ''
@@ -23,6 +28,8 @@ runs:
   steps:
     - name: Install Rust
       uses: ./.github/actions/setup-rust
+      with:
+        target: ${{ inputs.target }}
 
     - name: Build and run Rust examples and tests
       if: runner.os != 'Windows'
@@ -30,12 +37,17 @@ runs:
       env:
         MESHLIB_LIB_DIR: ${{ inputs.lib-dir }}
         LD_LIBRARY_PATH: ${{ inputs.lib-dir }}
-        DYLD_LIBRARY_PATH: ${{ inputs.lib-dir }}
+        TARGET: ${{ inputs.target }}
       run: |
         set -eu
+        # Not in `env`: macOS drops DYLD_* variables when it starts /bin/bash.
+        export DYLD_LIBRARY_PATH="$MESHLIB_LIB_DIR"
         export CARGO_TARGET_DIR="$PWD/source/MeshLibRust/target"
+        if [ -n "$TARGET" ]; then
+          export CARGO_BUILD_TARGET="$TARGET"
+        fi
         cargo build --manifest-path examples/rust-examples/Cargo.toml
-        "$CARGO_TARGET_DIR/debug/MeshBoolean"
+        "$CARGO_TARGET_DIR/${TARGET:+$TARGET/}debug/MeshBoolean"
         cargo test --manifest-path source/MRTestRust/Cargo.toml
 
     - name: Build and run Rust examples and tests (Windows)

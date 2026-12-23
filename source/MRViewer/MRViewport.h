@@ -29,24 +29,18 @@ namespace MR
 struct SegmEndColors
 {
     Vector4f a, b;
-};
 
-inline bool operator==( const SegmEndColors& a, const SegmEndColors& b )
-{
-    return a.a == b.a && a.b == b.b;
-}
+    friend bool operator==( const SegmEndColors& a, const SegmEndColors& b ) { return a.a == b.a && a.b == b.b; }
+};
 
 // stores points and corresponding colors (sizes of vectors should be the same)
 struct ViewportPointsWithColors
 {
     std::vector<Vector3f> points;
     std::vector<Vector4f> colors;
-};
 
-inline bool operator==( const ViewportPointsWithColors& a, const ViewportPointsWithColors& b )
-{
-    return a.points == b.points && a.colors == b.colors;
-}
+    friend bool operator==( const ViewportPointsWithColors& a, const ViewportPointsWithColors& b ) { return a.points == b.points && a.colors == b.colors; }
+};
 
 inline ImVec2 position( const ViewportRectangle& rect )
 {
@@ -387,7 +381,7 @@ public:
         // this flag allows viewport to be selected by user
         bool selectable{true};
 
-        bool operator==( const Viewport::Parameters& other ) const = default;
+        friend bool operator==( const Viewport::Parameters& a, const Viewport::Parameters& b ) = default;
     };
 
     /// texture drawn over the background color and below the scene

@@ -6,19 +6,22 @@ BASE_DIR=$( cd "$( dirname "$0" )"/.. ; pwd -P )
 
 INSTALL_DIR="${1:-./vcpkg_installed}"
 
+if [ -z "${VCPKG_TRIPLET}" ] ; then
+  VCPKG_TRIPLET=$("${BASE_DIR}/scripts/detect_vcpkg_triplet.sh")
+fi
+# The host triplet defaults to the target one.
 if [ -z "${VCPKG_DEFAULT_HOST_TRIPLET}" ] ; then
-  if [ -z "${VCPKG_TRIPLET}" ] ; then
-    VCPKG_TRIPLET=$("${BASE_DIR}/scripts/detect_vcpkg_triplet.sh")
-  fi
   export VCPKG_DEFAULT_HOST_TRIPLET="${VCPKG_TRIPLET}"
 fi
 
-# some vcpkg packages have host dependencies
-if command -v brew >/dev/null 2>&1 ; then
-  brew install --quiet autoconf autoconf-archive automake libtool
-else
-  echo "Make sure the following host dependencies are installed:"
-  echo "    autoconf autoconf-archive automake libtool"
+# some vcpkg packages have host build dependencies
+if [ -z "${MESHLIB_SKIP_VCPKG_HOST_DEPS}" ] ; then
+  if command -v brew >/dev/null 2>&1 ; then
+    HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --quiet autoconf autoconf-archive automake libtool
+  else
+    echo "Make sure the following host dependencies are installed:"
+    echo "    autoconf autoconf-archive automake libtool"
+  fi
 fi
 
 if [ -n "${CI}" ] ; then
@@ -26,6 +29,7 @@ if [ -n "${CI}" ] ; then
 fi
 
 vcpkg install \
+    --triplet "${VCPKG_TRIPLET}" \
     --x-manifest-root=${BASE_DIR}/thirdparty/vcpkg \
     --x-install-root="${INSTALL_DIR}" \
     --x-abi-tools-use-exact-versions \

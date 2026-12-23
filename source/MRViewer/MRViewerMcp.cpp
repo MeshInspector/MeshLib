@@ -10,7 +10,9 @@
 #include "MRMesh/MRImageLoad.h"
 #include "MRMesh/MRImageSave.h"
 #include "MRMesh/MRObject.h"
+#include "MRMesh/MRObjectSave.h"
 #include "MRMesh/MROnInit.h"
+#include "MRMesh/MRSceneRoot.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRUniqueTemporaryFolder.h"
 #include "MRMesh/MRVector2.h"
@@ -20,8 +22,10 @@
 #include "MRViewer/MRFitData.h"
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRMouse.h"
+#include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRShortcutManager.h"
 #include "MRViewer/MRUITestEngineControl.h"
+#include "MRViewer/MRUnitSettings.h"
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRViewerSignals.h"
 #include "MRViewer/MRViewport.h"
@@ -336,6 +340,8 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
     }
 
     UniqueTemporaryFolder tmp{};
+    if ( !tmp )
+        throw std::runtime_error( "Cannot create temporary folder" );
     const std::filesystem::path path = tmp / "screenshot.png";
     auto saved = ImageSave::toAnySupportedFormat( img, path );
     if ( !saved )
@@ -586,10 +592,21 @@ static nlohmann::json mcpViewerSendTouchpadEvent( const nlohmann::json& args )
 
 static nlohmann::json mcpViewerShutdown( const nlohmann::json& args )
 {
-    const bool force = args.value( "force", false );
+    const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
     runOnMainThread( [&]
     {
-        MR::getViewerInstance().stopEventLoop( 0, !force );
+        // a running operation may still use the scene objects
+        if ( ProgressBar::isOrdered() )
+            throw std::runtime_error( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
+        if ( !savePath.empty() )
+        {
+            auto saved = ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
+                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } );
+            if ( !saved )
+                throw std::runtime_error( saved.error() );
+        }
+        // not interruptible: no save prompt for MCP
+        MR::getViewerInstance().stopEventLoop( 0, false );
     } );
     return nlohmann::json::object();
 }
@@ -814,14 +831,16 @@ MR_ON_INIT{
     server.addTool(
         /*id*/  "viewer_shutdown",
         /*name*/"Close MeshInspector",
-        /*desc*/"Cleanly stop MeshInspector's event loop and exit the process. Returns immediately so the MCP "
+        /*desc*/"Cleanly stop MeshInspector's event loop and exit the process, without a save prompt. "
+                "`saveScenePath` is required: pass \"\" to discard unsaved changes, or an absolute file path to save the whole "
+                "scene there first (a relative one is resolved against MeshInspector's working directory; an existing file is "
+                "overwritten; the format follows the extension, e.g. `.mru`). While an operation is in progress "
+                "(`ui_progressStatus`), the call fails. If saving fails, the error is returned and "
+                "MeshInspector keeps running. Otherwise returns right after the save (a large scene takes a while) so the MCP "
                 "response can flush before the server socket closes; the actual shutdown happens on the next frame. "
                 "Until the process has exited, other tools fail and the gateway's `status` still says `running`; once it "
-                "says `not started`, the gateway's `launch` tool can bring MeshInspector back up. "
-                "If the scene has unsaved changes, an `Application Close` modal is raised instead of exiting; "
-                "check `ui_listEntries` for the modal and dismiss it with the `Cancel` / `Don't Save` / `Save` buttons. "
-                "Pass `force: true` to discard unsaved changes and exit without the modal.",
-        /*input_schema*/Schema::Object{}.addMemberOpt( "force", Schema::Bool{} ),
+                "says `not started`, the gateway's `launch` tool can bring MeshInspector back up.",
+        /*input_schema*/Schema::Object{}.addMember( "saveScenePath", Schema::String{} ),
         /*output_schema*/Schema::Object{},
         /*func*/mcpViewerShutdown
     );

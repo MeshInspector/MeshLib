@@ -11,6 +11,7 @@
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRImGuiVectorOperators.h"
 #include "MRRibbonFontHolder.h"
+#include "MRMesh/MRSceneSettings.h"
 #include "MRMesh/MRVector4.h"
 #include "MRMesh/MRString.h"
 #include "MRMesh/MRStringConvert.h"
@@ -43,6 +44,7 @@ float scale()
 void detail::setScale( float newScale )
 {
     detail::sScale = newScale;
+    SceneSettings::setUIScale( newScale );
 }
 
 bool isItemActive( const char* name )
@@ -2442,6 +2444,19 @@ void alignTextToCheckBox()
 void alignTextToButton()
 {
     alignTextToFramePadding( cGradientButtonFramePadding * UI::scale() );
+}
+
+void alignCheckBoxToFramePadding( float padding )
+{
+    // zero-width item of the control's height: anchors the line's top and height before the checkbox is shifted down
+    ImGui::Dummy( ImVec2( 0, ImGui::GetFontSize() + 2 * padding ) );
+    ImGui::SameLine( 0, 0 );
+    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + padding - cCheckboxPadding * UI::scale() );
+}
+
+void alignCheckBoxToControl( float controlHeight )
+{
+    alignCheckBoxToFramePadding( ( controlHeight - ImGui::GetFontSize() ) * 0.5f );
 }
 
 

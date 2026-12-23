@@ -801,6 +801,14 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     ASSERT_EQ( volumes.size(), 2 );
     EXPECT_NEAR( volumes[0], 0.03 * std::sin( 40 * PI / 180 ), 1e-6 );
     EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
+
+    // the two triangles with the same vertices of a lens next to them are eliminated too: 10 faces -> 8
+    Mesh withLens = makeMeshWithMultipleEdge();
+    withLens.transform( AffineXf3f::translation( Vector3f( 5.f, 0.f, 0.f ) ) );
+    withLens.addMesh( tetrahedra );
+    const auto resWithLens = selfBoolean( withLens );
+    ASSERT_TRUE( resWithLens.has_value() ) << resWithLens.error();
+    EXPECT_EQ( resWithLens->topology.numValidFaces(), res->topology.numValidFaces() + 8 );
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:

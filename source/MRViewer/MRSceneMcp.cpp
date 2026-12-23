@@ -408,6 +408,8 @@ static nlohmann::json mcpSceneSaveObject( const nlohmann::json& args )
 
 static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
 {
+    if ( args.contains( "filePath" ) ) // this tool accepted it before
+        throw std::runtime_error( "`scene_getObject` does not write files, pass `filePath` to `scene_saveObject`." );
     nlohmann::json out = nlohmann::json::object();
     runOnMainThread( [&]
     {

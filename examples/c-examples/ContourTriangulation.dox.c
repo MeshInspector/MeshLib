@@ -27,7 +27,8 @@ int main( void )
         goto fail_load; // error while loading file
     }
 
-    MR_expected_MR_DistanceMap_std_string* dmRes = MR_convertImageToDistanceMap( image, NULL, NULL );
+    // zero threshold keeps black pixels valid, otherwise the iso-lines would be open near them, and only closed contours can be triangulated
+    MR_expected_MR_DistanceMap_std_string* dmRes = MR_convertImageToDistanceMap( image, &(float){0.0f}, NULL );
     MR_DistanceMap* dm = MR_expected_MR_DistanceMap_std_string_value_mut( dmRes );
     if ( !dm )
     {

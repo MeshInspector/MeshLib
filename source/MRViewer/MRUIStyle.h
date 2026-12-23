@@ -313,11 +313,27 @@ MRVIEWER_API bool radioButtonOrModifier( const char* label, RadioButtonOrModifie
 MRVIEWER_API bool colorEdit4( const char* label, Vector4f& color, ImGuiColorEditFlags flags = ImGuiColorEditFlags_None );
 MRVIEWER_API bool colorEdit4( const char* label, Color& color, ImGuiColorEditFlags flags = ImGuiColorEditFlags_None );
 
+/// parameters to customize combo
+struct ComboParams
+{
+    /// if false, then only the arrow button is shown without the text of the selected option
+    bool showPreview = true;
+
+    /// tooltips of the options: either empty or of the same size as the options
+    std::vector<std::string> tooltips;
+
+    /// the text shown if no option is selected
+    std::string defaultText = "Not selected";
+
+    /// if true, then the drop-down list starts with a text field, and only the options containing the typed text (case-insensitively) are shown;
+    /// Enter key in the field selects the first of them
+    bool searchable = false;
+};
+
 /// draw combo box
-/// \param searchable if true, then the drop-down list starts with a text field, and only the options containing the typed text (case-insensitively) are shown;
-///                   Enter key in the field selects the first of them
+MRVIEWER_API bool combo( const char* label, int* v, const std::vector<std::string>& options, const ComboParams& params );
 MRVIEWER_API bool combo( const char* label, int* v, const std::vector<std::string>& options,
-    bool showPreview = true, const std::vector<std::string>& tooltips = {}, const std::string& defaultText = "Not selected", bool searchable = false );
+    bool showPreview = true, const std::vector<std::string>& tooltips = {}, const std::string& defaultText = "Not selected" );
 
 /// draw custom content combo box
 /// If `enableTestEngine == true`, the ONLY thing you can call inside the combo-box is `comboElem()`. Then this function may always return true (so that we can discover the elements),

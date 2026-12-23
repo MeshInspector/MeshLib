@@ -1480,12 +1480,17 @@ static std::u32string foldCase( const std::string& str )
 }
 
 bool combo( const char* label, int* v, const std::vector<std::string>& options, bool showPreview /*= true*/,
-    const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */, bool searchable /*= false*/ )
+    const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */ )
 {
-    assert( tooltips.empty() || tooltips.size() == options.size() );
+    return combo( label, v, options, ComboParams{ .showPreview = showPreview, .tooltips = tooltips, .defaultText = defaultText } );
+}
+
+bool combo( const char* label, int* v, const std::vector<std::string>& options, const ComboParams& params )
+{
+    assert( params.tooltips.empty() || params.tooltips.size() == options.size() );
 
     bool valueOverridden = false;
-    if ( auto opt = TestEngine::createValue( label, std::size_t( *v ) < options.size() ? options[*v] : defaultText, true, options ) )
+    if ( auto opt = TestEngine::createValue( label, std::size_t( *v ) < options.size() ? options[*v] : params.defaultText, true, options ) )
     {
         if ( auto it = std::find( options.begin(), options.end(), *opt ); it != options.end() )
         {
@@ -1503,7 +1508,7 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
     const auto& style = ImGui::GetStyle();
     const ImVec2 pos = window->DC.CursorPos;
     const float arrowSize = 2 * style.FramePadding.y + ImGui::GetTextLineHeight();
-    if ( !showPreview )
+    if ( !params.showPreview )
         ImGui::PushItemWidth( arrowSize + style.FramePadding.x * 0.5f );
 
     float itemWidth = ( context->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth ) ? context->NextItemData.Width : window->DC.ItemWidth;
@@ -1511,10 +1516,10 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
     const ImRect arrowBox( { pos.x + boundingBox.GetWidth() - boundingBox.GetHeight() * 6.0f / 7.0f, pos.y }, boundingBox.Max );
 
     // the list of a searchable combo has its own scrolling below the search field, so the popup itself must not limit the height
-    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton | ( searchable ? ImGuiComboFlags_HeightLargest : 0 ) );
-    if ( showPreview )
+    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton | ( params.searchable ? ImGuiComboFlags_HeightLargest : 0 ) );
+    if ( params.showPreview )
     {
-        const char* previewText = ( v && *v >= 0 ) ? options[*v].data() : defaultText.data();
+        const char* previewText = ( v && *v >= 0 ) ? options[*v].data() : params.defaultText.data();
         ImGui::RenderTextClipped( { boundingBox.Min.x + style.FramePadding.x, boundingBox.Min.y + style.FramePadding.y }, { boundingBox.Max.x - arrowSize, boundingBox.Max.y }, previewText, nullptr, nullptr );
     }
 
@@ -1542,7 +1547,7 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
         const bool appearing = ImGui::IsWindowAppearing();
         bool selectFirstFound = false;
         std::u32string foldedSearch;
-        if ( searchable )
+        if ( params.searchable )
         {
             static std::string searchStr; // shared by all combos, since only one of them can be open
             if ( appearing )
@@ -1564,7 +1569,7 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
             foldedSearch = foldCase( searchStr );
             ImGui::BeginChild( "##Options", { listWidth, listHeight } );
         }
-        MR_FINALLY{ if ( searchable ) ImGui::EndChild(); };
+        MR_FINALLY{ if ( params.searchable ) ImGui::EndChild(); };
 
         for ( int i = 0; i < int( options.size() ); ++i )
         {
@@ -1580,19 +1585,19 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
                 selected = true;
                 selectFirstFound = false;
                 *v = i;
-                if ( searchable )
+                if ( params.searchable )
                     ImGui::CloseCurrentPopup(); // Selectable closes the popup by itself only if located directly in it, not in a child window
             }
-            if ( searchable && appearing && *v == i )
+            if ( params.searchable && appearing && *v == i )
                 ImGui::SetScrollHereY();
 
-            if ( !tooltips.empty() )
-                UI::setTooltipIfHovered( tooltips[i] );
+            if ( !params.tooltips.empty() )
+                UI::setTooltipIfHovered( params.tooltips[i] );
         }
     }
 
     ImGui::EndCombo();
-    if ( !showPreview )
+    if ( !params.showPreview )
         ImGui::PopItemWidth();
     return selected || valueOverridden;
 }

@@ -947,7 +947,7 @@ void checkSquareCutMaps( const Mesh& cut, const FaceMap& new2Old, const NewEdges
 }
 
 // a mesh cut with the maps of its new faces and edges
-struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; };
+struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; std::vector<EdgePath> paths; };
 
 // calls f in a task arena of n threads, also where the processor has fewer: then with n > 1 cutMesh finds and fills the holes in parallel
 // on any machine; in Emscripten builds n > 1 means the threads there are, since extra TBB workers would hang later tests
@@ -964,7 +964,7 @@ void withThreads( int n, F&& f )
 }
 
 // cuts the mesh with four threads and with one thread (which finds and fills the holes one after another), with the map of edges and,
-// if facesMap, of faces; expects valid and equal meshes and maps, and returns the cut with four threads
+// if facesMap, of faces; expects valid and equal meshes, maps, bad faces and paths, and returns the cut with four threads
 CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& contours, CutMeshParameters params, bool facesMap = true )
 {
     CutWithMaps cuts[2];
@@ -974,7 +974,10 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
         cut.mesh = mesh;
         params.new2OldMap = facesMap ? &cut.new2Old : nullptr;
         params.new2oldEdgesMap = &cut.new2OldEdges;
-        withThreads( oneThread ? 1 : 4, [&] { cut.badFaces = cutMesh( cut.mesh, contours, params ).fbsWithContourIntersections; } );
+        CutMeshResult res;
+        withThreads( oneThread ? 1 : 4, [&] { res = cutMesh( cut.mesh, contours, params ); } );
+        cut.badFaces = std::move( res.fbsWithContourIntersections );
+        cut.paths = std::move( res.resultCut );
         EXPECT_TRUE( cut.mesh.topology.checkValidity() );
     }
     const auto& [a, b] = cuts;
@@ -983,6 +986,7 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
     EXPECT_TRUE( a.new2Old == b.new2Old );
     EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
     EXPECT_TRUE( a.badFaces == b.badFaces && a.badFaces.size() == b.badFaces.size() );
+    EXPECT_TRUE( a.paths == b.paths );
     return std::move( cuts[0] );
 }
 
@@ -1744,6 +1748,95 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
             SCOPED_TRACE( testing::Message() << "fill part " << int( part ) << ( facesMap ? ", faces and edges maps" : ", edges map only" ) );
             EXPECT_TRUE( cutWithFourThreadsAndOne( mesh, contours, { .fillPart = part }, facesMap ).badFaces.none() );
         }
+    }
+}
+
+// the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads
+TEST( MRMesh, CutMeshIdsFollowContours )
+{
+    for ( int numCopies : { 1, 20 } )
+    {
+        SCOPED_TRACE( testing::Message() << numCopies << " copies" );
+        Mesh mesh, squares = makeSquares3x3();
+        OneMeshContours contours;
+        for ( int i = 0; i < numCopies; ++i )
+        {
+            const VertId v0( mesh.topology.vertSize() );
+            for ( int j = 0; j < 4; ++j ) // only the first two are cut: many more edges than intersections, as in most cuts
+            {
+                mesh.addMesh( squares );
+                squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
+            }
+            auto atVert = [&] ( int v ) { return OneMeshIntersection( v0 + v, mesh.points[v0 + v] ); };
+            auto onEdge = [&] ( int a, int b, float t ) { return onSide( mesh, v0 + a, v0 + b, t ); };
+            // in the face to the left of edge ab, near a
+            auto inFace = [&] ( int a, int b, float p, float q )
+            {
+                const auto e = mesh.topology.findEdge( v0 + a, v0 + b );
+                return OneMeshIntersection( mesh.topology.left( e ), mesh.triPoint( MeshTriPoint( e, TriPointf( p, q ) ) ) );
+            };
+            for ( const auto& contour : OneMeshContours{
+                {},
+                { .intersections = { onEdge( 2, 6, 0.5f ) } },
+                // to a point and back, from a mesh vertex, closed from the point, and closed from the point with a loop at the vertex
+                { .intersections = { atVert( 14 ), inFace( 14, 10, 0.3f, 0.3f ), atVert( 14 ) } },
+                { .intersections = { inFace( 15, 14, 0.2f, 0.2f ), atVert( 15 ), inFace( 15, 14, 0.2f, 0.2f ) }, .closed = true },
+                { .intersections = { inFace( 5, 6, 0.5f, 0.2f ), atVert( 5 ), inFace( 5, 1, 0.5f, 0.2f ), inFace( 5, 1, 0.2f, 0.5f ), atVert( 5 ),
+                    inFace( 5, 6, 0.5f, 0.2f ) }, .closed = true },
+                // closed through a mesh vertex and closed from one
+                { .intersections = { onEdge( 7, 2, 0.3f ), inFace( 2, 3, 0.5f, 0.3f ), onEdge( 2, 7, 0.3f ), atVert( 6 ), onEdge( 7, 2, 0.3f ) }, .closed = true },
+                { .intersections = { atVert( 1 ), inFace( 1, 2, 0.5f, 0.2f ), inFace( 1, 2, 0.2f, 0.5f ), atVert( 1 ) }, .closed = true },
+                // along an edge, along an edge and then across faces, and to a mesh vertex
+                { .intersections = { atVert( 4 ), atVert( 5 ) } },
+                { .intersections = { atVert( 3 ), atVert( 7 ), onEdge( 6, 11, 0.5f ), onEdge( 10, 11, 0.5f ), onEdge( 15, 11, 0.5f ) } },
+                { .intersections = { onEdge( 8, 4, 0.5f ), onEdge( 8, 9, 0.2f ), onEdge( 8, 13, 0.5f ), atVert( 12 ) } },
+                // across a corner and closed around a mesh vertex
+                { .intersections = { onEdge( 0, 1, 0.5f ), onEdge( 0, 5, 0.4f ), onEdge( 0, 4, 0.5f ) } },
+                { .intersections = { onEdge( 9, 10, 0.3f ), onEdge( 9, 14, 0.3f ), onEdge( 9, 13, 0.3f ), onEdge( 9, 8, 0.3f ),
+                    onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true },
+                // in the second squares: of two intersections, from inside a face, and closed inside a face
+                { .intersections = { onEdge( 16, 17, 0.5f ), onEdge( 16, 21, 0.5f ) } },
+                { .intersections = { inFace( 26, 27, 0.5f, 0.2f ), onEdge( 26, 31, 0.5f ), onEdge( 30, 31, 0.5f ) } },
+                { .intersections = { inFace( 22, 23, 0.2f, 0.2f ), inFace( 22, 23, 0.5f, 0.2f ), inFace( 22, 23, 0.2f, 0.5f ),
+                    inFace( 22, 23, 0.2f, 0.2f ) }, .closed = true } } )
+                contours.push_back( contour );
+        }
+        EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
+        const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
+        const auto& topology = cut.mesh.topology;
+        EXPECT_TRUE( cut.badFaces.none() );
+        EXPECT_NEAR( cut.mesh.area(), mesh.area(), 1e-5 * mesh.area() ); // no overlaps from a wrong order of intersections along an edge
+        ASSERT_EQ( cut.paths.size(), contours.size() );
+        EdgeId nextEdge( mesh.topology.edgeSize() );
+        VertId nextVert( mesh.topology.vertSize() );
+        auto expectKnownOrNext = [] ( auto id, auto& next, int step )
+        {
+            EXPECT_LE( id, next );
+            if ( id == next )
+                next += step;
+        };
+        for ( size_t c = 0; c < contours.size(); ++c )
+        {
+            const auto in = contours[c].intersections;
+            const auto& path = cut.paths[c];
+            ASSERT_EQ( path.size(), in.empty() ? 0 : in.size() - 1 );
+            for ( size_t i = 0; i < path.size(); ++i )
+            {
+                SCOPED_TRACE( testing::Message() << "contour " << c << ", path edge " << i );
+                const auto org = topology.org( path[i] );
+                const auto dest = topology.dest( path[i] );
+                expectKnownOrNext( path[i], nextEdge, 2 );
+                expectKnownOrNext( org, nextVert, 1 );
+                expectKnownOrNext( dest, nextVert, 1 );
+                EXPECT_EQ( cut.mesh.points[org], in[i].coordinate );
+                EXPECT_EQ( cut.mesh.points[dest], in[i + 1].coordinate );
+            }
+        }
+        const int numNewVerts = 33 * numCopies; // and as many new path edges
+        EXPECT_EQ( nextEdge, EdgeId( mesh.topology.edgeSize() ) + 2 * numNewVerts );
+        EXPECT_EQ( nextVert, VertId( mesh.topology.vertSize() ) + numNewVerts );
+        EXPECT_EQ( topology.vertSize(), size_t( nextVert ) );
+        EXPECT_EQ( topology.numValidVerts(), int( nextVert ) );
     }
 }
 

@@ -423,8 +423,10 @@ static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
             ext.insert( ext.begin(), '.' );
 
         UniqueTemporaryFolder tmp{};
-        const std::string fileName = obj->name() + ext;
-        const std::filesystem::path path = tmp / pathFromUtf8( fileName );
+        if ( !tmp )
+            throw std::runtime_error( "Cannot create temporary folder" );
+        // not the object's name, which may be a path or no valid file name
+        const std::filesystem::path path = tmp / pathFromUtf8( "object" + replaceProhibitedChars( ext ) );
         auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
         if ( !saved )
             throw std::runtime_error( saved.error() );
@@ -489,7 +491,9 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
             const auto decoded = decode64( args["bytes"].get<std::string>() );
 
             tmp.emplace();
-            path = *tmp / pathFromUtf8( *overrideName + ext );
+            if ( !*tmp )
+                throw std::runtime_error( "Cannot create temporary folder" );
+            path = *tmp / pathFromUtf8( "object" + replaceProhibitedChars( ext ) ); // not the given name, see mcpSceneGetObject
             std::ofstream out( path, std::ios::binary );
             if ( !out )
                 throw std::runtime_error( fmt::format( "Could not write temp file {}", utf8string( path ) ) );

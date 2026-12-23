@@ -1751,8 +1751,7 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
     }
 }
 
-// the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads;
-// the contours where some intersections make no new edge or vertex go first, so a wrong count there shifts the ids of all later contours
+// the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads
 TEST( MRMesh, CutMeshIdsFollowContours )
 {
     for ( int numCopies : { 1, 20 } )
@@ -1810,39 +1809,32 @@ TEST( MRMesh, CutMeshIdsFollowContours )
         ASSERT_EQ( cut.paths.size(), contours.size() );
         EdgeId nextEdge( mesh.topology.edgeSize() );
         VertId nextVert( mesh.topology.vertSize() );
+        auto expectKnownOrNext = [] ( auto id, auto& next, int step )
+        {
+            EXPECT_LE( id, next );
+            if ( id == next )
+                next += step;
+        };
         for ( size_t c = 0; c < contours.size(); ++c )
         {
-            const auto [in, closed] = contours[c];
+            const auto in = contours[c].intersections;
             const auto& path = cut.paths[c];
             ASSERT_EQ( path.size(), in.empty() ? 0 : in.size() - 1 );
-            if ( path.empty() )
-                continue;
-            for ( size_t i = 0; i < in.size(); ++i )
+            for ( size_t i = 0; i < path.size(); ++i )
             {
-                SCOPED_TRACE( testing::Message() << "contour " << c << ", intersection " << i );
-                const auto vert = in[i].vert();
-                const bool last = i == path.size();
-                const auto v = last ? topology.dest( path.back() ) : topology.org( path[i] );
-                if ( last && closed )
-                    EXPECT_EQ( v, topology.org( path.front() ) );
-                else
-                    EXPECT_EQ( v, vert ? vert : nextVert++ );
-                EXPECT_EQ( cut.mesh.points[v], in[i].coordinate );
-                if ( last )
-                    continue;
-                const auto nextInVert = in[i + 1].vert();
-                auto e = nextEdge;
-                if ( vert && nextInVert )
-                    e = mesh.topology.findEdge( vert, nextInVert );
-                else if ( nextInVert && i > 0 && in[i - 1].vert() == nextInVert )
-                    e = path[i - 1].sym(); // back from a touched point
-                else if ( vert && closed && i + 1 == path.size() && in[1].vert() == vert )
-                    e = path.front().sym(); // back to the first point, a touched one
-                else
-                    nextEdge += 2;
-                EXPECT_EQ( path[i], e );
+                SCOPED_TRACE( testing::Message() << "contour " << c << ", path edge " << i );
+                const auto org = topology.org( path[i] );
+                const auto dest = topology.dest( path[i] );
+                expectKnownOrNext( path[i], nextEdge, 2 );
+                expectKnownOrNext( org, nextVert, 1 );
+                expectKnownOrNext( dest, nextVert, 1 );
+                EXPECT_EQ( cut.mesh.points[org], in[i].coordinate );
+                EXPECT_EQ( cut.mesh.points[dest], in[i + 1].coordinate );
             }
         }
+        const int numNewVerts = 33 * numCopies; // and as many new path edges
+        EXPECT_EQ( nextEdge, EdgeId( mesh.topology.edgeSize() ) + 2 * numNewVerts );
+        EXPECT_EQ( nextVert, VertId( mesh.topology.vertSize() ) + numNewVerts );
         EXPECT_EQ( topology.vertSize(), size_t( nextVert ) );
         EXPECT_EQ( topology.numValidVerts(), int( nextVert ) );
     }

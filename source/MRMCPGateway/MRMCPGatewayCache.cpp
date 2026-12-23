@@ -20,11 +20,16 @@ namespace MR::McpGateway
 namespace
 {
 
-// Compile-time build stamp baked into this translation unit. Written to the
-// cache file's `stamp` field after each successful prime; compared on startup
-// to decide whether the existing cache is still good. To force a re-prime,
-// touch this file (or just delete the cache dir).
-constexpr const char* kBuildStamp = __TIMESTAMP__;
+// Tells apart the builds of the backend: the modification time of its executable.
+// Written to the cache file's `stamp` field after each successful prime; compared
+// on startup to decide whether the existing cache is still good. To force a
+// re-prime, delete the cache dir.
+std::string backendStamp( const Config& cfg )
+{
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time( cfg.launchCommand, ec );
+    return std::to_string( static_cast<long long>( mtime.time_since_epoch().count() ) ); // the count is __int128 in libc++
+}
 
 // PASTED from MR::getUserConfigDir() in MeshLib/source/MRMesh/MRSystem.cpp.
 // Adapted to: hardcode the leaf folder (no Config::instance() dep) and use
@@ -69,8 +74,8 @@ std::filesystem::path cacheDir( const Config& cfg )
 
 std::filesystem::path cachePath( const Config& cfg ) { return cacheDir( cfg ) / "mcp_tools_cache.json"; }
 
-// Reads the cache file and returns true iff its `stamp` field equals kBuildStamp.
-bool cacheStampMatches( const std::filesystem::path& cache )
+// Reads the cache file and returns true iff its `stamp` field equals `stamp`.
+bool cacheStampMatches( const std::filesystem::path& cache, const std::string& stamp )
 {
     std::ifstream f( cache );
     if ( !f )
@@ -79,7 +84,7 @@ bool cacheStampMatches( const std::filesystem::path& cache )
     try { f >> doc; } catch ( ... ) { return false; }
     if ( !doc.is_object() || !doc.contains( "stamp" ) || !doc["stamp"].is_string() )
         return false;
-    return doc["stamp"].get<std::string>() == kBuildStamp;
+    return doc["stamp"].get<std::string>() == stamp;
 }
 
 // Atomically writes `doc` to the cache file.
@@ -103,8 +108,8 @@ bool writeCache( const std::filesystem::path& cache, const nlohmann::json& doc )
     return true;
 }
 
-// Reads the cache, sets its `stamp` field to kBuildStamp, atomically writes it back.
-bool embedStampInCache( const std::filesystem::path& cache )
+// Reads the cache, sets its `stamp` field to `stamp`, atomically writes it back.
+bool embedStampInCache( const std::filesystem::path& cache, const std::string& stamp )
 {
     std::ifstream in( cache );
     if ( !in )
@@ -114,7 +119,7 @@ bool embedStampInCache( const std::filesystem::path& cache )
     in.close();
     if ( !doc.is_object() )
         return false;
-    doc["stamp"] = kBuildStamp;
+    doc["stamp"] = stamp;
     return writeCache( cache, doc );
 }
 
@@ -129,8 +134,9 @@ std::vector<nlohmann::json>& getCachedTools()
 void ensureFreshCache( const Config& cfg )
 {
     const auto cache = cachePath( cfg );
+    const auto stamp = backendStamp( cfg );
 
-    if ( cacheStampMatches( cache ) )
+    if ( cacheStampMatches( cache, stamp ) )
         return; // already fresh
 
     // Backend already running → live tools/list will be authoritative this
@@ -178,7 +184,7 @@ void ensureFreshCache( const Config& cfg )
         std::cerr << "MRMCPGateway: cache file unchanged after prime; not stamping\n";
         return;
     }
-    embedStampInCache( cache );
+    embedStampInCache( cache, stamp );
 }
 
 void loadCachedTools( const Config& cfg )
@@ -204,7 +210,7 @@ void updateCachedTools( const Config& cfg, const std::vector<nlohmann::json>& to
     if ( cachedTools == tools )
         return;
     cachedTools = tools;
-    writeCache( cachePath( cfg ), { { "stamp", kBuildStamp }, { "tools", tools } } );
+    writeCache( cachePath( cfg ), { { "stamp", backendStamp( cfg ) }, { "tools", tools } } );
 }
 
 } // namespace MR::McpGateway

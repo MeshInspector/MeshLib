@@ -13,9 +13,9 @@ struct Config;
 /// `tools/list` responses by the gateway's handler when the backend is offline.
 std::vector<nlohmann::json>& getCachedTools();
 
-/// If the cache file is missing or its build stamp doesn't match this binary,
+/// If the cache file is missing or was made by another build of the backend,
 /// and the backend isn't already running, spawn the backend hidden so it dumps
-/// its tool schemas, then embed the build stamp into the just-written file.
+/// its tool schemas, then embed the build's stamp into the just-written file.
 /// Best-effort — failures are logged to stderr but non-fatal.
 void ensureFreshCache( const Config& cfg );
 

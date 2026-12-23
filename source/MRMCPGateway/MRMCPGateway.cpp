@@ -15,7 +15,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
-#include <set>
 #include <string>
 
 #ifdef _WIN32
@@ -283,8 +282,7 @@ int main( int argc, char** argv )
         {
             const auto& params = req["params"];
             const std::string toolName = params.value( "name", std::string{} );
-            static const std::set<std::string> kLocalTools = { "launch", "status" };
-            if ( !toolName.empty() && !kLocalTools.count( toolName ) )
+            if ( !toolName.empty() && !proxy.local_tools().has( toolName ) )
             {
                 const auto id = req.contains( "id" ) ? req.at( "id" ) : fastmcpp::Json();
                 try

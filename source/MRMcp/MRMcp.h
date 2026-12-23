@@ -140,7 +140,7 @@ namespace Schema
 enum class ToolEffect
 {
     ReadOnly,       ///< changes nothing
-    NonDestructive, ///< changes something, but does not modify or delete the user's data
+    NonDestructive, ///< only adds data, or changes the view or the state of the UI
     Destructive,    ///< may modify or delete the user's data, or start any action that does
 };
 
@@ -174,7 +174,7 @@ public:
     /// @param desc A human/ai-readable explanation of what the tool does.
     /// @param inputSchema Describes the arguments. Normally it should be `Schema::Object{}` with some fields added.
     /// @param outputSchema Describes the returned JSON.
-    /// @param effect Consider all arguments: e.g. a tool that can write its result to a given file is not read-only.
+    /// @param effect What the tool may do with any arguments, e.g. `Destructive` if it can write its result to a given file.
     /// Fails if the tool with this `id` already exists.
     /// Must be called early, before `setRunning(true)` is called for the first time, otherwise fails.
     /// Returns true on success. Asserts when returning false, so you don't have to check the return value.
@@ -199,7 +199,7 @@ public:
     MRMCP_API void shutdown();
 
     /// Returns the list of currently-registered tools as a JSON array of MCP `tool` entries
-    /// (`name`, optional `title`/`description`, `inputSchema`, `outputSchema`).
+    /// (`name`, optional `title`/`description`, `inputSchema`, `outputSchema`, `annotations`).
     /// Suitable for splicing into a `tools/list` response or persisting to a cache file.
     [[nodiscard]] MRMCP_API nlohmann::json dumpToolsAsJson() const;
 

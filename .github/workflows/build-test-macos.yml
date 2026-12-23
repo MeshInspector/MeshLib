@@ -105,7 +105,7 @@ jobs:
           # Selective init -- parent Checkout drops submodules:true.
           # https://github.com/actions/checkout/issues/1779
           # Retried via retry.sh: submodule endpoints occasionally 500.
-          bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh ${{ matrix.lib-source == 'vcpkg' && '--vcpkg' || '' }}
+          bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh
 
       - name: Install llvm-pgo keg
         uses: ./.github/actions/install-llvm-pgo-keg
@@ -223,7 +223,7 @@ jobs:
             export PKG_CONFIG_LIBDIR="$PWD/vcpkg_installed/${VCPKG_TRIPLET}/lib/pkgconfig"
             DEPS_BASE_DIR="vcpkg_installed/${VCPKG_TRIPLET}"
           else
-            DEPS_BASE_DIR=.
+            DEPS_BASE_DIR=installed
           fi
           # Without -arch, clang compiles for the runner's own architecture.
           ARCH_FLAGS="${{ matrix.cross-osx-arch && format('-arch {0}', matrix.cross-osx-arch) || '' }}"

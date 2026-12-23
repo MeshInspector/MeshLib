@@ -47,10 +47,9 @@ set(MESHLIB_PACKAGE_cpr
 )
 
 set(MESHLIB_PACKAGE_draco
-  GIT_REPOSITORY https://github.com/google/draco
-  GIT_TAG 15bdb3a4f15a7a8d77489ac348a7a50d93de17a3
-  PATCHES
-    ${CMAKE_CURRENT_LIST_DIR}/patches/draco-emscripten-check-only-for-js-glue.patch
+  VERSION 1.5.9
+  URL https://github.com/google/draco/archive/refs/tags/1.5.9.tar.gz
+  URL_HASH SHA256=5b84e0e212ccc7b03ace681760a65a66fe2481a5f54df65154cfc8f0cbb87148
 )
 
 set(MESHLIB_PACKAGE_eigen

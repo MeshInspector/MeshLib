@@ -1470,15 +1470,6 @@ void DrawCustomArrow( ImDrawList* drawList, const ImVec2& startPoint, const ImVe
     drawList->AddCircleFilled( endPoint, radius, col );
 }
 
-// converts UTF-8 string to case-folded UTF-32 for case-insensitive search
-static std::u32string foldCase( const std::string& str )
-{
-    auto res = utf8ToUtf32( str );
-    for ( auto& ch : res )
-        ch = caseFold( ch );
-    return res;
-}
-
 bool combo( const char* label, int* v, const std::vector<std::string>& options, bool showPreview /*= true*/,
     const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */ )
 {
@@ -1566,14 +1557,32 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
             ImGui::SetNextItemWidth( listWidth );
             const bool enterPressed = ImGui::InputTextWithHint( "##Search", _tr( "Type to search..." ), &searchStr, ImGuiInputTextFlags_EnterReturnsTrue );
             selectFirstFound = enterPressed && !searchStr.empty();
-            foldedSearch = foldCase( searchStr );
+            foldedSearch = foldToUtf32( searchStr );
+            const bool searchEdited = ImGui::IsItemEdited();
+
+            // hides the key from the code after this combo in the same frame, e.g. from a default button or from closing the tool by Escape
+            auto consumeKey = []( ImGuiKey key ) { ImGui::SetKeyOwner( key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockThisFrame ); };
+            if ( enterPressed )
+            {
+                ImGui::SetKeyboardFocusHere( -1 ); // Enter takes the focus from the field, return it for the case when the list stays open
+                consumeKey( ImGuiKey_Enter );
+                consumeKey( ImGuiKey_KeypadEnter );
+            }
+            if ( ImGui::IsKeyPressed( ImGuiKey_Escape ) )
+            {
+                ImGui::CloseCurrentPopup();
+                consumeKey( ImGuiKey_Escape );
+            }
+
             ImGui::BeginChild( "##Options", { listWidth, listHeight } );
+            if ( appearing || searchEdited )
+                ImGui::SetScrollY( 0 ); // the popup window is shared by all combos and keeps its scroll position
         }
         MR_FINALLY{ if ( params.searchable ) ImGui::EndChild(); };
 
         for ( int i = 0; i < int( options.size() ); ++i )
         {
-            if ( !foldedSearch.empty() && foldCase( options[i] ).find( foldedSearch ) == std::u32string::npos )
+            if ( !foldedSearch.empty() && foldToUtf32( options[i] ).find( foldedSearch ) == std::u32string::npos )
                 continue;
 
             ImGui::PushID( ( label + std::to_string( i ) ).c_str() );

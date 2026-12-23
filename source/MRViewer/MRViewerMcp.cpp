@@ -340,6 +340,8 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
     }
 
     UniqueTemporaryFolder tmp{};
+    if ( !tmp )
+        throw std::runtime_error( "Cannot create temporary folder" );
     const std::filesystem::path path = tmp / "screenshot.png";
     auto saved = ImageSave::toAnySupportedFormat( img, path );
     if ( !saved )

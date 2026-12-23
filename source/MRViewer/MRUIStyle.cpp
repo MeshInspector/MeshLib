@@ -11,6 +11,7 @@
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRImGuiVectorOperators.h"
 #include "MRRibbonFontHolder.h"
+#include "MRI18n.h"
 #include "MRMesh/MRSceneSettings.h"
 #include "MRMesh/MRVector4.h"
 #include "MRMesh/MRString.h"
@@ -1469,8 +1470,17 @@ void DrawCustomArrow( ImDrawList* drawList, const ImVec2& startPoint, const ImVe
     drawList->AddCircleFilled( endPoint, radius, col );
 }
 
+// converts UTF-8 string to case-folded UTF-32 for case-insensitive search
+static std::u32string foldCase( const std::string& str )
+{
+    auto res = utf8ToUtf32( str );
+    for ( auto& ch : res )
+        ch = caseFold( ch );
+    return res;
+}
+
 bool combo( const char* label, int* v, const std::vector<std::string>& options, bool showPreview /*= true*/,
-    const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */ )
+    const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */, bool searchable /*= false*/ )
 {
     assert( tooltips.empty() || tooltips.size() == options.size() );
 
@@ -1500,7 +1510,8 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
     const ImRect boundingBox( pos, { pos.x + itemWidth, pos.y + arrowSize } );
     const ImRect arrowBox( { pos.x + boundingBox.GetWidth() - boundingBox.GetHeight() * 6.0f / 7.0f, pos.y }, boundingBox.Max );
 
-    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton );
+    // the list of a searchable combo has its own scrolling below the search field, so the popup itself must not limit the height
+    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton | ( searchable ? ImGuiComboFlags_HeightLargest : 0 ) );
     if ( showPreview )
     {
         const char* previewText = ( v && *v >= 0 ) ? options[*v].data() : defaultText.data();
@@ -1528,17 +1539,52 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
         StyleParamHolder shPopup;
         shPopup.addVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, StyleConsts::CustomCombo::popupItemSpacingY * UI::scale() } );
 
+        const bool appearing = ImGui::IsWindowAppearing();
+        bool selectFirstFound = false;
+        std::u32string foldedSearch;
+        if ( searchable )
+        {
+            static std::string searchStr; // shared by all combos, since only one of them can be open
+            if ( appearing )
+            {
+                searchStr.clear();
+                ImGui::SetKeyboardFocusHere();
+            }
+
+            // the size does not depend on the search string, otherwise the popup would jump during typing
+            constexpr int cMaxVisibleOptions = 8;
+            float listWidth = boundingBox.GetWidth() - 2 * ImGui::GetCurrentWindow()->WindowPadding.x;
+            for ( const auto& option : options )
+                listWidth = std::max( listWidth, ImGui::CalcTextSize( option.c_str() ).x + ImGui::GetStyle().ScrollbarSize );
+            const float listHeight = std::clamp( int( options.size() ), 1, cMaxVisibleOptions ) * ImGui::GetTextLineHeightWithSpacing();
+
+            ImGui::SetNextItemWidth( listWidth );
+            const bool enterPressed = ImGui::InputTextWithHint( "##Search", _tr( "Type to search..." ), &searchStr, ImGuiInputTextFlags_EnterReturnsTrue );
+            selectFirstFound = enterPressed && !searchStr.empty();
+            foldedSearch = foldCase( searchStr );
+            ImGui::BeginChild( "##Options", { listWidth, listHeight } );
+        }
+        MR_FINALLY{ if ( searchable ) ImGui::EndChild(); };
+
         for ( int i = 0; i < int( options.size() ); ++i )
         {
+            if ( !foldedSearch.empty() && foldCase( options[i] ).find( foldedSearch ) == std::u32string::npos )
+                continue;
+
             ImGui::PushID( ( label + std::to_string( i ) ).c_str() );
             MR_FINALLY{ ImGui::PopID(); };
 
             // Not using `comboElem()`, because that would add Test Engine integration, and we already have our own here.
-            if ( ImGui::Selectable( options[i].c_str(), *v == i ) )
+            if ( ImGui::Selectable( options[i].c_str(), *v == i ) || selectFirstFound )
             {
                 selected = true;
+                selectFirstFound = false;
                 *v = i;
+                if ( searchable )
+                    ImGui::CloseCurrentPopup(); // Selectable closes the popup by itself only if located directly in it, not in a child window
             }
+            if ( searchable && appearing && *v == i )
+                ImGui::SetScrollHereY();
 
             if ( !tooltips.empty() )
                 UI::setTooltipIfHovered( tooltips[i] );

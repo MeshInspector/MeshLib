@@ -314,8 +314,10 @@ MRVIEWER_API bool colorEdit4( const char* label, Vector4f& color, ImGuiColorEdit
 MRVIEWER_API bool colorEdit4( const char* label, Color& color, ImGuiColorEditFlags flags = ImGuiColorEditFlags_None );
 
 /// draw combo box
+/// \param searchable if true, then the drop-down list starts with a text field, and only the options containing the typed text (case-insensitively) are shown;
+///                   Enter key in the field selects the first of them
 MRVIEWER_API bool combo( const char* label, int* v, const std::vector<std::string>& options,
-    bool showPreview = true, const std::vector<std::string>& tooltips = {}, const std::string& defaultText = "Not selected" );
+    bool showPreview = true, const std::vector<std::string>& tooltips = {}, const std::string& defaultText = "Not selected", bool searchable = false );
 
 /// draw custom content combo box
 /// If `enableTestEngine == true`, the ONLY thing you can call inside the combo-box is `comboElem()`. Then this function may always return true (so that we can discover the elements),

@@ -417,7 +417,7 @@ static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
                 ext.insert( ext.begin(), '.' );
 
             UniqueTemporaryFolder tmp{};
-            const std::string fileName = obj->name() + ext;
+            const std::string fileName = replaceProhibitedChars( obj->name() + ext ); // not to leave the temporary folder
             const std::filesystem::path path = tmp / pathFromUtf8( fileName );
             auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
             if ( !saved )
@@ -486,7 +486,7 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
             const auto decoded = decode64( args["bytes"].get<std::string>() );
 
             tmp.emplace();
-            path = *tmp / pathFromUtf8( *overrideName + ext );
+            path = *tmp / pathFromUtf8( replaceProhibitedChars( *overrideName + ext ) ); // not to leave the temporary folder
             std::ofstream out( path, std::ios::binary );
             if ( !out )
                 throw std::runtime_error( fmt::format( "Could not write temp file {}", utf8string( path ) ) );

@@ -180,7 +180,7 @@ TEST( MRMesh, SerializeObjectNameNotFileName )
 {
     UniqueTemporaryFolder f;
     const auto mruPath = f / "name.mru";
-    for ( const auto& name : { std::string( "../SerializeObjectNameNotFileName" ), std::string( "a:b?" ), std::string( 300, 'x' ) } )
+    for ( const auto& name : { std::string( "../SerializeObjectNameNotFileName" ), std::string( "a:b?" ), std::string( 300, 'x' ), std::string() } )
     {
         Object o;
         o.setName( name );

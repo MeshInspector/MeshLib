@@ -236,7 +236,6 @@ Expected<void> serializeObjectTree( const Object& object, const std::filesystem:
         return unexpected( expectedSaveModelFutures.error() );
     auto & saveModelFutures = expectedSaveModelFutures.value();
 
-    assert( !object.name().empty() );
     // object's name is not used here because it may not be a valid file name
     auto paramsFile = scenePath / "scene.json";
     if ( !serializeJsonValue( root, paramsFile ) )

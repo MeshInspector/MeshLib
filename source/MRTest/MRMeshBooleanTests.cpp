@@ -972,9 +972,9 @@ TEST( MRMesh, EmbedStructureLoneTerrainContour )
 }
 
 // all crossings of an edge and a triangle without common vertices, with the edge directed as in findSelfCollidingEdgeTrisPrecise
-static std::vector<std::pair<EdgeId, FaceId>> findAllCrossings( const Mesh& mesh, const ConvertToIntVector& toInt )
+static Vector<std::pair<EdgeId, FaceId>> findAllCrossings( const Mesh& mesh, const ConvertToIntVector& toInt )
 {
-    std::vector<std::pair<EdgeId, FaceId>> res;
+    Vector<std::pair<EdgeId, FaceId>> res;
     auto pvc = [&]( VertId v ) { return PreciseVertCoords{ v, toInt( mesh.points[v] ) }; };
     for ( auto ue : undirectedEdges( mesh.topology ) )
     {
@@ -993,9 +993,9 @@ static std::vector<std::pair<EdgeId, FaceId>> findAllCrossings( const Mesh& mesh
     return res;
 }
 
-static std::vector<std::pair<EdgeId, FaceId>> toSortedPairs( const std::vector<EdgeTri>& crossings )
+static Vector<std::pair<EdgeId, FaceId>> toSortedPairs( const std::vector<EdgeTri>& crossings )
 {
-    std::vector<std::pair<EdgeId, FaceId>> res;
+    Vector<std::pair<EdgeId, FaceId>> res;
     for ( const auto & et : crossings )
         res.emplace_back( et.edge, et.tri );
     std::sort( res.begin(), res.end() );
@@ -1035,7 +1035,8 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
     std::mt19937 gen( 1 );
     std::uniform_real_distribution<float> shift( -0.2f, 0.2f );
     for ( auto & p : mesh.points )
-        p += Vector3f( shift( gen ), shift( gen ), shift( gen ) );
+        for ( auto & x : p )
+            x += shift( gen );
     mesh.invalidateCaches();
     const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 2, 3 ).normalized(), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
     Mesh xfMesh = mesh;
@@ -1049,12 +1050,18 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), expected );
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt, false, &xf ) ), findAllCrossings( xfMesh, toInt ) );
 
-    // the same with all vertices on a coarse grid, where many neighbors touch, are coplanar or degenerate
+    // the same with all vertices on a coarse grid, where many neighbors touch, are coplanar or degenerate;
+    // zeros are replaced by different floats of the same integer, so some boxes touch only after the conversion
     for ( auto & p : mesh.points )
         for ( auto & x : p )
-            x = std::round( x * 10 ) / 10;
+        {
+            x = std::round( x * 2 ) / 2;
+            if ( x == 0 )
+                x = 1e-9f * shift( gen );
+        }
     mesh.invalidateCaches();
-    EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), findAllCrossings( mesh, toInt ) );
+    const auto gridToInt = getVectorConverters( mesh ).toInt;
+    EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, gridToInt ) ), findAllCrossings( mesh, gridToInt ) );
 }
 
 // two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested

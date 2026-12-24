@@ -559,25 +559,25 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         const FaceId rTri = rt.face;
 
         // the triangles with two shared vertices (connected by a shared edge or by multiple edges) can meet only along the segment between them,
-        // so they are skipped; otherwise find the indices of the shared vertex in both triangles
-        int same = 0; // bit 3 * i + j is set if vertex i of the first triangle is vertex j of the second one
+        // so they are skipped
+        int sameVerts = 0; // bit 3 * i + j is set if vertex i of the first triangle is vertex j of the second one; no branches here for speed
         for ( int i = 0; i < 3; ++i )
             for ( int j = 0; j < 3; ++j )
-                same |= int( lt.verts[i] == rt.verts[j] ) << ( 3 * i + j );
-        if ( same & ( same - 1 ) )
+                sameVerts |= int( lt.verts[i] == rt.verts[j] ) << ( 3 * i + j );
+        if ( sameVerts & ( sameVerts - 1 ) ) // two or more bits
             return;
         std::pair<int, int> sharedVerts{ -1, -1 };
-        if ( same )
+        if ( sameVerts )
         {
-            const int bit = std::countr_zero( unsigned( same ) );
+            const int bit = std::countr_zero( unsigned( sameVerts ) );
             sharedVerts = { bit / 3, bit % 3 };
             // such neighbors are usually most of the pairs, and they cross only if the edge opposite to the shared vertex in one of them crosses the other one
-            auto oppositeEdgeNear = [&] ( const auto & t, int shared, int other )
+            auto oppositeEdgeNear = [&] ( const AABBTree::LeafTri & tri, int sharedVert, int otherSlot )
             {
-                Box3f edge;
+                Box3f edgeBox;
                 for ( int k = 1; k < 3; ++k )
-                    edge.include( mp.mesh.points[t.verts[( shared + k ) % 3]].transformed( rigidB2A ) );
-                return preciseBoxesIntersect( edge, rigidB2A ? xfLeafBoxes[other] : tree.leafBox( other ), conv, minGap );
+                    edgeBox.include( mp.mesh.points[tri.verts[( sharedVert + k ) % 3]].transformed( rigidB2A ) );
+                return preciseBoxesIntersect( edgeBox, rigidB2A ? xfLeafBoxes[otherSlot] : tree.leafBox( otherSlot ), conv, minGap );
             };
             if ( !oppositeEdgeNear( lt, sharedVerts.first, ri ) && !oppositeEdgeNear( rt, sharedVerts.second, li ) )
                 return;
@@ -586,18 +586,8 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         PreciseVertCoords lvc[3], rvc[3];
         for ( int j = 0; j < 3; ++j )
         {
-            lvc[j].id = lt.verts[j];
-            rvc[j].id = rt.verts[j];
-        }
-        for ( int j = 0; j < 3; ++j )
-        {
-            const auto lf = mp.mesh.points[lt.verts[j]];
-            lvc[j].pt = conv( rigidB2A ? ( *rigidB2A )( lf ) : lf );
-            lvc[j].id += aVertsSize;
-
-            const auto rf = mp.mesh.points[rt.verts[j]];
-            rvc[j].pt = conv( rigidB2A ? ( *rigidB2A )( rf ) : rf );
-            rvc[j].id += aVertsSize;
+            lvc[j] = { lt.verts[j] + aVertsSize, conv( mp.mesh.points[lt.verts[j]].transformed( rigidB2A ) ) };
+            rvc[j] = { rt.verts[j] + aVertsSize, conv( mp.mesh.points[rt.verts[j]].transformed( rigidB2A ) ) };
         }
 
         // check edges from A

@@ -1802,12 +1802,9 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                     inFace( 22, 23, 0.2f, 0.2f ) }, .closed = true } } )
                 contours.push_back( contour );
         }
-        // 512 intersections with edges are the least for cutMesh to split every step between threads
-        const auto numOnEdges = std::count_if( contours.intersections.begin(), contours.intersections.end(),
-            [] ( const OneMeshIntersection& i ) { return i.isEdge(); } );
-        const int numCutNothing = 3 * numCopies; // the only one of a contour, and the last ones of two closed contours
-        EXPECT_EQ( numOnEdges - numCutNothing >= 512, numCopies > 1 );
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
+        // one split piece per intersection that cuts an edge; from 512 of them, cutMesh splits every step between threads
+        EXPECT_EQ( cut.new2OldEdges.splitEdges.count() >= 512, numCopies > 1 );
         const auto& topology = cut.mesh.topology;
         EXPECT_TRUE( cut.badFaces.none() );
         EXPECT_NEAR( cut.mesh.area(), mesh.area(), 1e-5 * mesh.area() ); // no overlaps from a wrong order of intersections along an edge

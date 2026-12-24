@@ -1048,6 +1048,13 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
         { return thirdVertShared( x.first, x.second ) || thirdVertShared( x.first.sym(), x.second ); } ), 10 );
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), expected );
     EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt, false, &xf ) ), findAllCrossings( xfMesh, toInt ) );
+
+    // the same with all vertices on a coarse grid, where many neighbors touch, are coplanar or degenerate
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x = std::round( x * 10 ) / 10;
+    mesh.invalidateCaches();
+    EXPECT_EQ( toSortedPairs( findSelfCollidingEdgeTrisPrecise( mesh, toInt ) ), findAllCrossings( mesh, toInt ) );
 }
 
 // two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested

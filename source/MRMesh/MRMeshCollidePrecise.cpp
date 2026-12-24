@@ -571,17 +571,13 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         {
             const int bit = std::countr_zero( unsigned( same ) );
             sharedVerts = { bit / 3, bit % 3 };
-            // such neighbors are most of the pairs, and they cross only if the edge opposite to the shared vertex in one of them crosses the other one
+            // such neighbors are usually most of the pairs, and they cross only if the edge opposite to the shared vertex in one of them crosses the other one
             auto oppositeEdgeNear = [&] ( const auto & t, int shared, int other )
             {
                 Box3f edge;
                 for ( int k = 1; k < 3; ++k )
-                {
-                    const auto p = mp.mesh.points[t.verts[( shared + k ) % 3]];
-                    edge.include( rigidB2A ? ( *rigidB2A )( p ) : p );
-                }
-                const Box3f otherBox = rigidB2A ? xfLeafBoxes[other] : tree.leafBoxes( other / AABBTree::MaxLeafTris ).get( other % AABBTree::MaxLeafTris );
-                return preciseBoxesIntersect( edge, otherBox, conv, minGap );
+                    edge.include( mp.mesh.points[t.verts[( shared + k ) % 3]].transformed( rigidB2A ) );
+                return preciseBoxesIntersect( edge, rigidB2A ? xfLeafBoxes[other] : tree.leafBox( other ), conv, minGap );
             };
             if ( !oppositeEdgeNear( lt, sharedVerts.first, ri ) && !oppositeEdgeNear( rt, sharedVerts.second, li ) )
                 return;

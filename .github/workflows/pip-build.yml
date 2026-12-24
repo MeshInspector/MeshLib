@@ -651,7 +651,7 @@ jobs:
 
       - name: Checkout third-party submodules
         # Retried via retry.sh: submodule endpoints occasionally 500.
-        run: bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh --vcpkg
+        run: bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_macos.sh
 
       - name: Configure native x86_64 cross-build environment
         if: ${{ matrix.cross-osx-arch == 'x86_64' }}

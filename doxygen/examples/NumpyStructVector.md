@@ -1,7 +1,8 @@
 # Vectors of Structures to Numpy {#ExampleNumpyStructVector}
 
-Many functions return a vector of structures, for example `std_vector_MeshProjectionResult`. Reading its fields in a Python loop is slow
-for large vectors. If `mrmeshnumpy` has no function for the type (see \ref ExampleNumpy), read the fields directly from the memory of the vector.
+Many functions return a vector of structures, for example `std_vector_PointsProjectionResult`. Reading its fields in a Python loop is slow
+for large vectors. `mrmeshnumpy` has functions for common types (see \ref ExampleNumpy): for example, `mrmeshnumpy.toNumpyArray` converts
+vectors of `Vector3f`, such as `VertCoords` or a contour of `Contours3f`. For other types, read the fields directly from the memory of the vector.
 The same code works for any structure, it only needs the offset and the type of the field:
 
 - `data_pointer()` is the address of the first element, and `element_type_byte_size` is the size of one element in bytes.

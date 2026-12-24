@@ -109,6 +109,7 @@ Expected<Vector3i> ComputeToolDistance::prepare( const Vector3i& dims, const Pol
     auto cudaToolProfile = Polyline2DataHolder::fromLines( toolProfile );
     MR_RETURN_IF_UNEXPECTED( cudaToolProfile )
     impl_->toolProfile = std::move( *cudaToolProfile );
+    impl_->toolBox = toolProfile.getBoundingBox();
 
     const auto layerSize = (size_t)dims.x * dims.y;
     const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );

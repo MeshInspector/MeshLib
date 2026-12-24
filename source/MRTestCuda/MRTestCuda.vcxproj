@@ -41,6 +41,7 @@
     <ClCompile Include="MRCudaPointsProject.cpp" />
     <ClCompile Include="MRCudaPointsToDistanceVolumeTests.cpp" />
     <ClCompile Include="MRCudaSolarRadiationTests.cpp" />
+    <ClCompile Include="MRCudaSweptVolumeTests.cpp" />
     <ClCompile Include="MRCudaVolumePackerTests.cpp" />
     <ClCompile Include="MRTestCuda.cpp" />
   </ItemGroup>

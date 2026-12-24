@@ -2,6 +2,7 @@ boost
 cmake
 cpp-httplib
 cpr
+draco
 eigen
 fmt
 gdcm

@@ -427,7 +427,9 @@ private:
     // World coordinates can be large (e.g. in georeferenced data), then float matrices with large translations round every point:
     // near 3e6 to a multiple of 0.25. So objects are drawn and points are projected relative to the point the camera looks at,
     // where the large translations of the object and of the camera cancel each other:
-    // viewM_( p ) == localViewM_( p - localOrigin_ )
+    // viewM_( p ) == localViewM_( p - localOrigin_ ).
+    // localOrigin_ is minus camera translation (not the scene center) for which the matrices were computed in setupViewMatrix_;
+    // it is stored because params_.cameraTranslation can be changed before the next setupView()
     Vector3f localOrigin_;
     Matrix4f localViewM_;
 

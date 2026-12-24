@@ -72,7 +72,8 @@
       <AdditionalDependencies>cudart_static.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <CudaCompile>
-      <!-- not optimized kernels need more registers than available for 640 threads per block: 64K / 640 = 102 -->
+      <GPUDebugInfo>false</GPUDebugInfo>
+      <!-- sync with CudaCompilerOptions.cmake -->
       <MaxRegCount>96</MaxRegCount>
       <TargetMachinePlatform>64</TargetMachinePlatform>
       <AdditionalOptions>-std=c++17 -Xcompiler "/std:c++17" -Xcudafe "--diag_suppress=field_without_dll_interface" -Xcudafe "--diag_suppress=base_class_has_different_dll_interface" %(AdditionalOptions)</AdditionalOptions>

@@ -1405,8 +1405,9 @@ static bool isGoodBridge( const MeshTopology& topology, const VertCoords& points
         if ( !topology.left( e ) )
             continue;
         const auto ps = getLeftTriPoints( topology, points, e );
-        const auto pp = closestPointInTriangle( p1, ps[0], ps[1], ps[2] );
-        if ( pp.second.a + pp.second.b > 0.5f )
+        // in double-precision, because float is not enough for thin triangles
+        const auto pp = closestPointInTriangle( Vector3d( p1 ), Vector3d( ps[0] ), Vector3d( ps[1] ), Vector3d( ps[2] ) );
+        if ( pp.second.a + pp.second.b > 0.5 )
             return false;
     }
     return true;

@@ -349,7 +349,8 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
                 {
                     Vector3f a, b, c;
                     mesh->getTriPoints( res.face, a, b, c );
-                    res.point = closestPointInTriangle( res.point, a, b, c ).first;
+                    // in double-precision, because float is not enough for thin triangles
+                    res.point = Vector3f( closestPointInTriangle( Vector3d( res.point ), Vector3d( a ), Vector3d( b ), Vector3d( c ) ).first );
                 }
             }
         }

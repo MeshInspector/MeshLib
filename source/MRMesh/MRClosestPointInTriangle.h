@@ -21,7 +21,6 @@
 #include "MRPch/MRBindingMacros.h"
 
 #include <cassert>
-#include <type_traits>
 
 namespace MR
 {
@@ -30,13 +29,6 @@ namespace MR
 template <typename T>
 MR_FORCE_INLINE std::pair<Vector3<T>, TriPoint<T>> closestPointInTriangle( const Vector3<T>& p, const Vector3<T>& a, const Vector3<T>& b, const Vector3<T>& c )
 {
-    if constexpr ( std::is_same_v<T, float> )
-    {
-        // float is not enough: even a slightly thin triangle can give a point far from the closest one
-        const auto [projD, baryD] = closestPointInTriangle( Vector3d( p ), Vector3d( a ), Vector3d( b ), Vector3d( c ) );
-        return { Vector3f( projD ), TriPointf( baryD ) };
-    }
-
     // https://stackoverflow.com/a/74395029/7325599
     const Vector3<T> ab = b - a;
     const Vector3<T> ac = c - a;

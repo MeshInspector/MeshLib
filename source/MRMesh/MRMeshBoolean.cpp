@@ -189,35 +189,40 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 {
     auto box = Box3d( inMesh.computeBoundingBox() );
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
-    Mesh mesh = inMesh;
+    std::optional<Mesh> fixedMesh;
+    const Mesh* srcMesh = &inMesh; // or fixedMesh, if any fix is needed
 
     // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
     // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
-    const auto numFaces = mesh.topology.numValidFaces();
-    for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
-        while ( mesh.topology.hasVert( v ) && mesh.topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
-        {
-            const auto ep = eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
-            if ( !ep )
-                return unexpected( "Self-Boolean: the mesh has a face that is not a triangle" );
-            v = mesh.topology.isOrgInnerAndHasDegree( ep, 2 ) ? mesh.topology.org( ep ) : mesh.topology.dest( ep );
-        }
-    if ( mesh.topology.numValidFaces() != numFaces )
-        mesh.invalidateCaches(); // the search tree of the input
+    if ( const auto tips = findInnerVertsOfDegree( inMesh.topology, 2 ); tips.any() )
+    {
+        srcMesh = &fixedMesh.emplace( inMesh );
+        fixedMesh->invalidateCaches(); // the search tree copied with the input has the triangles eliminated below
+        auto& topology = fixedMesh->topology;
+        for ( auto v : tips )
+            while ( topology.hasVert( v ) && topology.isVertInnerAndHasDegree( v, 2 ) )
+            {
+                const auto ep = eliminateDoubleTris( topology, topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
+                if ( !ep )
+                    return unexpected( "Self-Boolean: the mesh has a face that is not a triangle" );
+                v = topology.isOrgInnerAndHasDegree( ep, 2 ) ? topology.org( ep ) : topology.dest( ep );
+            }
+    }
 
-    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours
-    // cross there: all but one edge of every multiple edge are split, and the cut sorts by the triangles of the split mesh, kept in a copy
+    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours cross there
     FaceHashMap split2Old;
-    const auto multipleEdges = findMultipleEdges( mesh.topology ).value();
-    fixMultipleEdges( mesh, multipleEdges, outNew2Old ? &split2Old : nullptr );
-    std::optional<Mesh> splitMesh;
+    const auto multipleEdges = findMultipleEdges( srcMesh->topology ).value();
     if ( !multipleEdges.empty() )
-        splitMesh = mesh;
+    {
+        if ( !fixedMesh )
+            srcMesh = &fixedMesh.emplace( inMesh );
+        fixMultipleEdges( *fixedMesh, multipleEdges, outNew2Old ? &split2Old : nullptr );
+    }
 
     // find and order intersections
-    auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
-    auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
+    auto intersections = findSelfCollidingEdgeTrisPrecise( *srcMesh, converters.toInt );
+    auto contours = orderSelfIntersectionContours( srcMesh->topology, intersections );
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
     // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
@@ -233,7 +238,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     }
 #endif
 
-    auto intContours = getOneMeshSelfIntersectionContours( mesh, contours, converters );
+    auto intContours = getOneMeshSelfIntersectionContours( *srcMesh, contours, converters );
     // what the pairs below do with the contours: the first contour of a pair is closed through the vertices sv and fv and followed by
     // the second one, which is dropped then; or both contours of a pair are dropped
     struct PairChange
@@ -265,21 +270,18 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 
         // close the contour through the third vertices of the faces where it starts and ends (a fold at a vertex shared by both sheets);
         // a contour that runs out to the mesh boundary has no such face, TODO: support this case
-        if ( !mesh.topology.right( cf.front().edge ) || !mesh.topology.left( cf.back().edge ) )
+        if ( !srcMesh->topology.right( cf.front().edge ) || !srcMesh->topology.left( cf.back().edge ) )
         {
             clearPair();
             return;
         }
 
-        auto prev = mesh.topology.prev( cf.front().edge );
-        auto next = mesh.topology.next( cf.back().edge );
-        auto svId = mesh.topology.dest( prev );
-        auto fvId = mesh.topology.dest( next );
+        auto prev = srcMesh->topology.prev( cf.front().edge );
+        auto next = srcMesh->topology.next( cf.back().edge );
+        auto svId = srcMesh->topology.dest( prev );
+        auto fvId = srcMesh->topology.dest( next );
 
-        auto triFVerts = mesh.topology.getTriVerts( cf.front().tri() );
-        auto triBVerts = mesh.topology.getTriVerts( cf.back().tri() );
-        if ( !( svId == triFVerts[0] || svId == triFVerts[1] || svId == triFVerts[2] ) ||
-            !( fvId == triBVerts[0] || fvId == triBVerts[1] || fvId == triBVerts[2] ) )
+        if ( !srcMesh->topology.isTriVert( cf.front().tri(), svId ) || !srcMesh->topology.isTriVert( cf.back().tri(), fvId ) )
         {
             // complex disjointed contour, TODO: support this case
             clearPair();
@@ -310,11 +312,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             const auto& ch = changes[j];
             if ( ch.second >= 0 )
             {
-                out.emplace_back( ch.sv, mesh.points[ch.sv] );
+                out.emplace_back( ch.sv, srcMesh->points[ch.sv] );
                 append( intContours[j] );
-                out.emplace_back( ch.fv, mesh.points[ch.fv] );
+                out.emplace_back( ch.fv, srcMesh->points[ch.fv] );
                 append( intContours[ch.second] );
-                out.emplace_back( ch.sv, mesh.points[ch.sv] );
+                out.emplace_back( ch.sv, srcMesh->points[ch.sv] );
             }
             else if ( !ch.dropped )
                 append( intContours[j] );
@@ -326,8 +328,17 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         intContours = std::move( changed );
     }
 
+    Mesh mesh;
+    reserveForCut( mesh, *srcMesh, intContours );
+    // also the room for cutAlongEdges below: an edge per intersection, and an eighth more for the edges split where contours cross
+    const auto expectedCutEdges = intContours.intersections.size() * 9 / 8;
+    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * expectedCutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertCapacity() + expectedCutEdges );
+    mesh.points.reserve( mesh.points.capacity() + expectedCutEdges );
+    mesh = *srcMesh;
+
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices
-    const SortIntersectionsData sortData{ splitMesh ? *splitMesh : inMesh, contours, converters.toInt, nullptr, 0, false };
+    const SortIntersectionsData sortData{ *srcMesh, contours, converters.toInt, nullptr, 0, false };
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;

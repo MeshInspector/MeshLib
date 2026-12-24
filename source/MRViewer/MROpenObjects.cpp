@@ -155,44 +155,39 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
     std::atomic<int> completed{ 0 };
     std::atomic<bool> loadingCanceled{ false };
     const auto targetUnit = UnitSettings::getActualModelLengthUnit();
+    // without TBB workers (e.g. on one core) all tasks are executed by this thread in group.wait()
+    const bool hasWorkers = tbb::this_task_arena::max_concurrency() > 1 && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1;
 
-    const auto startTasks = [&]
+    for ( auto& nodeAndRes : nodes )
     {
-        for ( auto& nodeAndRes : nodes )
+        group.run( [&nodeAndRes, &completed, &loadingCanceled, &cb, targetUnit, hasWorkers]
         {
-            group.run( [&nodeAndRes, &completed, &loadingCanceled, targetUnit]
+            if ( loadingCanceled.load( std::memory_order_relaxed ) )
+                return;
+            if ( !nodeAndRes.node.dicomFolder )
             {
-                if ( loadingCanceled.load( std::memory_order_relaxed ) )
-                    return;
-                if ( !nodeAndRes.node.dicomFolder )
-                {
-                    nodeAndRes.result = loadObjectFromFile( nodeAndRes.node.path, nodeAndRes.cb );
-                }
-                #if !defined( MESHLIB_NO_VOXELS ) && !defined( MRVOXELS_NO_DICOM )
+                nodeAndRes.result = loadObjectFromFile( nodeAndRes.node.path, nodeAndRes.cb );
+            }
+            #if !defined( MESHLIB_NO_VOXELS ) && !defined( MRVOXELS_NO_DICOM )
+            else
+            {
+                if ( !nodeAndRes.node.dicomStatus )
+                    nodeAndRes.result = loadObjResultType( unexpected( fmt::format( "Unsupported DICOM folder: {}", nodeAndRes.node.dicomStatus.reason ) ) );
                 else
-                {
-                    if ( !nodeAndRes.node.dicomStatus )
-                        nodeAndRes.result = loadObjResultType( unexpected( fmt::format( "Unsupported DICOM folder: {}", nodeAndRes.node.dicomStatus.reason ) ) );
-                    else
-                        nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
-                }
-                #endif
-                if ( auto& res = nodeAndRes.result )
-                    if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
-                        for ( auto& obj : res->objs )
-                            obj->changeLengthUnits( s );
-                completed += 1;
-            } );
-        }
-    };
-#ifdef __EMSCRIPTEN__
-    startTasks(); // with all threads of the pool taken, a new thread starts only after the main thread returns to the browser
-#else
-    // TBB may have no worker threads (e.g. on one core), so another thread executes the tasks, while this one reports the progress
-    auto loading = std::async( std::launch::async, [&] { startTasks(); group.wait(); } );
-#endif
+                    nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
+            }
+            #endif
+            if ( auto& res = nodeAndRes.result )
+                if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
+                    for ( auto& obj : res->objs )
+                        obj->changeLengthUnits( s );
+            completed += 1;
+            if ( !hasWorkers && !cb() )
+                loadingCanceled = true;
+        } );
+    }
 #if !defined( __EMSCRIPTEN__ ) || defined( __EMSCRIPTEN_PTHREADS__ )
-    while ( !loadingCanceled && completed < nodes.size() )
+    while ( hasWorkers && !loadingCanceled && completed < nodes.size() )
     {
         std::this_thread::sleep_for( std::chrono::milliseconds ( 200 ) );
         loadingCanceled = !cb();
@@ -204,11 +199,7 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
         }
     }
 #endif
-#ifdef __EMSCRIPTEN__
     group.wait();
-#else
-    loading.get();
-#endif
 
     if ( loadingCanceled )
         return unexpected( getCancelMessage( folder ) );

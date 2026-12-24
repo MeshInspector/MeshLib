@@ -558,12 +558,11 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         const FaceId lTri = lt.face;
         const FaceId rTri = rt.face;
 
-        // the triangles with two shared vertices (connected by a shared edge or by multiple edges) can meet only along the segment between them,
-        // so they are skipped
         int sameVerts = 0; // bit 3 * i + j is set if vertex i of the first triangle is vertex j of the second one; no branches here for speed
         for ( int i = 0; i < 3; ++i )
             for ( int j = 0; j < 3; ++j )
                 sameVerts |= int( lt.verts[i] == rt.verts[j] ) << ( 3 * i + j );
+        // the triangles with two shared vertices (connected by a shared edge or by multiple edges) can meet only along the segment between them
         if ( sameVerts & ( sameVerts - 1 ) ) // two or more bits
             return;
         std::pair<int, int> sharedVerts{ -1, -1 };
@@ -571,15 +570,15 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         {
             const int bit = std::countr_zero( unsigned( sameVerts ) );
             sharedVerts = { bit / 3, bit % 3 };
-            // such neighbors are usually most of the pairs, and they cross only if the edge opposite to the shared vertex in one of them crosses the other one
-            auto oppositeEdgeNear = [&] ( const AABBTree::LeafTri & tri, int sharedVert, int otherSlot )
+            // the boxes of triangles with one shared vertex always intersect, but only the edges opposite to it can cross the other triangle
+            auto oppositeEdgeMayCross = [&] ( const AABBTree::LeafTri & tri, int sharedVert, int otherSlot )
             {
                 Box3f edgeBox;
                 for ( int k = 1; k < 3; ++k )
                     edgeBox.include( mp.mesh.points[tri.verts[( sharedVert + k ) % 3]].transformed( rigidB2A ) );
                 return preciseBoxesIntersect( edgeBox, rigidB2A ? xfLeafBoxes[otherSlot] : tree.leafBox( otherSlot ), conv, minGap );
             };
-            if ( !oppositeEdgeNear( lt, sharedVerts.first, ri ) && !oppositeEdgeNear( rt, sharedVerts.second, li ) )
+            if ( !oppositeEdgeMayCross( lt, sharedVerts.first, ri ) && !oppositeEdgeMayCross( rt, sharedVerts.second, li ) )
                 return;
         }
 

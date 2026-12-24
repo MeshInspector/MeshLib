@@ -96,11 +96,15 @@ jobs:
   pip-test-windows:
     needs: setup
     timeout-minutes: 20
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        runner: [windows-latest]
         py-version: ["3.8", "3.9", "3.10", "3.11"]
+        include:
+          - runner: windows-11-vs2026-arm
+            py-version: "3.11"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -128,11 +132,16 @@ jobs:
   pip-test-macos:
     needs: setup
     timeout-minutes: 20
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        runner: [macos-15-intel]
         py-version: ["3.9", "3.10", "3.11"]
+        include:
+          # arm64
+          - runner: macos-15
+            py-version: "3.11"
     steps:
       - name: Checkout
         uses: actions/checkout@v7

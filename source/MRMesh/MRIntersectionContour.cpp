@@ -7,8 +7,9 @@
 #include "MRAffineXf3.h"
 #include "MRParallelFor.h"
 #include "MRphmap.h"
+#include "MRFaceFace.h"
 #include "MRPch/MRSuppressWarning.h"
-#include <optional>
+#include <atomic>
 
 namespace MR
 {
@@ -43,242 +44,132 @@ bool isClosedContourTrivial( const MeshTopology& topology, const OneMeshContourV
     return !fillRes.test( topology.right( boundary.front().front() ) );
 }
 
-// store data about connected intersections
-// indexed flat: if edgeAtriB then index = index in edgeAtriB vector
-//                  otherwise      index - (edgeAtriB vector).size() = index in edgeBtriA vector
-struct NeighborLinks
+// a contour can pass intersection i in two directions: 2i is from the right triangle of the intersected edge to the left one, and 2i + 1 is back;
+// returns the element of the contour that passes in given direction
+VarEdgeTri getDirected( const Vector<VarEdgeTri>& intersections, int dir )
 {
-    int prev{ -1 };
-    int next{ -1 };
+    const auto& x = intersections[dir / 2];
+    return dir % 2 == 0 ? VarEdgeTri( true, x.edge, x.tri() ) : VarEdgeTri( false, x.edge.sym(), x.tri() );
+}
+
+struct FaceFaceHash
+{
+    size_t operator()( const FaceFace& t ) const { return 17 * size_t( t.aFace ) + 23 * size_t( t.bFace ); }
 };
 
-using NeighborLinksList = Vector<NeighborLinks>;
-
-struct EdgeTriHash
-{
-    size_t operator()( const EdgeTri& vet ) const
-    {
-        return 17 * size_t( vet.edge.undirected() >> 2 ) + 23 * size_t( vet.tri >> 2 );
-    }
-};
-
-using VariableEdgeTri2Index = std::pair<VarEdgeTri, int>;
-
-class EdgeTri2IndexMap
-{
-public:
-    EdgeTri2IndexMap( const Vector<VarEdgeTri>& intersections );
-
-    const int* findIndex( const VarEdgeTri& item ) const;
-
-private:
-    static int bucket_( const VarEdgeTri& x )
-    {
-        return ( x.isEdgeATriB() << 4 ) |
-               ( ( x.edge.undirected() & 3 ) << 2 ) |
-               ( x.tri() & 3 );
-    };
-
-    using HashMapType = HashMap<EdgeTri, int, EdgeTriHash>;
-    constexpr static inline int NumBuckets = 32;
-    HashMapType hmaps_[NumBuckets];
-};
-
-EdgeTri2IndexMap::EdgeTri2IndexMap( const Vector<VarEdgeTri>& intersections )
+// returns the next direction in the contour for every direction, or -1 if the contour ends there;
+// the opposite directions are the same contours passed back: if next[a] == b then next[b ^ 1] == ( a ^ 1 )
+Vector<int> findNextDirections( const MeshTopology& topologyA, const MeshTopology& topologyB, const Vector<VarEdgeTri>& intersections, bool oneMesh )
 {
     MR_TIMER;
-    int counts[NumBuckets] = {};
-
-    for ( const auto & x : intersections )
-        ++counts[bucket_( x )];
-
-    ParallelFor( 0, NumBuckets, [&]( int ib )
+    // neighbors in a contour are the ends of the segment where two triangles cross: here are these two triangles in front of every direction
+    Vector<FaceFace> tris( 2 * intersections.size() );
+    ParallelFor( intersections, [&] ( size_t i )
     {
-        HashMapType hmap;
-        hmap.reserve( counts[ib] );
-        for ( int i = 0; i < intersections.size(); ++i )
-            if ( bucket_( intersections[i] ) == ib )
-                hmap[intersections[i].edgeTri()] = i;
-        hmaps_[ib] = std::move( hmap );
+        const auto& x = intersections[i];
+        const auto& topology = x.isEdgeATriB() ? topologyA : topologyB;
+        for ( int k = 0; k < 2; ++k )
+            if ( const auto f = topology.left( k == 0 ? x.edge : x.edge.sym() ) )
+                tris[2 * i + k] = ( oneMesh ? f < x.tri() : x.isEdgeATriB() ) ? FaceFace( f, x.tri() ) : FaceFace( x.tri(), f );
     } );
-}
 
-const int* EdgeTri2IndexMap::findIndex( const VarEdgeTri& item ) const
-{
-    auto& itemSet = hmaps_[bucket_( item )];
-    auto it = itemSet.find( item.edgeTri() );
-    if ( it == itemSet.end() )
-        return {};
-    return &it->second;
-}
-
-struct AccumulativeSet
-{
-    AccumulativeSet( const MeshTopology& topologyA, const MeshTopology& topologyB,
-        const Vector<VarEdgeTri>& intersections );
-
-    const MeshTopology& topologyA;
-    const MeshTopology& topologyB;
-
-    NeighborLinksList nList; // flat indices of prev/next elements in the contour
-
-    EdgeTri2IndexMap edgeTri2IndexMap; // map to flat index in nList
-
-    const MeshTopology& topologyByEdge( bool edgesATriB )
+    Vector<int> next( tris.size(), -1 );
+    std::atomic<bool> ok{ true };
+    constexpr unsigned NumBuckets = 16;
+    ParallelFor( 0u, NumBuckets, [&] ( unsigned ib )
     {
-        return edgesATriB ? topologyA : topologyB;
-    }
-
-    const MeshTopology& topologyByTri( bool edgesATriB )
-    {
-        return topologyByEdge( !edgesATriB );
-    }
-};
-
-AccumulativeSet::AccumulativeSet( const MeshTopology& topologyA, const MeshTopology& topologyB,
-    const Vector<VarEdgeTri>& intersections )
-    : topologyA( topologyA ), topologyB( topologyB ), edgeTri2IndexMap( intersections )
-{
-}
-
-inline VarEdgeTri orientBtoA( const VarEdgeTri& curr )
-{
-    VarEdgeTri res = curr;
-    if ( !curr.isEdgeATriB() )
-        res.edge = res.edge.sym();
-    return res;
-}
-
-std::optional<VariableEdgeTri2Index> findNext( AccumulativeSet& accumulativeSet, const VarEdgeTri& curr )
-{
-    auto currB2Aedge = curr.isEdgeATriB() ? curr.edge : curr.edge.sym();
-    const auto& edgeTopology = accumulativeSet.topologyByEdge( curr.isEdgeATriB() );
-    const auto& triTopology = accumulativeSet.topologyByTri( curr.isEdgeATriB() );
-    auto leftTri = edgeTopology.left( currB2Aedge );
-    auto leftEdge = triTopology.edgePerFace()[curr.tri()];
-
-    assert( curr.edge );
-
-    if ( leftTri.valid() )
-    {
-        VarEdgeTri variants[5] =
+        HashMap<FaceFace, int, FaceFaceHash> found; // the first direction found with two triangles in front, or its ~ if not along
+        found.reserve( intersections.size() / NumBuckets );
+        for ( int dir = 0; dir < tris.size(); ++dir )
         {
-            { curr.isEdgeATriB(), edgeTopology.next( currB2Aedge ), curr.tri() },
-            { curr.isEdgeATriB(), edgeTopology.prev( currB2Aedge.sym() ), curr.tri() },
-
-            { !curr.isEdgeATriB(), leftEdge, leftTri },
-            { !curr.isEdgeATriB(), triTopology.next( leftEdge ), leftTri },
-            { !curr.isEdgeATriB(), triTopology.prev( leftEdge.sym() ), leftTri }
-        };
-
-        for ( const auto& v : variants )
-        {
-            if ( !v.edge.valid() )
+            const auto& t = tris[dir];
+            // the ids of triangles crossing in similar meshes are close, and the low bits of both would give uneven buckets
+            if ( ( unsigned( t.aFace ) + 2 * unsigned( t.bFace ) ) % NumBuckets != ib || !t.aFace )
                 continue;
-            if ( auto pIndex = accumulativeSet.edgeTri2IndexMap.findIndex( v ) )
-                return VariableEdgeTri2Index{ v, *pIndex };
+            // whether the contour goes along cross( normal of aFace, normal of bFace ): it does from one end of the segment, and not from the other
+            const auto& x = intersections[dir / 2];
+            const bool along = ( oneMesh ? t.bFace == x.tri() : x.isEdgeATriB() ) == ( dir % 2 == 0 );
+            const auto [it, first] = found.insert( { t, along ? dir : ~dir } );
+            if ( first )
+                continue;
+            const int other = along ? ~it->second : it->second;
+            if ( other < 0 || next[other] >= 0 )
+            {
+                ok = false;
+                return;
+            }
+            next[dir] = other ^ 1;
+            next[other] = dir ^ 1;
         }
-    }
-    return {};
-}
-
-void parallelPrepareLinkedLists( const Vector<VarEdgeTri>& intersections, AccumulativeSet& accumulativeSet )
-{
-    MR_TIMER;
-    const auto sz = (int)intersections.size();
-    accumulativeSet.nList.resize( sz );
-    ParallelFor( 0, sz, [&] ( int i )
-    {
-        const VarEdgeTri& curr = intersections[i];
-        auto next = findNext( accumulativeSet, curr );
-        if ( !next )
-            return;
-        auto& currItem = accumulativeSet.nList[i];
-        auto& nextItem = accumulativeSet.nList[next->second];
-        currItem.next = next->second;
-        nextItem.prev = i;
     } );
+    assert( ok );
+    if ( !ok )
+        next.clear();
+    return next;
 }
 
 struct ContourInfo
 {
-    size_t startIndex;
-    size_t size;
+    int start; // direction
+    int size;
 };
 
-Vector<ContourInfo> calcContoursInfo( const AccumulativeSet& accumulativeSet )
+Vector<ContourInfo> calcContoursInfo( const Vector<int>& next, const Vector<VarEdgeTri>& intersections )
 {
     MR_TIMER;
-    BitSet queuedRecords( accumulativeSet.nList.size(), true );
+    BitSet queued( next.size() / 2, true );
     Vector<ContourInfo> contInfos; // use it to preallocate contours and fill them in parallel then
-    for ( auto s : queuedRecords )
+    for ( auto i : queued )
     {
-        auto& currInfo = contInfos.emplace_back();
-
-        currInfo.startIndex = s;
-        ++currInfo.size;
-        bool closed = true;
-        for ( auto nextIndex = currInfo.startIndex;; )
+        const int start = int( 2 * i ) + !intersections[i].isEdgeATriB();
+        contInfos.push_back( { start, 1 } );
+        auto& info = contInfos.back();
+        queued.reset( i );
+        int dir = next[start];
+        for ( ; dir >= 0 && dir != start; dir = next[dir] )
         {
-            queuedRecords.reset( nextIndex );
-
-            auto next = accumulativeSet.nList[nextIndex].next;
-            if ( next == -1 )
-            {
-                closed = false;
-                break;
-            }
-            // a record that this contour or an earlier one has taken: two records have the same next one, and the walk would never return
-            // to its start; only the inconsistent intersections of a face that is not a triangle give that (the search for collisions
-            // takes it as the triangle of its first three vertices), and no contours are returned then
-            if ( next != int( currInfo.startIndex ) && !queuedRecords.test( next ) )
-            {
-                assert( false );
-                return {};
-            }
-            ++currInfo.size;
-            nextIndex = next;
-            if ( nextIndex == currInfo.startIndex )
-                break;
+            queued.reset( dir / 2 );
+            ++info.size;
         }
-
-        if ( !closed )
+        if ( dir == start )
         {
-            for ( ;; )
-            {
-                const auto prev = accumulativeSet.nList[currInfo.startIndex].prev;
-                if ( prev == -1 )
-                    break;
-                ++currInfo.size;
-                currInfo.startIndex = prev;
-                queuedRecords.reset( currInfo.startIndex );
-            }
+            ++info.size; // the first element is repeated in the end of a closed contour
+            continue;
+        }
+        for ( dir = next[start ^ 1]; dir >= 0; dir = next[dir] )
+        {
+            queued.reset( dir / 2 );
+            ++info.size;
+            info.start = dir ^ 1;
         }
     }
     return contInfos;
 }
 
-ContinuousContours orderIntersectionContoursUsingAccumulativeSet( const AccumulativeSet& accumulativeSet, const Vector<VarEdgeTri>& intersections )
+// if oneMesh, then every contour is followed in the result by the same one passed back
+ContinuousContours orderContours( const MeshTopology& topologyA, const MeshTopology& topologyB, const Vector<VarEdgeTri>& intersections, bool oneMesh )
 {
-    MR_TIMER;
-    const auto contInfos = calcContoursInfo( accumulativeSet );
+    const auto next = findNextDirections( topologyA, topologyB, intersections, oneMesh );
+    const auto contInfos = calcContoursInfo( next, intersections );
 
-    ContinuousContours res( contInfos.size() );
-    ParallelFor( res, [&] ( size_t i )
+    const int step = oneMesh ? 2 : 1;
+    ContinuousContours res( step * contInfos.size() );
+    ParallelFor( contInfos, [&] ( size_t i )
     {
-        const auto sz = contInfos[i].size;
-        ContinuousContour resI;
-        resI.reserve( sz );
-        size_t index = contInfos[i].startIndex;
-        for ( int j = 0; j < sz; ++j )
+        const auto [start, size] = contInfos[i];
+        ContinuousContour contour;
+        contour.reserve( size );
+        for ( int dir = start; contour.size() < size; dir = next[dir] )
+            contour.push_back( getDirected( intersections, dir ) );
+        if ( oneMesh )
         {
-            const auto& curr = intersections[index];
-            resI.push_back( orientBtoA( curr ) );
-            index = accumulativeSet.nList[index].next;
+            auto& back = res[2 * i + 1];
+            back.reserve( size );
+            for ( int j = size - 1; j >= 0; --j )
+                back.emplace_back( !contour[j].isEdgeATriB(), contour[j].edge.sym(), contour[j].tri() );
         }
-        res[i] = std::move( resI );
+        res[step * i] = std::move( contour );
     } );
-
     return res;
 }
 
@@ -288,23 +179,16 @@ ContinuousContours orderSelfIntersectionContours( const MeshTopology& topology, 
 {
     MR_TIMER;
     Vector<VarEdgeTri> vars;
-    vars.reserve( intersections.size() * 2 );
+    vars.reserve( intersections.size() );
     for ( const auto & x : intersections )
-    {
         vars.emplace_back( true, x );
-        vars.emplace_back( false, x );
-    }
-    AccumulativeSet accumulativeSet{ topology, topology, vars };
-    parallelPrepareLinkedLists( vars, accumulativeSet );
-    return orderIntersectionContoursUsingAccumulativeSet( accumulativeSet, vars );
+    return orderContours( topology, topology, vars, true );
 }
 
 ContinuousContours orderIntersectionContours( const MeshTopology& topologyA, const MeshTopology& topologyB, const PreciseCollisionResult& intersections )
 {
     MR_TIMER;
-    AccumulativeSet accumulativeSet{ topologyA, topologyB, intersections };
-    parallelPrepareLinkedLists( intersections, accumulativeSet );
-    return orderIntersectionContoursUsingAccumulativeSet( accumulativeSet, intersections );
+    return orderContours( topologyA, topologyB, intersections, false );
 }
 
 Contours3f extractIntersectionContours( const Mesh& meshA, const Mesh& meshB, const ContinuousContours& orientedContours,

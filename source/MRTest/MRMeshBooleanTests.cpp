@@ -1062,6 +1062,63 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
     EXPECT_GT( checkSelfCrossings( mesh ), 50 );
 }
 
+// the contours of a crumpled mesh with holes: every intersection is in one even contour, and passed back in the next odd one;
+// neighbors in a contour are intersections of the same two triangles, and a contour ends only on a hole or in a common vertex of two triangles
+TEST( MRMesh, OrderSelfIntersectionContours )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 3000 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.08f, 0.08f );
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x += shift( gen );
+    FaceBitSet del( mesh.topology.faceSize() );
+    for ( auto f = 0_f; f < mesh.topology.faceSize(); f += 50 )
+        del.set( f );
+    mesh.deleteFaces( del );
+    const auto& topology = mesh.topology;
+
+    const auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, getVectorConverters( mesh ).toInt );
+    const auto contours = orderSelfIntersectionContours( topology, intersections );
+    ASSERT_EQ( contours.size() % 2, 0 );
+    auto ahead = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.left( x.edge ), x.tri() } ); };
+    auto behind = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.right( x.edge ), x.tri() } ); };
+    auto canEnd = [&]( const std::pair<FaceId, FaceId> & fs )
+    {
+        if ( !fs.first )
+            return true;
+        const auto vs = topology.getTriVerts( fs.first );
+        return std::any_of( vs.begin(), vs.end(), [&]( VertId v ) { return topology.isTriVert( fs.second, v ); } );
+    };
+    std::vector<std::pair<UndirectedEdgeId, FaceId>> ordered, expected;
+    int numOpen = 0, numClosed = 0;
+    for ( size_t i = 0; i < contours.size(); i += 2 )
+    {
+        const auto & c = contours[i];
+        const auto & back = contours[i + 1];
+        ASSERT_EQ( c.size(), back.size() );
+        for ( size_t j = 0; j < c.size(); ++j )
+        {
+            EXPECT_EQ( back[c.size() - 1 - j], VarEdgeTri( !c[j].isEdgeATriB(), c[j].edge.sym(), c[j].tri() ) );
+            if ( j > 0 )
+            {
+                EXPECT_EQ( ahead( c[j - 1] ), behind( c[j] ) );
+            }
+            if ( j > 0 || !isClosed( c ) )
+                ordered.emplace_back( c[j].edge.undirected(), c[j].tri() );
+        }
+        ++( isClosed( c ) ? numClosed : numOpen );
+        EXPECT_TRUE( isClosed( c ) || ( canEnd( behind( c.front() ) ) && canEnd( ahead( c.back() ) ) ) );
+    }
+    EXPECT_GT( numOpen, 10 );
+    EXPECT_GT( numClosed, 10 );
+    for ( const auto & x : intersections )
+        expected.emplace_back( x.edge.undirected(), x.tri );
+    std::sort( ordered.begin(), ordered.end() );
+    std::sort( expected.begin(), expected.end() );
+    EXPECT_EQ( ordered, expected );
+}
+
 // two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested
 // as the triangle of its first three vertices): the contour that enters the first triangle from the second one goes on between
 // the intersections of two of its edges, which follow each other in a loop without the start of the contour;

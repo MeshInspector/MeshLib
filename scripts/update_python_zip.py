@@ -16,6 +16,7 @@ python3XY.dll; the repository no longer stores it.
 """
 import argparse
 import hashlib
+import http.client
 import io
 import os
 import re
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -33,9 +35,21 @@ EXCLUDE_DIRS = {'test', 'tests', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip'
 EXCLUDE_FILES = {'turtle.py'}
 
 
-def fetch(url):
-    with urllib.request.urlopen(url) as r:
-        return r.read()
+def fetch(url, attempts=6):
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:  # URLError, HTTPError and timeouts are OSError
+            code = getattr(e, 'code', None)
+            if attempt == attempts or (code and code != 429 and code < 500):
+                raise
+            delay = 5 * 2 ** (attempt - 1)
+            retry_after = e.headers.get('Retry-After', '') if code and e.headers else ''
+            if retry_after.isdecimal():
+                delay = min(max(delay, int(retry_after)), 120)
+            print(f'{url}: {e}; attempt {attempt} of {attempts}, retrying in {delay} s', file=sys.stderr, flush=True)
+            time.sleep(delay)
 
 
 def vcpkg_tag_from_config():

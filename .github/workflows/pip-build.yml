@@ -97,7 +97,6 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
-      version_tag:  ${{ github.event.release.tag_name || steps.get-latest-tag.outputs.tag }}
       build-matrix: ${{ steps.build-matrix.outputs.matrix }}
       test-matrix:  ${{ steps.test-matrix.outputs.matrix }}
       publish_prod:  ${{ github.event_name == 'release' || inputs.publish == 'publish-prod' }}

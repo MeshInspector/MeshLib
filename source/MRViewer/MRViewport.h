@@ -645,9 +645,9 @@ private:
     // same as getBaseRenderParams, but for drawing relative to localOrigin_
     BaseRenderParams getLocalBaseRenderParams_( const Matrix4f& projM ) const
         { return { localViewM_, projM, id, toVec4<int>( viewportRect_ ) }; }
-    // returns the clipping plane relative to localOrigin_
+    // returns the clipping plane relative to localOrigin_, computed in double not to move the plane when localOrigin_ changes
     Plane3f getLocalClippingPlane_() const
-        { return { params_.clippingPlane.n, params_.clippingPlane.d - dot( params_.clippingPlane.n, localOrigin_ ) }; }
+        { return { params_.clippingPlane.n, float( -Plane3d( params_.clippingPlane ).distance( Vector3d( localOrigin_ ) ) ) }; }
     // converts the point from viewport space to the space of the object with given transformation to world space
     Vector3f unprojectToObjectSpace_( const Vector3f& viewportPoint, const AffineXf3f& objectToWorldXf ) const;
 

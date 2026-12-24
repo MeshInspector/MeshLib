@@ -2187,8 +2187,8 @@ TEST( MRMesh, SelfBooleanInParallel )
     const auto& [a, b] = results;
     EXPECT_TRUE( a.topology.checkValidity() );
     EXPECT_EQ( a.topology.findNumHoles(), 0 );
-    EXPECT_TRUE( a == b );
-    EXPECT_TRUE( a.points == b.points ); // also of the vertices that the stitches deleted
+    EXPECT_TRUE( a.topology == b.topology );
+    EXPECT_TRUE( a.points == b.points );
     EXPECT_TRUE( a.topology.edgePerFace() == b.topology.edgePerFace() && a.topology.edgePerVertex() == b.topology.edgePerVertex() );
     EXPECT_TRUE( new2Old[0] == new2Old[1] );
 }

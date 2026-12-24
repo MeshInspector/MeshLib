@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ["x86_64", "aarch64"]
-        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:44"]
+        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:37", "fedora:44"]
         include:
           - platform: "x86_64"
             runner: ubuntu-latest
@@ -63,6 +63,9 @@ jobs:
           - os: "rockylinux:9"
             py-version: "3.9"
             py-cmd: "python3.9"
+          - os: "fedora:37"
+            py-version: "3.11"
+            py-cmd: "python3.11"
           - os: "fedora:44"
             py-version: "3.15"
             py-cmd: "python3.15"
@@ -76,8 +79,8 @@ jobs:
         if: ${{ matrix.os == 'ubuntu:20.04' || matrix.os == 'ubuntu:22.04' }}
         run: apt -y update && apt -y upgrade && apt -y install curl libssl-dev python3-pip
 
-      - name: Rocky Linux 9 system setup
-        if: ${{ matrix.os == 'rockylinux:9' }}
+      - name: Fedora 37 / Rocky Linux 9 system setup
+        if: ${{ matrix.os == 'fedora:37' || matrix.os == 'rockylinux:9' }}
         run: dnf -y install python3 python3-pip
 
       - name: Fedora 44 system setup

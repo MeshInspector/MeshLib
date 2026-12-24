@@ -1362,7 +1362,7 @@ struct EdgeCut
     EdgeData data;
     EdgeId baseEdge;
     EdgeId e0; // the first piece (at the origin of the edge), the next ones are the following edges from makeEdges, the last one is baseEdge
-    FaceId oldLeft, oldRight; // the faces removed by this cut, and once it is finished, only the ones that no contour enters
+    FaceId oldLeft, oldRight; // the faces removed by this cut; finishCutOneEdge clears the ones that a path edge enters from this edge
 };
 
 // removes the faces of the edge, detaches it from its origin and makes its other pieces
@@ -1429,7 +1429,7 @@ void cutEdgesIntoPieces( Mesh& mesh, PreCutResult& preRes, const OneMeshContours
         for ( auto& cut : cuts )
             finishCutOneEdge( mesh.topology, cut, contours );
 
-    // the faces that no contour enters are filled after all edges are cut: if another side of such a face is cut too,
+    // the faces that no contour enters from their first cut side are filled after all edges are cut: if another side of such a face is cut too,
     // a fill at the cut of the first side would give the cut of the other one a new face as the old one
     for ( const auto& cut : cuts )
     {

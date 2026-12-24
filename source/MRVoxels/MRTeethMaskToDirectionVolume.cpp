@@ -145,8 +145,8 @@ Expected<TeethMaskToDirectionVolumeConvertor::ProcessResult> TeethMaskToDirectio
                 p.vol.origin = box.min;
                 p.vol.voxelSize = voxelSize;
                 p.vol.dimensions = boxV.size();
-                p.dist.maxDistSq = 1;
-                p.dist.minDistSq = 0;
+                p.dist.maxDist = 1;
+                p.dist.minDist = 0;
                 p.projector = std::make_shared<PointsToMeshProjector>();
 
                 mesh.transform( xf );

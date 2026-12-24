@@ -161,6 +161,50 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
     EXPECT_GT( numChecked, 60000 );
 }
 
+// limiting signed distances must reject exactly the distances out of the range
+TEST( MRMesh, SignedDistanceLimits )
+{
+    const auto torus = makeTorus( 1.0f, 0.4f, 64, 32 );
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.6f, -0.6f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.1f );
+    params.vol.dimensions = Vector3i( 32, 32, 12 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist = {};
+        params.dist.signMode = signMode;
+        const auto all = meshToDistanceVolume( torus, params );
+        ASSERT_TRUE( all.has_value() );
+        const auto allFunc = meshToDistanceFunctionVolume( torus, params );
+        for ( auto [minDist, maxDist] : { std::pair( 0.1f, 0.2f ), std::pair( -0.2f, -0.1f ), std::pair( -0.05f, 0.15f ), std::pair( -0.15f, 0.05f ),
+            std::pair( -FLT_MAX, 0.1f ), std::pair( -0.1f, FLT_MAX ), std::pair( -FLT_MAX, -0.1f ), std::pair( 0.1f, FLT_MAX ) } )
+        {
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
+            const auto vol = meshToDistanceVolume( torus, params );
+            ASSERT_TRUE( vol.has_value() );
+            const auto func = meshToDistanceFunctionVolume( torus, params );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                const auto pos = indexer.toPos( i );
+                // the volume and the function can round voxel centers differently
+                for ( auto [d, v] : { std::pair( all->data[i], vol->data[i] ), std::pair( allFunc.data( pos ), func.data( pos ) ) } )
+                {
+                    const bool valid = d >= minDist && d <= maxDist;
+                    if ( valid )
+                        ++numValid;
+                    if ( valid ? v != d : !std::isnan( v ) )
+                        ++numDiff;
+                }
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_EQ( numValid > 0, signMode != SignDetectionMode::Unsigned || maxDist > 0 );
+        }
+    }
+}
+
 // links only if MRVoxels exports all three overloads
 TEST( MRMesh, PutSimpleVolumeInDenseGrid )
 {

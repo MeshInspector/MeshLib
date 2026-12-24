@@ -5,6 +5,7 @@
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRMeshPart.h"
 #include "MRMesh/MRPolyline.h"
+#include "MRMesh/MRSeparationPoint.h"
 
 #include <vector>
 

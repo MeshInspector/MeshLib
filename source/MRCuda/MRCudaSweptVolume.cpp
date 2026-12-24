@@ -11,7 +11,6 @@
 
 #include "MRMesh/MRAABBTreePolyline.h"
 #include "MRMesh/MRPolyline.h"
-#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRTimer.h"
 
 #include <variant>

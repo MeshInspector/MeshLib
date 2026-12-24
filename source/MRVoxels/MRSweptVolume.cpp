@@ -11,7 +11,6 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRPolyline2Intersect.h"
 #include "MRMesh/MRPolylineProject.h"
-#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRTimer.h"
 #include "MRMesh/MRTriMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"

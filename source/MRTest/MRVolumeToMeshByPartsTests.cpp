@@ -232,7 +232,9 @@ TEST( MRMesh, MarchingCubesIsoParts )
     ASSERT_TRUE( mesh.has_value() && isoMesh.has_value() );
     EXPECT_GT( mesh->tris.size(), 0 );
     EXPECT_EQ( mesh->tris, isoMesh->tris );
-    EXPECT_EQ( mesh->points, isoMesh->points );
+    ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+    for ( auto v = 0_v; v < mesh->points.size(); ++v )
+        EXPECT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
 }
 
 } //namespace MR

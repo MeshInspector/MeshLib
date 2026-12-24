@@ -210,6 +210,21 @@ TEST( MRMesh, triangleAnglesFromEdgeLengths )
     EXPECT_NEAR( tanSqOfHalfAngle( 5.f, 3.f, 4.f ), 1.f, 1e-6f );
 }
 
+// the points on the edge of a thin triangle are the closest to themselves
+TEST( MRMesh, closestPointInTriangleFloatPrecision )
+{
+    const Vector3f a;
+    const Vector3f b( 0.75f, 0.28f, 0.58f );
+    const Vector3f c = 0.4f * b + 1e-3f * Vector3f( 0.3f, -0.9f, 0.1f );
+    for ( int i = 0; i <= 100; ++i )
+    {
+        const Vector3f p = 0.01f * float( i ) * b;
+        const auto res = closestPointInTriangle( p, a, b, c );
+        EXPECT_LT( distance( res.first, p ), 1e-6f );
+        EXPECT_LT( distance( res.second.interpolate( a, b, c ), p ), 1e-6f );
+    }
+}
+
 TEST( MRMesh, closestPointInTriangle )
 {
     // this case previously failed assert in closestPointInTriangle#5 and produced negative barycentric coordinates

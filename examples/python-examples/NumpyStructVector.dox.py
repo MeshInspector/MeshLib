@@ -5,11 +5,12 @@ from meshlib import mrmeshnumpy, mrmeshpy
 
 
 def field_to_numpy(vector, offset, dtype, count=1):
-    """Copies the field at `offset` bytes of every structure in `vector`: `count` values of type `dtype`"""
-    buffer = (ctypes.c_byte * vector.element_type_byte_size * vector.size()).from_address(vector.data_pointer())
-    rows = np.asarray(buffer)  # the memory of the vector, one row of bytes per structure
-    field = rows[:, offset:offset + count * np.dtype(dtype).itemsize].copy().view(dtype)
-    return field if count > 1 else field.ravel()
+    """Returns the field at `offset` bytes of every structure in `vector`, `count` values of type `dtype`, without copying"""
+    size = vector.element_type_byte_size
+    buffer = (ctypes.c_byte * (size * vector.size())).from_address(vector.data_pointer())
+    buffer.vector = vector  # the array refers to the buffer, so the vector lives as long as the array
+    field = np.ndarray((vector.size(), count), dtype, buffer, offset, strides=(size, np.dtype(dtype).itemsize))
+    return field if count > 1 else field[:, 0]
 
 
 mesh = mrmeshpy.makeUVSphere()

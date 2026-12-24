@@ -483,9 +483,11 @@ TEST( MRMesh, SelfBooleanLoneContour )
     sphere.transform( AffineXf3f::translation( Vector3f( 1.f, -0.4f, 2.f ) ) );
     const double volume = mesh.volume() + sphere.volume();
     mesh.addMesh( sphere );
+    ASSERT_FALSE( mesh.getAABBTreeNotCreate() );
 
     FaceMap new2Old;
     const auto res = selfBoolean( mesh, &new2Old );
+    EXPECT_TRUE( mesh.getAABBTreeNotCreate() ); // stays in the input for later calls
     ASSERT_TRUE( res.has_value() ) << res.error();
     EXPECT_TRUE( res->topology.checkValidity() );
     EXPECT_EQ( res->topology.findNumHoles(), 0 );

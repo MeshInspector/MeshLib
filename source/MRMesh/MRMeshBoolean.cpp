@@ -197,7 +197,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     if ( const auto tips = findInnerVertsOfDegree( inMesh.topology, 2 ); tips.any() )
     {
         fixedMesh = inMesh;
-        fixedMesh->invalidateCaches(); // the search tree of the input
+        fixedMesh->invalidateCaches(); // the search tree copied with the input has the triangles eliminated below
         auto& topology = fixedMesh->topology;
         for ( auto v : tips )
             while ( topology.hasVert( v ) && topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
@@ -331,11 +331,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         intContours = std::move( changed );
     }
 
-    // copied only now, with the room for the cut and for the new edges and vertices along its paths after it, so that they do not reallocate the mesh:
-    // twice as many as the intersections, because the contours that cross split each other's path edges
+    // copied only now, with the room for the cut and for the new edges and vertices along its paths after it, so that they usually do not reallocate the mesh:
+    // an eighth more than the intersections, for the path edges split where contours cross
     Mesh mesh;
     reserveForCut( mesh, srcMesh, intContours );
-    const auto pathEdgesRoom = 2 * intContours.intersections.size();
+    const auto pathEdgesRoom = intContours.intersections.size() * 9 / 8;
     mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * pathEdgesRoom );
     mesh.topology.vertReserve( mesh.topology.vertCapacity() + pathEdgesRoom );
     mesh.points.reserve( mesh.points.capacity() + pathEdgesRoom );

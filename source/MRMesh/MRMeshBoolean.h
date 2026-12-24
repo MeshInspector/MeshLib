@@ -161,7 +161,7 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
 /// all parts without volume of two triangles with the same vertices glued along two edges (fins) or all three are eliminated first,
 /// also those that cross nothing (see eliminateDoubleTris), and fins with no faces beyond both third edges are deleted whole;
 /// then all edges but one of every multiple edge are split at their middles (see fixMultipleEdges).
-/// If the mesh needs none of these fixes, its AABB tree is constructed if it is not cached yet and cached in it, so that the next calls are faster.
+/// If none of these fixes is needed, the AABB tree of the mesh is constructed (if not cached yet) and stays cached in it for later calls.
 /// This function is experimental and likely to change signature and/or behavior in future 
 /// \param new2Old optional output, set on success: for every valid face of the result, the face of the input mesh that it is or is a part of;
 /// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces,

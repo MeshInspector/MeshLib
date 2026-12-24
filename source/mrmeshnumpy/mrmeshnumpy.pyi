@@ -66,7 +66,7 @@ def polyline2FromPoints(points: typing_extensions.Buffer) -> meshlib.mrmeshpy.Po
     """
     creates polyline2 object from numpy array
     """
-def simpleVolumeFrom3Darray(3DvoxelsArray: typing_extensions.Buffer) -> meshlib.mrmeshpy.SimpleVolumeMinMax:
+def simpleVolumeFrom3Darray(voxelsArray: typing_extensions.Buffer, /) -> meshlib.mrmeshpy.SimpleVolumeMinMax:
     """
     Convert numpy 3D array to SimpleVolume
     """

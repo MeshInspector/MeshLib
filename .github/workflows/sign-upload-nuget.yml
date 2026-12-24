@@ -15,24 +15,12 @@ on:
         type: boolean
         default: true # Temporarily true.
 
-jobs:
-  setup:
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    outputs:
-      version_tag: ${{ steps.get-tag.outputs.version_tag }}
-    steps:
-      - name: Output tag from ENV
-        id: get-tag
-        run: |
-          version_tag=${{ inputs.version_tag || github.event.release.tag_name }}
-          echo ${version_tag}
-          version_tag=${version_tag%%-*}
-          echo "version_tag=${version_tag}" >> "$GITHUB_OUTPUT"
+env:
+  TAG: ${{ inputs.version_tag || github.event.release.tag_name }}
 
+jobs:
   sign-upload:
     timeout-minutes: 10
-    needs: setup
     runs-on: [windows-x64-codesign]
     permissions:
       contents: read   # checkout + gh release download
@@ -55,22 +43,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{needs.setup.outputs.version_tag}} `
+          gh release download $env:TAG `
                               --repo $env:GITHUB_REPOSITORY `
-                              --pattern "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg" `
-                              --pattern "MeshLib.Wasm_${{needs.setup.outputs.version_tag}}.nupkg"
+                              --pattern "MeshLib_$env:TAG.nupkg" `
+                              --pattern "MeshLib.Wasm_$env:TAG.nupkg"
 
       - name: Make Beta
         if: ${{ inputs.beta }}
         run: |
-          foreach ($pkg in (Get-ChildItem "MeshLib*_${{needs.setup.outputs.version_tag}}.nupkg").Name) {
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
             py -3 scripts\nuget_patch\nuget_make_beta.py $pkg
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
 
       - name: Sign NuGet packages with certificate
         run: |
-          foreach ($pkg in (Get-ChildItem "MeshLib*_${{needs.setup.outputs.version_tag}}.nupkg").Name) {
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
             jsign --storetype ETOKEN --storepass "${{ secrets.WINDOWS_SIGNTOOL_KC_PARAM_TOKEN_PASSWORD }}" -tsaurl http://timestamp.digicert.com $pkg
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             nuget verify -All -Verbosity detailed $pkg
@@ -87,7 +75,7 @@ jobs:
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          foreach ($pkg in (Get-ChildItem "MeshLib*_${{needs.setup.outputs.version_tag}}.nupkg").Name) {
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
             # -SkipDuplicate: a re-run after a partial failure must not stop on the package already pushed
             nuget push $pkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json -SkipDuplicate
             if ($LASTEXITCODE) { exit $LASTEXITCODE }

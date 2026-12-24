@@ -8,6 +8,7 @@
 #include "MR2DContoursTriangulation.h"
 #include "MRCutTrianglePredicates.h"
 #include "MRPrecisePredicates2.h"
+#include "MRInt64Mul128.h"
 #include "MRRingIterator.h"
 #include "MRMeshFillHole.h"
 #include "MRTimer.h"
@@ -1539,6 +1540,7 @@ struct FaceCrossingsBuffers
     Vector<TwoVertIds> ends; // the points of every segment
     Vector<Vector2i, VertId> pts; // the integer points without sortData
     std::optional<CutTrianglePredicates> preds; // made on the first face with sortData
+    Vector<std::pair<TwoVertIds, Box3f>> boxes; // the ends of every segment and its box
     std::unique_ptr<PlanarTriangulation::ISweepLineCache> cache; // made on the first face that needs it
 
     // the cache of the sweep, which only a face of more segments than are tested in pairs needs, or one without sortData,
@@ -1550,6 +1552,55 @@ struct FaceCrossingsBuffers
         return cache.get();
     }
 };
+
+// finds the intersections of the contours of a mesh with itself whose points are not the exact ones, as the predicates have them, rounded
+// to the integer grid and then to float: mesh vertices, and intersections of an edge in the plane of the triangle, where the perturbation
+// of the predicates chooses the exact point on the edge, and the contours can have another one (see findTriangleSegmentIntersectionPreciseInt)
+BitSet findNotRoundedIntersections( const OneMeshContours& contours, const SortIntersectionsData& sortData )
+{
+    MR_TIMER;
+    BitSet res( contours.intersections.size() );
+    const auto& topology = sortData.otherMesh.topology;
+    auto pointOf = [&] ( VertId v ) { return Vector3i64( sortData.converter( sortData.otherMesh.points[v] ) ); };
+    forContourPieces( contours.offsets, [&] ( int c, int k0, int k1 )
+    {
+        for ( int k = k0; k < k1; ++k )
+        {
+            const auto& et = sortData.contours[c][k - contours.offsets[c]];
+            const auto vs = topology.getTriVerts( et.tri() );
+            const auto normal = dirDblArea( pointOf( vs[0] ), pointOf( vs[1] ), pointOf( vs[2] ) );
+            const auto edgeVec = pointOf( topology.dest( et.edge ) ) - pointOf( topology.org( et.edge ) );
+            if ( contours.intersections[k].isVert() || dot( Vector3i64mul( normal ), Vector3i64mul( edgeVec ) ) == 0 )
+                res.atomicTestSet( k );
+        }
+    } );
+    return res;
+}
+
+// whether the segments of one face surely do not cross, because every two of them without a common end have boxes apart: rounding the exact
+// points keeps their order along every axis, so the exact segments are apart too; the predicates would not fail on them either, as they fail only
+// on points that coincide; false if the point of an end is not a rounded one (see findNotRoundedIntersections)
+bool areSegmentsApart( FaceCrossingsBuffers& buf, const MeshTopology& topology, const OneMeshContours& contours, const PreCutResult& preRes,
+    const BitSet& notRounded, std::span<const FaceSegment> segs )
+{
+    buf.boxes.clear();
+    for ( const auto& s : segs )
+    {
+        const int k = contours.offsets[s.c] + s.i;
+        if ( notRounded.test( k ) || notRounded.test( k + 1 ) )
+            return false;
+        const auto e = preRes.paths[s.c][s.i];
+        const TwoVertIds ends{ topology.org( e ), topology.dest( e ) };
+        Box3f box;
+        box.include( contours.intersections[k].coordinate );
+        box.include( contours.intersections[k + 1].coordinate );
+        for ( const auto& [ends1, box1] : buf.boxes )
+            if ( box.intersects( box1 ) && ends[0] != ends1[0] && ends[0] != ends1[1] && ends[1] != ends1[0] && ends[1] != ends1[1] )
+                return false;
+        buf.boxes.emplace_back( ends, box );
+    }
+    return true;
+}
 
 // whether two segments of one face cross: with sortData, by the exact predicates consistent with the boolean, a failure of which makes
 // the face bad too (they fail only on the points they compare, so a degenerate face may be bad with many segments for the sweep and not
@@ -1625,6 +1676,10 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
+    // in a cut of a mesh along its self-intersections (the ids are not shifted then), the boxes of the segments clear most faces
+    // much faster than the exact predicates
+    const bool byBoxes = sortData && sortData->meshAVertsNum == 0;
+    const auto notRounded = byBoxes ? findNotRoundedIntersections( contours, *sortData ) : BitSet{};
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1632,8 +1687,14 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         size_t j = i + 1;
         while ( j < segs.size() && segs[j].f == segs[i].f )
             ++j;
+        const std::span<const FaceSegment> faceSegs{ segs.data() + i, j - i };
+        if ( faceSegs.size() < 2 )
+            return;
+        if ( byBoxes && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs
+            && areSegmentsApart( buf, mesh.topology, contours, preRes, notRounded, faceSegs ) )
+            return;
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers
-        if ( j > i + 1 && tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, { segs.data() + i, j - i } ); } ) )
+        if ( tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); } ) )
             res.atomicTestSet( segs[i].f );
     } );
     return res;

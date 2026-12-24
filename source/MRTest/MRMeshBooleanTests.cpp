@@ -624,6 +624,28 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
 }
 
+// three tetrahedra with the corners on a grid and their ids mixed, so that some edges cross triangles that they are in the planes of:
+// the exact predicates put such a crossing at a point of the edge that their perturbation chooses, away from the point that the contours have
+// in floats, so the segments of the contours that cross can look apart; the search must still find the crossings, for the cut to split them
+TEST( MRMesh, SelfBooleanCrossingsInPlane )
+{
+    const Triangulation tris[2] = {
+        { { 8_v, 11_v, 2_v }, { 8_v, 2_v, 10_v }, { 2_v, 11_v, 10_v }, { 11_v, 8_v, 10_v }, { 5_v, 7_v, 1_v }, { 5_v, 1_v, 6_v },
+          { 1_v, 7_v, 6_v }, { 7_v, 5_v, 6_v }, { 3_v, 0_v, 9_v }, { 3_v, 9_v, 4_v }, { 9_v, 0_v, 4_v }, { 0_v, 3_v, 4_v } },
+        { { 5_v, 8_v, 1_v }, { 5_v, 1_v, 4_v }, { 1_v, 8_v, 4_v }, { 8_v, 5_v, 4_v }, { 9_v, 0_v, 2_v }, { 9_v, 2_v, 3_v },
+          { 2_v, 0_v, 3_v }, { 0_v, 9_v, 3_v }, { 10_v, 7_v, 6_v }, { 10_v, 6_v, 11_v }, { 6_v, 7_v, 11_v }, { 7_v, 10_v, 11_v } } };
+    const VertCoords points[2] = {
+        { { 4, 0, 2 }, { 0, 1, 0 }, { 3, 2, 0 }, { 1, 0, 0 }, { 3, 1, 1 }, { 0, 0, 1 }, { 2, 0, 0 }, { 4, 0, 2 }, { 3, 0, 2 }, { 3, 1, 2 }, { 2, 0, 2 }, { 1, 0, 0 } },
+        { { 2, 2, 1 }, { 3, 2, 2 }, { 0, 0, 1 }, { 4, 1, 0 }, { 1, 2, 0 }, { 4, 2, 1 }, { 3, 1, 0 }, { 2, 3, 1 }, { 3, 3, 2 }, { 3, 2, 1 }, { 1, 1, 1 }, { 2, 0, 2 } } };
+    for ( int i = 0; i < 2; ++i )
+    {
+        const auto res = selfBoolean( Mesh::fromTriangles( points[i], tris[i] ) );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    }
+}
+
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
 // without volume, a copy of that part away from the cube, and a doubled hexagon through the cube: two fans of four triangles from
 // its first vertex glued along its sides, whose fins appear one after another as those before them are eliminated; the crossings

@@ -1755,7 +1755,7 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
 // the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads
 TEST( MRMesh, CutMeshIdsFollowContours )
 {
-    for ( int numCopies : { 1, 20 } )
+    for ( int numCopies : { 1, 30 } )
     {
         SCOPED_TRACE( testing::Message() << numCopies << " copies" );
         Mesh mesh, squares = makeSquares3x3();
@@ -1802,7 +1802,11 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                     inFace( 22, 23, 0.2f, 0.2f ) }, .closed = true } } )
                 contours.push_back( contour );
         }
-        EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
+        // 512 intersections with edges are the least for cutMesh to split every step between threads
+        const auto numOnEdges = std::count_if( contours.intersections.begin(), contours.intersections.end(),
+            [] ( const OneMeshIntersection& i ) { return i.isEdge(); } );
+        const int numCutNothing = 3 * numCopies; // the only one of a contour, and the last ones of two closed contours
+        EXPECT_EQ( numOnEdges - numCutNothing >= 512, numCopies > 1 );
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
         const auto& topology = cut.mesh.topology;
         EXPECT_TRUE( cut.badFaces.none() );

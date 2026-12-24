@@ -17,6 +17,7 @@ mesh = mrmeshpy.makeUVSphere()
 query_points = mrmeshnumpy.fromNumpyArray(np.random.default_rng(0).uniform(-2, 2, (1000, 3)).astype(np.float32))
 
 # Closest points on the mesh: the fields are in the nested structure `proj`, so its offset is added
+# (for this type, `mrmeshnumpy.getNumpyProjections` does the same)
 mesh_projector = mrmeshpy.PointsToMeshProjector()
 mesh_projector.updateMeshData(mesh)
 mesh_projections = mrmeshpy.std_vector_MeshProjectionResult()

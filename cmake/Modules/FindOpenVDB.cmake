@@ -444,6 +444,10 @@ find_package_handle_standard_args(OpenVDB
   HANDLE_COMPONENTS
 )
 
+if(NOT OpenVDB_FOUND)
+  return()
+endif()
+
 # ------------------------------------------------------------------------
 #  Determine ABI number
 # ------------------------------------------------------------------------

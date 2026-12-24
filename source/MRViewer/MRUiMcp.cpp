@@ -285,7 +285,7 @@ MR_ON_INIT{
                 .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListUiEntries,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -305,7 +305,7 @@ MR_ON_INIT{
                 .addMemberOpt( "caption", Schema::String{} )
         ),
         /*func*/mcpToolListAllUiEntries,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -334,7 +334,8 @@ MR_ON_INIT{
             "ui_pressButton) always show the native dialog and ignore staged paths.",
         /*input_schema*/Schema::Object{}.addMember( "paths", Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpToolStageFileDialogPaths
+        /*func*/mcpToolStageFileDialogPaths,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     // (idSuffix, displayType) -- `idSuffix` is the CamelCase suffix on ui_readValue*/ui_writeValue*;
@@ -366,7 +367,7 @@ MR_ON_INIT{
                     )
             ),
             /*func*/mcpToolReadValue<T>,
-            /*readOnly*/true
+            /*effect*/ToolEffect::ReadOnly
         );
 
         server.addTool(
@@ -404,7 +405,7 @@ MR_ON_INIT{
             .addMemberOpt( "title",   Schema::String{} )
             .addMemberOpt( "percent", Schema::Number{} ),
         /*func*/mcpToolProgressStatus,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
 #ifndef MRVIEWER_NO_LOCALE
@@ -421,7 +422,7 @@ MR_ON_INIT{
                 .addMember( "language", Schema::String{} )
                 .addMember( "name",     Schema::String{} ) ) ),
         /*func*/mcpToolGetLanguage,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -432,7 +433,8 @@ MR_ON_INIT{
                 "UI entry names are translated, so list them again with `ui_listEntries` after the change.",
         /*input_schema*/Schema::Object{}.addMember( "language", Schema::String{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpToolSetLanguage
+        /*func*/mcpToolSetLanguage,
+        /*effect*/ToolEffect::NonDestructive
     );
 #endif
 }; // MR_ON_INIT

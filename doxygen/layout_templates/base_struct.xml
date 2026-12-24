@@ -23,13 +23,14 @@
     </tab>
     <tab type="usergroup" url="__BEGIN_URL__Examples__END_URL__" title="Examples">
       <tab type="usergroup" url="__BEGIN_URL__Examples__END_URL__#CppApplication" title="C++ Application Based on MeshLib">
-        <tab type="user" url="__BEGIN_URL__BasedApplication__END_URL__" title="Application Based on MeshLib"/>
+        <tab type="user" url="__BEGIN_URL__BasedApplication__END_URL__" title="C++ Application Based on MeshLib"/>
       </tab>
       <tab type="usergroup" url="__BEGIN_URL__Examples__END_URL__#GeneralExamples" title="General Samples">
         <tab type="user" url="__BEGIN_URL__ExampleMeshLoadSave__END_URL__" title="Mesh Load and Save"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshExport__END_URL__" title="Export Raw Triangles"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshModification__END_URL__" title="Mesh Modification"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshBoolean__END_URL__" title="Mesh Boolean"/>
+        <tab type="user" url="__BEGIN_URL__ExampleBooleanBenchmark__END_URL__" title="Boolean Benchmark"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshDecimate__END_URL__" title="Mesh Decimate"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshOffset__END_URL__" title="Mesh Offset"/>
         <tab type="user" url="__BEGIN_URL__ExampleMeshOffsetWeighted__END_URL__" title="Mesh Weighted Offset"/>
@@ -63,6 +64,7 @@
         <tab type="user" url="__BEGIN_URL__ExamplePlotly__END_URL__" title="Plotly Visualization"/>
         <tab type="user" url="__BEGIN_URL__ExampleNumpy__END_URL__" title="Using Numpy"/>
         <tab type="user" url="__BEGIN_URL__ExampleNumpyTriangulation__END_URL__" title="Numpy Triangulation"/>
+        <tab type="user" url="__BEGIN_URL__ExampleNumpyStructVector__END_URL__" title="Vectors of Structures to Numpy"/>
         <tab type="user" url="__BEGIN_URL__ExampleCudaOffset__END_URL__" title="Offset with Cuda"/>
         <tab type="user" url="__BEGIN_URL__ExampleDicomFiles__END_URL__" title="Open Dicom Files"/>
       </tab>

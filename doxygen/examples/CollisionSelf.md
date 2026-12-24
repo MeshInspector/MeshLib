@@ -1,4 +1,4 @@
-# Find self-intersecting triangles of single mesh {#ExampleDetectSelfIntersections}
+# Detect Self-Intersections {#ExampleDetectSelfIntersections}
 
 Following code presents example of finding self-intersecting triangles of single mesh
 

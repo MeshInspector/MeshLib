@@ -22,18 +22,10 @@ jobs:
     outputs:
       version_tag: ${{ steps.get-tag.outputs.version_tag }}
     steps:
-      - name: Checkout
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        uses: actions/checkout@v7
-
-      - uses: actions-ecosystem/action-get-latest-tag@v1
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        id: get-latest-tag
-
       - name: Output tag from ENV
         id: get-tag
         run: |
-          version_tag=${{ github.event_name == 'workflow_dispatch' && inputs.version_tag || steps.get-latest-tag.outputs.tag }}
+          version_tag=${{ inputs.version_tag || github.event.release.tag_name }}
           echo ${version_tag}
           version_tag=${version_tag%%-*}
           echo "version_tag=${version_tag}" >> "$GITHUB_OUTPUT"

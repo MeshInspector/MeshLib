@@ -7,6 +7,7 @@
 #include "MRMeshDelone.h"
 #include "MR2DContoursTriangulation.h"
 #include "MRCutTrianglePredicates.h"
+#include "MRPrecisePredicates2.h"
 #include "MRRingIterator.h"
 #include "MRMeshFillHole.h"
 #include "MRTimer.h"
@@ -25,6 +26,8 @@
 #include "MRTwoLineSegmDist.h"
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
+#include <atomic>
+#include <bit>
 #include <numeric>
 #include <span>
 
@@ -72,6 +75,7 @@ struct PreCutResult
     const Vector<int>* offsets = nullptr; // of the contours, or of pathOffsets once insertPieces makes paths longer
     Vector<int> pathOffsets;
     HashMap<FaceId, std::array<EdgeId, 3>> vertFaces; // the old faces of path edges at mesh vertices, removed by doPreCutMesh, and their edges
+    bool orderedPathEdges = true; // every path edge is a new edge of doPreCutMesh with an old face, so their ids follow the paths
 
     // the old faces of the path edges of contour c
     const PathsEdgeIndex* oldFaces( int c ) const { return oldEdgesInfo.data() + ( *offsets )[c]; }
@@ -161,38 +165,131 @@ bool isNewPathEdge( const OneMeshContourView& contour, int i )
 bool lessAlongEdge( const Mesh& mesh, const SortIntersectionsData* sortData, EdgeId e,
     const EdgeIntersectionData& l, const EdgeIntersectionData& r );
 
+Vector3f cornersNormal( const Mesh& mesh, const ThreeVertIds& verts );
+
+// projects the points of a face to the integer grid of all the float predicates on them, which then find the same crossings and sort the edges
+// around a vertex in the same way; its box is larger than the face for the points outside: on the sides moved outward (see movedSidesPoints),
+// or a few float ulps off a tiny face
+auto faceToInt( const Mesh& mesh, const ThreeVertIds& verts )
+{
+    Box3d box;
+    for ( auto v : verts )
+        box.include( Vector3d( mesh.points[v] ) );
+    return [toInt = getToIntConverter( box.expanded( box.size() ) ), axes = PlanarTriangulation::projectionAxes( cornersNormal( mesh, verts ) )] ( const auto& p )
+    {
+        const auto q = toInt( p );
+        return Vector2i( q[axes.x], q[axes.y] );
+    };
+}
+
+// in a cut with fewer intersections the tasks cost more than they save
+constexpr int cMinParallelIntersections = 512;
+
+bool isOneThread()
+{
+    return tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
+}
+
+void forContourPieces( const Vector<int>& offsets, const std::function<void( int c, int k0, int k1 )>& f )
+{
+    if ( offsets.back() >= cMinParallelIntersections && !isOneThread() )
+        return parallelForContourPieces( offsets, f );
+    for ( int c = 0; c + 1 < offsets.size(); ++c )
+        f( c, offsets[c], offsets[c + 1] );
+}
+
+// the intersections of the contours with the old edges of the mesh, sorted by edge, then along it;
+// the path edges must have their vertices already
+Vector<EdgeIntersectionData> findEdgeInters( const Mesh& mesh, const OneMeshContours& contours, const std::vector<EdgePath>& paths,
+    int numOldEdges, const SortIntersectionsData* sortData )
+{
+    MR_TIMER;
+    const auto& offsets = contours.offsets;
+    // calls f( c, i, e ) for every intersection i of contour c on an old edge e
+    auto forEachEdgeInter = [&] ( auto&& f )
+    {
+        forContourPieces( offsets, [&] ( int c, int k0, int k1 )
+        {
+            if ( paths[c].empty() )
+                return; // a contour of one intersection cuts nothing
+            k1 = std::min( k1, offsets[c + 1] - int( contours.closed.test( c ) ) ); // a closed contour ends with its first intersection again
+            for ( int k = k0; k < k1; ++k )
+                if ( const auto e = contours.intersections[k].edge() )
+                    f( c, k - offsets[c], e );
+        } );
+    };
+
+    // sorting many buckets of neighbor edges is faster than one big sort
+    const int numInters = offsets.back();
+    const int maxBuckets = numInters < cMinParallelIntersections ? 1 : numInters;
+    const int bucketShift = std::bit_width( unsigned( numOldEdges / maxBuckets ) );
+    const int numBuckets = ( numOldEdges >> bucketShift ) + 1;
+    auto bucketOf = [bucketShift] ( EdgeId e ) { return int( e.undirected() ) >> bucketShift; };
+
+    // bounds[b] is the size of bucket b, then its end, and after the bucket is filled from the end, its beginning
+    Vector<std::atomic<int>> bounds( numBuckets + 1 );
+    forEachEdgeInter( [&] ( int, int, EdgeId e ) { bounds[bucketOf( e )].fetch_add( 1, std::memory_order_relaxed ); } );
+    int numEdgeInters = 0;
+    for ( auto& bound : bounds )
+    {
+        numEdgeInters += bound.load( std::memory_order_relaxed );
+        bound.store( numEdgeInters, std::memory_order_relaxed );
+    }
+    Vector<EdgeIntersectionData> res( numEdgeInters );
+    forEachEdgeInter( [&] ( int c, int i, EdgeId e )
+    {
+        const auto& path = paths[c];
+        const EdgeId out = getAt( path, i );
+        res[bounds[bucketOf( e )].fetch_sub( 1, std::memory_order_relaxed ) - 1] = EdgeIntersectionData{
+            .oldEdge = e.undirected(),
+            .interOnEdge = IntersectionData{ContourId( c ),IntersectionId( i )},
+            .newVert = out ? mesh.topology.org( out ) : mesh.topology.dest( path.back() ),
+            .orgEdgeInLeftTri = out };
+    } );
+
+    ParallelFor( 0, numBuckets, [&] ( int bucket )
+    {
+        // in parallel too, since many contours can cross one edge; the order is total, so it does not depend on how the threads filled the bucket
+        tbb::parallel_sort( res.begin() + bounds[bucket], res.begin() + bounds[bucket + 1], [&] ( const auto& a, const auto& b )
+        {
+            if ( a.oldEdge != b.oldEdge )
+                return a.oldEdge < b.oldEdge;
+            return lessAlongEdge( mesh, sortData, EdgeId( a.oldEdge ), a, b );
+        } );
+    } );
+    return res;
+}
+
 PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const SortIntersectionsData* sortData )
 {
     MR_TIMER;
     auto& topology = mesh.topology;
 
-    int intersectedEdges = 0;
-    for ( const auto& in : contours.intersections )
-        if ( in.isEdge() )
-            ++intersectedEdges;
     reserveForCut( mesh, mesh, contours );
 
     PreCutResult res;
     res.paths.resize( contours.size() );
     res.oldEdgesInfo.resize( contours.intersections.size() );
     res.offsets = &contours.offsets;
-    res.edgeInters.reserve( intersectedEdges );
     const auto oldEdgesSize = topology.edgeSize();
-
-    // find the old face of every path edge before the topology changes, on this thread, which then has the records of the cut edges
-    // in its cache for cutOneEdge; the faces of path edges at mesh vertices are removed here (the others by cutOneEdge or
-    // connectLoneContours), and their edges show where to splice the path edges around the vertices
-    auto& vertFaces = res.vertFaces;
+    const auto& offsets = contours.offsets;
     const auto& inters = contours.intersections;
-    for ( int c = 0; c < contours.size(); ++c )
+
+    // find the old face of every path edge before the topology changes
+    BitSet contoursThroughVerts( contours.size() );
+    std::atomic<bool> allHaveOldFaces{ true };
+    forContourPieces( offsets, [&] ( int c, int k0, int k1 )
     {
-        for ( int k = contours.offsets[c]; k + 1 < contours.offsets[c + 1]; ++k )
+        k1 = std::min( k1, offsets[c + 1] - 1 ); // the last intersection of a contour starts no path edge
+        for ( int k = k0; k < k1; ++k )
         {
             const auto& a = inters[k];
             const auto& b = inters[k + 1];
             auto& oldFaces = res.oldEdgesInfo[k];
             const auto va = a.vert();
             const auto vb = b.vert();
+            if ( va || vb )
+                contoursThroughVerts.atomicTestSetQuick( c );
             if ( va && vb )
             {
                 // the path edge is an edge of the old mesh
@@ -216,16 +313,27 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             else
                 oldFaces.left = oldFaces.right = ( va ? b : a ).face();
-            if ( oldFaces.left && ( va || vb ) )
+            if ( !oldFaces.left )
+                allHaveOldFaces.store( false, std::memory_order_relaxed );
+        }
+    } );
+    res.orderedPathEdges = allHaveOldFaces;
+
+    // the faces of path edges at mesh vertices are removed here (the others by cutOneEdge or connectLoneContours),
+    // and their edges show where to splice the path edges around the vertices
+    auto& vertFaces = res.vertFaces;
+    for ( auto c : contoursThroughVerts )
+        for ( int k = offsets[c]; k + 1 < offsets[c + 1]; ++k )
+        {
+            const bool atVert = inters[k].isVert() || inters[k + 1].isVert();
+            const auto f = res.oldEdgesInfo[k].left;
+            if ( atVert && topology.hasFace( f ) )
             {
-                auto [it, inserted] = vertFaces.try_emplace( oldFaces.left );
-                if ( inserted )
-                    topology.getTriEdges( oldFaces.left, it->second[0], it->second[1], it->second[2] );
+                auto& edges = vertFaces[f];
+                topology.getTriEdges( f, edges[0], edges[1], edges[2] );
+                topology.setLeft( edges[0], {} );
             }
         }
-    }
-    for ( const auto& [f, edges] : vertFaces )
-        topology.setLeft( edges[0], {} );
 
     // the contour and intersection at the other end of every path edge spliced at a mesh vertex, by the path edge from the vertex
     HashMap<EdgeId, std::pair<int, int>> spliceEnds;
@@ -270,9 +378,14 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             exact = !preds->failed();
         }
-        const auto& pv = mesh.points[v];
-        const auto normal = cross( mesh.points[fv[( k + 1 ) % 3]] - pv, mesh.points[fv[( k + 2 ) % 3]] - pv );
-        const auto p = contours.intersection( c, i ).coordinate - pv;
+        // otherwise by the float predicates of the sweeps (getMonotonePlan, findCrossings), with ids after v in the order that the new vertices get theirs;
+        // no path edge here ends at a mesh vertex, since an edge of the old mesh is already in place
+        const auto toInt = faceToInt( mesh, fv );
+        auto endOf = [&] ( int pc, int pi )
+        {
+            const bool isFirst = contours[pc].closed && pi + 1 == contours[pc].intersections.size();
+            return PreciseVertCoords2{ v + 1 + contours.offsets[pc] + ( isFirst ? 0 : pi ), toInt( contours.intersection( pc, pi ).coordinate ) };
+        };
         // the last path edge there that goes before e counterclockwise, or the old edge if none does
         auto findPlace = [&] ( bool byPreds )
         {
@@ -288,7 +401,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
                 else
                 {
                     const auto [yc, yi] = spliceEnds.at( y );
-                    if ( !( dot( cross( contours.intersection( yc, yi ).coordinate - pv, p ), normal ) > 0 ) )
+                    if ( !ccw( { PreciseVertCoords2{ v, toInt( mesh.points[v] ) }, endOf( yc, yi ), endOf( c, i ) } ) )
                         break;
                 }
                 x = y;
@@ -302,21 +415,43 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
         topology.splice( x, e );
     };
 
+    auto connectAtNewVert = [&] ( VertId v, EdgeId in, EdgeId out )
+    {
+        topology.setOrg( out ? out : in, v );
+        if ( in && out )
+            topology.splice( in, out );
+    };
+
+    // the new edges and vertices get their ids in the order of the contours; the contours through mesh vertices are also connected here,
+    // one after another, since they share the edges around these vertices
+    Vector<VertId> firstNewVerts( contours.size() ); // only of the contours connected in parallel below
+    // for the threads below; stopped before the first new vertex, since resumeUpdatingValids() makes valid only those added later
+    topology.stopUpdatingValids();
     for ( int contourId = 0; contourId < contours.size(); ++contourId )
     {
-        const auto& inContour = contours[contourId].intersections;
+        const auto [inContour, closed] = contours[contourId];
         if ( inContour.size() < 2 )
             continue;
+        auto& path = res.paths[contourId];
+        resizeNoInit( path, inContour.size() - 1 );
+        if ( !contoursThroughVerts.test( contourId ) )
+        {
+            const auto firstPathEdge = topology.makeEdges( int( path.size() ) );
+            for ( int i = 0; i < path.size(); ++i )
+                path[i] = firstPathEdge + 2 * i;
+            firstNewVerts[contourId] = VertId( topology.vertSize() );
+            topology.vertResize( topology.vertSize() + inContour.size() - int( closed ) );
+            continue;
+        }
         // the new path edges of the contour at once, taken in the order makeEdge() would make them
         int newPathEdges = 0;
         for ( int i = 0; i + 1 < inContour.size(); ++i )
             if ( isNewPathEdge( contours[contourId], i ) )
                 ++newPathEdges;
+        if ( size_t( newPathEdges ) + 1 < inContour.size() )
+            res.orderedPathEdges = false;
         auto newEdge = topology.makeEdges( newPathEdges );
         const auto* faces = res.oldEdgesInfo.data() + contours.offsets[contourId];
-        auto& path = res.paths[contourId];
-        path.resize( inContour.size() - 1 );
-        const bool closed = contours[contourId].closed;
         for ( int i = 0; i < inContour.size(); ++i )
         {
             const auto& inter = inContour[i];
@@ -357,30 +492,32 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
             }
             const auto newVertId = topology.addVertId();
             mesh.points.autoResizeAt( newVertId ) = inter.coordinate;
-            if ( out )
-            {
-                topology.setOrg( out, newVertId );
-                if ( in )
-                    topology.splice( in, out );
-            }
-            else
-                topology.setOrg( in, newVertId );
-            if ( const auto e = inter.edge() )
-                res.edgeInters.push_back( EdgeIntersectionData{
-                    .oldEdge = e.undirected(),
-                    .interOnEdge = IntersectionData{ContourId( contourId ),IntersectionId( i )},
-                    .newVert = newVertId,
-                    .orgEdgeInLeftTri = out } );
+            connectAtNewVert( newVertId, in, out );
         }
     }
+    if ( mesh.points.size() < topology.vertSize() )
+        mesh.points.resizeNoInit( topology.vertSize() );
 
-    // group the intersections by edge, each group in the order along the edge
-    tbb::parallel_sort( res.edgeInters.begin(), res.edgeInters.end(), [&] ( const auto& a, const auto& b )
+    // the other contours share no vertices or edges, and a new vertex changes only the ends of its two path edges
+    forContourPieces( offsets, [&] ( int c, int k0, int k1 )
     {
-        if ( a.oldEdge != b.oldEdge )
-            return a.oldEdge < b.oldEdge;
-        return lessAlongEdge( mesh, sortData, EdgeId( a.oldEdge ), a, b );
+        if ( !firstNewVerts[c] )
+            return;
+        const auto& path = res.paths[c];
+        const bool closed = contours.closed.test( c );
+        k1 = std::min( k1, offsets[c + 1] - int( closed ) );
+        for ( int k = k0; k < k1; ++k )
+        {
+            const int i = k - offsets[c];
+            const VertId v = firstNewVerts[c] + i;
+            const EdgeId in = i > 0 ? path[i - 1].sym() : closed ? path.back().sym() : EdgeId{};
+            mesh.points[v] = inters[k].coordinate;
+            connectAtNewVert( v, in, getAt( path, i ) );
+        }
     } );
+    topology.resumeUpdatingValids();
+
+    res.edgeInters = findEdgeInters( mesh, contours, res.paths, int( oldEdgesSize / 2 ), sortData );
     return res;
 }
 
@@ -623,14 +760,14 @@ FaceHoles makeFaceHoles( MeshTopology& topology, const Vector<CutFace>& faces, c
 // (a few dozen float ulps across): with both bounds, no point moves by more than half the smallest center-to-side distance
 std::function<Vector3d( VertId )> movedSidesPoints( const Mesh& mesh, const CutFace& cf, const Vector3f& normal, const ExactCutPoints& exact )
 {
-    const int dropAx = PlanarTriangulation::dominantAxis( normal );
+    const auto axes = PlanarTriangulation::projectionAxes( normal );
     const Triangle3d t{ Vector3d( mesh.points[cf.verts[0]] ), Vector3d( mesh.points[cf.verts[1]] ), Vector3d( mesh.points[cf.verts[2]] ) };
     const auto center = ( t[0] + t[1] + t[2] ) / 3.0;
     double maxSide = 0, maxAbs = 0, maxCenterToCorner = 0;
     for ( int i = 0; i < 3; ++i )
     {
         maxSide = std::max( maxSide, ( t[( i + 1 ) % 3] - t[i] ).length() );
-        maxAbs = std::max( { maxAbs, std::abs( t[i][( dropAx + 1 ) % 3] ), std::abs( t[i][( dropAx + 2 ) % 3] ) } );
+        maxAbs = std::max( { maxAbs, std::abs( t[i][axes.x] ), std::abs( t[i][axes.y] ) } );
         maxCenterToCorner = std::max( maxCenterToCorner, ( t[i] - center ).length() );
     }
     const double minCenterToSide = dblArea( t ) / ( 3 * maxSide );
@@ -669,11 +806,12 @@ void addMonotoneChords( Mesh& mesh, const Vector<CutFace>& faces, const Vector<E
         // corners on one line give no normal, so no plane to connect the islands in: the plan stays empty, and the face is reported
         if ( normal == Vector3f() )
             return;
-        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return toInt( mesh.points[v] ); } );
         // a face point on a side in floats can be outside the face for the sweep (see movedSidesPoints): once more with the sides moved outward
         if ( !plans[i] || plans[i]->items.empty() )
             if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
-                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, normal, pointOf );
+                plans[i] = PlanarTriangulation::getMonotonePlan( mesh, loops, [&] ( VertId v ) { return toInt( pointOf( v ) ); } );
     } );
 
     for ( int i = 0; i < faces.size(); ++i )
@@ -776,6 +914,7 @@ void insertPieces( PreCutResult& preRes, const HashMap<UndirectedEdgeId, EdgePat
     preRes.oldEdgesInfo = std::move( oldEdgesInfo );
     preRes.pathOffsets = std::move( offsets );
     preRes.offsets = &preRes.pathOffsets;
+    preRes.orderedPathEdges = false;
 }
 
 // splits the path edges inside the given faces (where contours cross, see findCrossingFaces) at new vertices shared by the crossing paths,
@@ -822,22 +961,15 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             return r && std::all_of( r->begin(), r->end(), [&] ( const EdgePair& p ) { return inside( p.first ) && inside( p.second ); } );
         };
-        auto res = PlanarTriangulation::findCrossings( mesh, loops, normal );
+        const auto toInt = faceToInt( mesh, cf.verts );
+        auto res = PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return toInt( mesh.points[v] ); } );
+        // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints)
+        // or goes around a corner not as in the mesh: once more with the sides moved outward
         if ( !insideOnly( res ) )
-        {
-            // std::nullopt comes only from a multiple edge here, which the ids decide, so another search fails too
-            if ( !res )
-                return;
-            // a face point on a side in floats can be outside the face for the sweep, so that its edge crosses the side (see movedSidesPoints):
-            // once more with the sides moved outward
-            const auto pointOf = movedSidesPoints( mesh, cf, normal, exact );
-            if ( !pointOf )
-                return;
-            res = PlanarTriangulation::findCrossings( mesh, loops, normal, pointOf );
-            if ( !insideOnly( res ) )
-                return;
-        }
-        crossings[k] = std::move( res );
+            if ( const auto pointOf = movedSidesPoints( mesh, cf, normal, exact ) )
+                res = PlanarTriangulation::findCrossings( mesh, loops, [&] ( VertId v ) { return toInt( pointOf( v ) ); } );
+        if ( insideOnly( res ) )
+            crossings[k] = std::move( res );
     } );
 
     HashMap<UndirectedEdgeId, EdgePath> pieces;
@@ -1315,11 +1447,31 @@ void cutEdgesIntoPieces( Mesh& mesh, PreCutResult& preRes, const OneMeshContours
 void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
 {
     MR_TIMER;
-    new2OldMap.resizeNoInit( topology.lastValidFace() + 1 );
+    new2OldMap.resizeNoInit( topology.faceSize() );
     ParallelFor( new2OldMap, [&] ( FaceId f )
     {
         new2OldMap[f] = topology.hasFace( f ) ? f : FaceId{};
     } );
+}
+
+// whether a path edge has the same hole on both sides, once findCutHoles has given every hole its own face;
+// if none has, getBadFacesAfterCut finds no bad faces
+bool hasHoleOnBothSides( const MeshTopology& topology, const PreCutResult& preRes )
+{
+    MR_TIMER;
+    std::atomic<bool> res{ false };
+    parallelForContourPieces( *preRes.offsets, [&] ( int c, int k0, int k1 )
+    {
+        if ( res.load( std::memory_order_relaxed ) )
+            return;
+        const auto& path = preRes.paths[c];
+        const int first = ( *preRes.offsets )[c];
+        k1 = std::min( k1, first + int( path.size() ) ); // the last intersection of a contour starts no path edge
+        for ( int k = k0; k < k1; ++k )
+            if ( preRes.oldEdgesInfo[k].left && topology.left( path[k - first] ) == topology.right( path[k - first] ) )
+                return res.store( true, std::memory_order_relaxed );
+    } );
+    return res;
 }
 
 // Checks if cut mesh has valid loops in intersections
@@ -1327,7 +1479,7 @@ void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )
 FaceBitSet getBadFacesAfterCut( const MeshTopology& topology, const PreCutResult& preRes )
 {
     MR_TIMER;
-    FaceBitSet badFacesBS( topology.getValidFaces().size() );
+    FaceBitSet badFacesBS;
     EdgeBitSet visited( topology.edgeSize() );
     // whether the path from e on through the points of two edges ends at a point of one edge
     auto dangles = [&] ( EdgeId e )
@@ -1385,7 +1537,7 @@ struct FaceCrossingsBuffers
     Vector<std::pair<VertId, int>> keys; // the vertex of every end of a segment and the end, 2 * segment + k
     Vector<int> defs; // an end at every point
     Vector<TwoVertIds> ends; // the points of every segment
-    VertCoords xyz; // the coordinates of the points without sortData
+    Vector<Vector2i, VertId> pts; // the integer points without sortData
     std::optional<CutTrianglePredicates> preds; // made on the first face with sortData
     std::unique_ptr<PlanarTriangulation::ISweepLineCache> cache; // made on the first face that needs it
 
@@ -1442,16 +1594,16 @@ bool crossesInFace( FaceCrossingsBuffers& buf, const Mesh& mesh, const OneMeshCo
             buf.ends.size() > PlanarTriangulation::cMaxSegmentsInPairs ? buf.sweepCache() : nullptr );
     }
 
-    const auto normal = cornersNormal( mesh, verts );
-    if ( normal == Vector3f() )
+    if ( cornersNormal( mesh, verts ) == Vector3f() )
         return true; // corners on one line give no plane to find the crossings in, so the face is bad, as in addMonotoneChords
-    buf.xyz.resize( buf.defs.size() );
-    for ( VertId p( 0 ); p < buf.xyz.size(); ++p )
+    const auto toInt = faceToInt( mesh, verts );
+    buf.pts.resize( buf.defs.size() );
+    for ( VertId p( 0 ); p < buf.pts.size(); ++p )
     {
         const auto& s = segs[buf.defs[p] / 2];
-        buf.xyz[p] = contours.intersection( s.c, s.i + buf.defs[p] % 2 ).coordinate;
+        buf.pts[p] = toInt( contours.intersection( s.c, s.i + buf.defs[p] % 2 ).coordinate );
     }
-    return PlanarTriangulation::hasCrossing( buf.ends, buf.xyz, normal, buf.sweepCache() );
+    return PlanarTriangulation::hasCrossing( buf.ends, buf.pts, buf.sweepCache() );
 }
 
 // finds the old faces of the mesh where two segments of the contours cross, right after doPreCutMesh; two segments with a common end,
@@ -1487,7 +1639,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
     return res;
 }
 
-/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; with more threads in parallel
+/// fills the hole to the left of every holeRepresentativeEdges[i] by a planar triangulation, one after another with one thread; otherwise in parallel
 /// with the same new edges, faces and vertices, except that a plan made again which needs more edges and faces (a trivial fill, or a pinched hole first
 /// planned by lobes) gets its extra ones after all others; the holes' faces are made in their order; oldFaces[i] is the old face of hole i (empty without maps)
 void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, const Vector<FaceId>& oldFaces,
@@ -1495,7 +1647,7 @@ void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, co
 {
     MR_TIMER;
     auto& tp = mesh.topology;
-    if ( tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1 )
+    if ( isOneThread() )
     {
         auto fillPlans = getPlanarHoleFillPlansWithCallback( mesh, holeRepresentativeEdges, [] ( size_t, HoleFillPlan& ) {} );
         int numTris = 0; // besides the face of each hole
@@ -1635,6 +1787,149 @@ void fillCutHoles( Mesh& mesh, const Vector<EdgeId>& holeRepresentativeEdges, co
     {
         fillPlans[i] = {};
     } );
+}
+
+/// gives every hole of the cut paths one new face, and finds the edges of the holes to fill with their old faces: one after another along the paths
+/// with one thread or if not preRes.orderedPathEdges; otherwise in parallel, with the same faces, maps and hole order; oldFaces stays empty without maps
+void findCutHoles( MeshTopology& tp, const PreCutResult& preRes, UndirectedEdgeId firstNewEdge, const CutMeshParameters& params,
+    Vector<EdgeId>& holeRepresentativeEdges, Vector<FaceId>& oldFaces )
+{
+    MR_TIMER;
+    const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
+    // with one thread the loop is faster: the search in parallel walks every hole twice and makes the cut about 1% slower
+    if ( isOneThread() || !preRes.orderedPathEdges )
+    {
+        auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
+        {
+            if ( tp.left( e ) )
+                return;
+            auto nf = tp.addFaceId();
+            tp.setLeft( e, nf );
+            if ( params.new2OldMap )
+            {
+                assert( oldf.valid() );
+                params.new2OldMap->autoResizeSet( nf, oldf );
+            }
+            if ( !pseudofill )
+            {
+                holeRepresentativeEdges.push_back( e );
+                if ( needOldFaces )
+                    oldFaces.push_back( oldf );
+            }
+        };
+        bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
+        bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
+        for ( int pathId = 0; pathId < preRes.paths.size(); ++pathId )
+        {
+            const auto& path = preRes.paths[pathId];
+            const auto* oldEdgesInfo = preRes.oldFaces( pathId );
+            for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
+            {
+                const FaceId oldf = oldEdgesInfo[edgeId].left;
+                if ( !oldf.valid() )
+                    continue;
+                const FaceId oldRightF = oldEdgesInfo[edgeId].right;
+                bool addLeftDesc = !tp.left( path[edgeId] ).valid();
+                bool addRightDesc = oldRightF && !tp.right( path[edgeId] ).valid();
+                // order does matter because bad holes have tunnels and passes through both left and right
+                if ( !fillLeft )
+                {
+                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
+                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
+                }
+                else
+                {
+                    if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
+                    if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
+                }
+            }
+        }
+        return;
+    }
+
+    const auto& offsets = *preRes.offsets;
+    const EdgeId firstPathEdge( firstNewEdge );
+    // doPreCutMesh makes the path edges in the order of the paths, so the key sorts their sides in the order of the loop:
+    // the side to the left of a path edge first, unless only the right part is filled
+    const int flip = params.fillPart == CutMeshParameters::FillPart::Right;
+    auto key = [flip] ( EdgeId e ) { return int( e ) ^ flip; };
+    // calls f( n, x ) in parallel for both sides x of every path edge from intersection k, with n = 2 k + ( key( x ) & 1 ) in the order of the loop
+    auto forEachSide = [&] ( auto&& f )
+    {
+        parallelForContourPieces( offsets, [&] ( int c, int k0, int k1 )
+        {
+            const auto& path = preRes.paths[c];
+            k1 = std::min( k1, offsets[c] + int( path.size() ) ); // the last intersection of a contour starts no path edge
+            for ( int k = k0; k < k1; ++k )
+            {
+                const auto e = path[k - offsets[c]];
+                assert( e.even() && e >= firstPathEdge && ( k == offsets[c] || e == path[k - offsets[c] - 1] + 2 ) );
+                for ( auto x : { e, e.sym() } )
+                    f( 2 * size_t( k ) + ( key( x ) & 1 ), x );
+            }
+        } );
+    };
+
+    BitSet firstSides( 2 * size_t( offsets.back() ) ); // the first side of every hole
+    forEachSide( [&] ( size_t n, EdgeId x )
+    {
+        if ( tp.left( x ) )
+            return;
+        // walk the hole both ways in turn, first toward the earlier sides, till an earlier side or till the walks meet: then x is the first side;
+        // one way only would be quadratic in runs of lone contours joined by chords
+        auto y = x, z = x; // y steps now, z next
+        for ( bool back = x.even();; back = !back )
+        {
+            y = back ? tp.next( y ).sym() : tp.prev( y.sym() );
+            if ( y == z )
+                break;
+            if ( y >= firstPathEdge && key( y ) < key( x ) )
+                return;
+            std::swap( y, z );
+        }
+        firstSides.atomicTestSet( n );
+    } );
+
+    // the numbers of all holes and of real ones before every block of 32 contour points; second sides are pseudo holes unless both parts are filled
+    const bool fillBoth = params.fillPart == CutMeshParameters::FillPart::Both;
+    const auto realMask = fillBoth ? ~BitSet::block_type{} : BitSet::block_type( 0x5555555555555555 );
+    const auto& blocks = firstSides.bits();
+    struct HoleCounts { int holes = 0, realHoles = 0; };
+    Vector<HoleCounts> before( blocks.size() + 1 );
+    for ( size_t i = 0; i < blocks.size(); ++i )
+        before[i + 1] = { before[i].holes + std::popcount( blocks[i] ), before[i].realHoles + std::popcount( blocks[i] & realMask ) };
+
+    const auto firstFace = tp.faceSize();
+    const auto endFace = firstFace + before.back().holes;
+    holeRepresentativeEdges.resize( before.back().realHoles );
+    oldFaces.resize( needOldFaces ? before.back().realHoles : 0 );
+    assert( !params.new2OldMap || params.new2OldMap->size() == firstFace ); // as in the loop over the paths, the new faces are appended
+    if ( params.new2OldMap )
+        params.new2OldMap->resize( endFace );
+    // the face of a hole is the next one after the faces of the holes with earlier first sides
+    tp.stopUpdatingValids();
+    tp.faceResize( endFace );
+    forEachSide( [&] ( size_t n, EdgeId x )
+    {
+        if ( !firstSides.test( n ) )
+            return;
+        const auto i = n / BitSet::bits_per_block;
+        const auto earlier = blocks[i] & ( ( BitSet::block_type( 1 ) << n % BitSet::bits_per_block ) - 1 );
+        const FaceId f( firstFace + before[i].holes + std::popcount( earlier ) );
+        const auto oldf = preRes.oldEdgesInfo[n / 2].left;
+        assert( oldf == preRes.oldEdgesInfo[n / 2].right );
+        tp.setLeft( x, f );
+        if ( params.new2OldMap )
+            ( *params.new2OldMap )[f] = oldf;
+        if ( fillBoth || n % 2 == 0 )
+        {
+            const auto r = before[i].realHoles + std::popcount( earlier & realMask );
+            holeRepresentativeEdges[r] = x;
+            if ( needOldFaces )
+                oldFaces[r] = oldf;
+        }
+    } );
+    tp.resumeUpdatingValids();
 }
 
 } //anonymous namespace
@@ -1856,70 +2151,27 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     // the crossing contours are split at the crossings, so that the holes of their faces can be filled as usual, and the faces are not reported
     if ( !crossingFaces.empty() )
         insertCrossings( mesh, crossingFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, loneFaces, res.fbsWithContourIntersections );
-    FaceBitSet badLoneFaces;
-    connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badLoneFaces );
-
-    res.fbsWithContourIntersections = getBadFacesAfterCut( mesh.topology, preRes ) | badLoneFaces | res.fbsWithContourIntersections;
-    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && res.fbsWithContourIntersections.any() )
-        return res;
+    auto& badFaces = res.fbsWithContourIntersections;
+    connectLoneContours( mesh, loneFaces, preRes, firstNewEdge, exact, params.new2oldEdgesMap, badFaces );
+    badFaces.resize( mesh.topology.getValidFaces().size() );
 
     // fill every hole with one face at once, so the hole is not met again; the faces of real holes are triangulated below
-    Timer t( "find edge per hole" );
     Vector<EdgeId> holeRepresentativeEdges;
     Vector<FaceId> oldFaces; // of corresponding holeRepresentativeEdges
-    const bool needOldFaces = params.new2OldMap || params.new2oldEdgesMap;
-    int numNewFaces = 0;
-    auto addHoleDesc = [&] ( EdgeId e, FaceId oldf, bool pseudofill )
+    const auto firstHoleFace = mesh.topology.faceSize();
+    findCutHoles( mesh.topology, preRes, firstNewEdge, params, holeRepresentativeEdges, oldFaces );
+    if ( hasHoleOnBothSides( mesh.topology, preRes ) )
+        badFaces |= getBadFacesAfterCut( mesh.topology, preRes );
+    if ( params.forceFillMode == CutMeshParameters::ForceFill::None && badFaces.any() )
     {
-        if ( mesh.topology.left( e ) )
-            return;
-        auto nf = mesh.topology.addFaceId();
-        mesh.topology.setLeft( e, nf );
-        ++numNewFaces;
-        if ( params.new2OldMap )
-        {
-            assert( oldf.valid() );
-            params.new2OldMap->autoResizeSet( nf, oldf );
-        }
-        if ( !pseudofill )
-        {
-            holeRepresentativeEdges.push_back( e );
-            if ( needOldFaces )
-                oldFaces.push_back( oldf );
-        }
-    };
-    bool fillLeft = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Left;
-    bool fillRight = params.fillPart == CutMeshParameters::FillPart::Both || params.fillPart == CutMeshParameters::FillPart::Right;
-    for ( int pathId = 0; pathId < preRes.paths.size(); ++pathId )
-    {
-        const auto& path = preRes.paths[pathId];
-        const auto* oldEdgesInfo = preRes.oldFaces( pathId );
-        for ( int edgeId = 0; edgeId < path.size(); ++edgeId )
-        {
-            const FaceId oldf = oldEdgesInfo[edgeId].left;
-            if ( !oldf.valid() )
-                continue;
-            const FaceId oldRightF = oldEdgesInfo[edgeId].right;
-            bool addLeftDesc = !mesh.topology.left( path[edgeId] ).valid();
-            bool addRightDesc = oldRightF && !mesh.topology.right( path[edgeId] ).valid();
-            // order does matter because bad holes have tunnels and passes through both left and right
-            if ( !fillLeft )
-            {
-                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, true ); // pseudo hole should always be second
-            }
-            else
-            {
-                if ( addLeftDesc ) addHoleDesc( path[edgeId], oldf, false ); // real hole should alwauys be first
-                if ( addRightDesc ) addHoleDesc( path[edgeId].sym(), oldRightF, !fillRight );
-            }
-        }
+        // leave the holes without faces; the ids of their faces cannot be taken back
+        for ( FaceId f( firstHoleFace ); f < mesh.topology.faceSize(); ++f )
+            mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
+        return res;
     }
-    t.finish();
-
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
-        assert( params.new2OldMap->size() == ( numNewFaces != 0 ? mesh.topology.faceSize() : mesh.topology.lastValidFace() + 1 ) );
+        assert( params.new2OldMap->size() == mesh.topology.faceSize() );
 
     res.resultCut = std::move( preRes.paths );
 

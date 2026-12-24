@@ -293,6 +293,13 @@ jobs:
           echo "MESHLIB_FW=${MESHLIB_FW}" >> "${GITHUB_ENV}"
           echo "${MESHLIB_FW}/bin" >> "${GITHUB_PATH}"
 
+      # Every binary in the package must be x86_64 and run on macOS 12.0.
+      - name: Check package binary compatibility
+        if: ${{ matrix.arch != 'arm64' }}
+        run: >-
+          python3 scripts/check_macos_binary_compatibility.py "$MESHLIB_FW"
+          --arch x86_64 --floor 12.0
+
       # [error] NSGL: Failed to find a suitable pixel format
       - name: Run MeshViewer
         run: MeshViewer -tryHidden -noEventLoop -unloadPluginsAtEnd

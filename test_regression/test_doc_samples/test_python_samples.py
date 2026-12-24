@@ -5,6 +5,7 @@ from constants import test_files_path
 from pathlib import Path
 from helpers.meshlib_helpers import compare_mesh, compare_meshes_similarity, compare_points_similarity
 from pytest_check import check
+from test_compiled_samples import EXAMPLES, prepare_inputs, printed_numbers
 
 import shutil
 import runpy
@@ -63,6 +64,9 @@ def run_code_sample(code_path: str, args: list):
                              pytest.param(
                                  {'sample': "NumpyTriangulation.dox.py", 'input_files': [], 'output_files': []},
                                  id="NumpyTriangulation.dox.py"),
+                             pytest.param(
+                                 {'sample': "NumpyStructVector.dox.py", 'input_files': [], 'output_files': []},
+                                 id="NumpyStructVector.dox.py"),
                              pytest.param(
                                  {'sample': "Triangulation_v3.dox.py", 'input_files': [], 'output_files': []},
                                  id="Triangulation_v3.dox.py"),
@@ -129,3 +133,65 @@ def test_python_doc_samples(tmp_path, doc_case):
                 mesh1 = mrmeshpy.loadMesh(tmp_path / out_mesh)
                 mesh2 = mrmeshpy.loadMesh(Path(test_files_path) / "doc_samples" / "python" / py_file / out_mesh)
                 compare_meshes_similarity(mesh1, mesh2)
+
+
+# Samples having the same name, inputs and arguments as in test_compiled_samples.EXAMPLES:
+# `numbers`: the last numbers printed by the sample (True is 1),
+# `outputs`: output mesh -> its reference in doc_samples/python, or None to check only that the mesh is not empty
+@pytest.mark.parametrize("name, numbers, outputs",
+                         [
+                             pytest.param(name, numbers, outputs, id=f"{name}.dox.py")
+                             for name, numbers, outputs in [
+                                 ("Collision", [68, 68, 1], {}),
+                                 ("CollisionPrecise", [], {}),
+                                 ("CollisionSelf", [64, 1], {}),
+                                 ("ContourTriangulation", [], {"LogoMesh.ctm": "LogoMesh.ctm"}),
+                                 ("MeshExport", [8, 12], {}),
+                                 ("MeshFixDegeneracies", [], {"fixed_mesh.stl": None}),
+                                 ("MeshFromText", [], {"mesh.ply": None}),
+                                 ("SignedDistance", [-0.595984], {}),
+                                 ("SignedDistancePointToMesh", [0.864932], {}),
+                                 ("SignedDistances", [-0.0358697, 1.194585], {}),
+                             ]
+                         ])
+@pytest.mark.smoke
+def test_python_doc_samples_shared_inputs(tmp_path, monkeypatch, capsys, name, numbers, outputs):
+    """
+    Test executes python examples in tmp_path with the same inputs as the examples in the compiled languages.
+    """
+    sample = (SAMPLES_FOLDER / f"{name}.dox.py").resolve()
+    ref_folder = Path(test_files_path).resolve() / "doc_samples" / "python" / sample.name
+    case = EXAMPLES[name]
+    prepare_inputs(case, tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    run_code_sample(sample, case.get("args", []))
+
+    printed = printed_numbers(capsys.readouterr().out)
+    if name == "CollisionPrecise":
+        assert printed, "no collisions found"
+    assert printed[len(printed) - len(numbers):] == pytest.approx(numbers, rel=1e-3)
+
+    for out, ref in outputs.items():
+        mesh = mrmeshpy.loadMesh(tmp_path / out)
+        with check:
+            assert mesh.topology.numValidFaces() > 0, f"{out} has no triangles"
+        if ref:
+            compare_meshes_similarity(mesh, mrmeshpy.loadMesh(ref_folder / ref),
+                                      skip_volume=True)  # the only reference is a planar mesh
+
+
+@pytest.mark.smoke
+def test_python_open_dicom_sample(tmp_path, monkeypatch):
+    """
+    Test executes OpenDicomFiles.dox.py on a real DICOM folder, placed where the sample looks for it.
+    """
+    sample = (SAMPLES_FOLDER / "OpenDicomFiles.dox.py").resolve()
+    shutil.copytree(Path(test_files_path) / "conversion" / "dcm_folder" / "input", tmp_path / "path" / "to" / "folder")
+    monkeypatch.chdir(tmp_path)
+
+    variables = runpy.run_path(str(sample))
+
+    assert len(variables["dicoms"]) == 1
+    dims = variables["vdb_volume"].dims
+    assert (dims.x, dims.y, dims.z) == (581, 581, 5)

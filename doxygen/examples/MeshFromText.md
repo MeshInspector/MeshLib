@@ -1,4 +1,4 @@
-# Convert text to mesh {#ExampleMeshFromText}
+# Text to Mesh {#ExampleMeshFromText}
 
 Following code presents example of converting text to mesh
 

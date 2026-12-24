@@ -1,4 +1,4 @@
-# Points to Mesh Example {#ExamplePointsToMesh}
+# Points to Mesh {#ExamplePointsToMesh}
 
 Example of generating a triangulation from a pointcloud.
 

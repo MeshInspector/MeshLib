@@ -11,6 +11,7 @@
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRImGuiVectorOperators.h"
 #include "MRRibbonFontHolder.h"
+#include "MRI18n.h"
 #include "MRMesh/MRSceneSettings.h"
 #include "MRMesh/MRVector4.h"
 #include "MRMesh/MRString.h"
@@ -1472,10 +1473,15 @@ void DrawCustomArrow( ImDrawList* drawList, const ImVec2& startPoint, const ImVe
 bool combo( const char* label, int* v, const std::vector<std::string>& options, bool showPreview /*= true*/,
     const std::vector<std::string>& tooltips /*= {}*/, const std::string& defaultText /*= "Not selected" */ )
 {
-    assert( tooltips.empty() || tooltips.size() == options.size() );
+    return combo( label, v, options, ComboParams{ .showPreview = showPreview, .tooltips = tooltips, .defaultText = defaultText } );
+}
+
+bool combo( const char* label, int* v, const std::vector<std::string>& options, const ComboParams& params )
+{
+    assert( params.tooltips.empty() || params.tooltips.size() == options.size() );
 
     bool valueOverridden = false;
-    if ( auto opt = TestEngine::createValue( label, std::size_t( *v ) < options.size() ? options[*v] : defaultText, true, options ) )
+    if ( auto opt = TestEngine::createValue( label, std::size_t( *v ) < options.size() ? options[*v] : params.defaultText, true, options ) )
     {
         if ( auto it = std::find( options.begin(), options.end(), *opt ); it != options.end() )
         {
@@ -1493,17 +1499,18 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
     const auto& style = ImGui::GetStyle();
     const ImVec2 pos = window->DC.CursorPos;
     const float arrowSize = 2 * style.FramePadding.y + ImGui::GetTextLineHeight();
-    if ( !showPreview )
+    if ( !params.showPreview )
         ImGui::PushItemWidth( arrowSize + style.FramePadding.x * 0.5f );
 
     float itemWidth = ( context->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth ) ? context->NextItemData.Width : window->DC.ItemWidth;
     const ImRect boundingBox( pos, { pos.x + itemWidth, pos.y + arrowSize } );
     const ImRect arrowBox( { pos.x + boundingBox.GetWidth() - boundingBox.GetHeight() * 6.0f / 7.0f, pos.y }, boundingBox.Max );
 
-    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton );
-    if ( showPreview )
+    // the list of a searchable combo has its own scrolling below the search field, so the popup itself must not limit the height
+    auto res = ImGui::BeginCombo( label, nullptr, ImGuiComboFlags_NoArrowButton | ( params.searchable ? ImGuiComboFlags_HeightLargest : 0 ) );
+    if ( params.showPreview )
     {
-        const char* previewText = ( v && *v >= 0 ) ? options[*v].data() : defaultText.data();
+        const char* previewText = ( v && *v >= 0 ) ? options[*v].data() : params.defaultText.data();
         ImGui::RenderTextClipped( { boundingBox.Min.x + style.FramePadding.x, boundingBox.Min.y + style.FramePadding.y }, { boundingBox.Max.x - arrowSize, boundingBox.Max.y }, previewText, nullptr, nullptr );
     }
 
@@ -1528,25 +1535,79 @@ bool combo( const char* label, int* v, const std::vector<std::string>& options, 
         StyleParamHolder shPopup;
         shPopup.addVar( ImGuiStyleVar_ItemSpacing, { style.ItemSpacing.x, StyleConsts::CustomCombo::popupItemSpacingY * UI::scale() } );
 
+        const bool appearing = ImGui::IsWindowAppearing();
+        bool selectFirstFound = false;
+        std::u32string foldedSearch;
+        if ( params.searchable )
+        {
+            static std::string searchStr; // shared by all combos, since only one of them can be open
+            if ( appearing )
+                searchStr.clear();
+            // return the focus to the field after Enter, dragging the scrollbar, or a click in a blank area
+            if ( !ImGui::IsAnyItemActive() )
+                ImGui::SetKeyboardFocusHere();
+            // the field gets the focus with a delay, do not let the viewer process the keys meanwhile
+            ImGui::SetNextFrameWantCaptureKeyboard( true );
+
+            // the size does not depend on the search string, otherwise the popup would jump during typing
+            constexpr int cMaxVisibleOptions = 8;
+            float listWidth = boundingBox.GetWidth() - 2 * ImGui::GetCurrentWindow()->WindowPadding.x;
+            for ( const auto& option : options )
+                listWidth = std::max( listWidth, ImGui::CalcTextSize( option.c_str() ).x + ImGui::GetStyle().ScrollbarSize );
+            const float listHeight = std::clamp( int( options.size() ), 1, cMaxVisibleOptions ) * ImGui::GetTextLineHeightWithSpacing();
+
+            ImGui::SetNextItemWidth( listWidth );
+            const bool enterPressed = ImGui::InputTextWithHint( "##Search", _tr( "Type to search..." ), &searchStr, ImGuiInputTextFlags_EnterReturnsTrue );
+            selectFirstFound = enterPressed && !searchStr.empty();
+            foldedSearch = foldToUtf32( searchStr );
+            const bool searchEdited = ImGui::IsItemEdited();
+
+            // hides the key from other code until it is released, e.g. from a default button or from closing the tool by Escape
+            auto consumeKey = []( ImGuiKey key ) { ImGui::SetKeyOwner( key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease ); };
+            if ( enterPressed )
+            {
+                consumeKey( ImGuiKey_Enter );
+                consumeKey( ImGuiKey_KeypadEnter );
+            }
+            if ( ImGui::IsKeyPressed( ImGuiKey_Escape ) )
+            {
+                ImGui::CloseCurrentPopup();
+                consumeKey( ImGuiKey_Escape );
+            }
+
+            ImGui::BeginChild( "##Options", { listWidth, listHeight } );
+            if ( appearing || searchEdited )
+                ImGui::SetScrollY( 0 ); // the popup window is shared by all combos and keeps its scroll position
+        }
+        MR_FINALLY{ if ( params.searchable ) ImGui::EndChild(); };
+
         for ( int i = 0; i < int( options.size() ); ++i )
         {
+            if ( !foldedSearch.empty() && foldToUtf32( options[i] ).find( foldedSearch ) == std::u32string::npos )
+                continue;
+
             ImGui::PushID( ( label + std::to_string( i ) ).c_str() );
             MR_FINALLY{ ImGui::PopID(); };
 
             // Not using `comboElem()`, because that would add Test Engine integration, and we already have our own here.
-            if ( ImGui::Selectable( options[i].c_str(), *v == i ) )
+            if ( ImGui::Selectable( options[i].c_str(), *v == i ) || selectFirstFound )
             {
                 selected = true;
+                selectFirstFound = false;
                 *v = i;
+                if ( params.searchable )
+                    ImGui::CloseCurrentPopup(); // Selectable closes the popup by itself only if located directly in it, not in a child window
             }
+            if ( params.searchable && appearing && *v == i )
+                ImGui::SetScrollHereY();
 
-            if ( !tooltips.empty() )
-                UI::setTooltipIfHovered( tooltips[i] );
+            if ( !params.tooltips.empty() )
+                UI::setTooltipIfHovered( params.tooltips[i] );
         }
     }
 
     ImGui::EndCombo();
-    if ( !showPreview )
+    if ( !params.showPreview )
         ImGui::PopItemWidth();
     return selected || valueOverridden;
 }
@@ -2444,6 +2505,19 @@ void alignTextToCheckBox()
 void alignTextToButton()
 {
     alignTextToFramePadding( cGradientButtonFramePadding * UI::scale() );
+}
+
+void alignCheckBoxToFramePadding( float padding )
+{
+    // zero-width item of the control's height: anchors the line's top and height before the checkbox is shifted down
+    ImGui::Dummy( ImVec2( 0, ImGui::GetFontSize() + 2 * padding ) );
+    ImGui::SameLine( 0, 0 );
+    ImGui::SetCursorPosY( ImGui::GetCursorPosY() + padding - cCheckboxPadding * UI::scale() );
+}
+
+void alignCheckBoxToControl( float controlHeight )
+{
+    alignCheckBoxToFramePadding( ( controlHeight - ImGui::GetFontSize() ) * 0.5f );
 }
 
 

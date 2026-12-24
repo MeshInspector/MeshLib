@@ -288,6 +288,11 @@ TEST( MRMesh, triangulateDisjointContoursPinchedLoop )
     EXPECT_FALSE( folded );
     EXPECT_NEAR( patchArea, mesh.area(), 1e-5 );
     EXPECT_EQ( patch->topology.numValidFaces(), 2 );
+
+    // the edges go around the pinch vertex not as in the mesh, so the same patch cannot be a plan to fill the hole
+    WholeEdgeMap patchMap;
+    const auto cache = PlanarTriangulation::makeSweepLineCache();
+    EXPECT_EQ( PlanarTriangulation::triangulateDisjointContoursTopology( mesh, loops, Vector3f( sumCross.normalized() ), patchMap, *cache ), nullptr );
 }
 
 // a closed contour running along the mesh boundary: its cut joins two vertices by parallel edges inside one hole

@@ -1,4 +1,4 @@
-# Free Form Deformation Example {#ExampleFreeForm}
+# Mesh Free Form Deformation {#ExampleFreeForm}
 
 Example of using Free Form deformation of the mesh
 

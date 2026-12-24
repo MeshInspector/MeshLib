@@ -218,7 +218,7 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
 
     // the record of the next top was requested one iteration ago, so now what it refers to can be requested
     const auto ue = queue_[path.child].uedgeId();
-    if ( !validInQueue_.test( ue ) )
+    if ( !validInQueue_.uncheckedTest( ue ) )
         return;
     for ( EdgeId e : { EdgeId( ue ), EdgeId( ue ).sym() } )
     {
@@ -414,8 +414,8 @@ bool MeshDecimator::initialize_()
             // exclude edges touching boundary
             BitSetParallelFor( regionEdges_, [&]( UndirectedEdgeId ue )
             {
-                if ( pBdVerts_->test( mesh_.topology.org( ue ) ) ||
-                     pBdVerts_->test( mesh_.topology.dest( ue ) ) )
+                if ( pBdVerts_->uncheckedTest( mesh_.topology.org( ue ) ) ||
+                     pBdVerts_->uncheckedTest( mesh_.topology.dest( ue ) ) )
                     regionEdges_.reset( ue );
             } );
         }
@@ -430,13 +430,15 @@ bool MeshDecimator::initialize_()
         {
             if ( ( settings_.edgesToCollapse && !settings_.edgesToCollapse->test( ue ) ) ||
                  mesh_.topology.isLoneEdge( ue ) ||
-                 pBdVerts_->test( mesh_.topology.org( ue ) ) ||
-                 pBdVerts_->test( mesh_.topology.dest( ue ) ) )
+                 pBdVerts_->uncheckedTest( mesh_.topology.org( ue ) ) ||
+                 pBdVerts_->uncheckedTest( mesh_.topology.dest( ue ) ) )
                 regionEdges_.reset( ue );
         } );
     }
     else if ( settings_.edgesToCollapse )
         regionEdges_ = *settings_.edgesToCollapse;
+    if ( !regionEdges_.empty() )
+        regionEdges_.resize( mesh_.topology.undirectedEdgeSize() );
 
     if ( settings_.progressCallback && !settings_.progressCallback( 0.15f ) )
         return false;
@@ -464,7 +466,7 @@ auto MeshDecimator::makeQueueElements_() -> Vector<QueueElement>
         // few initial edges in a large bit set
         Vector<UndirectedEdgeId> edges;
         for ( auto ue : *initialEdges_ )
-            if ( regionEdges_.empty() ? !mesh_.topology.isLoneEdge( ue ) : regionEdges_.test( ue ) )
+            if ( regionEdges_.empty() ? !mesh_.topology.isLoneEdge( ue ) : regionEdges_.uncheckedTest( ue ) )
                 edges.push_back( ue );
         ParallelFor( edges, [&]( size_t i )
         {
@@ -486,7 +488,7 @@ auto MeshDecimator::makeQueueElements_() -> Vector<QueueElement>
             }
             else
             {
-                if ( !regionEdges_.test( ue ) )
+                if ( !regionEdges_.uncheckedTest( ue ) )
                     return;
             }
             if ( auto qe = computeQueueElement_( ue, firstOp_ ) )
@@ -558,9 +560,9 @@ void MeshDecimator::updateQueue_()
         {
             const auto qe = vec[i];
             const auto ue = qe.uedgeId();
-            if ( !validInQueue_.test( ue ) )
+            if ( !validInQueue_.uncheckedTest( ue ) )
                 return;
-            if ( !outdated_.test( ue ) )
+            if ( !outdated_.uncheckedTest( ue ) )
             {
                 kept.set( i );
                 return;
@@ -577,9 +579,9 @@ void MeshDecimator::updateQueue_()
         {
             const auto qe = vec[i];
             const auto ue = qe.uedgeId();
-            if ( !validInQueue_.test( ue ) )
+            if ( !validInQueue_.uncheckedTest( ue ) )
                 continue;
-            if ( !outdated_.test( ue ) )
+            if ( !outdated_.uncheckedTest( ue ) )
             {
                 vec[keep++] = qe;
                 continue;
@@ -665,7 +667,7 @@ bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
         return true;
     const EdgeId e = ue;
     const auto & topology = mesh_.topology;
-    return !pBdVerts_->test( topology.dest( topology.next( e ) ) ) && !pBdVerts_->test( topology.dest( topology.prev( e ) ) );
+    return !pBdVerts_->uncheckedTest( topology.dest( topology.next( e ) ) ) && !pBdVerts_->uncheckedTest( topology.dest( topology.prev( e ) ) );
 }
 
 QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3f & collapsePos ) const
@@ -727,16 +729,25 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
     QuadraticForm3f qf;
     Vector3f pos;
+    // if only the cost of the optimal position is needed, then it is computed faster without the position and the form
+    const bool costOnly = op == EdgeOp::CollapseOptPos && !outCollapseForm && !outCollapsePos && !settings_.adjustCollapse;
+    auto sumOpt = [&]
+    {
+        if ( costOnly )
+            qf.c = sumMinValue( vo, po, vd, pd );
+        else
+            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+    };
     bool bdO = false, bdD = false; // fixed ends
     if ( settings_.touchBdVerts // if boundary vertices can be moved ...
         || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) ) // ... or this is a not-flippable edge (if you do not want such collapses then exclude it from settings_.edgesToCollapse)
     {
-        std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+        sumOpt();
     }
     else
     {
-        bdO = pBdVerts_->test( o );
-        bdD = pBdVerts_->test( d );
+        bdO = pBdVerts_->uncheckedTest( o );
+        bdD = pBdVerts_->uncheckedTest( d );
         if ( ( bdO || bdD ) && op == EdgeOp::CollapseOtherEnd )
             return {}; // only one end can be kept, and the collapse in it failed
         if ( bdO && bdD )
@@ -746,7 +757,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         else if ( bdD )
             qf = sumAt( vo, po, vd, pd, pos = pd );
         else
-            std::tie( qf, pos ) = sum( vo, po, vd, pd, op != EdgeOp::CollapseOptPos );
+            sumOpt();
     }
     if ( op == EdgeOp::CollapseOtherEnd )
         qf = sumAt( vo, po, vd, pd, pos = pos == po ? pd : po );
@@ -791,9 +802,9 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
 
 bool MeshDecimator::addInQueueIfMissing_( UndirectedEdgeId ue )
 {
-    if ( !regionEdges_.empty() && !regionEdges_.test( ue ) )
+    if ( !regionEdges_.empty() && !regionEdges_.uncheckedTest( ue ) )
         return false;
-    if ( validInQueue_.test( ue ) )
+    if ( validInQueue_.uncheckedTest( ue ) )
         return true;
     addInQueue_( ue, firstOp_ );
     return false;
@@ -801,12 +812,12 @@ bool MeshDecimator::addInQueueIfMissing_( UndirectedEdgeId ue )
 
 void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
 {
-    assert ( !validInQueue_.test( ue ) );
+    assert ( !validInQueue_.uncheckedTest( ue ) );
     if ( auto qe = computeQueueElement_( ue, op ) )
     {
         queue_.push( *qe );
         validInQueue_.set( ue );
-        assert( !outdated_.test( ue ) );
+        assert( !outdated_.uncheckedTest( ue ) );
     }
 }
 
@@ -818,7 +829,7 @@ void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
     assert( mesh_.topology.right( e ) );
     // if the edges touching the boundary cannot be collapsed or flipped, then the same is true for the edge that touches the boundary after its flip;
     // otherwise it would be collapsed later, moving or deleting a boundary vertex
-    if ( !settings_.touchNearBdEdges && ( pBdVerts_->test( mesh_.topology.org( e ) ) || pBdVerts_->test( mesh_.topology.dest( e ) ) ) )
+    if ( !settings_.touchNearBdEdges && ( pBdVerts_->uncheckedTest( mesh_.topology.org( e ) ) || pBdVerts_->uncheckedTest( mesh_.topology.dest( e ) ) ) )
     {
         regionEdges_.reset( ue );
         // the main flipped edge is out of the queue already, but its twin can be there
@@ -873,7 +884,7 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     auto vd = topology.dest( edgeToCollapse );
     auto po = mesh_.points[vo];
     auto pd = mesh_.points[vd];
-    if ( collapsePos == pd && ( po != pd || !pBdVerts_->test( vo ) ) )
+    if ( collapsePos == pd && ( po != pd || !pBdVerts_->uncheckedTest( vo ) ) )
     {
         // reverse the edge to have its origin in remaining fixed vertex (a zero-length edge is not reversed if its origin is fixed)
         edgeToCollapse = edgeToCollapse.sym();
@@ -1138,7 +1149,7 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
         return;
     if ( settings_.region && !std::all_of( fs, fs + 4, [&]( FaceId f ) { return settings_.region->test( f ); } ) )
         return;
-    if ( !( settings_.touchBdVerts && settings_.touchNearBdEdges ) && std::any_of( vs, vs + 4, [&]( VertId v ) { return pBdVerts_->test( v ); } ) )
+    if ( !( settings_.touchBdVerts && settings_.touchNearBdEdges ) && std::any_of( vs, vs + 4, [&]( VertId v ) { return pBdVerts_->uncheckedTest( v ); } ) )
         return; // a fixed boundary vertex
     if ( !settings_.collapseNearNotFlippable && settings_.notFlippable && std::any_of( es, es + 6, [&]( EdgeId x ) { return settings_.notFlippable->atomicTest( x ); } ) )
         return;
@@ -1251,13 +1262,17 @@ DecimateResult MeshDecimator::run()
 {
     MR_TIMER;
 
-    if ( settings_.bdVerts )
+    // the bit sets of the decimator cover all vertices and edges of the mesh, so that they are tested without checking the size
+    if ( settings_.bdVerts && settings_.bdVerts->size() >= mesh_.topology.vertSize() )
         pBdVerts_ = settings_.bdVerts;
     else
     {
         pBdVerts_ = &myBdVerts_;
-        if ( !( settings_.touchNearBdEdges && settings_.touchBdVerts ) )
+        if ( settings_.bdVerts )
+            myBdVerts_ = *settings_.bdVerts;
+        else if ( !( settings_.touchNearBdEdges && settings_.touchBdVerts ) )
             myBdVerts_ = getBoundaryVerts( mesh_.topology, settings_.region );
+        myBdVerts_.resize( mesh_.topology.vertSize() );
     }
 
     if ( !initialize_() )
@@ -1293,21 +1308,38 @@ DecimateResult MeshDecimator::run()
             lastProgressFacesDeleted = res_.facesDeleted;
         }
 
-        if ( !validInQueue_.test( ue ) )
+        if ( !validInQueue_.uncheckedTest( ue ) )
         {
             // edge has been deleted by this moment, or excluded from regionEdges_ after its flip
-            assert( mesh_.topology.isLoneEdge( ue ) || ( !regionEdges_.empty() && !regionEdges_.test( ue ) ) );
+            assert( mesh_.topology.isLoneEdge( ue ) || ( !regionEdges_.empty() && !regionEdges_.uncheckedTest( ue ) ) );
             queue_.pop( path );
             continue;
         }
         assert( !mesh_.topology.isLoneEdge( ue ) );
 
+        // below the element either leaves the queue or gets its current cost
+        const bool wasOutdated = outdated_.uncheckedTestSet( ue, false ); // validInQueue_ of the same size contains ue
+        if ( wasOutdated )
+            --numOutdated_;
+
+        // the cost of an outdated collapse has almost always grown, so it returns to the queue without comparing the costs:
+        // this is faster, because the branch does not wait for the new cost; if the edge is still the best one, then it is taken again at once
+        if ( wasOutdated && topQE.edgeOp() != EdgeOp::Flip && !settings_.adjustCollapse )
+        {
+            auto qe = computeQueueElement_( ue, topQE.edgeOp() );
+            if ( !qe )
+            {
+                queue_.pop( path );
+                validInQueue_.reset( ue );
+                continue;
+            }
+            queue_.replaceTop( *qe, path );
+            continue;
+        }
+
         QuadraticForm3f collapseForm;
         Vector3f collapsePos;
         auto qe = computeQueueElement_( ue, topQE.edgeOp(), &collapseForm, &collapsePos );
-        // below the element either leaves the queue or gets its current cost
-        if ( outdated_.uncheckedTestSet( ue, false ) ) // validInQueue_ of the same size contains ue
-            --numOutdated_;
         if ( !qe )
         {
             queue_.pop( path );
@@ -1315,7 +1347,7 @@ DecimateResult MeshDecimator::run()
             continue;
         }
 
-        if ( qe->c() > topQE.c() )
+        if ( ( topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) && qe->c() > topQE.c() )
         {
             queue_.replaceTop( *qe, path );
             continue;
@@ -1364,7 +1396,7 @@ DecimateResult MeshDecimator::run()
                 // the vertex is not deleted if it is fixed (e.g. on the seam with another part) or the edge cannot be collapsed
                 auto deletable = [&]( EdgeId x )
                 {
-                    return !pBdVerts_->test( mesh_.topology.dest( x ) ) && ( regionEdges_.empty() || regionEdges_.test( x.undirected() ) )
+                    return !pBdVerts_->uncheckedTest( mesh_.topology.dest( x ) ) && ( regionEdges_.empty() || regionEdges_.uncheckedTest( x.undirected() ) )
                         && mesh_.topology.isOrgInnerAndHasDegree( x.sym(), 3 );
                 };
                 ue = {};

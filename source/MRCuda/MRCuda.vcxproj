@@ -73,8 +73,6 @@
     </Link>
     <CudaCompile>
       <GPUDebugInfo>false</GPUDebugInfo>
-      <!-- sync with CudaCompilerOptions.cmake -->
-      <MaxRegCount>96</MaxRegCount>
       <TargetMachinePlatform>64</TargetMachinePlatform>
       <AdditionalOptions>-std=c++17 -Xcompiler "/std:c++17" -Xcudafe "--diag_suppress=field_without_dll_interface" -Xcudafe "--diag_suppress=base_class_has_different_dll_interface" %(AdditionalOptions)</AdditionalOptions>
     </CudaCompile>

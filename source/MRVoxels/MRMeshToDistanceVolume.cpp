@@ -13,6 +13,9 @@
 #include "MRMesh/MRMeshIntersect.h"
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRLine.h"
+#include "MRMesh/MRMeshProject.h"
+#include "MRMesh/MRBox.h"
+#include "MRMesh/MRVector.h"
 #include "MRPch/MROpenVDB.h"
 #include "MRPch/MRTBB.h"
 #include <algorithm>
@@ -86,6 +89,65 @@ bool findVoxelsInside( const MeshPart& mp, const DistanceVolumeParams& params, I
             }
         }
     }, params.cb );
+}
+
+/// the volume is divided on cubic blocks with this number of voxels along each side
+constexpr int cBlockSize = 4;
+
+/// for each block, whether it can contain a voxel with the distance to mesh in [minDist, maxDist)
+struct ActiveBlocks
+{
+    VolumeIndexer indexer;
+    Vector<char, VoxelId> active; // not VoxelBitSet, because neighbor blocks are written from distinct threads
+
+    bool test( const Vector3i& voxelPos ) const { return active[indexer.toVoxelId( voxelPos / cBlockSize )] != 0; }
+};
+
+/// starts from large blocks, and subdivides only those not rejected by the distance from block's center to the mesh
+ActiveBlocks findActiveBlocks( const MeshPart& mp, const DistanceVolumeParams& params, float minDist, float maxDist )
+{
+    MR_TIMER;
+    constexpr int cTopBlockSize = 8 * cBlockSize;
+    const auto& dims = params.dimensions;
+    const auto numBlocks = [&dims] ( int size ) { return ( dims + Vector3i::diagonal( size - 1 ) ) / size; };
+
+    ActiveBlocks res{ .indexer = VolumeIndexer( numBlocks( cBlockSize ) ), .active = {} };
+    res.active.resize( res.indexer.size(), false );
+
+    // to compensate rounding errors in voxel centers and in distances
+    const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
+    const float tolerance = 1e-3f * params.voxelSize.length() + 1e-6f * std::max( box.min.length(), box.max.length() );
+
+    const auto processBlock = [&] ( const auto& self, const Vector3i& begin, int size ) -> void
+    {
+        if ( begin.x >= dims.x || begin.y >= dims.y || begin.z >= dims.z )
+            return;
+        // the ball containing the centers of all voxels of the block
+        const Vector3i end( std::min( begin.x + size, dims.x ), std::min( begin.y + size, dims.y ), std::min( begin.z + size, dims.z ) );
+        const auto center = params.origin + mult( params.voxelSize, 0.5f * Vector3f( begin + end ) );
+        const auto radius = 0.5f * mult( params.voxelSize, Vector3f( end - begin - Vector3i::diagonal( 1 ) ) ).length() + tolerance;
+
+        const auto tooCloseSq = sqr( std::max( minDist - radius, 0.0f ) );
+        const auto proj = findProjection( center, mp, sqr( maxDist + radius ), nullptr, tooCloseSq );
+        if ( !proj || proj.distSq < tooCloseSq )
+            return; // all voxels are too far from the mesh or too close to it
+
+        if ( size == cBlockSize )
+        {
+            res.active[res.indexer.toVoxelId( begin / cBlockSize )] = true;
+            return;
+        }
+        const int half = size / 2;
+        for ( int i = 0; i < 8; ++i )
+            self( self, begin + half * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ), half );
+    };
+
+    const VolumeIndexer topIndexer( numBlocks( cTopBlockSize ) );
+    ParallelFor( 0_vox, topIndexer.endId(), [&] ( VoxelId i )
+    {
+        processBlock( processBlock, cTopBlockSize * topIndexer.toPos( i ), cTopBlockSize );
+    } );
+    return res;
 }
 
 } // anonymous namespace
@@ -164,22 +226,30 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         distOp.signMode = SignDetectionMode::Unsigned;
     }
 
+    // only for a closed mesh, any two voxels with distinct signs are separated by its surface
+    const bool skipOtherSide = params.onlySide && insideVoxels && mp.mesh.topology.isClosed( mp.region );
+    const bool skipInside = params.onlySide == Side::Positive;
+
+    std::shared_ptr<const ActiveBlocks> activeBlocks;
+    if ( distOp.nullOutsideMinMax && ( distOp.minDistSq > 0 || distOp.maxDistSq < FLT_MAX ) )
+        activeBlocks = std::make_shared<ActiveBlocks>( findActiveBlocks( mp, params.vol, std::sqrt( distOp.minDistSq ), std::sqrt( distOp.maxDistSq ) ) );
+
     return FunctionVolume
     {
-        .data = [params, distOp, mp, insideVoxels, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
+        .data = [params, distOp, mp, insideVoxels, skipOtherSide, skipInside, activeBlocks, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
+            assert( indexer.isInDims( pos ) ); // the signs and the blocks are found only for the voxels of the volume
+            if ( activeBlocks && !activeBlocks->test( pos ) )
+                return cQuietNan;
+            const bool inside = insideVoxels && insideVoxels->test( indexer.toVoxelId( pos ) );
+            if ( skipOtherSide && inside == skipInside )
+                return cQuietNan;
             const auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             const auto voxelCenter = params.vol.origin + mult( params.vol.voxelSize, coord );
             auto dist = signedDistanceToMesh( mp, voxelCenter, distOp );
             if ( !dist )
                 return cQuietNan;
-            if ( insideVoxels )
-            {
-                assert( indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
-                if ( insideVoxels->test( indexer.toVoxelId( pos ) ) )
-                    return -*dist;
-            }
-            return *dist;
+            return inside ? -*dist : *dist;
         },
         .dims = params.vol.dimensions,
         .voxelSize = params.vol.voxelSize

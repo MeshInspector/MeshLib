@@ -1,6 +1,7 @@
 #ifndef MESHLIB_NO_VOXELS
 
 #include "MRVoxels/MRBoolean.h"
+#include "MRVoxels/MRMarchingCubes.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
@@ -17,6 +18,8 @@
 #include "MRPch/MRTBB.h"
 #include <openvdb/version.h>
 
+#include <cfloat>
+#include <cmath>
 #include <sstream>
 
 namespace MR
@@ -159,6 +162,85 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
     }
     EXPECT_GT( numInside, 5000 );
     EXPECT_GT( numChecked, 60000 );
+}
+
+// the voxels skipped in large blocks must be exactly the ones with the distance outside of given range
+TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
+{
+    // two overlapping spheres, not united
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.55f, -1.5f );
+    params.vol.voxelSize = Vector3f( 0.07f, 0.08f, 0.09f );
+    params.vol.dimensions = Vector3i( 62, 40, 35 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist.signMode = signMode;
+        for ( auto [minDist, maxDist] : { std::pair( 0.0f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( 0.6f, FLT_MAX ) } )
+        {
+            params.dist.minDistSq = sqr( minDist );
+            params.dist.maxDistSq = maxDist < FLT_MAX ? sqr( maxDist ) : FLT_MAX;
+            const auto vol = meshToDistanceFunctionVolume( mesh, params );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                const auto pos = indexer.toPos( i );
+                const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( pos ) + Vector3f::diagonal( 0.5f ) );
+                const auto expected = signedDistanceToMesh( mesh, center, params.dist );
+                const auto dist = vol.data( pos );
+                if ( expected ? dist != *expected : !std::isnan( dist ) )
+                    ++numDiff;
+                if ( expected )
+                    ++numValid;
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_GT( numValid, 1000 );
+            EXPECT_LT( numValid, (int)indexer.size() / 2 );
+        }
+    }
+}
+
+// skipping the voxels on the other side of the mesh must not change the offset surface, even if the mesh has self-intersections
+TEST( MRMesh, MeshToDistanceVolumeOnlySide )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f::diagonal( -1.6f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.05f );
+    params.vol.dimensions = Vector3i( 88, 64, 64 );
+    params.dist.signMode = SignDetectionMode::OddCrossings;
+    for ( float offset : { 0.1f, 0.3f, -0.1f, -0.3f } )
+    {
+        params.dist.minDistSq = sqr( std::abs( offset ) - 1.001f * 0.05f );
+        params.dist.maxDistSq = sqr( std::abs( offset ) + 1.001f * 0.05f );
+        const MarchingCubesParams mcParams{ .origin = params.vol.origin, .iso = offset, .lessInside = true };
+
+        params.onlySide = {};
+        const auto bothSides = meshToDistanceVolume( mesh, params );
+        ASSERT_TRUE( bothSides.has_value() );
+        params.onlySide = offset > 0 ? Side::Positive : Side::Negative;
+        const auto oneSide = meshToDistanceVolume( mesh, params );
+        ASSERT_TRUE( oneSide.has_value() );
+        // some distances of the other sign are really skipped
+        EXPECT_LT( bothSides->min * bothSides->max, 0 );
+        EXPECT_GT( oneSide->min * oneSide->max, 0 );
+
+        const auto expected = marchingCubes( *bothSides, mcParams );
+        const auto actual = marchingCubes( *oneSide, mcParams );
+        ASSERT_TRUE( expected.has_value() && actual.has_value() );
+        EXPECT_GT( expected->topology.numValidFaces(), 1000 );
+        EXPECT_EQ( actual->points, expected->points );
+        EXPECT_EQ( actual->topology, expected->topology );
+    }
 }
 
 // links only if MRVoxels exports all three overloads

@@ -65,6 +65,9 @@ def run_code_sample(code_path: str, args: list):
                                  {'sample': "NumpyTriangulation.dox.py", 'input_files': [], 'output_files': []},
                                  id="NumpyTriangulation.dox.py"),
                              pytest.param(
+                                 {'sample': "NumpyStructVector.dox.py", 'input_files': [], 'output_files': []},
+                                 id="NumpyStructVector.dox.py"),
+                             pytest.param(
                                  {'sample': "Triangulation_v3.dox.py", 'input_files': [], 'output_files': []},
                                  id="Triangulation_v3.dox.py"),
                              pytest.param(

@@ -226,4 +226,20 @@ TEST( MRMesh, closestPointInTriangle )
     EXPECT_NEAR( distance( res.second.interpolate( a, b, c ), x ), 0.0, 1e-15 );
 }
 
+// in this thin triangle, rounding errors made some barycentric coordinates of the inner region not positive,
+// and the found point was far from the triangle
+TEST( MRMesh, closestPointInThinTriangle )
+{
+    const Vector3f a;
+    const Vector3f b( -0.21875f, -0.765625f, -0.96875f );
+    const Vector3f c( 0.177732348f, 0.622065306f, 0.78710109f );
+    const Vector3f p( -0.152099073f, -0.532349288f, -0.673583925f ); // almost on ab
+    const auto res = closestPointInTriangle( p, a, b, c );
+    EXPECT_LT( distance( res.first, p ), 1e-5f );
+    EXPECT_GE( res.second.a, 0 );
+    EXPECT_GE( res.second.b, 0 );
+    EXPECT_LE( res.second.a + res.second.b, 1 );
+    EXPECT_LT( distance( res.second.interpolate( a, b, c ), res.first ), 1e-5f );
+}
+
 } //namespace MR

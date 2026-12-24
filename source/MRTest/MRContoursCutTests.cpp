@@ -2162,7 +2162,8 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
 }
 
 // two spheres crossing along many closed contours and a sweep with folds: no two contours share a vertex, so four threads cut and stitch
-// the pairs of contours in parallel, and one thread takes them one after another
+// the pairs of contours in parallel, and one thread takes them one after another; then the same with holes in a sphere, where the contours
+// that end there are not cut, and with more unused points than new vertices
 TEST( MRMesh, SelfBooleanInParallel )
 {
     Mesh mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
@@ -2173,24 +2174,34 @@ TEST( MRMesh, SelfBooleanInParallel )
     for ( int i = 0; i <= 16; ++i )
         circle.push_back( 0.15f * Vector3f( std::cos( i % 16 * PI_F / 8 ), std::sin( i % 16 * PI_F / 8 ), 0.f ) );
     mesh.addMesh( makeMovementBuildBody( { circle }, { { { 3.f, 0.f, 0.f }, { 4.f, 0.f, 0.f }, { 3.2f, 0.3f, 0.f }, { 3.f, 0.f, 0.f } } } ) );
-    mesh.points.resize( 100000 ); // more unused points than new vertices
 
-    Mesh results[2];
-    FaceMap new2Old[2];
-    for ( int oneThread = 0; oneThread < 2; ++oneThread )
-        withThreads( oneThread ? 1 : 4, [&]
+    for ( bool open : { false, true } )
+    {
+        if ( open )
         {
-            auto res = selfBoolean( mesh, &new2Old[oneThread] );
-            ASSERT_TRUE( res.has_value() ) << res.error();
-            results[oneThread] = std::move( *res );
-        } );
-    const auto& [a, b] = results;
-    EXPECT_TRUE( a.topology.checkValidity() );
-    EXPECT_EQ( a.topology.findNumHoles(), 0 );
-    EXPECT_TRUE( a.topology == b.topology );
-    EXPECT_TRUE( a.points == b.points );
-    EXPECT_TRUE( a.topology.edgePerFace() == b.topology.edgePerFace() && a.topology.edgePerVertex() == b.topology.edgePerVertex() );
-    EXPECT_TRUE( new2Old[0] == new2Old[1] );
+            FaceBitSet holes( mesh.topology.faceSize() );
+            for ( FaceId f( 0 ); f < 1000; f += 250 )
+                holes.set( f );
+            mesh.deleteFaces( holes );
+            mesh.points.resize( 100000 );
+        }
+        Mesh results[2];
+        FaceMap new2Old[2];
+        for ( int oneThread = 0; oneThread < 2; ++oneThread )
+            withThreads( oneThread ? 1 : 4, [&]
+            {
+                auto res = selfBoolean( mesh, &new2Old[oneThread] );
+                ASSERT_TRUE( res.has_value() ) << res.error();
+                results[oneThread] = std::move( *res );
+            } );
+        const auto& [a, b] = results;
+        EXPECT_TRUE( a.topology.checkValidity() );
+        EXPECT_EQ( a.topology.findNumHoles(), mesh.topology.findNumHoles() );
+        EXPECT_TRUE( a.topology == b.topology );
+        EXPECT_TRUE( a.points == b.points );
+        EXPECT_TRUE( a.topology.edgePerFace() == b.topology.edgePerFace() && a.topology.edgePerVertex() == b.topology.edgePerVertex() );
+        EXPECT_TRUE( new2Old[0] == new2Old[1] );
+    }
 }
 
 TEST( MRMesh, OrientContoursEvenOdd )

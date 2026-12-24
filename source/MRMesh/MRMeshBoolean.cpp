@@ -86,7 +86,7 @@ void removeTwoPointLoops( ContinuousContours& contours )
 }
 
 // cuts the surface along the given edges as cutAlongEdgeLoop does along a loop: every edge loses its left face to a new edge next to it,
-// returned at the same index; then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
+// returned at the same index (the lone edges from firstNewEdge on, in the same order); then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
 // one vertex per part: also where several loops cross, or where earlier stitches have separated the edges of a loop at a crossing
 EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     FunctionRef<VertId( const Vector3f& )> addPoint, EdgeBitSet& holes )
@@ -417,7 +417,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             mesh.points[nextVert] = p;
             return nextVert++;
         };
-        return cutAlongEdges( mesh, cutRes.resultCut[c], firstCutEdge + 2 * n, addPoint, holes );
+        auto newEdges = cutAlongEdges( mesh, cutRes.resultCut[c], firstCutEdge + 2 * n, addPoint, holes );
+        assert( !inParallel || nextVert == firstCutVert + numEdgesBefore[c + 1] );
+        return newEdges;
     };
     auto cutAndStitch = [&] ( int pair )
     {

@@ -225,8 +225,11 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         distOp.signMode = SignDetectionMode::Unsigned;
     }
 
-    // only for a closed mesh, any two voxels with distinct signs are separated by its surface
-    const bool skipOtherSide = params.onlySide && insideVoxels && mp.mesh.topology.isClosed( mp.region );
+    // two voxels of one marching cube with distinct signs are separated by the surface of closed mesh, so if minimal distance is more than
+    // half of cube's diagonal then at least one of them is invalid, and skipping the other side does not change the iso-surfaces on the requested side
+    const bool skipOtherSide = params.onlySide && insideVoxels
+        && distOp.nullOutsideMinMax && 4 * distOp.minDistSq > 1.01f * params.vol.voxelSize.lengthSq()
+        && mp.mesh.topology.isClosed( mp.region );
     const bool skipInside = params.onlySide == Side::Positive;
 
     std::shared_ptr<const ActiveBlocks> activeBlocks;

@@ -241,6 +241,14 @@ TEST( MRMesh, MeshToDistanceVolumeOnlySide )
         EXPECT_EQ( actual->points, expected->points );
         EXPECT_EQ( actual->topology, expected->topology );
     }
+
+    // too small minimal distance: both sides are necessary near the surface, so onlySide is ignored
+    params.dist.minDistSq = sqr( 0.04f );
+    params.dist.maxDistSq = sqr( 0.15f );
+    params.onlySide = Side::Positive;
+    const auto vol = meshToDistanceVolume( mesh, params );
+    ASSERT_TRUE( vol.has_value() );
+    EXPECT_LT( vol->min * vol->max, 0 );
 }
 
 // links only if MRVoxels exports all three overloads

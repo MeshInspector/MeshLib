@@ -226,10 +226,7 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     }
 
     MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn };
-    // two voxels of one marching cube with distinct signs are separated by the mesh, so if minimal distance is more than half of cube's diagonal
-    // then at least one of them is invalid, and the voxels on the other side from the offset surface do not influence the result
-    if ( dist.nullOutsideMinMax && 4 * dist.minDistSq > 1.01f * vol.voxelSize.lengthSq() )
-        msParams.onlySide = offset > 0 ? Side::Positive : Side::Negative;
+    msParams.onlySide = offset > 0 ? Side::Positive : Side::Negative;
 
     if ( isFuncVolume )
     {

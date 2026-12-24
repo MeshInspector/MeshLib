@@ -20,7 +20,8 @@ struct MeshToDistanceVolumeParams
     std::shared_ptr<IFastWindingNumber> fwn;
 
     /// if set, the caller needs only positive or only negative distances, and NaN can be returned instead of the distances of the other sign;
-    /// it makes the computation faster in case of SignDetectionMode::OddCrossings and closed mesh, and it is ignored otherwise
+    /// it makes the computation faster in case of SignDetectionMode::OddCrossings, closed mesh, and dist.nullOutsideMinMax with
+    /// dist.minDistSq large enough for skipping not to change the iso-surfaces on the requested side, and it is ignored otherwise
     std::optional<Side> onlySide;
 };
 

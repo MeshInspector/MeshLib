@@ -55,9 +55,9 @@ def getNumpyProjections(projections: meshlib.mrmeshpy.std_vector_MeshProjectionR
     """
     returns named tuple of numpy arrays with the results of PointsToMeshProjector.findProjections:
     faces - int32 [num projections], the face containing each projection, or -1 if it was not found (then the other values are not meaningful);
-    points - float32 [num projections,3], the closest points on the mesh;
+    points - float32 [num projections,3], the closest points on the mesh, in its own space (before refObjXf);
     barycentrics - float32 [num projections,3], the weights of the face vertices in the order of getNumpyFaces;
-    distSq - float32 [num projections], squared distances to the closest points
+    distSq - float32 [num projections], squared distances to the closest points in world space (after objXf and refObjXf)
     """
 def getNumpyVerts(mesh: meshlib.mrmeshpy.Mesh) -> numpy.ndarray[numpy.float32]:
     """
@@ -99,7 +99,7 @@ def toNumpyArray(coords: meshlib.mrmeshpy.std_vector_Vector3_float) -> numpy.nda
     returns numpy array shapes [num coords,3] which represents coordinates from given vector
     """
 @typing.overload
-def toNumpyArray(scalars: meshlib.mrmeshpy.VertScalars | meshlib.mrmeshpy.FaceScalars | meshlib.mrmeshpy.EdgeScalars | meshlib.mrmeshpy.UndirectedEdgeScalars | meshlib.mrmeshpy.std_vector_float) -> numpy.ndarray[numpy.float32]:
+def toNumpyArray(coords: meshlib.mrmeshpy.VertScalars | meshlib.mrmeshpy.FaceScalars | meshlib.mrmeshpy.EdgeScalars | meshlib.mrmeshpy.UndirectedEdgeScalars | meshlib.mrmeshpy.std_vector_float) -> numpy.ndarray[numpy.float32]:
     """
     returns numpy array shapes [num scalars] with the values from given vector, e.g. from findSignedDistances
     """

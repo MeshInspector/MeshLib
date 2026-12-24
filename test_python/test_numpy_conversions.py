@@ -52,7 +52,7 @@ def test_numpy_scalars():
         assert mrmeshnumpy.toNumpyArray(cls()).shape == (0,)
         scalars = cls()
         scalars.resize(5)
-        assert mrmeshnumpy.toNumpyArray(scalars).shape == (5,)
+        assert mrmeshnumpy.toNumpyArray(coords=scalars).shape == (5,)
 
     with pytest.raises(TypeError):
         mrmeshnumpy.toNumpyArray(mrmesh.VertBitSet())
@@ -83,6 +83,20 @@ def test_numpy_projections(n):
     corners = mrmeshnumpy.getNumpyVerts(sphere)[mrmeshnumpy.getNumpyFaces(sphere.topology)[res.faces]]
     np.testing.assert_allclose((corners * res.barycentrics[:, :, None]).sum(axis=1), res.points, atol=1e-5)
     np.testing.assert_allclose(((points - res.points) ** 2).sum(axis=1), res.distSq, atol=1e-5)
+
+
+def test_numpy_projections_transformed():
+    sphere = mrmesh.makeUVSphere(1, 32, 32)
+    projector = mrmesh.PointsToMeshProjector()
+    projector.updateMeshData(sphere)
+    projections = mrmesh.std_vector_MeshProjectionResult()
+    scale = mrmesh.AffineXf3f.linear(mrmesh.Matrix3f.scale(2))
+    points = np.array([[7, 0, 0]], dtype=np.float32)
+    projector.findProjections(projections, mrmeshnumpy.fromNumpyArray(points), mrmesh.AffineXf3f(), scale, 1e10, 0)
+    res = mrmeshnumpy.getNumpyProjections(projections)
+    # the point is in the space of the mesh, the distance is in world space
+    np.testing.assert_allclose(np.linalg.norm(res.points, axis=1), 1, atol=0.02)
+    np.testing.assert_allclose(((points - 2 * res.points) ** 2).sum(axis=1), res.distSq, rtol=1e-5)
 
 
 def test_numpy_projections_not_found():

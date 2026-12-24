@@ -281,7 +281,7 @@ returns numpy array shapes [num coords,3] which represents coordinates from give
 
 returns numpy array shapes [num coords,3] which represents coordinates from given vector
 
-4. toNumpyArray(scalars: meshlib.mrmeshpy.VertScalars | FaceScalars | EdgeScalars | UndirectedEdgeScalars | std_vector_float) -> numpy.ndarray[numpy.float32]
+4. toNumpyArray(coords: meshlib.mrmeshpy.VertScalars | FaceScalars | EdgeScalars | UndirectedEdgeScalars | std_vector_float) -> numpy.ndarray[numpy.float32]
 
 returns numpy array shapes [num scalars] with the values from given vector, e.g. from findSignedDistances
 """
@@ -308,31 +308,30 @@ def getNumpyProjections(projections):
 
 returns named tuple of numpy arrays with the results of PointsToMeshProjector.findProjections:
 faces - int32 [num projections], the face containing each projection, or -1 if it was not found (then the other values are not meaningful);
-points - float32 [num projections,3], the closest points on the mesh;
+points - float32 [num projections,3], the closest points on the mesh, in its own space (before refObjXf);
 barycentrics - float32 [num projections,3], the weights of the face vertices in the order of getNumpyFaces;
-distSq - float32 [num projections], squared distances to the closest points
+distSq - float32 [num projections], squared distances to the closest points in world space (after objXf and refObjXf)
 """
     if not isinstance(projections, _mr.Const_std_vector_MeshProjectionResult):
         raise TypeError("getNumpyProjections(): incompatible function arguments")
     n = projections.size()
+    itemsize = projections.element_type_byte_size
     res = _mr.MeshProjectionResult
-    row = projections.element_type_byte_size // 4
-    ints = _view(projections, '<i4', (n, row))
-    floats = ints.view('<f4')
-    face = (res._offsetof_proj + _mr.PointOnFace._offsetof_face) // 4
-    point = (res._offsetof_proj + _mr.PointOnFace._offsetof_point) // 4
-    a = (res._offsetof_tp + _mr.TriPointf._offsetof_a) // 4
-    b = (res._offsetof_tp + _mr.TriPointf._offsetof_b) // 4
+    v = _view(projections, '|V%d' % itemsize, (n,)).view(np.dtype({
+        'names': ['face', 'point', 'a', 'b', 'distSq'],
+        'formats': ['<i4', '3<f4', '<f4', '<f4', '<f4'],
+        'offsets': [res._offsetof_proj + _mr.PointOnFace._offsetof_face, res._offsetof_proj + _mr.PointOnFace._offsetof_point,
+                    res._offsetof_tp + _mr.TriPointf._offsetof_a, res._offsetof_tp + _mr.TriPointf._offsetof_b, res._offsetof_distSq],
+        'itemsize': itemsize}))
 
     barycentrics = np.empty((n, 3), dtype=np.float32)
     def fill(begin, end):
-        r = floats[begin:end]
         out = barycentrics[begin:end]
-        out[:, 1] = r[:, a]
-        out[:, 2] = r[:, b]
+        out[:, 1] = v['a'][begin:end]
+        out[:, 2] = v['b'][begin:end]
         out[:, 0] = 1 - out[:, 1] - out[:, 2]
     _parallel(n, fill, _MIN_CHUNK // 3)
-    return NumpyProjections(_copied(ints[:, face]), _copied(floats[:, point:point + 3]), barycentrics, _copied(floats[:, res._offsetof_distSq // 4]))
+    return NumpyProjections(_copied(v['face']), _copied(v['point']), barycentrics, _copied(v['distSq']))
 
 
 def getNumpyBitSet(bitset):

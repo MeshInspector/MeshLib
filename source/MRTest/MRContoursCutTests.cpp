@@ -947,7 +947,7 @@ void checkSquareCutMaps( const Mesh& cut, const FaceMap& new2Old, const NewEdges
 }
 
 // a mesh cut with the maps of its new faces and edges
-struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; };
+struct CutWithMaps { Mesh mesh; FaceMap new2Old; NewEdgesMap new2OldEdges; FaceBitSet badFaces; std::vector<EdgePath> paths; };
 
 // calls f in a task arena of n threads, also where the processor has fewer: then with n > 1 cutMesh finds and fills the holes in parallel
 // on any machine; in Emscripten builds n > 1 means the threads there are, since extra TBB workers would hang later tests
@@ -964,7 +964,7 @@ void withThreads( int n, F&& f )
 }
 
 // cuts the mesh with four threads and with one thread (which finds and fills the holes one after another), with the map of edges and,
-// if facesMap, of faces; expects valid and equal meshes and maps, and returns the cut with four threads
+// if facesMap, of faces; expects valid and equal meshes, maps, bad faces and paths, and returns the cut with four threads
 CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& contours, CutMeshParameters params, bool facesMap = true )
 {
     CutWithMaps cuts[2];
@@ -974,7 +974,10 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
         cut.mesh = mesh;
         params.new2OldMap = facesMap ? &cut.new2Old : nullptr;
         params.new2oldEdgesMap = &cut.new2OldEdges;
-        withThreads( oneThread ? 1 : 4, [&] { cut.badFaces = cutMesh( cut.mesh, contours, params ).fbsWithContourIntersections; } );
+        CutMeshResult res;
+        withThreads( oneThread ? 1 : 4, [&] { res = cutMesh( cut.mesh, contours, params ); } );
+        cut.badFaces = std::move( res.fbsWithContourIntersections );
+        cut.paths = std::move( res.resultCut );
         EXPECT_TRUE( cut.mesh.topology.checkValidity() );
     }
     const auto& [a, b] = cuts;
@@ -982,6 +985,8 @@ CutWithMaps cutWithFourThreadsAndOne( const Mesh& mesh, const OneMeshContours& c
     EXPECT_TRUE( a.mesh.topology.edgePerFace() == b.mesh.topology.edgePerFace() && a.mesh.topology.edgePerVertex() == b.mesh.topology.edgePerVertex() );
     EXPECT_TRUE( a.new2Old == b.new2Old );
     EXPECT_TRUE( a.new2OldEdges.map == b.new2OldEdges.map && a.new2OldEdges.splitEdges == b.new2OldEdges.splitEdges );
+    EXPECT_TRUE( a.badFaces == b.badFaces && a.badFaces.size() == b.badFaces.size() );
+    EXPECT_TRUE( a.paths == b.paths );
     return std::move( cuts[0] );
 }
 
@@ -1579,6 +1584,80 @@ TEST( MRMesh, ForceFillCrossingsOneFace )
             { .intersections = { side( 0_v, 1_v, 8, 0 ), in( 0_f, cross ? 6.5f : 9.5f, 2 ), side( 1_v, 0_v, 9, 0 ) } } }, cross );
 }
 
+// where edges leave a point along one line, the cut sorts them around it as the predicates of the sweeps do
+TEST( MRMesh, CutMeshEdgesOnOneLine )
+{
+    using ForceFill = CutMeshParameters::ForceFill;
+    for ( int k = 0; k < 6; ++k )
+    {
+        SCOPED_TRACE( testing::Message() << "projection " << k );
+        // the square in the plane across each axis, seen from both sides
+        auto at = [k] ( float x, float y )
+        {
+            Vector3f p;
+            p[( k + k / 3 ) % 3] = x;
+            p[( k + 1 - k / 3 ) % 3] = y;
+            return p;
+        };
+        const auto square = Mesh::fromTriangles( { at( 0, 0 ), at( 10, 0 ), at( 10, 10 ), at( 0, 10 ) }, { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v } } );
+        auto in = [&] ( float x, float y ) { return OneMeshIntersection{ 1_f, at( x, y ) }; };
+        auto check = [&] ( const OneMeshContours& contours, ForceFill mode )
+        {
+            const auto cut = cutWithFourThreadsAndOne( square, contours, { .forceFillMode = mode } );
+            EXPECT_TRUE( cut.badFaces.none() );
+            EXPECT_NEAR( cut.mesh.area(), square.area(), 1e-5 * square.area() );
+        };
+        const OneMeshIntersection corner{ 3_v, at( 0, 10 ) }, otherCorner{ 2_v, at( 10, 10 ) };
+        for ( auto mode : { ForceFill::None, ForceFill::All, ForceFill::SplitCrossings } )
+        {
+            // from 3_v to (2, 9) and back, then over the same point to (6, 7), beside a lone contour
+            check( { { .intersections = { in( 2, 8 ), in( 3, 7 ) } }, { .intersections = { corner, in( 2, 9 ), corner, in( 6, 7 ), otherCorner } } }, mode );
+            // a closed contour from (2, 9) around a triangle to the same position, to 3_v and back to its first point
+            check( { { .intersections = { in( 2, 9 ), in( 5, 7 ), in( 3, 6 ), in( 2, 9 ), corner, in( 2, 9 ) }, .closed = true } }, mode );
+        }
+        // the edge from (1, 7) to (2, 8) twice, crossed by another contour
+        check( { { .intersections = { in( 5, 9 ), in( 1, 9 ), in( 5, 7 ) } }, { .intersections = { in( 1, 7 ), in( 2, 8 ) } },
+            { .intersections = { in( 3, 5 ), in( 1, 7 ), in( 2, 8 ), in( 6, 9 ) } } }, ForceFill::SplitCrossings );
+        // a face point on a side, whose edge from 3_v is outside the face for the sweep until the sides are moved outward
+        check( { { .intersections = { corner, in( 0, 5 ), in( 6, 8 ) } }, { .intersections = { in( 2, 9 ), in( 4, 6 ) } } }, ForceFill::SplitCrossings );
+        // crossing contours that are not split, in a hole large enough for a sweep to plan its fill, which has its own grid: the mesh is valid
+        cutWithFourThreadsAndOne( square, { { .intersections = { in( 1, 7 ), corner, in( 2, 4 ), in( 5, 7 ), otherCorner } },
+            { .intersections = { corner, in( 1, 7 ), otherCorner } } }, { .forceFillMode = ForceFill::All } );
+        // two segments along one line from 3_v, crossed by another contour: the rounded crossing is not on the line, so the face is reported
+        auto mesh = square;
+        EXPECT_FALSE( cutMeshByContours( mesh, { { at( 1, 8 ), at( 0, 10 ), at( 3, 4 ), at( 3, 7 ) }, { at( 2, 6 ), at( 7, 9 ) } } ).has_value() );
+        EXPECT_TRUE( mesh.topology.checkValidity() );
+    }
+}
+
+// a contour starting at the point where another one crosses the diagonal only touches it for the search of crossings, but the cut orders
+// the two equal points on the diagonal by the contours, so in one order the contours cross in triangle 1_f and a path edge has the same hole
+// on both sides: every mode reports 1_f, and without force fill the holes are left without faces
+TEST( MRMesh, CutMeshBadHoleAtCommonPoint )
+{
+    const auto square = makeSquareOfTwoTriangles();
+    const Vector3f common( 6, 6, 0 );
+    const OneMeshContour through{ .intersections = { onSquareSide( square, 2_v, 3_v, Vector3f( 9, 10, 0 ) ), onSquareSide( square, 2_v, 0_v, common ),
+        onSquareSide( square, 2_v, 1_v, Vector3f( 10, 2, 0 ) ) } };
+    const OneMeshContour start{ .intersections = { onSquareSide( square, 0_v, 2_v, common ), onSquareSide( square, 0_v, 3_v, Vector3f( 0, 8, 0 ) ) } };
+    for ( auto mode : { CutMeshParameters::ForceFill::None, CutMeshParameters::ForceFill::All, CutMeshParameters::ForceFill::SplitCrossings } )
+    {
+        for ( auto part : { CutMeshParameters::FillPart::Both, CutMeshParameters::FillPart::Left, CutMeshParameters::FillPart::Right } )
+        {
+            for ( bool bad : { false, true } )
+            {
+                SCOPED_TRACE( testing::Message() << "mode " << int( mode ) << ", part " << int( part ) << ", bad " << bad );
+                const auto cut = cutWithFourThreadsAndOne( square, bad ? OneMeshContours{ start, through } : OneMeshContours{ through, start },
+                    { .fillPart = part, .forceFillMode = mode } );
+                EXPECT_EQ( cut.badFaces.count(), bad ? 1 : 0 );
+                EXPECT_EQ( cut.badFaces.test( 1_f ), bad );
+                EXPECT_EQ( cut.new2Old.size(), cut.mesh.topology.faceSize() );
+                EXPECT_EQ( cut.mesh.topology.numValidFaces() == 0, bad && mode == CutMeshParameters::ForceFill::None );
+            }
+        }
+    }
+}
+
 // the map of faces has an entry for every face id of the cut mesh, invalid for a face deleted before the cut, also after the last valid one
 // and if the cut adds no faces
 TEST( MRMesh, CutMeshFacesMapDeletedFace )
@@ -1669,6 +1748,95 @@ TEST( MRMesh, CutMeshOpenContoursHolesInParallel )
             SCOPED_TRACE( testing::Message() << "fill part " << int( part ) << ( facesMap ? ", faces and edges maps" : ", edges map only" ) );
             EXPECT_TRUE( cutWithFourThreadsAndOne( mesh, contours, { .fillPart = part }, facesMap ).badFaces.none() );
         }
+    }
+}
+
+// the new path edges and vertices get their ids in the order of the contours, in a small cut and in one large enough for several threads
+TEST( MRMesh, CutMeshIdsFollowContours )
+{
+    for ( int numCopies : { 1, 20 } )
+    {
+        SCOPED_TRACE( testing::Message() << numCopies << " copies" );
+        Mesh mesh, squares = makeSquares3x3();
+        OneMeshContours contours;
+        for ( int i = 0; i < numCopies; ++i )
+        {
+            const VertId v0( mesh.topology.vertSize() );
+            for ( int j = 0; j < 4; ++j ) // only the first two are cut: many more edges than intersections, as in most cuts
+            {
+                mesh.addMesh( squares );
+                squares.transform( AffineXf3f::translation( Vector3f( 4, 0, 0 ) ) );
+            }
+            auto atVert = [&] ( int v ) { return OneMeshIntersection( v0 + v, mesh.points[v0 + v] ); };
+            auto onEdge = [&] ( int a, int b, float t ) { return onSide( mesh, v0 + a, v0 + b, t ); };
+            // in the face to the left of edge ab, near a
+            auto inFace = [&] ( int a, int b, float p, float q )
+            {
+                const auto e = mesh.topology.findEdge( v0 + a, v0 + b );
+                return OneMeshIntersection( mesh.topology.left( e ), mesh.triPoint( MeshTriPoint( e, TriPointf( p, q ) ) ) );
+            };
+            for ( const auto& contour : OneMeshContours{
+                {},
+                { .intersections = { onEdge( 2, 6, 0.5f ) } },
+                // to a point and back, from a mesh vertex, closed from the point, and closed from the point with a loop at the vertex
+                { .intersections = { atVert( 14 ), inFace( 14, 10, 0.3f, 0.3f ), atVert( 14 ) } },
+                { .intersections = { inFace( 15, 14, 0.2f, 0.2f ), atVert( 15 ), inFace( 15, 14, 0.2f, 0.2f ) }, .closed = true },
+                { .intersections = { inFace( 5, 6, 0.5f, 0.2f ), atVert( 5 ), inFace( 5, 1, 0.5f, 0.2f ), inFace( 5, 1, 0.2f, 0.5f ), atVert( 5 ),
+                    inFace( 5, 6, 0.5f, 0.2f ) }, .closed = true },
+                // closed through a mesh vertex and closed from one
+                { .intersections = { onEdge( 7, 2, 0.3f ), inFace( 2, 3, 0.5f, 0.3f ), onEdge( 2, 7, 0.3f ), atVert( 6 ), onEdge( 7, 2, 0.3f ) }, .closed = true },
+                { .intersections = { atVert( 1 ), inFace( 1, 2, 0.5f, 0.2f ), inFace( 1, 2, 0.2f, 0.5f ), atVert( 1 ) }, .closed = true },
+                // along an edge, along an edge and then across faces, and to a mesh vertex
+                { .intersections = { atVert( 4 ), atVert( 5 ) } },
+                { .intersections = { atVert( 3 ), atVert( 7 ), onEdge( 6, 11, 0.5f ), onEdge( 10, 11, 0.5f ), onEdge( 15, 11, 0.5f ) } },
+                { .intersections = { onEdge( 8, 4, 0.5f ), onEdge( 8, 9, 0.2f ), onEdge( 8, 13, 0.5f ), atVert( 12 ) } },
+                // across a corner and closed around a mesh vertex
+                { .intersections = { onEdge( 0, 1, 0.5f ), onEdge( 0, 5, 0.4f ), onEdge( 0, 4, 0.5f ) } },
+                { .intersections = { onEdge( 9, 10, 0.3f ), onEdge( 9, 14, 0.3f ), onEdge( 9, 13, 0.3f ), onEdge( 9, 8, 0.3f ),
+                    onEdge( 9, 4, 0.3f ), onEdge( 9, 5, 0.3f ), onEdge( 9, 10, 0.3f ) }, .closed = true },
+                // in the second squares: of two intersections, from inside a face, and closed inside a face
+                { .intersections = { onEdge( 16, 17, 0.5f ), onEdge( 16, 21, 0.5f ) } },
+                { .intersections = { inFace( 26, 27, 0.5f, 0.2f ), onEdge( 26, 31, 0.5f ), onEdge( 30, 31, 0.5f ) } },
+                { .intersections = { inFace( 22, 23, 0.2f, 0.2f ), inFace( 22, 23, 0.5f, 0.2f ), inFace( 22, 23, 0.2f, 0.5f ),
+                    inFace( 22, 23, 0.2f, 0.2f ) }, .closed = true } } )
+                contours.push_back( contour );
+        }
+        EXPECT_EQ( contours.intersections.size() >= 512, numCopies > 1 ); // the least that cutMesh splits between threads
+        const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
+        const auto& topology = cut.mesh.topology;
+        EXPECT_TRUE( cut.badFaces.none() );
+        EXPECT_NEAR( cut.mesh.area(), mesh.area(), 1e-5 * mesh.area() ); // no overlaps from a wrong order of intersections along an edge
+        ASSERT_EQ( cut.paths.size(), contours.size() );
+        EdgeId nextEdge( mesh.topology.edgeSize() );
+        VertId nextVert( mesh.topology.vertSize() );
+        auto expectKnownOrNext = [] ( auto id, auto& next, int step )
+        {
+            EXPECT_LE( id, next );
+            if ( id == next )
+                next += step;
+        };
+        for ( size_t c = 0; c < contours.size(); ++c )
+        {
+            const auto in = contours[c].intersections;
+            const auto& path = cut.paths[c];
+            ASSERT_EQ( path.size(), in.empty() ? 0 : in.size() - 1 );
+            for ( size_t i = 0; i < path.size(); ++i )
+            {
+                SCOPED_TRACE( testing::Message() << "contour " << c << ", path edge " << i );
+                const auto org = topology.org( path[i] );
+                const auto dest = topology.dest( path[i] );
+                expectKnownOrNext( path[i], nextEdge, 2 );
+                expectKnownOrNext( org, nextVert, 1 );
+                expectKnownOrNext( dest, nextVert, 1 );
+                EXPECT_EQ( cut.mesh.points[org], in[i].coordinate );
+                EXPECT_EQ( cut.mesh.points[dest], in[i + 1].coordinate );
+            }
+        }
+        const int numNewVerts = 33 * numCopies; // and as many new path edges
+        EXPECT_EQ( nextEdge, EdgeId( mesh.topology.edgeSize() ) + 2 * numNewVerts );
+        EXPECT_EQ( nextVert, VertId( mesh.topology.vertSize() ) + numNewVerts );
+        EXPECT_EQ( topology.vertSize(), size_t( nextVert ) );
+        EXPECT_EQ( topology.numValidVerts(), int( nextVert ) );
     }
 }
 
@@ -1772,22 +1940,22 @@ TEST( MRMesh, ForceFillCrossingsCylinders )
 // a segment from the top of the first vertical one to the bottom of the second one, touching them only, or of the sixth one, crossing four
 TEST( MRMesh, HasCrossingFloatSweep )
 {
-    VertCoords points;
+    Vector<Vector2i, VertId> points;
     Vector<TwoVertIds> segments;
     for ( int i = 0; i < 30; ++i )
     {
         segments.push_back( { VertId( 2 * i ), VertId( 2 * i + 1 ) } );
-        points.emplace_back( float( i ), 0.f, 0.f );
-        points.emplace_back( float( i ), 10.f, 0.f );
+        points.emplace_back( 1000 * i, 0 );
+        points.emplace_back( 1000 * i, 10000 );
     }
-    points.emplace_back( 0.5f, 12.f, 0.f );
+    points.emplace_back( 500, 12000 );
     segments.insert( segments.end(), { { 1_v, 60_v }, { 60_v, 3_v }, { 4_v, 5_v }, { 5_v, 4_v }, { 6_v, 6_v } } );
     const auto cache = PlanarTriangulation::makeSweepLineCache();
     for ( bool cross : { true, false } )
     {
         auto s = segments;
         s.push_back( { 1_v, cross ? 10_v : 2_v } );
-        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, Vector3f::plusZ(), cache.get() ), cross );
+        EXPECT_EQ( PlanarTriangulation::hasCrossing( s, points, cache.get() ), cross );
     }
 }
 

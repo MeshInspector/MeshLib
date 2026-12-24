@@ -1,4 +1,4 @@
-# Mesh Decimation {#ExampleMeshDecimate}
+# Mesh Decimate {#ExampleMeshDecimate}
 
 Example of mesh decimation
 

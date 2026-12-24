@@ -54,7 +54,7 @@ struct CutMeshParameters
     /// \note Bad faces here mean faces where contours have intersections and cannot be cut and filled in a good way
     enum class ForceFill
     {
-        None, ///< if bad faces occur, nothing is filled
+        None, ///< if bad faces occur, nothing is filled, and the mesh can get unused face ids, mapped to old faces in \ref CutMeshParameters::new2OldMap
         All,  ///< bad faces are filled too, but their triangulation can be bad (may have self-intersections or tunnels)
         /// as All, but the contours are first split where they cross in bad faces (see \ref CutMeshResult::resultCut), found on the exact
         /// predicates consistent with the boolean with sortData, or on the float coordinates of the contours otherwise, whose rounding
@@ -78,7 +78,8 @@ struct CutMeshResult
     /// a contour going from a mesh vertex to a point and back has an edge followed by its sym there;
     /// with \ref CutMeshParameters::ForceFill::SplitCrossings, a path also passes the vertices where its contour crosses others (or itself) in bad faces
     std::vector<EdgePath> resultCut;
-    /// Bitset of bad triangles - triangles where input contours have intersections and cannot be cut and filled in a good way;
+    /// Bitset of bad triangles - triangles where input contours have intersections and cannot be cut and filled in a good way,
+    /// or, without sortData, where the rounding of the points changes the order of the segments around one of them;
     /// under force fill, also the triangles where two segments of the contours cross (segments that follow each other along a contour
     /// or have a common mesh vertex do not), even if their cut is valid; the triangles where that cannot be told may be reported too:
     /// where the exact predicates fail on the points of the contours that they compare (e.g. coincident contours of a double-sided sheet),

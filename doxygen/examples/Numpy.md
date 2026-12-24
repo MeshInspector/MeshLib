@@ -1,4 +1,4 @@
-# Numpy support {#ExampleNumpy}
+# Using Numpy {#ExampleNumpy}
 
 Using numpy to create mesh and get back its primitives
 

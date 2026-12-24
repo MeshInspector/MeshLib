@@ -241,7 +241,7 @@ Expected<HoleFillPlan> fillContours2DPlan( const Mesh& mesh, EdgeId holeEdgeId, 
     WholeEdgeMap& bd2mesh = planCache.patchToMesh;
     auto* patchTp = PlanarTriangulation::triangulateDisjointContoursTopology( mesh, loops, Vector3f( sumCross.normalized() ), bd2mesh, *planCache.sweep );
     if ( !patchTp )
-        return unexpected( "Cannot triangulate contours with self-intersections" );
+        return unexpected( "Cannot triangulate contours with self-intersections, or with edges around a vertex in another order than in the mesh" );
 
     const auto& pTp = *patchTp;
     HoleFillPlan res;

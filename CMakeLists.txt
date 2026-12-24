@@ -84,7 +84,11 @@ ENDIF()
 
 set(MESHLIB_THIRDPARTY_DIR "${PROJECT_SOURCE_DIR}/thirdparty")
 
-set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+IF(EXISTS "${PROJECT_SOURCE_DIR}/installed")
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}/installed" CACHE PATH "Thirdparty library location")
+ELSE()
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+ENDIF()
 IF(NOT APPLE)
   # FIXME: the line below breaks building Python modules on macOS
   list(APPEND CMAKE_FIND_ROOT_PATH ${MESHLIB_THIRDPARTY_ROOT_DIR})

@@ -1,4 +1,4 @@
-# Simple triangulation {#ExampleTriangulation}
+# Triangulation {#ExampleTriangulation}
 
 Simple triangulation
 

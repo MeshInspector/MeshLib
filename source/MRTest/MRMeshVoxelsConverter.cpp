@@ -2,6 +2,7 @@
 
 #include "MRVoxels/MRBoolean.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
+#include "MRVoxels/MROffset.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
 #include "MRVoxels/MRVoxelsVolume.h"
@@ -10,6 +11,7 @@
 #include "MRMesh/MRMakeSphereMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
 #include "MRMesh/MRMesh.h"
 #include <gtest/gtest.h>
@@ -159,6 +161,34 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
     }
     EXPECT_GT( numInside, 5000 );
     EXPECT_GT( numChecked, 60000 );
+}
+
+// ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface
+TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
+{
+    // two overlapping spheres, not united
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    OffsetParameters params;
+    params.voxelSize = 0.03f;
+    params.signDetectionMode = SignDetectionMode::ProjectionNormal;
+    for ( bool memoryEfficient : { false, true } )
+    {
+        params.memoryEfficient = memoryEfficient;
+        for ( float offset : { 0.1f, -0.1f } )
+        {
+            const auto res = mcOffsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_GT( res->topology.numValidFaces(), 1000 );
+            float maxError = 0;
+            for ( auto v : res->topology.getValidVerts() )
+                maxError = std::max( maxError, std::abs( std::sqrt( findProjection( res->points[v], mesh ).distSq ) - std::abs( offset ) ) );
+            EXPECT_LT( maxError, 0.5f * params.voxelSize );
+        }
+    }
 }
 
 // links only if MRVoxels exports all three overloads

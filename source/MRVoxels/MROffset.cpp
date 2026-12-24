@@ -18,6 +18,7 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
+#include "MRMesh/MRIsNaN.h"
 
 namespace MR
 {
@@ -229,14 +230,7 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
 
     MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn };
 
-    if ( isFuncVolume )
-    {
-        msParams.vol.cb = {};
-        vmParams.cb = params.callBack;
-        return marchingCubes( meshToDistanceFunctionVolume( mp, msParams ), vmParams );
-    }
-
-    return meshToDistanceVolume( mp, msParams ).and_then( [&vmParams] ( SimpleVolumeMinMax&& volume )
+    const auto volumeToMesh = [&vmParams] ( SimpleVolumeMinMax&& volume )
     {
         vmParams.freeVolume = [&volume]
         {
@@ -244,7 +238,30 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             volume = {};
         };
         return marchingCubes( volume, vmParams );
-    } );
+    };
+
+    if ( !isFuncVolume && params.signDetectionMode != SignDetectionMode::ProjectionNormal )
+        return meshToDistanceVolume( mp, msParams ).and_then( volumeToMesh );
+
+    msParams.vol.cb = {};
+    auto func = meshToDistanceFunctionVolume( mp, msParams );
+    if ( params.signDetectionMode == SignDetectionMode::ProjectionNormal )
+    {
+        // near self-intersections of the mesh, the sign can change between neighbor voxels far from the surface;
+        // discard the distances near -offset to avoid false pieces of the offset surface between them and the distances near +offset
+        func.data = [data = std::move( func.data ), minDist = offset - 1.001f * params.voxelSize, maxDist = offset + 1.001f * params.voxelSize] ( const Vector3i& pos )
+        {
+            const auto dist = data( pos );
+            return dist >= minDist && dist <= maxDist ? dist : cQuietNan;
+        };
+    }
+
+    if ( isFuncVolume )
+    {
+        vmParams.cb = params.callBack;
+        return marchingCubes( func, vmParams );
+    }
+    return functionVolumeToSimpleVolume( func, vol.cb ).and_then( volumeToMesh );
 }
 
 Expected<Mesh> mcShellMeshRegion( const Mesh& mesh, const FaceBitSet& region, float offset,

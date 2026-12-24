@@ -3,7 +3,12 @@ import meshlib.mrmeshpy
 import numpy
 import typing
 import typing_extensions
-__all__: list[str] = ['edgeBitSetFromBools', 'faceBitSetFromBools', 'fromNumpyArray', 'getNumpy3Darray', 'getNumpyBitSet', 'getNumpyCurvature', 'getNumpyFaces', 'getNumpyGaussianCurvature', 'getNumpyMeanCurvature', 'getNumpyVerts', 'meshFromFacesVerts', 'meshFromUVPoints', 'pointCloudFromPoints', 'polyline2FromPoints', 'simpleVolumeFrom3Darray', 'toNumpyArray', 'undirectedEdgeBitSetFromBools', 'vertBitSetFromBools', 'voxelBitSetFrom3Darray', 'voxelBitSetFromBools']
+__all__: list[str] = ['NumpyProjections', 'edgeBitSetFromBools', 'faceBitSetFromBools', 'fromNumpyArray', 'getNumpy3Darray', 'getNumpyBitSet', 'getNumpyCurvature', 'getNumpyFaces', 'getNumpyGaussianCurvature', 'getNumpyMeanCurvature', 'getNumpyProjections', 'getNumpyVerts', 'meshFromFacesVerts', 'meshFromUVPoints', 'pointCloudFromPoints', 'polyline2FromPoints', 'simpleVolumeFrom3Darray', 'toNumpyArray', 'undirectedEdgeBitSetFromBools', 'vertBitSetFromBools', 'voxelBitSetFrom3Darray', 'voxelBitSetFromBools']
+class NumpyProjections(typing.NamedTuple):
+    faces: numpy.ndarray[numpy.int32]
+    points: numpy.ndarray[numpy.float32]
+    barycentrics: numpy.ndarray[numpy.float32]
+    distSq: numpy.ndarray[numpy.float32]
 def edgeBitSetFromBools(boolArray: typing_extensions.Buffer) -> meshlib.mrmeshpy.EdgeBitSet:
     """
     returns EdgeBitSet from numpy array with bools
@@ -46,6 +51,14 @@ def getNumpyMeanCurvature(mesh: meshlib.mrmeshpy.Mesh) -> numpy.ndarray[numpy.fl
     """
     retunrs numpy array with discrete mean curvature for each vertex of a mesh
     """
+def getNumpyProjections(projections: meshlib.mrmeshpy.std_vector_MeshProjectionResult) -> NumpyProjections:
+    """
+    returns named tuple of numpy arrays with the results of PointsToMeshProjector.findProjections:
+    faces - int32 [num projections], the face containing each projection, or -1 if it was not found (then the other values are not meaningful);
+    points - float32 [num projections,3], the closest points on the mesh, in its own space (before refObjXf);
+    barycentrics - float32 [num projections,3], the weights of the face vertices in the order of getNumpyFaces;
+    distSq - float32 [num projections], squared distances to the closest points in world space (after objXf and refObjXf)
+    """
 def getNumpyVerts(mesh: meshlib.mrmeshpy.Mesh) -> numpy.ndarray[numpy.float32]:
     """
     returns numpy array shapes [num verts,3] which represents coordinates of all mesh points (including invalid ones)
@@ -84,6 +97,11 @@ def toNumpyArray(coords: meshlib.mrmeshpy.FaceNormals) -> numpy.ndarray[numpy.fl
 def toNumpyArray(coords: meshlib.mrmeshpy.std_vector_Vector3_float) -> numpy.ndarray[numpy.float32]:
     """
     returns numpy array shapes [num coords,3] which represents coordinates from given vector
+    """
+@typing.overload
+def toNumpyArray(coords: meshlib.mrmeshpy.VertScalars | meshlib.mrmeshpy.FaceScalars | meshlib.mrmeshpy.EdgeScalars | meshlib.mrmeshpy.UndirectedEdgeScalars | meshlib.mrmeshpy.std_vector_float) -> numpy.ndarray[numpy.float32]:
+    """
+    returns numpy array shapes [num scalars] with the values from given vector, e.g. from findSignedDistances
     """
 def undirectedEdgeBitSetFromBools(boolArray: typing_extensions.Buffer) -> meshlib.mrmeshpy.UndirectedEdgeBitSet:
     """

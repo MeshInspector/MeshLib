@@ -487,7 +487,7 @@ TEST( MRMesh, SelfBooleanLoneContour )
 
     FaceMap new2Old;
     const auto res = selfBoolean( mesh, &new2Old );
-    EXPECT_TRUE( mesh.getAABBTreeNotCreate() ); // stays in the input for later calls
+    EXPECT_TRUE( mesh.getAABBTreeNotCreate() );
     ASSERT_TRUE( res.has_value() ) << res.error();
     EXPECT_TRUE( res->topology.checkValidity() );
     EXPECT_EQ( res->topology.findNumHoles(), 0 );
@@ -766,11 +766,10 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
     Mesh both = cube;
     both.addMesh( lens );
-    // also with a box whose side y = 1.1 crosses the contour of the lens next to edge 1_v-2_v: selfBoolean eliminates two triangles
-    // of the lens there, and the cut must sort by the triangles that the edge has after that
-    Mesh all = both;
-    all.addMesh( makeCube( Vector3f( 3.f, 30.f, 21.f ), Vector3f( -1.4f, 1.1f, -9.f ) ) );
-    for ( const Mesh& mesh : { both, all } )
+    // a side of the box crosses the contour of the lens next to its double triangles: the cut must sort by the mesh without them
+    Mesh withBox = both;
+    withBox.addMesh( makeCube( Vector3f( 3.f, 30.f, 21.f ), Vector3f( -1.4f, 1.1f, -9.f ) ) );
+    for ( const Mesh& mesh : { both, withBox } )
     {
         FaceMap new2Old;
         const auto res = selfBoolean( mesh, &new2Old );
@@ -794,7 +793,10 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     ASSERT_EQ( findMultipleEdges( tetrahedra.topology )->size(), 1 );
     Mesh pierced = tetrahedra;
     pierced.addMesh( makeCube( Vector3f( 2.f, 2.f, 0.2f ), Vector3f( -1.f, -1.f, 0.6f ) ) );
-    for ( const Mesh& mesh : { tetrahedra, pierced } )
+    Mesh withLens = makeMeshWithMultipleEdge(); // needs both fixes: its double triangles are eliminated, and the double edge is split
+    withLens.transform( AffineXf3f::translation( Vector3f( 5.f, 0.f, 0.f ) ) );
+    withLens.addMesh( tetrahedra );
+    for ( const Mesh& mesh : { tetrahedra, pierced, withLens } )
     {
         FaceMap new2Old;
         const auto res = selfBoolean( mesh, &new2Old );
@@ -814,16 +816,7 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_NEAR( volumes[0], 0.03 * std::sin( 40 * PI / 180 ), 1e-6 );
     EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
 
-    // the two triangles with the same vertices of a lens next to them are eliminated too: 10 faces -> 8
-    Mesh withLens = makeMeshWithMultipleEdge();
-    withLens.transform( AffineXf3f::translation( Vector3f( 5.f, 0.f, 0.f ) ) );
-    withLens.addMesh( tetrahedra );
-    FaceMap new2Old;
-    const auto resWithLens = selfBoolean( withLens, &new2Old );
-    ASSERT_TRUE( resWithLens.has_value() ) << resWithLens.error();
-    EXPECT_TRUE( resWithLens->topology.checkValidity() );
-    EXPECT_EQ( resWithLens->topology.numValidFaces(), res->topology.numValidFaces() + 8 );
-    expectSelfBooleanFaceMap( withLens, *resWithLens, new2Old );
+    EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:

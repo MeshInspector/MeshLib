@@ -189,7 +189,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 {
     auto box = Box3d( inMesh.computeBoundingBox() );
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
-    std::optional<Mesh> fixedMesh; // the input after the fixes below, if it needs any
+    std::optional<Mesh> fixedMesh;
 
     // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
@@ -200,7 +200,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         fixedMesh->invalidateCaches(); // the search tree copied with the input has the triangles eliminated below
         auto& topology = fixedMesh->topology;
         for ( auto v : tips )
-            while ( topology.hasVert( v ) && topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
+            while ( topology.hasVert( v ) && topology.isVertInnerAndHasDegree( v, 2 ) )
             {
                 const auto ep = eliminateDoubleTris( topology, topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
                 if ( !ep )
@@ -209,10 +209,10 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             }
     }
 
-    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours
-    // cross there: all but one edge of every multiple edge are split
+    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours cross there
     FaceHashMap split2Old;
-    if ( const auto multipleEdges = findMultipleEdges( fixedMesh ? fixedMesh->topology : inMesh.topology ).value(); !multipleEdges.empty() )
+    const auto multipleEdges = findMultipleEdges( fixedMesh ? fixedMesh->topology : inMesh.topology ).value();
+    if ( !multipleEdges.empty() )
     {
         if ( !fixedMesh )
             fixedMesh = inMesh;
@@ -281,10 +281,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         auto svId = srcMesh.topology.dest( prev );
         auto fvId = srcMesh.topology.dest( next );
 
-        auto triFVerts = srcMesh.topology.getTriVerts( cf.front().tri() );
-        auto triBVerts = srcMesh.topology.getTriVerts( cf.back().tri() );
-        if ( !( svId == triFVerts[0] || svId == triFVerts[1] || svId == triFVerts[2] ) ||
-            !( fvId == triBVerts[0] || fvId == triBVerts[1] || fvId == triBVerts[2] ) )
+        if ( !srcMesh.topology.isTriVert( cf.front().tri(), svId ) || !srcMesh.topology.isTriVert( cf.back().tri(), fvId ) )
         {
             // complex disjointed contour, TODO: support this case
             clearPair();
@@ -331,14 +328,13 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         intContours = std::move( changed );
     }
 
-    // copied only now, with the room for the cut and for the new edges and vertices along its paths after it, so that they usually do not reallocate the mesh:
-    // an eighth more than the intersections, for the path edges split where contours cross
     Mesh mesh;
     reserveForCut( mesh, srcMesh, intContours );
-    const auto pathEdgesRoom = intContours.intersections.size() * 9 / 8;
-    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * pathEdgesRoom );
-    mesh.topology.vertReserve( mesh.topology.vertCapacity() + pathEdgesRoom );
-    mesh.points.reserve( mesh.points.capacity() + pathEdgesRoom );
+    // also the room for cutAlongEdges below: an edge per intersection, and an eighth more for the edges split where contours cross
+    const auto expectedCutEdges = intContours.intersections.size() * 9 / 8;
+    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * expectedCutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertCapacity() + expectedCutEdges );
+    mesh.points.reserve( mesh.points.capacity() + expectedCutEdges );
     mesh = srcMesh;
 
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices

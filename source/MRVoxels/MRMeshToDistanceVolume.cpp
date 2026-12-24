@@ -15,7 +15,6 @@
 #include "MRMesh/MRLine.h"
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRBox.h"
-#include "MRMesh/MRVector.h"
 #include "MRPch/MROpenVDB.h"
 #include "MRPch/MRTBB.h"
 #include <algorithm>
@@ -98,9 +97,9 @@ constexpr int cBlockSize = 4;
 struct ActiveBlocks
 {
     VolumeIndexer indexer;
-    Vector<char, VoxelId> active; // not VoxelBitSet, because neighbor blocks are written from distinct threads
+    VoxelBitSet active;
 
-    bool test( const Vector3i& voxelPos ) const { return active[indexer.toVoxelId( voxelPos / cBlockSize )] != 0; }
+    bool test( const Vector3i& voxelPos ) const { return active.test( indexer.toVoxelId( voxelPos / cBlockSize ) ); }
 };
 
 /// starts from large blocks, and subdivides only those not rejected by the distance from block's center to the mesh
@@ -112,7 +111,7 @@ ActiveBlocks findActiveBlocks( const MeshPart& mp, const DistanceVolumeParams& p
     const auto numBlocks = [&dims] ( int size ) { return ( dims + Vector3i::diagonal( size - 1 ) ) / size; };
 
     ActiveBlocks res{ .indexer = VolumeIndexer( numBlocks( cBlockSize ) ), .active = {} };
-    res.active.resize( res.indexer.size(), false );
+    res.active.resize( res.indexer.size() );
 
     // to compensate rounding errors in voxel centers and in distances
     const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
@@ -134,7 +133,7 @@ ActiveBlocks findActiveBlocks( const MeshPart& mp, const DistanceVolumeParams& p
 
         if ( size == cBlockSize )
         {
-            res.active[res.indexer.toVoxelId( begin / cBlockSize )] = true;
+            res.active.atomicTestSet( res.indexer.toVoxelId( begin / cBlockSize ) );
             return;
         }
         const int half = size / 2;

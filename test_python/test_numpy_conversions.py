@@ -46,6 +46,7 @@ def test_numpy_scalars():
     distances = mrmeshnumpy.toNumpyArray(mrmesh.findSignedDistances(sphere, mrmeshnumpy.fromNumpyArray(points)))
     assert distances.dtype == np.float32
     assert distances.shape == (3,)
+    assert distances.flags.owndata
     np.testing.assert_allclose(distances, [-1, 1, 2], atol=0.02)
 
     for cls in (mrmesh.VertScalars, mrmesh.FaceScalars, mrmesh.EdgeScalars, mrmesh.UndirectedEdgeScalars, mrmesh.std_vector_float):
@@ -73,6 +74,7 @@ def test_numpy_projections(n):
     assert res.points.shape == (n, 3) and res.points.dtype == np.float32
     assert res.barycentrics.shape == (n, 3) and res.barycentrics.dtype == np.float32
     assert res.distSq.shape == (n,) and res.distSq.dtype == np.float32
+    assert all(a.flags.owndata for a in res)
 
     for i in range(0, n, max(1, n // 10)):
         p = projections[i]

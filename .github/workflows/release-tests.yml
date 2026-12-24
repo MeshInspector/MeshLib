@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ["x86_64", "aarch64"]
-        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:37"]
+        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:37", "fedora:44"]
         include:
           - platform: "x86_64"
             runner: ubuntu-latest
@@ -66,6 +66,9 @@ jobs:
           - os: "fedora:37"
             py-version: "3.11"
             py-cmd: "python3.11"
+          - os: "fedora:44"
+            py-version: "3.15"
+            py-cmd: "python3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -79,6 +82,11 @@ jobs:
       - name: Fedora 37 / Rocky Linux 9 system setup
         if: ${{ matrix.os == 'fedora:37' || matrix.os == 'rockylinux:9' }}
         run: dnf -y install python3 python3-pip
+
+      - name: Fedora 44 system setup
+        # Python 3.15 is not the system Python there, and its package has no pip
+        if: ${{ matrix.os == 'fedora:44' }}
+        run: dnf -y install python3.15 && python3.15 -m ensurepip
 
       - name: Pip setup
         run: |
@@ -96,11 +104,16 @@ jobs:
   pip-test-windows:
     needs: setup
     timeout-minutes: 20
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        py-version: ["3.8", "3.9", "3.10", "3.11"]
+        runner: [windows-latest]
+        # The oldest and the newest: one abi3 wheel serves them all
+        py-version: ["3.8", "3.15"]
+        include:
+          - runner: windows-11-vs2026-arm
+            py-version: "3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -128,11 +141,16 @@ jobs:
   pip-test-macos:
     needs: setup
     timeout-minutes: 20
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        py-version: ["3.9", "3.10", "3.11"]
+        runner: [macos-15-intel]
+        py-version: ["3.9", "3.15"]
+        include:
+          # arm64
+          - runner: macos-15
+            py-version: "3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7

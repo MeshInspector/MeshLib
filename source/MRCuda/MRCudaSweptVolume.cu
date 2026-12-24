@@ -92,7 +92,7 @@ __device__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer i
     const auto getToolDistance = [&] ( const float2 toolPos )
     {
         distSgnSq = min( distSgnSq, posToDistFunc( toolPos ) );
-        return distSgnSq < -paddingSq;
+        return distSgnSq <= -paddingSq;
     };
     findEdgesInTool( toolpath, point, toolRadius, toolMinHeight, toolMaxHeight, getToolDistance );
 
@@ -103,7 +103,8 @@ __global__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer i
 {
     return kernel( output, size, indexer, toolpath, toolRadius, toolMinHeight, toolMaxHeight, padding, [&] ( const float2 toolPos )
     {
-        const auto toolDistSq = findProjectionOnPolyline2( toolPos, toolPolyline, FLT_MAX, 0.f ).distSq;
+        // larger distances do not affect the surface
+        const auto toolDistSq = findProjectionOnPolyline2( toolPos, toolPolyline, sqr( padding ), 0.f ).distSq;
         const auto toolDistSgn = isPointInsidePolyline( toolPos, toolPolyline ) ? -1.f : +1.f;
         return toolDistSgn * toolDistSq;
     } );

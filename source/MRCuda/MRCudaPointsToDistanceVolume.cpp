@@ -114,7 +114,8 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
             pointsToDistanceVolumeKernel( ( *cudaCloud )->data(), cudaVolume.data(), cudaParams, chunk.size, chunk.offset );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.toVector( part.data ) );
+            part.data.resize( chunk.size );
+            CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.copyTo( part.data.data(), chunk.size ) );
 
             return {};
         },

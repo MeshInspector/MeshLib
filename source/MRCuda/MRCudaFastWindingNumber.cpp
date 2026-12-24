@@ -332,7 +332,8 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
             );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.toVector( data ) );
+            data.resize( chunk.size );
+            CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.copyTo( data.data(), chunk.size ) );
             spdlog::info( "CudaFastWindingNumber: chunk [{}, {}) computed", chunk.offset, chunk.offset + chunk.size );
 
             // it has to be checked only after the initial chuck (iterIndex == 0) when CPU does nothing,
@@ -345,7 +346,6 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
         [&] ( VoxelScalars& data, Chunk chunk ) -> Expected<void>
         {
             const auto cb2 = subprogress( cb1, iterIndex++, iterCount );
-            data.resize( chunk.size );
             RETURN_UNEXPECTED( resFunc(
                 std::move( data ),
                 { dims.x, dims.y, int( chunk.size / layerSize ) },
@@ -353,8 +353,6 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
             ) );
             if ( !reportProgress( cb2, 1.00f ) )
                 return unexpectedOperationCanceled();
-            // make sure the vector is valid
-            data.clear();
             return {};
         }
     );
@@ -405,7 +403,8 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
             );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.toVector( data ) );
+            data.resize( chunk.size );
+            CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.copyTo( data.data(), chunk.size ) );
             spdlog::info( "CudaFastWindingNumber+dist: chunk [{}, {}) computed", chunk.offset, chunk.offset + chunk.size );
 
             // it has to be checked only after the initial chuck (iterIndex == 0) when CPU does nothing,
@@ -418,7 +417,6 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
         [&] ( VoxelScalars& data, Chunk chunk ) -> Expected<void>
         {
             const auto cb2 = subprogress( cb1, iterIndex++, iterCount );
-            data.resize( chunk.size );
             RETURN_UNEXPECTED( resFunc(
                 std::move( data ),
                 { dims.x, dims.y, int( chunk.size / layerSize ) },
@@ -426,8 +424,6 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
             ) );
             if ( !reportProgress( cb2, 1.00f ) )
                 return unexpectedOperationCanceled();
-            // make sure the vector is valid
-            data.clear();
             return {};
         }
     );

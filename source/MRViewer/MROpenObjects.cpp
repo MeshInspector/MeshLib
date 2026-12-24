@@ -156,32 +156,41 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
     std::atomic<bool> loadingCanceled{ false };
     const auto targetUnit = UnitSettings::getActualModelLengthUnit();
 
-    for ( auto& nodeAndRes : nodes )
+    const auto startTasks = [&]
     {
-        group.run( [&nodeAndRes, &completed, &loadingCanceled, targetUnit]
+        for ( auto& nodeAndRes : nodes )
         {
-            if ( loadingCanceled.load( std::memory_order_relaxed ) )
-                return;
-            if ( !nodeAndRes.node.dicomFolder )
+            group.run( [&nodeAndRes, &completed, &loadingCanceled, targetUnit]
             {
-                nodeAndRes.result = loadObjectFromFile( nodeAndRes.node.path, nodeAndRes.cb );
-            }
-            #if !defined( MESHLIB_NO_VOXELS ) && !defined( MRVOXELS_NO_DICOM )
-            else
-            {
-                if ( !nodeAndRes.node.dicomStatus )
-                    nodeAndRes.result = loadObjResultType( unexpected( fmt::format( "Unsupported DICOM folder: {}", nodeAndRes.node.dicomStatus.reason ) ) );
+                if ( loadingCanceled.load( std::memory_order_relaxed ) )
+                    return;
+                if ( !nodeAndRes.node.dicomFolder )
+                {
+                    nodeAndRes.result = loadObjectFromFile( nodeAndRes.node.path, nodeAndRes.cb );
+                }
+                #if !defined( MESHLIB_NO_VOXELS ) && !defined( MRVOXELS_NO_DICOM )
                 else
-                    nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
-            }
-            #endif
-            if ( auto& res = nodeAndRes.result )
-                if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
-                    for ( auto& obj : res->objs )
-                        obj->changeLengthUnits( s );
-            completed += 1;
-        } );
-    }
+                {
+                    if ( !nodeAndRes.node.dicomStatus )
+                        nodeAndRes.result = loadObjResultType( unexpected( fmt::format( "Unsupported DICOM folder: {}", nodeAndRes.node.dicomStatus.reason ) ) );
+                    else
+                        nodeAndRes.result = VoxelsLoad::makeObjectVoxelsFromDicomFolder( nodeAndRes.node.path, nodeAndRes.cb );
+                }
+                #endif
+                if ( auto& res = nodeAndRes.result )
+                    if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
+                        for ( auto& obj : res->objs )
+                            obj->changeLengthUnits( s );
+                completed += 1;
+            } );
+        }
+    };
+#ifdef __EMSCRIPTEN__
+    startTasks(); // with all threads of the pool taken, a new thread starts only after the main thread returns to the browser
+#else
+    // TBB may have no worker threads (e.g. on one core), so another thread executes the tasks, while this one reports the progress
+    auto loading = std::async( std::launch::async, [&] { startTasks(); group.wait(); } );
+#endif
 #if !defined( __EMSCRIPTEN__ ) || defined( __EMSCRIPTEN_PTHREADS__ )
     while ( !loadingCanceled && completed < nodes.size() )
     {
@@ -195,7 +204,11 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
         }
     }
 #endif
+#ifdef __EMSCRIPTEN__
     group.wait();
+#else
+    loading.get();
+#endif
 
     if ( loadingCanceled )
         return unexpected( getCancelMessage( folder ) );

@@ -331,13 +331,14 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         intContours = std::move( changed );
     }
 
-    // copied only now, with the room for the cut and for the new edges and vertices along its paths after it, so that they do not reallocate the mesh
+    // copied only now, with the room for the cut and for the new edges and vertices along its paths after it, so that they do not reallocate the mesh:
+    // twice as many as the intersections, because the contours that cross split each other's path edges
     Mesh mesh;
     reserveForCut( mesh, srcMesh, intContours );
-    const auto numPathEdges = intContours.intersections.size();
-    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * numPathEdges );
-    mesh.topology.vertReserve( mesh.topology.vertCapacity() + numPathEdges );
-    mesh.points.reserve( mesh.points.capacity() + numPathEdges );
+    const auto pathEdgesRoom = 2 * intContours.intersections.size();
+    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * pathEdgesRoom );
+    mesh.topology.vertReserve( mesh.topology.vertCapacity() + pathEdgesRoom );
+    mesh.points.reserve( mesh.points.capacity() + pathEdgesRoom );
     mesh = srcMesh;
 
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices

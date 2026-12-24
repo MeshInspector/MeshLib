@@ -764,10 +764,20 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
     Mesh both = cube;
     both.addMesh( lens );
-    const auto res = selfBoolean( both );
-    ASSERT_TRUE( res.has_value() ) << res.error();
-    EXPECT_TRUE( res->topology.checkValidity() );
-    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    // also with a box whose side y = 1.1 crosses the contour of the lens next to edge 1_v-2_v: selfBoolean eliminates two triangles
+    // of the lens there, and the cut must sort by the triangles that the edge has after that
+    Mesh all = both;
+    all.addMesh( makeCube( Vector3f( 3.f, 30.f, 21.f ), Vector3f( -1.4f, 1.1f, -9.f ) ) );
+    for ( const Mesh& mesh : { both, all } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        EXPECT_NEAR( res->volume(), mesh.volume(), 1e-6 * mesh.volume() );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
 }
 
 // two tetrahedra on the segment 0_v-1_v, joined crosswise along it into one closed sheet: each of its two edges there has a face of both,
@@ -806,9 +816,12 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     Mesh withLens = makeMeshWithMultipleEdge();
     withLens.transform( AffineXf3f::translation( Vector3f( 5.f, 0.f, 0.f ) ) );
     withLens.addMesh( tetrahedra );
-    const auto resWithLens = selfBoolean( withLens );
+    FaceMap new2Old;
+    const auto resWithLens = selfBoolean( withLens, &new2Old );
     ASSERT_TRUE( resWithLens.has_value() ) << resWithLens.error();
+    EXPECT_TRUE( resWithLens->topology.checkValidity() );
     EXPECT_EQ( resWithLens->topology.numValidFaces(), res->topology.numValidFaces() + 8 );
+    expectSelfBooleanFaceMap( withLens, *resWithLens, new2Old );
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:

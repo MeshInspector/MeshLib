@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Submodules that build_thirdparty.sh builds for Emscripten (the Emscripten Docker images).
+# Submodules that build_thirdparty.sh builds for Emscripten.
 
 SCRIPT_DIR="$(dirname "$BASH_SOURCE")"
 

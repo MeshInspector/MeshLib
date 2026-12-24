@@ -3,6 +3,7 @@
 
 #include "MRCuda.cuh"
 #include "MRCudaBasic.h"
+#include "MRCudaVolumePacker.h"
 
 #include "MRMesh/MRImage.h"
 
@@ -24,6 +25,18 @@ Expected<void> negatePicture( Image& image )
     CUDA_LOGE_RETURN_UNEXPECTED( cudaArray.toVector( image.pixels ) );
 
     return {};
+}
+
+Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, float iso )
+{
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaSetDevice( 0 ) );
+
+    DynamicArrayF cudaValues;
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaValues.fromVector( values ) );
+
+    IsoVolumePart part;
+    MR_RETURN_IF_UNEXPECTED( VolumePacker{}.pack( cudaValues.data(), dims, iso, part ) )
+    return part;
 }
 
 void loadMRCudaDll()

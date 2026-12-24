@@ -1,10 +1,13 @@
 #pragma once
 
+#include "MRBitSet.h"
+#include "MRExpected.h"
 #include "MRId.h"
 #include "MRVector3.h"
 #include "MRVector.h"
 #include "MRphmap.h"
 #include <array>
+#include <functional>
 
 namespace MR
 {
@@ -63,5 +66,27 @@ private:
     size_t blockSize_ = 0;
     std::vector<Block> blocks_;
 };
+
+/// a voxel having separation points on the edges to its next neighbors
+struct VoxelCrossings
+{
+    int pos = 0; ///< index of the voxel in its z-layer
+    float value = 0;
+    Vector3f next; ///< values in next X, Y, Z neighbors, cQuietNan if there is no separation point on that edge
+};
+
+/// a part of a volume between two planes z=const, reduced to the data necessary for Marching Cubes with given iso-value
+struct IsoVolumePart
+{
+    Vector3i dims;
+    Vector3f voxelSize;
+    BitSet::Blocks invalids; ///< one bit per voxel, set for not-a-number values; the bits of every z-layer start from a new block
+    BitSet::Blocks lowerIso; ///< same for the values lower than iso-value
+    std::vector<VoxelCrossings> crossings; ///< ordered by z-layer, then by pos
+    std::vector<size_t> layerCrossings; ///< the crossings of z-layer are [layerCrossings[z], layerCrossings[z+1])
+};
+
+/// callback that gets consecutive parts of a volume, the last z-layer of a part is repeated as the first z-layer of the next one
+using AddIsoPartFunc = std::function<Expected<void>( const IsoVolumePart& part )>;
 
 } //namespace MR

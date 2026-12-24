@@ -5,7 +5,9 @@
 #include "MRVoxels/MRVoxelsVolume.h"
 #include "MRVoxels/MRMarchingCubes.h"
 #include <gtest/gtest.h>
+#include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
@@ -156,6 +158,81 @@ TEST( MRMesh, volumeToMeshByParts )
     }
     Mesh mesh = Mesh::fromTriMesh( *mc.finalize() );
     EXPECT_NEAR( expectedVolume, mesh.volume(), 0.001f );
+}
+
+// a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part
+TEST( MRMesh, MarchingCubesIsoParts )
+{
+    constexpr float iso = 0.2f;
+    const auto reduce = [&] ( const SimpleVolume& part )
+    {
+        IsoVolumePart res{ .dims = part.dims, .voxelSize = part.voxelSize };
+        const VolumeIndexer indexer( part.dims );
+        const auto layerWords = ( indexer.sizeXY() + 63 ) / 64;
+        res.invalids.resize( layerWords * part.dims.z );
+        res.lowerIso.resize( layerWords * part.dims.z );
+        for ( auto v = 0_vox; v < part.data.size(); ++v )
+        {
+            const auto voxel = indexer.toPos( v );
+            const auto pos = size_t( v ) % indexer.sizeXY();
+            if ( pos == 0 )
+                res.layerCrossings.push_back( res.crossings.size() );
+            const auto word = layerWords * voxel.z + pos / 64;
+            const auto bit = uint64_t( 1 ) << ( pos % 64 );
+            const float value = part.data[v];
+            if ( isNanFast( value ) )
+            {
+                res.invalids[word] |= bit;
+                continue;
+            }
+            const bool lower = value < iso;
+            if ( lower )
+                res.lowerIso[word] |= bit;
+            VoxelCrossings crossings{ .pos = int( pos ), .value = value, .next = Vector3f::diagonal( cQuietNan ) };
+            bool found = false;
+            for ( int n = 0; n < 3; ++n )
+            {
+                auto nextVoxel = voxel;
+                if ( ++nextVoxel[n] >= part.dims[n] )
+                    continue;
+                const float next = part.data[indexer.toVoxelId( nextVoxel )];
+                if ( isNanFast( next ) || ( next < iso ) == lower )
+                    continue;
+                crossings.next[n] = next;
+                found = true;
+            }
+            if ( found )
+                res.crossings.push_back( crossings );
+        }
+        res.layerCrossings.push_back( res.crossings.size() );
+        return res;
+    };
+
+    // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
+    const Vector3i dims{ 35, 30, 25 };
+    constexpr int partLayers = 9;
+    const MarchingCubesParams params{ .iso = iso };
+    MarchingCubesByParts mesher( dims, params ), isoMesher( dims, params );
+    while ( mesher.nextZ() + 1 < dims.z )
+    {
+        SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
+        const VolumeIndexer indexer( part.dims );
+        part.data.resize( indexer.size() );
+        for ( auto v = 0_vox; v < part.data.size(); ++v )
+        {
+            const auto p = Vector3f( indexer.toPos( v ) + Vector3i( 0, 0, mesher.nextZ() ) );
+            part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
+        }
+        ASSERT_TRUE( mesher.addPart( part ).has_value() );
+        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ) ).has_value() );
+    }
+
+    const auto mesh = mesher.finalize();
+    const auto isoMesh = isoMesher.finalize();
+    ASSERT_TRUE( mesh.has_value() && isoMesh.has_value() );
+    EXPECT_GT( mesh->tris.size(), 0 );
+    EXPECT_EQ( mesh->tris, isoMesh->tris );
+    EXPECT_EQ( mesh->points, isoMesh->points );
 }
 
 } //namespace MR

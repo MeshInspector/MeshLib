@@ -6,6 +6,7 @@
 #include "MRCudaMath.h"
 #include "MRCudaPipeline.h"
 #include "MRCudaPointCloud.h"
+#include "MRCudaVolumePacker.h"
 
 #include "MRMesh/MRChunkIterator.h"
 #include "MRMesh/MRPointCloud.h"
@@ -64,8 +65,11 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
     return res;
 }
 
-MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
-    std::function<Expected<void> ( const SimpleVolumeMinMax&, int )> addPart, int layerOverlap )
+/// computes the volume by parts, each of them is brought from GPU memory by \p toHost( const DynamicArrayF& volume, const Vector3i& dims, Part& part ),
+/// and then processed by \p addPart( const Part& part, int zOffset ) in parallel with the computation of the next one
+template <typename Part, typename ToHost, typename AddPart>
+static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+    const Part& init, ToHost toHost, AddPart addPart, int layerOverlap )
 {
     MR_TIMER;
 
@@ -101,30 +105,38 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
     DynamicArrayF cudaVolume;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.resize( bufferSize ) );
 
-    MR::SimpleVolumeMinMax part;
-    part.dims = params.dimensions;
-    part.voxelSize = params.voxelSize;
-    part.max = params.sigma * std::exp( -0.5f );
-    part.min = -part.max;
-
     const auto [begin, end] = splitByChunks( totalSize, bufferSize, layerSize * layerOverlap );
-    return cudaPipeline( part, begin, end,
-        [&] ( MR::SimpleVolumeMinMax& part, Chunk chunk ) -> Expected<void>
+    return cudaPipeline( init, begin, end,
+        [&] ( Part& part, Chunk chunk ) -> Expected<void>
         {
             pointsToDistanceVolumeKernel( ( *cudaCloud )->data(), cudaVolume.data(), cudaParams, chunk.size, chunk.offset );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            part.data.resize( chunk.size );
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.copyTo( part.data.data(), chunk.size ) );
-
-            return {};
+            return toHost( cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ), part );
         },
-        [&] ( MR::SimpleVolumeMinMax& part, Chunk chunk )
+        [&] ( Part& part, Chunk chunk )
         {
-            part.dims.z = int( chunk.size / layerSize );
             return addPart( part, int( chunk.offset / layerSize ) );
         }
     );
+}
+
+MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+    std::function<Expected<void> ( const SimpleVolumeMinMax&, int )> addPart, int layerOverlap )
+{
+    MR::SimpleVolumeMinMax init;
+    init.voxelSize = params.voxelSize;
+    init.max = params.sigma * std::exp( -0.5f );
+    init.min = -init.max;
+
+    return computeVolumeByParts( cloud, params, init,
+        [] ( const DynamicArrayF& volume, const Vector3i& dims, MR::SimpleVolumeMinMax& part ) -> Expected<void>
+        {
+            part.dims = dims;
+            part.data.resize( size_t( dims.x ) * dims.y * dims.z );
+            CUDA_LOGE_RETURN_UNEXPECTED( volume.copyTo( part.data.data(), part.data.size() ) );
+            return {};
+        }, addPart, layerOverlap );
 }
 
 size_t pointsToDistanceVolumeMemory( const PointCloud& cloud, const Vector3i& dims, const VertNormals* ptNormals )
@@ -156,6 +168,15 @@ Expected<void> ComputePointsToDistanceVolume::computeByParts( const PointCloud& 
     AddPartFunc addPart, int layerOverlap ) const
 {
     return MR::Cuda::pointsToDistanceVolumeByParts( cloud, params, std::move( addPart ), layerOverlap );
+}
+
+Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+    float iso, AddIsoPartFunc addPart ) const
+{
+    VolumePacker packer;
+    return computeVolumeByParts( cloud, params, IsoVolumePart{ .voxelSize = params.voxelSize },
+        [&] ( const DynamicArrayF& volume, const Vector3i& dims, IsoVolumePart& part ) { return packer.pack( volume.data(), dims, iso, part ); },
+        [&] ( const IsoVolumePart& part, int ) { return addPart( part ); }, 1 );
 }
 
 } //namespace Cuda

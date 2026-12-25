@@ -91,7 +91,7 @@ Expected<FunctionVolume> polylineToFunctionVolume( const Polyline3& polyline, co
     meshParams.dist.signMode = SignDetectionMode::Unsigned;
     auto res = meshToDistanceFunctionVolume( *mesh, meshParams );
     // the function refers to the mesh, so keep the mesh alive together with it
-    res.data = [mesh, data = std::move( res.data )] ( const Vector3i& pos ) { return data( pos ); };
+    res.data = [mesh, data = std::move( res.data )] ( const Vector3i& pos ) { (void)mesh; return data( pos ); };
     return res;
 }
 

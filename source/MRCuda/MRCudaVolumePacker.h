@@ -14,8 +14,7 @@ namespace MR::Cuda
 class VolumePacker
 {
 public:
-    /// \param volume a part of the volume in GPU memory
-    Expected<void> pack( const float* volume, const Vector3i& dims, float iso, IsoVolumePart& res );
+    Expected<void> pack( const DynamicArrayF& volume, const Vector3i& dims, float iso, IsoVolumePart& res );
 
 private:
     DynamicArrayU64 invalids_;

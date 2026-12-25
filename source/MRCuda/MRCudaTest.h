@@ -15,7 +15,7 @@ namespace Cuda
 // This function inverts Color value (255 - value in each channel except alpha) 
 MRCUDA_API Expected<void> negatePicture( MR::Image& image );
 
-// This function reduces a part of a volume to the data necessary for Marching Cubes, as the functions computing volumes by parts do
+// This function reduces a part of a volume by VolumePacker, which is not exported
 MRCUDA_API Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, float iso );
 
 // call this function to load MRCuda shared library

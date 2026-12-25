@@ -342,7 +342,7 @@ public: // custom interface
 
     /// adds one more part of volume into consideration,
     template<typename V>
-    Expected<void> addPart( const V& part );
+    Expected<void> addPart( const V& part, const Vector3f& voxelSize );
 
     /// finishes processing and outputs produced trimesh
     Expected<TriMesh> finalize();
@@ -366,7 +366,7 @@ private:
     template<typename V>
     void addPartBlock_( const V& volume, const BlockInfo& blockInfo );
     void addBinaryPartBlock_( const SimpleBinaryVolume& volume, const BlockInfo& blockInfo );
-    void addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo& blockInfo );
+    void addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& voxelSize, const BlockInfo& blockInfo );
 
     /// finds the point with iso-value between two positions with given values
     Vector3f findSeparationPoint_( const Vector3f& pos0, const Vector3f& pos1, float v0, float v1 ) const;
@@ -393,7 +393,7 @@ Expected<TriMesh> VolumeMesher::run( const V& volume, const MarchingCubesParams&
     MR_TIMER;
 
     VolumeMesher mesher( volume.dims, params, layersPerBlock );
-    return mesher.addPart( volume ).and_then( [&]
+    return mesher.addPart( volume, volume.voxelSize ).and_then( [&]
     {
         // free input volume, since it will not be used below any more
         if ( params.freeVolume )
@@ -435,7 +435,7 @@ VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& pa
 }
 
 template<typename V>
-Expected<void> VolumeMesher::addPart( const V& part )
+Expected<void> VolumeMesher::addPart( const V& part, const Vector3f& voxelSize )
 {
     MR_TIMER;
 
@@ -461,7 +461,7 @@ Expected<void> VolumeMesher::addPart( const V& part )
             else
                 return VoxelsVolumeAccessor<V>( part ).shift();
         }();
-        *params_.outGridToMeshXf = { Matrix3f::scale( part.voxelSize ), params_.origin + mult( shift, part.voxelSize ) };
+        *params_.outGridToMeshXf = { Matrix3f::scale( voxelSize ), params_.origin + mult( shift, voxelSize ) };
     }
 
     if constexpr ( binary )
@@ -543,7 +543,7 @@ Expected<void> VolumeMesher::addPart( const V& part )
         if constexpr ( binary )
             addBinaryPartBlock_( part, blockInfo );
         else if constexpr ( isoPart )
-            addIsoPartBlock_( part, blockInfo );
+            addIsoPartBlock_( part, voxelSize, blockInfo );
         else
             addPartBlock_( part, blockInfo );
     } );
@@ -736,15 +736,19 @@ void VolumeMesher::addBinaryPartBlock_( const SimpleBinaryVolume& part, const Bl
     }
 }
 
-void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo& blockInfo )
+void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& voxelSize, const BlockInfo& blockInfo )
 {
     MR_TIMER;
 
     auto & block = sepStorage_.getBlock( blockInfo.blockIndex );
     const auto layerSize = indexer_.sizeXY();
     const auto layerWords = noneLayerBitset_.num_blocks();
+    const VolumeIndexer partIndexer( part.dims );
     /// grid point of this part with integer coordinates (0,0,0) will be shifted to this position in 3D space
-    const Vector3f zeroPoint = params_.origin + mult( Vector3f::diagonal( 0.5f ) + Vector3f( 0, 0, (float)blockInfo.partFirstZ ), part.voxelSize );
+    const Vector3f zeroPoint = params_.origin + mult( Vector3f::diagonal( 0.5f ) + Vector3f( 0, 0, (float)blockInfo.partFirstZ ), voxelSize );
+
+    auto crossing = std::lower_bound( part.crossings.begin(), part.crossings.end(), VoxelId( layerSize * ( blockInfo.layerBegin - blockInfo.partFirstZ ) ),
+        []( const VoxelCrossing& c, VoxelId voxel ) { return c.voxel < voxel; } );
 
     for ( int z = blockInfo.layerBegin; z < blockInfo.layerEnd; ++z )
     {
@@ -761,22 +765,21 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo&
         copyLayer( part.invalids, invalids_[z] );
         copyLayer( part.lowerIso, lowerIso_[z] );
 
-        for ( auto i = part.layerCrossings[partZ]; i < part.layerCrossings[partZ + 1]; ++i )
+        const VoxelId layerEndVoxel( layerSize * ( partZ + 1 ) );
+        for ( ; crossing != part.crossings.end() && crossing->voxel < layerEndVoxel; ++crossing )
         {
-            const auto & c = part.crossings[i];
-            const Vector3i pos( c.pos % part.dims.x, c.pos / part.dims.x, partZ );
-            const auto coords = zeroPoint + mult( part.voxelSize, Vector3f( pos ) );
+            const auto coords = zeroPoint + mult( voxelSize, Vector3f( partIndexer.toPos( crossing->voxel ) ) );
             SeparationPointSet set;
             for ( int n = int( NeighborDir::X ); n < int( NeighborDir::Count ); ++n )
             {
-                if ( isNanFast( c.next[n] ) )
+                if ( isNanFast( crossing->next[n] ) )
                     continue;
                 auto nextCoords = coords;
-                nextCoords[n] += part.voxelSize[n];
+                nextCoords[n] += voxelSize[n];
                 set[n] = block.nextVid();
-                block.coords.push_back( findSeparationPoint_( coords, nextCoords, c.value, c.next[n] ) );
+                block.coords.push_back( findSeparationPoint_( coords, nextCoords, crossing->value, crossing->next[n] ) );
             }
-            block.smap.insert( { layerSize * z + c.pos, set } );
+            block.smap.insert( { layerSize * blockInfo.partFirstZ + crossing->voxel, set } );
         }
         blockInfo.numProcessedLayers.fetch_add( 1, std::memory_order_relaxed );
         if ( !reportProgress( blockInfo.myProgress, 1.f ) ) // 1. is ignored anyway
@@ -1279,12 +1282,12 @@ int MarchingCubesByParts::nextZ() const
 
 Expected<void> MarchingCubesByParts::addPart( const SimpleVolume& part )
 {
-    return impl_->mesher.addPart( part );
+    return impl_->mesher.addPart( part, part.voxelSize );
 }
 
-Expected<void> MarchingCubesByParts::addIsoPart( const IsoVolumePart& part )
+Expected<void> MarchingCubesByParts::addIsoPart( const IsoVolumePart& part, const Vector3f& voxelSize )
 {
-    return impl_->mesher.addPart( part );
+    return impl_->mesher.addPart( part, voxelSize );
 }
 
 Expected<TriMesh> MarchingCubesByParts::finalize()

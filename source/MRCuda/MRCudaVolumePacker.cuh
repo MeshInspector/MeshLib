@@ -6,10 +6,10 @@
 namespace MR::Cuda
 {
 
-// GPU analog of CPU VoxelCrossings struct
-struct VoxelCrossings
+// GPU analog of CPU VoxelCrossing struct
+struct VoxelCrossing
 {
-    int pos;
+    size_t voxel;
     float value;
     float3 next;
 };
@@ -36,6 +36,6 @@ struct IsoGrid
 void isoBitsKernel( IsoGrid grid, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
 
 /// writes the crossings of the groups [firstGroup, lastGroup), starting from the ones with number groupOffsets[firstGroup]
-void crossingsKernel( IsoGrid grid, const uint64_t* groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossings* res );
+void crossingsKernel( IsoGrid grid, const uint64_t* groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossing* res );
 
 } // namespace MR::Cuda

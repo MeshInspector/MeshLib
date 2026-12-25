@@ -50,10 +50,9 @@ TEST( MRCuda, VolumePacker )
         auto isoPart = Cuda::packVolumePart( part.data, part.dims, cIso );
         ASSERT_TRUE( isoPart ) << isoPart.error();
         EXPECT_GT( isoPart->crossings.size(), size_t( 1 ) << 18 ); // more than the packer copies at once
-        isoPart->voxelSize = part.voxelSize;
 
         ASSERT_TRUE( mesher.addPart( part ) );
-        ASSERT_TRUE( isoMesher.addIsoPart( *isoPart ) );
+        ASSERT_TRUE( isoMesher.addIsoPart( *isoPart, part.voxelSize ) );
     }
 
     const auto mesh = mesher.finalize();

@@ -174,7 +174,7 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
     float iso, AddIsoPartFunc addPart ) const
 {
     VolumePacker packer;
-    return computeVolumeByParts( cloud, params, IsoVolumePart{ .voxelSize = params.voxelSize },
+    return computeVolumeByParts( cloud, params, IsoVolumePart{},
         [&] ( const DynamicArrayF& volume, const Vector3i& dims, IsoVolumePart& part ) { return packer.pack( volume.data(), dims, iso, part ); },
         [&] ( const IsoVolumePart& part, int ) { return addPart( part ); }, 1 );
 }

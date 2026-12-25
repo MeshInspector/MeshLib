@@ -201,9 +201,11 @@ void sharpenFlatEnds( Mesh& body, float height )
 {
     MR_TIMER;
     const auto box = body.computeBoundingBox();
+    // `flat` covers only the current faces, which is enough for both passes: the faces fillHoleTrivially adds in the first pass never lie in the plane of the second one
+    FaceBitSet flat( body.topology.faceSize() );
     for ( const auto& [z, lift] : { std::pair{ box.min.z, -height }, std::pair{ box.max.z, height } } )
     {
-        FaceBitSet flat( body.topology.faceSize() );
+        flat.reset();
         for ( auto f : body.topology.getValidFaces() )
         {
             const auto [a, b, c] = body.getTriPoints( f );

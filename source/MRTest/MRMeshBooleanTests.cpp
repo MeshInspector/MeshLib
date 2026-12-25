@@ -1140,7 +1140,7 @@ TEST( MRMesh, SelfIntersectionContourPoints )
             for ( size_t j = 0; j < contours[i].size(); ++j )
             {
                 const auto & x = contours[i][j];
-                const auto & y = res[i].intersections[j];
+                const auto & y = res.intersection( i, j );
                 Vector3f a, b, c;
                 mesh.getTriPoints( x.tri(), a, b, c );
                 const auto d = mesh.orgPnt( x.edge );

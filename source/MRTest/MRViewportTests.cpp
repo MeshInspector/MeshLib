@@ -257,10 +257,10 @@ TEST( MRViewer, LassoLargeTriangleBeyondFarPlane )
         return res;
     };
 
-    // the square below the center of the viewport
+    // the square inside the projection of the near part of the first triangle
     BitSet pixels( 1000 * 1000 );
-    for ( int y = 550; y < 650; ++y )
-        for ( int x = 450; x < 550; ++x )
+    for ( int y = 600; y < 650; ++y )
+        for ( int x = 510; x < 560; ++x )
             pixels.set( x + 1000 * y );
 
     // all vertices are in front of the camera, two of them are beyond the far plane

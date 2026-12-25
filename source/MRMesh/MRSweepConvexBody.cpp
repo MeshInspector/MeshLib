@@ -81,7 +81,7 @@ Mesh sweepTurnedAlongSegment( const Mesh& body, const Matrix3f& rot, const Vecto
 
 // the vertices of `body` but those in the middle of its straight edges or flat faces up to rounding,
 // of which makeConvexHull makes zero-area faces, like the vertices along the straight edges of a finely triangulated body
-std::vector<Vector3f> findCorners( const Mesh& body )
+Vector<Vector3f, size_t> findCorners( const Mesh& body )
 {
     constexpr double cRounding = 1e-6;
     const auto isCorner = [&] ( VertId v )
@@ -104,7 +104,7 @@ std::vector<Vector3f> findCorners( const Mesh& body )
         }
         return false;
     };
-    std::vector<Vector3f> res;
+    Vector<Vector3f, size_t> res;
     for ( auto v : body.topology.getValidVerts() )
         if ( isCorner( v ) )
             res.push_back( body.points[v] );
@@ -112,14 +112,14 @@ std::vector<Vector3f> findCorners( const Mesh& body )
 }
 
 // the convex hull of the body with `corners` turned by `rotA` at `a` and by `rotB` at `b`
-Mesh hullOfTwoPoses( const std::vector<Vector3f>& corners, const Vector3f& a, const Matrix3f& rotA, const Vector3f& b, const Matrix3f& rotB )
+Mesh hullOfTwoPoses( const Vector<Vector3f, size_t>& corners, const Vector3f& a, const Matrix3f& rotA, const Vector3f& b, const Matrix3f& rotB )
 {
-    std::vector<Vector3f> points;
-    resizeNoInit( points, 2 * corners.size() );
+    VertCoords points;
+    points.resizeNoInit( 2 * corners.size() );
     ParallelFor( corners, [&] ( size_t i )
     {
-        points[2 * i + 0] = a + rotA * corners[i];
-        points[2 * i + 1] = b + rotB * corners[i];
+        points[VertId( 2 * i + 0 )] = a + rotA * corners[i];
+        points[VertId( 2 * i + 1 )] = b + rotB * corners[i];
     } );
     // the points on the axis of a turn repeat, and makeConvexHull keeps every copy of a point as its own vertex
     std::sort( points.begin(), points.end(), [] ( const Vector3f& p, const Vector3f& q )
@@ -127,8 +127,7 @@ Mesh hullOfTwoPoses( const std::vector<Vector3f>& corners, const Vector3f& a, co
         return std::tie( p.x, p.y, p.z ) < std::tie( q.x, q.y, q.z );
     } );
     points.erase( std::unique( points.begin(), points.end() ), points.end() );
-    VertCoords coords( points.begin(), points.end() );
-    return makeConvexHull( coords, VertBitSet( coords.size(), true ) );
+    return makeConvexHull( points, VertBitSet( points.size(), true ) );
 }
 
 // appends the extreme positions of the body on every straight run of `points`
@@ -256,7 +255,7 @@ Expected<Mesh> sweepTurningConvexBody( const Mesh& body, const Vector3f& bodyAxi
         size_t fromRot = 0;
         size_t toRot = 0;
     };
-    std::vector<Matrix3f> rotations;
+    Vector<Matrix3f, size_t> rotations;
     Vector<Move, size_t> moves;
     for ( size_t c = 0; c < trajectory.size(); ++c )
     {

@@ -166,7 +166,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
     constexpr float iso = 0.2f;
     const auto reduce = [&] ( const SimpleVolume& part )
     {
-        IsoVolumePart res{ .dims = part.dims };
+        IsoVolumePart res{ .dims = part.dims, .voxelSize = part.voxelSize };
         const VolumeIndexer indexer( part.dims );
         for ( auto v = 0_vox; v < indexer.endId(); )
         {
@@ -217,7 +217,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
             part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
         }
         ASSERT_TRUE( mesher.addPart( part ).has_value() );
-        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ), part.voxelSize ).has_value() );
+        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ) ).has_value() );
     }
 
     const auto mesh = mesher.finalize();

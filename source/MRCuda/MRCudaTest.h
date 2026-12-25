@@ -16,7 +16,7 @@ namespace Cuda
 MRCUDA_API Expected<void> negatePicture( MR::Image& image );
 
 // This function reduces a part of a volume by VolumePacker, which is not exported
-MRCUDA_API Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, float iso );
+MRCUDA_API Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, const Vector3f& voxelSize, float iso );
 
 // call this function to load MRCuda shared library
 MRCUDA_API void loadMRCudaDll();

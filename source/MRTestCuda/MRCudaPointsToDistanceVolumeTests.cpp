@@ -66,7 +66,7 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
     const MarchingCubesParams mcParams{ .origin = params.origin, .lessInside = true };
     MarchingCubesByParts isoMesher( params.dimensions, mcParams );
     ASSERT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, mcParams.iso,
-        [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part, params.voxelSize ); } ) );
+        [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); } ) );
     const auto mesh = marchingCubesAsTriMesh( *cudaRes, mcParams );
     const auto isoMesh = isoMesher.finalize();
     ASSERT_TRUE( mesh && isoMesh );

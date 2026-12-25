@@ -176,7 +176,9 @@ TEST( MRMesh, MarchingCubesIsoParts )
                 const float value = part.data[v];
                 invalids.set( i, isNanFast( value ) );
                 lowerIso.set( i, value < iso );
-                VoxelCrossing crossing{ .voxel = v, .value = value };
+                VoxelCrossing crossing;
+                crossing.voxel = v;
+                crossing.value = value;
                 bool found = false;
                 for ( int n = 0; n < 3; ++n )
                 {

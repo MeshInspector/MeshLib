@@ -5,23 +5,11 @@ set -euo pipefail
 distro=$1
 
 emscripten=(
-  scripts/build_thirdparty.sh
-  scripts/clone_submodules_emscripten_thirdparty.sh
+  scripts/build_cpm_thirdparty.sh
   scripts/ask_emscripten_mode.src
-  scripts/thirdparty
-  thirdparty
-  ':(exclude)thirdparty/install.bat'
-  ':(exclude)thirdparty/vcpkg/**'
-  ':(exclude)thirdparty/mrbind'
-  ':(exclude)thirdparty/mrbind/**'
-  ':(exclude)thirdparty/Noto_Sans/**'
-  # license texts shipped in packages, not an image input: including them would
-  # move the source-checksum-* tag on licenses-only commits and force a needless
-  # rebuild of every image (the registry-check finds nothing at the new tag).
-  ':(exclude)thirdparty/licenses/**'
+  thirdparty/cpm
   cmake/Modules/ConfigureVcpkg.cmake
   cmake/Modules/DefaultEmscriptenOptions.cmake
-  scripts/cmake_install.sh
 )
 
 ubuntu=(

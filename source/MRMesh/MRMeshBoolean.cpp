@@ -86,22 +86,23 @@ void removeTwoPointLoops( ContinuousContours& contours )
 }
 
 // cuts the surface along the given edges as cutAlongEdgeLoop does along a loop: every edge loses its left face to a new edge next to it,
-// returned at the same index; then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
+// returned at the same index (the lone edges from firstNewEdge on, in the same order); then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
 // one vertex per part: also where several loops cross, or where earlier stitches have separated the edges of a loop at a crossing
-EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
+EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
+    FunctionRef<VertId( const Vector3f& )> addPoint, EdgeBitSet& holes )
 {
     auto& tp = mesh.topology;
     EdgePath res;
     res.reserve( edges.size() );
     for ( auto e : edges )
     {
-        const auto t = tp.makeEdge();
+        const auto t = firstNewEdge + 2 * int( res.size() );
         tp.splice( e, t );
         tp.splice( tp.prev( e.sym() ), t.sym() );
         res.push_back( t );
         // the holes start from e and t.sym() counterclockwise
-        holes.autoResizeSet( e );
-        holes.autoResizeSet( t.sym() );
+        holes.atomicTestSet( e );
+        holes.atomicTestSet( t.sym() );
     }
     // splits the ring of the origin of h, which starts a hole: every other start of a hole there takes the part from the end of the previous hole
     // to a new vertex, and h keeps the rest
@@ -110,12 +111,11 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
         for ( auto x = tp.next( h ); x != h; )
         {
             const auto next = tp.next( x );
-            if ( !tp.left( x ) && holes.test( x ) )
+            if ( !tp.left( x ) && holes.atomicTest( x ) )
             {
                 const auto first = tp.next( h );
                 tp.splice( h, x );
-                tp.setOrg( first, tp.addVertId() );
-                mesh.points.autoResizeSet( tp.org( first ), mesh.orgPnt( h ) );
+                tp.setOrg( first, addPoint( mesh.orgPnt( h ) ) );
             }
             x = next;
         }
@@ -125,6 +125,11 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeBitSet& holes )
     for ( auto t : res )
         split( t.sym() );
     return res;
+}
+
+bool isOneThread()
+{
+    return tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
 }
 
 } //anonymous namespace
@@ -189,35 +194,40 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 {
     auto box = Box3d( inMesh.computeBoundingBox() );
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
-    Mesh mesh = inMesh;
+    std::optional<Mesh> fixedMesh;
+    const Mesh* srcMesh = &inMesh; // or fixedMesh, if any fix is needed
 
     // two triangles with the same vertices glued along two edges (at a vertex of degree 2) or all three edges (a pillow) are a part without
     // volume, whose crossings with other parts are alike for both triangles, so that no cut tells them apart: all such parts are eliminated
     // before the search, also those that eliminating others makes at the ends of the merged edges (as in a stack of fins)
-    const auto numFaces = mesh.topology.numValidFaces();
-    for ( auto v : findInnerVertsOfDegree( mesh.topology, 2 ) )
-        while ( mesh.topology.hasVert( v ) && mesh.topology.isVertInnerAndHasDegree( v, 2 ) ) // then at once the end of the merged edge that became a tip
-        {
-            const auto ep = eliminateDoubleTris( mesh.topology, mesh.topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
-            if ( !ep )
-                return unexpected( "Self-Boolean: the mesh has a face that is not a triangle" );
-            v = mesh.topology.isOrgInnerAndHasDegree( ep, 2 ) ? mesh.topology.org( ep ) : mesh.topology.dest( ep );
-        }
-    if ( mesh.topology.numValidFaces() != numFaces )
-        mesh.invalidateCaches(); // the search tree of the input
+    if ( const auto tips = findInnerVertsOfDegree( inMesh.topology, 2 ); tips.any() )
+    {
+        srcMesh = &fixedMesh.emplace( inMesh );
+        fixedMesh->invalidateCaches(); // the search tree copied with the input has the triangles eliminated below
+        auto& topology = fixedMesh->topology;
+        for ( auto v : tips )
+            while ( topology.hasVert( v ) && topology.isVertInnerAndHasDegree( v, 2 ) )
+            {
+                const auto ep = eliminateDoubleTris( topology, topology.edgeWithOrg( v ).sym(), nullptr, true ); // a lone edge if nothing stays
+                if ( !ep )
+                    return unexpected( "Self-Boolean: the mesh has a face that is not a triangle" );
+                v = topology.isOrgInnerAndHasDegree( ep, 2 ) ? topology.org( ep ) : topology.dest( ep );
+            }
+    }
 
-    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours
-    // cross there: all but one edge of every multiple edge are split, and the cut sorts by the triangles of the split mesh, kept in a copy
+    // the edges of a multiple edge cross a triangle at points defined alike, which the cut cannot tell apart where the contours cross there
     FaceHashMap split2Old;
-    const auto multipleEdges = findMultipleEdges( mesh.topology ).value();
-    fixMultipleEdges( mesh, multipleEdges, outNew2Old ? &split2Old : nullptr );
-    std::optional<Mesh> splitMesh;
+    const auto multipleEdges = findMultipleEdges( srcMesh->topology ).value();
     if ( !multipleEdges.empty() )
-        splitMesh = mesh;
+    {
+        if ( !fixedMesh )
+            srcMesh = &fixedMesh.emplace( inMesh );
+        fixMultipleEdges( *fixedMesh, multipleEdges, outNew2Old ? &split2Old : nullptr );
+    }
 
     // find and order intersections
-    auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt );
-    auto contours = orderSelfIntersectionContours( mesh.topology, intersections );
+    auto intersections = findSelfCollidingEdgeTrisPrecise( *srcMesh, converters.toInt );
+    auto contours = orderSelfIntersectionContours( srcMesh->topology, intersections );
     if ( contours.empty() && !intersections.empty() )
         return unexpected( "Self-Boolean cannot order the intersections: the mesh has a face that is not a triangle" );
     // contours 2i and 2i+1 are a pair: the same intersections seen from the two sheets, in opposite order (from the same one if closed)
@@ -233,7 +243,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     }
 #endif
 
-    auto intContours = getOneMeshSelfIntersectionContours( mesh, contours, converters );
+    auto intContours = getOneMeshSelfIntersectionContours( *srcMesh, contours, converters );
     // what the pairs below do with the contours: the first contour of a pair is closed through the vertices sv and fv and followed by
     // the second one, which is dropped then; or both contours of a pair are dropped
     struct PairChange
@@ -265,21 +275,18 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 
         // close the contour through the third vertices of the faces where it starts and ends (a fold at a vertex shared by both sheets);
         // a contour that runs out to the mesh boundary has no such face, TODO: support this case
-        if ( !mesh.topology.right( cf.front().edge ) || !mesh.topology.left( cf.back().edge ) )
+        if ( !srcMesh->topology.right( cf.front().edge ) || !srcMesh->topology.left( cf.back().edge ) )
         {
             clearPair();
             return;
         }
 
-        auto prev = mesh.topology.prev( cf.front().edge );
-        auto next = mesh.topology.next( cf.back().edge );
-        auto svId = mesh.topology.dest( prev );
-        auto fvId = mesh.topology.dest( next );
+        auto prev = srcMesh->topology.prev( cf.front().edge );
+        auto next = srcMesh->topology.next( cf.back().edge );
+        auto svId = srcMesh->topology.dest( prev );
+        auto fvId = srcMesh->topology.dest( next );
 
-        auto triFVerts = mesh.topology.getTriVerts( cf.front().tri() );
-        auto triBVerts = mesh.topology.getTriVerts( cf.back().tri() );
-        if ( !( svId == triFVerts[0] || svId == triFVerts[1] || svId == triFVerts[2] ) ||
-            !( fvId == triBVerts[0] || fvId == triBVerts[1] || fvId == triBVerts[2] ) )
+        if ( !srcMesh->topology.isTriVert( cf.front().tri(), svId ) || !srcMesh->topology.isTriVert( cf.back().tri(), fvId ) )
         {
             // complex disjointed contour, TODO: support this case
             clearPair();
@@ -310,11 +317,11 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             const auto& ch = changes[j];
             if ( ch.second >= 0 )
             {
-                out.emplace_back( ch.sv, mesh.points[ch.sv] );
+                out.emplace_back( ch.sv, srcMesh->points[ch.sv] );
                 append( intContours[j] );
-                out.emplace_back( ch.fv, mesh.points[ch.fv] );
+                out.emplace_back( ch.fv, srcMesh->points[ch.fv] );
                 append( intContours[ch.second] );
-                out.emplace_back( ch.sv, mesh.points[ch.sv] );
+                out.emplace_back( ch.sv, srcMesh->points[ch.sv] );
             }
             else if ( !ch.dropped )
                 append( intContours[j] );
@@ -326,8 +333,17 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         intContours = std::move( changed );
     }
 
+    Mesh mesh;
+    reserveForCut( mesh, *srcMesh, intContours );
+    // also the room for cutAlongEdges below: an edge per intersection, and an eighth more for the edges split where contours cross
+    const auto expectedCutEdges = intContours.intersections.size() * 9 / 8;
+    mesh.topology.edgeReserve( mesh.topology.edgeCapacity() + 2 * expectedCutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertCapacity() + expectedCutEdges );
+    mesh.points.reserve( mesh.points.capacity() + expectedCutEdges );
+    mesh = *srcMesh;
+
     // meshAVertsNum = 0 because both meshes are actually the same and no need to change the IDs of any mesh vertices
-    const SortIntersectionsData sortData{ splitMesh ? *splitMesh : inMesh, contours, converters.toInt, nullptr, 0, false };
+    const SortIntersectionsData sortData{ *srcMesh, contours, converters.toInt, nullptr, 0, false };
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
@@ -338,7 +354,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
     for ( const auto& path : cutRes.resultCut )
         for ( auto e : path )
-            if ( const auto v = mesh.topology.org( e ); v >= firstNewVert && leftOnce.test_set( v ) )
+            if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) && v >= firstNewVert )
                 crossings.set( v );
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
@@ -385,30 +401,55 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    size_t cutEdges = 0; // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
-    for ( const auto& path : cutRes.resultCut ) // empty for the dropped contours
-        cutEdges += path.size();
+    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    Vector<int> numEdgesBefore( cutRes.resultCut.size() + 1 );
+    for ( int c = 0; c < cutRes.resultCut.size(); ++c )
+        numEdgesBefore[c + 1] = numEdgesBefore[c] + int( cutRes.resultCut[c].size() ); // empty for the dropped contours
+    const size_t cutEdges = numEdgesBefore.back();
     mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
     mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
     mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
-    EdgeBitSet holes( mesh.topology.edgeSize() + 2 * cutEdges ); // of the cuts below, until the stitches close them
-    for ( int f = 0, s = 1; s < contours.size(); f += 2, s += 2 )
+    const auto firstCutEdge = mesh.topology.makeEdges( int( cutEdges ) );
+    const VertId firstCutVert( mesh.topology.vertSize() );
+    EdgeBitSet holes( mesh.topology.edgeSize() ); // of the cuts below, until the stitches close them
+
+    const int numPairs = int( contours.size() / 2 );
+    const bool everyVertexLeftOnce = leftOnce.count() == cutEdges; // then no two pairs change the same half-edge, vertex or face
+    const bool manyCutEdges = cutEdges >= 512; // otherwise the tasks cost more than they save
+    const bool inParallel = everyVertexLeftOnce && manyCutEdges && numPairs > 1 && !isOneThread();
+    auto cut = [&] ( int c )
     {
+        const int n = numEdgesBefore[c];
+        auto nextVert = firstCutVert + n;
+        auto addPoint = [&] ( const Vector3f& p )
+        {
+            if ( !inParallel )
+                return mesh.addPoint( p );
+            mesh.points[nextVert] = p;
+            return nextVert++;
+        };
+        auto newEdges = cutAlongEdges( mesh, cutRes.resultCut[c], firstCutEdge + 2 * n, addPoint, holes );
+        assert( !inParallel || nextVert == firstCutVert + numEdgesBefore[c + 1] );
+        return newEdges;
+    };
+    auto cutAndStitch = [&] ( int pair )
+    {
+        const int f = 2 * pair, s = f + 1;
         if ( changes[f].dropped )
-            continue;
+            return;
         if ( !contours[s].empty() ) // isClosed( contours[f] )
         {
             const auto& leftLoopF = cutRes.resultCut[f];
-            auto rightLoopF = cutAlongEdges( mesh, leftLoopF, holes );
+            auto rightLoopF = cut( f );
             const auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
-            auto rightLoopS = cutAlongEdges( mesh, leftLoopS, holes );
+            auto rightLoopS = cut( s );
             stitchContours( mesh.topology, leftLoopF, rightLoopS );
             stitchContours( mesh.topology, leftLoopS, rightLoopF );
         }
         else
         {
             auto& leftFirstLoop = cutRes.resultCut[f];
-            auto rightFirstLoop = cutAlongEdges( mesh, leftFirstLoop, holes );
+            auto rightFirstLoop = cut( f );
             EdgePath leftSecondPart( leftFirstLoop.begin() + leftFirstLoop.size() / 2, leftFirstLoop.end() );
             leftFirstLoop.resize( leftSecondPart.size() );
             reverse( leftSecondPart );
@@ -420,7 +461,19 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
             stitchContours( mesh.topology, leftFirstLoop, leftSecondPart );
             stitchContours( mesh.topology, rightSecondPart, rightFirstLoop );
         }
+    };
+    if ( inParallel )
+    {
+        mesh.topology.stopUpdatingValids();
+        mesh.topology.vertResize( mesh.topology.vertSize() + cutEdges );
+        if ( mesh.points.size() < mesh.topology.vertSize() )
+            mesh.points.resizeNoInit( mesh.topology.vertSize() );
+        ParallelFor( 0, numPairs, cutAndStitch );
+        mesh.topology.computeValidsFromEdges(); // the stitches have deleted vertices
     }
+    else
+        for ( int pair = 0; pair < numPairs; ++pair )
+            cutAndStitch( pair );
 
     if ( outNew2Old )
     {

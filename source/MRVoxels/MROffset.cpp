@@ -211,7 +211,9 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
                 .dims = dims,
                 .voxelSize = vol.voxelSize,
             };
-            return mesher.addPart( res );
+            auto maybe = mesher.addPart( res );
+            data = std::move( res.data ); // give the buffer back to be reused for next parts
+            return maybe;
         };
         return
             fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb )

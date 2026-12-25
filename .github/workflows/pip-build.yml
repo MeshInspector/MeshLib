@@ -1,7 +1,7 @@
 name: Build Pip Wheels
 
 # When ran from the github UI, we build the target commit exactly.
-# When ran on release, we use the latest tagged commit in the `master` branch.
+# When ran on release, we build the tag of that release.
 # This doesn't run directly on pull request, because it's impossible to disable the whole file
 #   with a single condition (specific label present). Because of that, we conditionally run this from a separate `.yml` file.
 
@@ -97,14 +97,13 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
-      version_tag:  ${{ steps.get-latest-tag.outputs.tag }}
       build-matrix: ${{ steps.build-matrix.outputs.matrix }}
       test-matrix:  ${{ steps.test-matrix.outputs.matrix }}
       publish_prod:  ${{ github.event_name == 'release' || inputs.publish == 'publish-prod' }}
       publish_test:  ${{ inputs.publish == 'publish-test' }}
-      build_ref:     ${{ inputs.ref || steps.get-latest-tag.outputs.tag }}
+      build_ref:     ${{ inputs.ref || github.event.release.tag_name || steps.get-latest-tag.outputs.tag }}
       release_tag:   ${{ inputs.release_tag || steps.release-for-ref.outputs.tag }}
-      wheel_version: ${{ inputs.version || steps.release-for-ref.outputs.tag || steps.get-latest-tag.outputs.tag || '0' }}
+      wheel_version: ${{ inputs.version || steps.release-for-ref.outputs.tag || github.event.release.tag_name || steps.get-latest-tag.outputs.tag || '0' }}
       vcpkg_version: ${{ steps.vcpkg-version.outputs.vcpkg_version }}
       internal_build: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
@@ -117,9 +116,12 @@ jobs:
 
         # Disabling this with an `if:` results in `steps.get-latest-tag.outputs.tag` being empty.
         # Passing that to `ref:` makes it default to the current commit, which is exactly what we need.
-      - uses: actions-ecosystem/action-get-latest-tag@v1
-        if: ${{ github.event_name == 'release' || inputs.publish == 'publish-prod' }}
+        # Four-part tags only: v3.2.0 can be on the same commit as v3.2.0.75, and would become the wheel version.
+      - if: ${{ inputs.publish == 'publish-prod' }}
         id: get-latest-tag
+        run: |
+          git fetch --quiet --unshallow --tags
+          echo "tag=$(git describe --tags --abbrev=0 --match 'v*.*.*.*')" >> "$GITHUB_OUTPUT"
 
       # Attach to a release that already exists for this ref; never create one. No match leaves the
       # tag empty, which is what skips the upload job.
@@ -215,7 +217,7 @@ jobs:
     uses: ./.github/workflows/generate-c-bindings.yml
     with:
       docker_image_tag: ${{ inputs.vcpkg_docker_image_tag || 'latest' }}
-      version_tag: ${{needs.setup.outputs.version_tag}}
+      version_tag: ${{ needs.setup.outputs.build_ref }}
 
   manylinux-pip-build:
     needs: setup

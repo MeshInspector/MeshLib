@@ -24,12 +24,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version_tag: ${{ steps.get-latest-tag.outputs.tag }}
+      # --extra-index-url: TestPyPI does not mirror numpy
+      pip_options: ${{ inputs.index == 'test' && format('-i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib=={0}', inputs.version) || format('meshlib=={0}', steps.get-latest-tag.outputs.tag) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - uses: actions-ecosystem/action-get-latest-tag@v1
-        id: get-latest-tag
+      # Four-part tags only: PyPI has 3.2.0.75, but not the short v3.2.0 on the same commit
+      - id: get-latest-tag
+        run: echo "tag=$(git describe --tags --abbrev=0 --match 'v*.*.*.*')" >> "$GITHUB_OUTPUT"
 
   pip-test-linux:
     needs: setup
@@ -40,16 +45,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [ "${{ inputs.index || 'prod' }}" ]
         platform: ["x86_64", "aarch64"]
-        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:37"]
+        os: ["ubuntu:20.04", "ubuntu:22.04", "rockylinux:9", "fedora:37", "fedora:44"]
         include:
-          - config: prod
-            pip-options: meshlib
-          # --extra-index-url: TestPyPI does not mirror numpy
-          - config: test
-            pip-options: -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib==${{ inputs.version }}
-
           - platform: "x86_64"
             runner: ubuntu-latest
             container-prefix: ""
@@ -68,6 +66,9 @@ jobs:
           - os: "fedora:37"
             py-version: "3.11"
             py-cmd: "python3.11"
+          - os: "fedora:44"
+            py-version: "3.15"
+            py-cmd: "python3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -82,13 +83,19 @@ jobs:
         if: ${{ matrix.os == 'fedora:37' || matrix.os == 'rockylinux:9' }}
         run: dnf -y install python3 python3-pip
 
+      - name: Fedora 44 system setup
+        # Python 3.15 is not the system Python there, and its package has no pip
+        if: ${{ matrix.os == 'fedora:44' }}
+        run: dnf -y install python3.15 && python3.15 -m ensurepip
+
       - name: Pip setup
         run: |
           ${{ matrix.py-cmd }} -m pip install --upgrade pip
           ${{ matrix.py-cmd }} -m pip install pytest
 
       - name: Meshlib wheel install
-        run:  ${{ matrix.py-cmd }} -m pip install ${{ matrix.pip-options }}
+        # Retried: PyPI's index can stay cached for 10 min after an upload.
+        run: bash scripts/retry.sh --times 12 --cooldown 60 -- ${{ matrix.py-cmd }} -m pip install ${{ needs.setup.outputs.pip_options }}
 
       - name: Run Python tests
         working-directory: test_python
@@ -97,18 +104,16 @@ jobs:
   pip-test-windows:
     needs: setup
     timeout-minutes: 20
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        config: [ "${{ inputs.index || 'prod' }}" ]
-        py-version: ["3.8", "3.9", "3.10", "3.11"]
+        runner: [windows-latest]
+        # The oldest and the newest: one abi3 wheel serves them all
+        py-version: ["3.8", "3.15"]
         include:
-          - config: prod
-            pip-options: meshlib
-          # --extra-index-url: TestPyPI does not mirror numpy
-          - config: test
-            pip-options: -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib==${{ inputs.version }}
+          - runner: windows-11-vs2026-arm
+            py-version: "3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -124,7 +129,10 @@ jobs:
         run: |
           py -${{matrix.py-version}} -m pip install --upgrade pip
           py -${{matrix.py-version}} -m pip install pytest
-          py -${{matrix.py-version}} -m pip install ${{ matrix.pip-options }}
+
+      - name: Meshlib wheel install
+        shell: bash
+        run: bash scripts/retry.sh --times 12 --cooldown 60 -- py -${{matrix.py-version}} -m pip install ${{ needs.setup.outputs.pip_options }}
 
       - name: Run Python tests
         working-directory: test_python
@@ -133,18 +141,16 @@ jobs:
   pip-test-macos:
     needs: setup
     timeout-minutes: 20
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        config: [ "${{ inputs.index || 'prod' }}" ]
-        py-version: ["3.9", "3.10", "3.11"]
+        runner: [macos-15-intel]
+        py-version: ["3.9", "3.15"]
         include:
-          - config: prod
-            pip-options: meshlib
-          # --extra-index-url: TestPyPI does not mirror numpy
-          - config: test
-            pip-options: -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ meshlib==${{ inputs.version }}
+          # arm64
+          - runner: macos-15
+            py-version: "3.15"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -152,8 +158,9 @@ jobs:
           ref: ${{needs.setup.outputs.version_tag}}
 
       - name: Python setup
-        if: ${{ matrix.py-version != '3.11' }}
-        run: brew install --quiet python@${{matrix.py-version}}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.py-version }}
 
       - name: Pip setup
         run: |
@@ -161,7 +168,7 @@ jobs:
           python${{matrix.py-version}} -m pip install pytest
 
       - name: Meshlib wheel install
-        run:  python${{matrix.py-version}} -m pip install ${{ matrix.pip-options }}
+        run: bash scripts/retry.sh --times 12 --cooldown 60 -- python${{matrix.py-version}} -m pip install ${{ needs.setup.outputs.pip_options }}
 
       - name: Run Python tests
         working-directory: test_python

@@ -1,5 +1,7 @@
+import ast
 import functools
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +45,14 @@ def setup_workspace( modules, clear_folder = True ):
         if module in PYTHON_SOURCE_MODULES:
             shutil.copy(LIB_DIR_MESHLIB / f"{module}.pyi", WHEEL_SRC_DIR)
 
+def fix_stub(stub_file):
+    # An enum member named `None` can't be declared in Python syntax, and type checkers reject the whole file because of it.
+    stub = stub_file.read_text(encoding="utf-8")
+    stub = re.sub(r"^( *)(None|True|False): typing\.ClassVar\[", r"\1# \2: typing.ClassVar[", stub, flags=re.MULTILINE)
+    ast.parse(stub, filename=str(stub_file))
+    stub_file.write_text(stub, encoding="utf-8")
+
+
 def generate_stubs(modules):
     env = dict(os.environ)
     env['PYTHONPATH'] = str(WHEEL_ROOT_DIR)
@@ -61,6 +71,7 @@ def generate_stubs(modules):
             [*pybind11_stubgen_command, "--exit-code", "--output-dir", ".", f"meshlib.{module}"],
             env=env,
         )
+        fix_stub(WHEEL_SRC_DIR / f"{module}.pyi")
 
 if __name__ == "__main__":
     csv = functools.partial(str.split, sep=",")

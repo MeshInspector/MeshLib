@@ -461,6 +461,7 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
     {
         const auto end = std::min( begin + (int)maxSliceCount, dims.z );
         volume.dims = { dims.x, dims.y, end - begin };
+        volume.data.resize( indexer.sizeXY() * volume.dims.z );
 
         timer.restart( "compute distance volume" );
         const auto shift = Vector3f{ 0, 0, (float)begin } * params.voxelSize;

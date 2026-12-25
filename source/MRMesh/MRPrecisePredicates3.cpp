@@ -961,13 +961,15 @@ std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const V
     {
         if ( ab == zero ) // AB is one point on the line of CD: the common point if it is on CD
             return dot( Vector3i64mul( ac ), Vector3i64mul( ad ) ) <= 0 ? std::optional( ai ) : std::nullopt;
-        const auto dAC = dot( ab, ac );
-        const auto dAD = dot( ab, ad );
+        if ( dot( Vector3i64mul( ab ), Vector3i64mul( cd ) ) < 0 ) // C must be before D in the direction of AB below
+            return findTwoSegmentsIntersection( ai, bi, di, ci );
+        const auto dAC = dot( Vector3i64mul( ab ), Vector3i64mul( ac ) );
+        const auto dAD = dot( Vector3i64mul( ab ), Vector3i64mul( ad ) );
         if ( dAC < 0 && dAD < 0 )
             return std::nullopt; // both C and D are lower than A (on the AB segment)
 
-        const auto dBC = dot( -ab, -cb );
-        const auto dBD = dot( -ab, Vector3i64{ di - bi } );
+        const auto dBC = dot( Vector3i64mul( -ab ), Vector3i64mul( -cb ) );
+        const auto dBD = dot( Vector3i64mul( -ab ), Vector3i64mul( di - bi ) );
         if ( dBC < 0 && dBD < 0 )
             return std::nullopt; // both C and D are greater than B (on the AB segment)
 

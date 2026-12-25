@@ -5,6 +5,7 @@
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRMeshPart.h"
 #include "MRMesh/MRPolyline.h"
+#include "MRMesh/MRSeparationPoint.h"
 
 #include <vector>
 
@@ -67,6 +68,18 @@ public:
         float padding
     ) const = 0;
     // TODO: async
+};
+
+/// Complements \ref IComputeToolDistance with the result reduced to the data necessary for Marching Cubes
+class MRVOXELS_CLASS IComputeToolDistanceIsoPart : public IComputeToolDistance
+{
+public:
+    /// Same as \ref computeToolDistance, but outputs only the data necessary for Marching Cubes with given iso-value
+    virtual Expected<void> computeToolDistanceIsoPart(
+        IsoVolumePart& output,
+        const Vector3i& dims, float voxelSize, const Vector3f& origin,
+        float padding, float iso
+    ) const = 0;
 };
 
 /// Compute swept volume for given toolpath and tool

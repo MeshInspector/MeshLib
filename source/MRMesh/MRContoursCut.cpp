@@ -320,7 +320,7 @@ PreCutResult doPreCutMesh( Mesh& mesh, const OneMeshContours& contours, const So
     } );
     res.orderedPathEdges = allHaveOldFaces;
 
-    // the faces of path edges at mesh vertices are removed here (the others by cutOneEdge or connectLoneContours),
+    // the faces of path edges at mesh vertices are removed here (the others by cutEdgesIntoPieces or connectLoneContours),
     // and their edges show where to splice the path edges around the vertices
     auto& vertFaces = res.vertFaces;
     for ( auto c : contoursThroughVerts )
@@ -1323,126 +1323,111 @@ void connectEdges( MeshTopology& topology, EdgeId botEdge, EdgeId topEdge, EdgeI
     }
 }
 
-// the edge to cut, in the direction doPreCutMesh sorted its intersections along
-EdgeId baseEdgeOf( const EdgeData& edgeData )
+struct CutEdge
 {
-    return EdgeId( edgeData.front().oldEdge );
-}
+    EdgeData inters;
+    EdgeId baseEdge; // in the direction the intersections are sorted along
+    EdgeId firstPiece;
+    FaceId leftToFill, rightToFill; // the faces this cut removed; connectEdgePieces resets those that path edges enter from this edge
 
-// the path edges at the new vertex of i-th intersection on the left and on the right of baseEdge
-std::pair<EdgeId, EdgeId> leftRightPathEdges( const MeshTopology& topology, EdgeId baseEdge,
-    const EdgeData& edgeData, int i, const OneMeshContours& contours )
+    // i-th piece from the origin of the edge; the last one is the old edge itself
+    EdgeId piece( int i ) const { return i < inters.size() ? firstPiece + 2 * i : baseEdge; }
+};
+
+// the path edges at the new vertex of i-th intersection on the left and on the right of the edge
+std::pair<EdgeId, EdgeId> leftRightPathEdges( const MeshTopology& topology, const CutEdge& ce, int i, const OneMeshContours& contours )
 {
-    const auto& interIndex = edgeData[i].interOnEdge;
-    const bool isBaseSym = contours.intersection( interIndex.contourId, interIndex.intersectionId ).edge().sym() == baseEdge;
-    EdgeId baseLeft = edgeData[i].orgEdgeInLeftTri;
-    EdgeId baseRight = baseLeft.valid() ? topology.next( baseLeft ) : topology.edgePerVertex()[edgeData[i].newVert];
-    if ( baseLeft == baseRight )
-        baseRight = EdgeId{};
-    return isBaseSym ? std::pair{ baseRight, baseLeft } : std::pair{ baseLeft, baseRight };
+    const auto& interIndex = ce.inters[i].interOnEdge;
+    const bool isBaseSym = contours.intersection( interIndex.contourId, interIndex.intersectionId ).edge().sym() == ce.baseEdge;
+    const EdgeId out = ce.inters[i].orgEdgeInLeftTri;
+    EdgeId in = out.valid() ? topology.next( out ) : topology.edgePerVertex()[ce.inters[i].newVert];
+    if ( in == out )
+        in = EdgeId{};
+    return isBaseSym ? std::pair{ in, out } : std::pair{ out, in };
 }
 
 // maps the pieces of the edge to it
-void mapEdgePieces( NewEdgesMap& new2OldEdgeMap, EdgeId baseEdge, EdgeId e0,
-    const EdgeData& edgeData, const OneMeshContours& contours )
+void mapEdgePieces( NewEdgesMap& new2OldEdgeMap, const CutEdge& ce, const OneMeshContours& contours )
 {
-    new2OldEdgeMap.splitEdges.autoResizeSet( e0.undirected() );
-    new2OldEdgeMap.map[e0.undirected()] = baseEdge;
-    for ( int i = 0; i + 1 < edgeData.size(); ++i )
+    new2OldEdgeMap.splitEdges.autoResizeSet( ce.firstPiece.undirected() );
+    new2OldEdgeMap.map[ce.firstPiece.undirected()] = ce.baseEdge;
+    for ( int i = 0; i + 1 < ce.inters.size(); ++i )
     {
-        const auto& interIndex = edgeData[i].interOnEdge;
-        const bool isBaseSym = contours.intersection( interIndex.contourId, interIndex.intersectionId ).edge().sym() == baseEdge;
-        const EdgeId piece = e0 + 2 * ( i + 1 );
-        new2OldEdgeMap.map[piece.undirected()] = isBaseSym ? baseEdge.sym() : baseEdge;
+        const auto& interIndex = ce.inters[i].interOnEdge;
+        const EdgeId piece = ce.piece( i + 1 );
+        new2OldEdgeMap.map[piece.undirected()] = contours.intersection( interIndex.contourId, interIndex.intersectionId ).edge();
         new2OldEdgeMap.splitEdges.autoResizeSet( piece.undirected() );
     }
 }
 
-// removes the faces of the edge, detaches it from its origin and makes its other pieces,
-// returns the first of them (at the origin), the next ones are the following edges from makeEdges
-EdgeId startCutOneEdge( MeshTopology& topology, EdgeId baseEdge,
-    const EdgeData& edgeData, const OneMeshContours& contours, NewEdgesMap* new2OldEdgeMap )
+// removes the faces of the edge and puts the first of its new pieces in its place at the origin
+CutEdge makeEdgePieces( MeshTopology& topology, const EdgeData& inters )
 {
+    assert( !inters.empty() );
+    const EdgeId baseEdge( inters.front().oldEdge );
+    const CutEdge res{ .inters = inters, .baseEdge = baseEdge, .firstPiece = topology.makeEdges( int( inters.size() ) ),
+        .leftToFill = topology.left( baseEdge ), .rightToFill = topology.right( baseEdge ) };
+
     topology.setLeft( baseEdge, FaceId{} );
     topology.setLeft( baseEdge.sym(), FaceId{} );
 
-    EdgeId ePrev = topology.prev( baseEdge );
+    const EdgeId ePrev = topology.prev( baseEdge );
     if ( ePrev != baseEdge )
-        topology.splice( ePrev, baseEdge );
-    // baseEdge now becomes the last piece of split edge
-    const EdgeId e0 = topology.makeEdges( int( edgeData.size() ) );
-    if ( ePrev != baseEdge )
-        topology.splice( ePrev, e0 );
-
-    if ( new2OldEdgeMap )
-        mapEdgePieces( *new2OldEdgeMap, baseEdge, e0, edgeData, contours );
-    return e0;
-}
-
-// connects the pieces of the edge with the path edges at its new vertices;
-// touches only the pieces and the rings of the new vertices, so different edges can be finished in parallel;
-// returns whether all these path edges are on the left of the edge (first), on its right (second)
-std::pair<bool, bool> finishCutOneEdge( MeshTopology& topology, EdgeId baseEdge, EdgeId e0,
-    const EdgeData& edgeData, const OneMeshContours& contours )
-{
-    bool isAllLeftOnly = true;
-    bool isAllRightOnly = true;
-    for ( int i = 0; i < edgeData.size(); ++i )
     {
-        auto [leftEdge, rightEdge] = leftRightPathEdges( topology, baseEdge, edgeData, i, contours );
-        if ( rightEdge.valid() )
-            isAllLeftOnly = false;
-        if ( leftEdge.valid() )
-            isAllRightOnly = false;
-        const EdgeId bot = e0 + 2 * i;
-        const EdgeId top = i + 1 < edgeData.size() ? bot + 2 : baseEdge;
-        connectEdges( topology, bot, top, leftEdge, rightEdge );
+        topology.splice( ePrev, baseEdge );
+        topology.splice( ePrev, res.firstPiece );
     }
-    return { isAllLeftOnly, isAllRightOnly };
+    return res;
 }
 
-// cuts one edge and connects all intersecting contours with pieces;
-// adds the hole of a removed face that no contour enters, with that face, to toFill
-void cutOneEdge( Mesh& mesh,
-                 const EdgeData& edgeData, const OneMeshContours& contours,
-                 NewEdgesMap* new2OldEdgeMap, Vector<std::pair<EdgeId, FaceId>>& toFill )
+// connects the pieces with the path edges; changes only the rings of the new vertices of this edge, so different edges can go in parallel
+void connectEdgePieces( MeshTopology& topology, CutEdge& ce, const OneMeshContours& contours )
 {
-    assert( !edgeData.empty() );
-    const EdgeId baseEdge = baseEdgeOf( edgeData );
-
-    // will need this to restore lost face on first or last intersection (only for open contours)
-    FaceId oldLeft = mesh.topology.left( baseEdge );
-    FaceId oldRight = mesh.topology.left( baseEdge.sym() );
-
-    const EdgeId e0 = startCutOneEdge( mesh.topology, baseEdge, edgeData, contours, new2OldEdgeMap );
-    const auto [isAllLeftOnly, isAllRightOnly] = finishCutOneEdge( mesh.topology, baseEdge, e0, edgeData, contours );
-
-    if ( isAllLeftOnly && oldRight.valid() )
-        toFill.push_back( { baseEdge.sym(), oldRight } );
-    if ( isAllRightOnly && oldLeft.valid() )
-        toFill.push_back( { baseEdge, oldLeft } );
+    for ( int i = 0; i < ce.inters.size(); ++i )
+    {
+        auto [leftEdge, rightEdge] = leftRightPathEdges( topology, ce, i, contours );
+        if ( rightEdge.valid() )
+            ce.rightToFill = {};
+        if ( leftEdge.valid() )
+            ce.leftToFill = {};
+        connectEdges( topology, ce.piece( i ), ce.piece( i + 1 ), leftEdge, rightEdge );
+    }
 }
 
-// this function cut mesh edge and connects it with result path,
-// after it each path edge left and right faces are invalid (they are removed)
+// cuts the old edges at the new vertices and connects their pieces with the path edges; removes the faces of these edges,
+// and fills a face again if no path edge enters it from the first of its cut sides
 void cutEdgesIntoPieces( Mesh& mesh, PreCutResult& preRes, const OneMeshContours& contours,
                          FaceMap* new2OldMap, NewEdgesMap* new2OldEdgeMap )
 {
     MR_TIMER;
     auto& inters = preRes.edgeInters;
-    // the faces that no contour enters are filled after all edges are cut: if another side of such a face is cut too,
-    // a fill at the cut of the first side would give the cut of the other one a new face as the old one
-    Vector<std::pair<EdgeId, FaceId>> toFill;
+    Vector<CutEdge> cutEdges;
+    cutEdges.reserve( inters.size() );
+    // one after another, since the edges share the faces and the rings of their origins
     for ( size_t b = 0; b < inters.size(); )
     {
         auto e = b + 1;
         while ( e < inters.size() && inters[e].oldEdge == inters[b].oldEdge )
             ++e;
-        cutOneEdge( mesh, EdgeData( inters.data() + b, e - b ), contours, new2OldEdgeMap, toFill );
+        cutEdges.push_back( makeEdgePieces( mesh.topology, EdgeData( inters.data() + b, e - b ) ) );
+        if ( new2OldEdgeMap )
+            mapEdgePieces( *new2OldEdgeMap, cutEdges.back(), contours );
         b = e;
     }
-    for ( const auto& [e, f] : toFill )
-        triangulateContour( mesh, e, f, new2OldMap, new2OldEdgeMap );
+    if ( inters.size() >= cMinParallelIntersections && !isOneThread() )
+        ParallelFor( cutEdges, [&] ( size_t i ) { connectEdgePieces( mesh.topology, cutEdges[i], contours ); } );
+    else
+        for ( auto& ce : cutEdges )
+            connectEdgePieces( mesh.topology, ce, contours );
+
+    // the hole of a face with several cut sides is closed only now
+    for ( const auto& ce : cutEdges )
+    {
+        if ( ce.rightToFill )
+            triangulateContour( mesh, ce.baseEdge.sym(), ce.rightToFill, new2OldMap, new2OldEdgeMap );
+        if ( ce.leftToFill )
+            triangulateContour( mesh, ce.baseEdge, ce.leftToFill, new2OldMap, new2OldEdgeMap );
+    }
 }
 
 void prepareFacesMap( const MeshTopology& topology, FaceMap& new2OldMap )

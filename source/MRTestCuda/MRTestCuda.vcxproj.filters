@@ -25,6 +25,12 @@
     <ClCompile Include="MRCudaSolarRadiationTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRCudaSweptVolumeTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MRCudaVolumePackerTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRTestCuda.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

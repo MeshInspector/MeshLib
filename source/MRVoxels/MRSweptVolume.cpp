@@ -440,20 +440,19 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         return unexpected( "Incompatible dims" );
     const size_t maxSliceCount = maxDims->z;
 
+    const auto* isoComp = dynamic_cast<const IComputeToolDistanceIsoPart*>( &comp );
+    IsoVolumePart isoPart;
     SimpleVolume volume {
-        .dims = dims,
         .voxelSize = Vector3f::diagonal( params.voxelSize ),
     };
     VolumeIndexer indexer( dims );
-    volume.data.resize( indexer.sizeXY() * maxSliceCount );
-    if ( auto res = comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin, padding ); !res )
-        return unexpected( std::move( res.error() ) );
+    constexpr float iso = 0.f;
 
     Timer timer( "" );
     MarchingCubesByParts mesher( dims, {
         .origin = origin,
         .cb = subprogress( params.cb, 0.00f, 0.90f ),
-        .iso = 0.f,
+        .iso = iso,
         .lessInside = true,
         .freeVolume = [&] { decltype( volume.data )().swap( volume.data ); }
     } );
@@ -461,15 +460,22 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
     {
         const auto end = std::min( begin + (int)maxSliceCount, dims.z );
         volume.dims = { dims.x, dims.y, end - begin };
-        volume.data.resize( indexer.sizeXY() * volume.dims.z );
 
         timer.restart( "compute distance volume" );
         const auto shift = Vector3f{ 0, 0, (float)begin } * params.voxelSize;
         // TODO: async
-        MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin + shift, padding ) )
+        if ( isoComp )
+        {
+            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, volume.dims, params.voxelSize, origin + shift, padding, iso ) )
+        }
+        else
+        {
+            volume.data.resize( indexer.sizeXY() * volume.dims.z );
+            MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin + shift, padding ) )
+        }
 
         timer.restart( "triangulating distance volume" );
-        MR_RETURN_IF_UNEXPECTED( mesher.addPart( volume ) )
+        MR_RETURN_IF_UNEXPECTED( isoComp ? mesher.addIsoPart( isoPart ) : mesher.addPart( volume ) )
     }
     timer.restart( "building mesh" );
     return mesher.finalize().transform( [&] ( TriMesh&& mesh )

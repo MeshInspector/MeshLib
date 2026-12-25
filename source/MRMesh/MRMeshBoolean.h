@@ -168,7 +168,7 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
 /// or of those split at the multiple edges, which keep their ids for one part
 MRMESH_API Expected<Mesh> selfBoolean( const Mesh& mesh, FaceMap* new2Old = nullptr );
 
-/// returns intersection contours of given meshes
+/// returns intersection contours of given meshes; can return none for crossing meshes if one of them has a face that is not a triangle
 MRMESH_API Contours3f findIntersectionContours( const Mesh& meshA, const Mesh& meshB, const AffineXf3f* rigidB2A = nullptr );
 
 /// vertices and points representing mesh intersection result

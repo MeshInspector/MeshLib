@@ -175,8 +175,8 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
 
     DistanceToMeshOptions dist {
         // we multiply by 1.001f to be sure not to have rounding errors (which may lead to unexpected NaN values )
-        .minDistSq = sqr( std::max( absOffset - 1.001f * params.voxelSize, 0.0f ) ),
-        .maxDistSq = sqr( absOffset + 1.001f * params.voxelSize ),
+        .minDist = offset - 1.001f * params.voxelSize,
+        .maxDist = offset + 1.001f * params.voxelSize,
         .nullOutsideMinMax = !isHoleWindingRule || !params.closeHolesInHoleWindingNumber,
         .windingNumberThreshold = params.windingNumberThreshold,
         .windingNumberBeta = params.windingNumberBeta,
@@ -215,12 +215,13 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             data = std::move( res.data ); // give the buffer back to be reused for next parts
             return maybe;
         };
-        return
-            fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb )
-            .and_then( [&mesher]
-            {
-                return mesher.finalize();
-            } )
+        const auto addIsoPart = [&mesher] ( const IsoVolumePart& part ) { return mesher.addIsoPart( part ); };
+        const auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn );
+        const auto partsAdded = fwnByIsoParts
+            ? fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addIsoPart, vmParams.iso, vol.voxelSize, vol.dimensions, basis, dist, vol.cb )
+            : fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb );
+        return partsAdded
+            .and_then( [&mesher] { return mesher.finalize(); } )
             .transform( [&] ( TriMesh&& mesh )
             {
                 return Mesh::fromTriMesh( std::move( mesh ), {}, subprogress( params.callBack, 0.90f, 1.00f ) );

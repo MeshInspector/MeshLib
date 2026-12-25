@@ -21,12 +21,16 @@ set(MESHLIB_PACKAGE_boost-libs
   PATCHES
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-no-thread.patch
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-std-mutex.patch
+    ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-source-group.patch
+    ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-deprecated-fallback.patch
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-honor-skip-install-rules.patch
 )
 
 set(MESHLIB_PACKAGE_c-blosc
   GIT_REPOSITORY https://github.com/Blosc/c-blosc.git
   GIT_TAG v1.21.6
+  PATCHES
+    ${CMAKE_CURRENT_LIST_DIR}/patches/c-blosc-stdbool.patch
 )
 
 set(MESHLIB_PACKAGE_clip

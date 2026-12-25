@@ -22,17 +22,19 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
 /// returns the minimal amount of free GPU memory required to build a distance volume with given dimensions
 MRCUDA_API size_t pointsToDistanceVolumeMemory( const PointCloud& cloud, const Vector3i& dims, const VertNormals* ptNormals );
 
-/// CUDA implementation of IComputePointsToDistanceVolumeByParts
-class MRCUDA_CLASS ComputePointsToDistanceVolume : public MR::IComputePointsToDistanceVolumeByParts
+/// CUDA implementation of IComputePointsToDistanceVolumeByIsoParts
+class MRCUDA_CLASS ComputePointsToDistanceVolume : public MR::IComputePointsToDistanceVolumeByIsoParts
 {
 public:
     // see methods' descriptions in the MR::IComputePointsToDistanceVolume interfaces
-    /// both compute() and computeByParts() upload the same data and process the grid in chunks
-    /// sized to the free GPU memory, so this answers for either of them
+    /// all compute functions below upload the same data and process the grid in chunks
+    /// sized to the free GPU memory, so this answers for any of them
     MRCUDA_API bool canCompute( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params ) const override;
     MRCUDA_API Expected<MR::SimpleVolumeMinMax> compute( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params ) const override;
     MRCUDA_API Expected<void> computeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
         AddPartFunc addPart, int layerOverlap ) const override;
+    MRCUDA_API Expected<void> computeByIsoParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+        float iso, AddIsoPartFunc addPart ) const override;
 };
 
 }

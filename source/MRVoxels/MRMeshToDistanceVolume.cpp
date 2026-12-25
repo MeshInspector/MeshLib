@@ -164,10 +164,11 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
             .worldXf = AffineXf3f::translation( -cParams.vol.origin - 0.5f * cParams.vol.voxelSize ),
             .cb = subprogress( cParams.vol.cb, 0.0f, 0.8f )
         };
-        assert( cParams.dist.maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
-        if ( cParams.dist.maxDistSq < FLT_MAX )
+        const auto maxDistSq = cParams.dist.maxDistSq();
+        assert( maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
+        if ( maxDistSq < FLT_MAX )
         {
-            m2vPrams.surfaceOffset = std::sqrt( cParams.dist.maxDistSq )
+            m2vPrams.surfaceOffset = std::sqrt( maxDistSq )
                 / std::min( { cParams.vol.voxelSize.x, cParams.vol.voxelSize.y, cParams.vol.voxelSize.z } );
         }
         return meshToDistanceVdbVolume( mp, m2vPrams ).and_then(
@@ -223,35 +224,35 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
         findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
         distOp.signMode = SignDetectionMode::Unsigned;
+        distOp.minDist = std::sqrt( params.dist.minDistSq() );
+        distOp.maxDist = std::sqrt( params.dist.maxDistSq() );
     }
 
-    // two voxels of one marching cube with distinct signs are separated by the surface of closed mesh, so if minimal distance is more than
-    // half of cube's diagonal then at least one of them is invalid, and skipping the other side does not change the iso-surfaces on the requested side
-    const bool skipOtherSide = params.onlySide && insideVoxels
-        && distOp.nullOutsideMinMax && 4 * distOp.minDistSq > 1.01f * params.vol.voxelSize.lengthSq()
-        && mp.mesh.topology.isClosed( mp.region );
-    const bool skipInside = params.onlySide == Side::Positive;
-
     std::shared_ptr<const ActiveBlocks> activeBlocks;
-    if ( distOp.nullOutsideMinMax && ( distOp.minDistSq > 0 || distOp.maxDistSq < FLT_MAX ) )
-        activeBlocks = std::make_shared<ActiveBlocks>( findActiveBlocks( mp, params.vol, std::sqrt( distOp.minDistSq ), std::sqrt( distOp.maxDistSq ) ) );
+    if ( distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX ) )
+        activeBlocks = std::make_shared<ActiveBlocks>( findActiveBlocks( mp, params.vol, std::sqrt( distOp.minDistSq() ), std::sqrt( distOp.maxDistSq() ) ) );
 
     return FunctionVolume
     {
-        .data = [params, distOp, mp, insideVoxels, skipOtherSide, skipInside, activeBlocks, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
+        .data = [params, distOp, mp, insideVoxels, activeBlocks, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
             assert( indexer.isInDims( pos ) ); // the signs and the blocks are found only for the voxels of the volume
             if ( activeBlocks && !activeBlocks->test( pos ) )
                 return cQuietNan;
             const bool inside = insideVoxels && insideVoxels->test( indexer.toVoxelId( pos ) );
-            if ( skipOtherSide && inside == skipInside )
-                return cQuietNan;
+            const auto& range = params.dist;
+            if ( insideVoxels && range.nullOutsideMinMax && ( inside ? range.minDist > 0 : range.maxDist < 0 ) )
+                return cQuietNan; // all distances with this sign are out of range
+
             const auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             const auto voxelCenter = params.vol.origin + mult( params.vol.voxelSize, coord );
-            auto dist = signedDistanceToMesh( mp, voxelCenter, distOp );
-            if ( !dist )
+            const auto absDist = signedDistanceToMesh( mp, voxelCenter, distOp );
+            if ( !absDist )
                 return cQuietNan;
-            return inside ? -*dist : *dist;
+            const auto dist = inside ? -*absDist : *absDist;
+            if ( insideVoxels && range.nullOutsideMinMax && ( dist < range.minDist || dist > range.maxDist ) )
+                return cQuietNan;
+            return dist;
         },
         .dims = params.vol.dimensions,
         .voxelSize = params.vol.voxelSize

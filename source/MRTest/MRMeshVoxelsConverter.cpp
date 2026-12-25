@@ -1,8 +1,8 @@
 #ifndef MESHLIB_NO_VOXELS
 
 #include "MRVoxels/MRBoolean.h"
-#include "MRVoxels/MRMarchingCubes.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
+#include "MRVoxels/MROffset.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
 #include "MRVoxels/MRVoxelsVolume.h"
@@ -11,6 +11,7 @@
 #include "MRMesh/MRMakeSphereMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
 #include "MRMesh/MRMesh.h"
 #include <gtest/gtest.h>
@@ -164,6 +165,50 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
     EXPECT_GT( numChecked, 60000 );
 }
 
+// limiting signed distances must reject exactly the distances out of the range
+TEST( MRMesh, SignedDistanceLimits )
+{
+    const auto torus = makeTorus( 1.0f, 0.4f, 64, 32 );
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.6f, -0.6f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.1f );
+    params.vol.dimensions = Vector3i( 32, 32, 12 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist = {};
+        params.dist.signMode = signMode;
+        const auto all = meshToDistanceVolume( torus, params );
+        ASSERT_TRUE( all.has_value() );
+        const auto allFunc = functionVolumeToSimpleVolume( meshToDistanceFunctionVolume( torus, params ) );
+        ASSERT_TRUE( allFunc.has_value() );
+        for ( auto [minDist, maxDist] : { std::pair( 0.1f, 0.2f ), std::pair( -0.2f, -0.1f ), std::pair( -0.05f, 0.15f ), std::pair( -0.15f, 0.05f ),
+            std::pair( -FLT_MAX, 0.1f ), std::pair( -0.1f, FLT_MAX ), std::pair( -FLT_MAX, -0.1f ), std::pair( 0.1f, FLT_MAX ) } )
+        {
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
+            const auto vol = meshToDistanceVolume( torus, params );
+            ASSERT_TRUE( vol.has_value() );
+            const auto func = meshToDistanceFunctionVolume( torus, params );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                // the volume and the function can round voxel centers differently
+                for ( auto [d, v] : { std::pair( all->data[i], vol->data[i] ), std::pair( allFunc->data[i], func.data( indexer.toPos( i ) ) ) } )
+                {
+                    const bool valid = d >= minDist && d <= maxDist;
+                    if ( valid )
+                        ++numValid;
+                    if ( valid ? v != d : !std::isnan( v ) )
+                        ++numDiff;
+                }
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_EQ( numValid > 0, signMode != SignDetectionMode::Unsigned || maxDist > 0 );
+        }
+    }
+}
+
 // the voxels skipped in large blocks must be exactly the ones with the distance outside of given range
 TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
 {
@@ -181,10 +226,12 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
     for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
     {
         params.dist.signMode = signMode;
-        for ( auto [minDist, maxDist] : { std::pair( 0.0f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( 0.6f, FLT_MAX ) } )
+        for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( 0.6f, FLT_MAX ) } )
         {
-            params.dist.minDistSq = sqr( minDist );
-            params.dist.maxDistSq = maxDist < FLT_MAX ? sqr( maxDist ) : FLT_MAX;
+            if ( signMode == SignDetectionMode::Unsigned && maxDist < 0 )
+                continue;
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
             const auto vol = meshToDistanceFunctionVolume( mesh, params );
             int numValid = 0, numDiff = 0;
             for ( auto i = 0_vox; i < indexer.endId(); ++i )
@@ -205,50 +252,32 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
     }
 }
 
-// skipping the voxels on the other side of the mesh must not change the offset surface, even if the mesh has self-intersections
-TEST( MRMesh, MeshToDistanceVolumeOnlySide )
+// ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface
+TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
 {
+    // two overlapping spheres, not united
     auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
     auto second = mesh;
     second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
     mesh.addMesh( second );
 
-    MeshToDistanceVolumeParams params;
-    params.vol.origin = Vector3f::diagonal( -1.6f );
-    params.vol.voxelSize = Vector3f::diagonal( 0.05f );
-    params.vol.dimensions = Vector3i( 88, 64, 64 );
-    params.dist.signMode = SignDetectionMode::OddCrossings;
-    for ( float offset : { 0.1f, 0.3f, -0.1f, -0.3f } )
+    OffsetParameters params;
+    params.voxelSize = 0.03f;
+    params.signDetectionMode = SignDetectionMode::ProjectionNormal;
+    for ( bool memoryEfficient : { false, true } )
     {
-        params.dist.minDistSq = sqr( std::abs( offset ) - 1.001f * 0.05f );
-        params.dist.maxDistSq = sqr( std::abs( offset ) + 1.001f * 0.05f );
-        const MarchingCubesParams mcParams{ .origin = params.vol.origin, .iso = offset, .lessInside = true };
-
-        params.onlySide = {};
-        const auto bothSides = meshToDistanceVolume( mesh, params );
-        ASSERT_TRUE( bothSides.has_value() );
-        params.onlySide = offset > 0 ? Side::Positive : Side::Negative;
-        const auto oneSide = meshToDistanceVolume( mesh, params );
-        ASSERT_TRUE( oneSide.has_value() );
-        // some distances of the other sign are really skipped
-        EXPECT_LT( bothSides->min * bothSides->max, 0 );
-        EXPECT_GT( oneSide->min * oneSide->max, 0 );
-
-        const auto expected = marchingCubes( *bothSides, mcParams );
-        const auto actual = marchingCubes( *oneSide, mcParams );
-        ASSERT_TRUE( expected.has_value() && actual.has_value() );
-        EXPECT_GT( expected->topology.numValidFaces(), 1000 );
-        EXPECT_EQ( actual->points, expected->points );
-        EXPECT_EQ( actual->topology, expected->topology );
+        params.memoryEfficient = memoryEfficient;
+        for ( float offset : { 0.1f, -0.1f } )
+        {
+            const auto res = mcOffsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_GT( res->topology.numValidFaces(), 1000 );
+            float maxError = 0;
+            for ( auto v : res->topology.getValidVerts() )
+                maxError = std::max( maxError, std::abs( std::sqrt( findProjection( res->points[v], mesh ).distSq ) - std::abs( offset ) ) );
+            EXPECT_LT( maxError, 0.5f * params.voxelSize );
+        }
     }
-
-    // too small minimal distance: both sides are necessary near the surface, so onlySide is ignored
-    params.dist.minDistSq = sqr( 0.04f );
-    params.dist.maxDistSq = sqr( 0.15f );
-    params.onlySide = Side::Positive;
-    const auto vol = meshToDistanceVolume( mesh, params );
-    ASSERT_TRUE( vol.has_value() );
-    EXPECT_LT( vol->min * vol->max, 0 );
 }
 
 // links only if MRVoxels exports all three overloads

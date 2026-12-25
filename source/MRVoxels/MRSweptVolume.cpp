@@ -441,13 +441,9 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
     const size_t maxSliceCount = maxDims->z;
 
     SimpleVolume volume {
-        .dims = dims,
         .voxelSize = Vector3f::diagonal( params.voxelSize ),
     };
     VolumeIndexer indexer( dims );
-    volume.data.resize( indexer.sizeXY() * maxSliceCount );
-    if ( auto res = comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin, padding ); !res )
-        return unexpected( std::move( res.error() ) );
 
     Timer timer( "" );
     MarchingCubesByParts mesher( dims, {
@@ -461,6 +457,7 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
     {
         const auto end = std::min( begin + (int)maxSliceCount, dims.z );
         volume.dims = { dims.x, dims.y, end - begin };
+        volume.data.resize( indexer.sizeXY() * volume.dims.z );
 
         timer.restart( "compute distance volume" );
         const auto shift = Vector3f{ 0, 0, (float)begin } * params.voxelSize;

@@ -4,9 +4,7 @@
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRMeshDistance.h"
-#include "MRMesh/MRInnerShell.h"
 #include <memory>
-#include <optional>
 
 namespace MR
 {
@@ -18,11 +16,6 @@ struct MeshToDistanceVolumeParams
     SignedDistanceToMeshOptions dist;
 
     std::shared_ptr<IFastWindingNumber> fwn;
-
-    /// if set, the caller needs only positive or only negative distances, and NaN can be returned instead of the distances of the other sign;
-    /// it makes the computation faster in case of SignDetectionMode::OddCrossings, closed mesh, and dist.nullOutsideMinMax with
-    /// dist.minDistSq large enough for skipping not to change the iso-surfaces on the requested side, and it is ignored otherwise
-    std::optional<Side> onlySide;
 };
 
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings

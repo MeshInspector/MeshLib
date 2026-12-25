@@ -226,4 +226,33 @@ TEST( MRMesh, closestPointInTriangle )
     EXPECT_NEAR( distance( res.second.interpolate( a, b, c ), x ), 0.0, 1e-15 );
 }
 
+// in thin triangles, rounding errors can make some barycentric coordinates of the inner region not positive,
+// and the found point was outside of the triangle; the errors depend on whether the compiler uses fused multiply-add
+TEST( MRMesh, closestPointInThinTriangle )
+{
+    auto check = []( const auto& p, const auto& b, const auto& c )
+    {
+        const std::remove_cvref_t<decltype( p )> a;
+        const auto [pos, bary] = closestPointInTriangle( p, a, b, c );
+        EXPECT_GE( bary.a, 0 );
+        EXPECT_GE( bary.b, 0 );
+        EXPECT_LE( bary.a + bary.b, 1 + 1e-6 );
+        EXPECT_LT( distance( bary.interpolate( a, b, c ), pos ), 1e-6 );
+    };
+
+    check( Vector3f( -0.152099073f, -0.532349288f, -0.673583925f ),
+           Vector3f( -0.21875f, -0.765625f, -0.96875f ),
+           Vector3f( 0.177732348f, 0.622065306f, 0.78710109f ) );
+
+    // fails without the fix only with fused multiply-add
+    check( Vector3d( Vector3f( 0.217840359f, 0.185801968f, -0.0959647447f ) ),
+           Vector3d( Vector3f( -0.760120511f, -0.64832747f, 0.334854245f ) ),
+           Vector3d( Vector3f( 0.474852026f, 0.405014217f, -0.209185541f ) ) );
+
+    // fails without the fix only without fused multiply-add
+    check( Vector3d( Vector3f( -0.233640671f, -0.198004857f, -0.332533449f ) ),
+           Vector3d( Vector3f( -0.652063608f, -0.552608252f, -0.928061724f ) ),
+           Vector3d( Vector3f( 0.395285636f, 0.334995091f, 0.562597692f ) ) );
+}
+
 } //namespace MR

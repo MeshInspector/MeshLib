@@ -166,7 +166,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
     constexpr float iso = 0.2f;
     const auto reduce = [&] ( const SimpleVolume& part )
     {
-        IsoVolumePart res{ .dims = part.dims, .voxelSize = part.voxelSize };
+        IsoVolumePart res{ .dims = part.dims };
         const VolumeIndexer indexer( part.dims );
         const auto layerWords = ( indexer.sizeXY() + 63 ) / 64;
         res.invalids.resize( layerWords * part.dims.z );
@@ -175,8 +175,6 @@ TEST( MRMesh, MarchingCubesIsoParts )
         {
             const auto voxel = indexer.toPos( v );
             const auto pos = size_t( v ) % indexer.sizeXY();
-            if ( pos == 0 )
-                res.layerCrossings.push_back( res.crossings.size() );
             const auto word = layerWords * voxel.z + pos / 64;
             const auto bit = uint64_t( 1 ) << ( pos % 64 );
             const float value = part.data[v];
@@ -188,7 +186,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
             const bool lower = value < iso;
             if ( lower )
                 res.lowerIso[word] |= bit;
-            VoxelCrossings crossings{ .pos = int( pos ), .value = value, .next = Vector3f::diagonal( cQuietNan ) };
+            VoxelCrossing crossing{ .voxel = v, .value = value, .next = Vector3f::diagonal( cQuietNan ) };
             bool found = false;
             for ( int n = 0; n < 3; ++n )
             {
@@ -198,13 +196,12 @@ TEST( MRMesh, MarchingCubesIsoParts )
                 const float next = part.data[indexer.toVoxelId( nextVoxel )];
                 if ( isNanFast( next ) || ( next < iso ) == lower )
                     continue;
-                crossings.next[n] = next;
+                crossing.next[n] = next;
                 found = true;
             }
             if ( found )
-                res.crossings.push_back( crossings );
+                res.crossings.push_back( crossing );
         }
-        res.layerCrossings.push_back( res.crossings.size() );
         return res;
     };
 
@@ -224,7 +221,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
             part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
         }
         ASSERT_TRUE( mesher.addPart( part ).has_value() );
-        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ) ).has_value() );
+        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ), part.voxelSize ).has_value() );
     }
 
     const auto mesh = mesher.finalize();

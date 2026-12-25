@@ -29,9 +29,10 @@ __device__ bool isNaN( float v )
 }
 
 /// returns false if there are no crossings on the edges from the voxel to its next neighbors
-__device__ bool findCrossings( const IsoGrid& grid, int z, int pos, VoxelCrossings& res )
+__device__ bool findCrossings( const IsoGrid& grid, int z, int pos, VoxelCrossing& res )
 {
-    const float* voxel = grid.volume + size_t( z ) * grid.layerSize() + pos;
+    res.voxel = size_t( z ) * grid.layerSize() + pos;
+    const float* voxel = grid.volume + res.voxel;
     if ( isNaN( *voxel ) )
         return false;
     const bool lower = *voxel < grid.iso;
@@ -43,7 +44,6 @@ __device__ bool findCrossings( const IsoGrid& grid, int z, int pos, VoxelCrossin
         found = true;
         return voxel[step];
     };
-    res.pos = pos;
     res.value = *voxel;
     res.next.x = getNext( pos % grid.dims.x + 1 < grid.dims.x, 1 );
     res.next.y = getNext( pos + grid.dims.x < grid.layerSize(), grid.dims.x );
@@ -70,8 +70,8 @@ __global__ void isoBitsKernelImpl( IsoGrid grid, uint64_t* __restrict__ invalids
                 invalid |= bit;
             else if ( layer[pos] < grid.iso )
                 lower |= bit;
-            VoxelCrossings crossings;
-            if ( findCrossings( grid, group.z, pos, crossings ) )
+            VoxelCrossing crossing;
+            if ( findCrossings( grid, group.z, pos, crossing ) )
                 ++numCrossings;
         }
         invalids[word] = invalid;
@@ -80,19 +80,19 @@ __global__ void isoBitsKernelImpl( IsoGrid grid, uint64_t* __restrict__ invalids
     groupCrossings[groupIndex] = numCrossings;
 }
 
-__global__ void crossingsKernelImpl( IsoGrid grid, const uint64_t* __restrict__ groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossings* __restrict__ res )
+__global__ void crossingsKernelImpl( IsoGrid grid, const uint64_t* __restrict__ groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossing* __restrict__ res )
 {
     const size_t groupIndex = firstGroup + size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( groupIndex >= lastGroup )
         return;
     const VoxelGroup group( grid, groupIndex );
-    VoxelCrossings* out = res + ( groupOffsets[groupIndex] - groupOffsets[firstGroup] );
-    VoxelCrossings* const outEnd = res + ( groupOffsets[groupIndex + 1] - groupOffsets[firstGroup] );
+    VoxelCrossing* out = res + ( groupOffsets[groupIndex] - groupOffsets[firstGroup] );
+    VoxelCrossing* const outEnd = res + ( groupOffsets[groupIndex + 1] - groupOffsets[firstGroup] );
     for ( int pos = group.begin; out < outEnd; ++pos )
     {
-        VoxelCrossings crossings;
-        if ( findCrossings( grid, group.z, pos, crossings ) )
-            *out++ = crossings;
+        VoxelCrossing crossing;
+        if ( findCrossings( grid, group.z, pos, crossing ) )
+            *out++ = crossing;
     }
 }
 
@@ -102,7 +102,7 @@ void isoBitsKernel( IsoGrid grid, uint64_t* invalids, uint64_t* lowerIso, uint64
     isoBitsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( grid, invalids, lowerIso, groupCrossings );
 }
 
-void crossingsKernel( IsoGrid grid, const uint64_t* groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossings* res )
+void crossingsKernel( IsoGrid grid, const uint64_t* groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossing* res )
 {
     const auto numBlocks = (unsigned int)( ( lastGroup - firstGroup + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
     crossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( grid, groupOffsets, firstGroup, lastGroup, res );

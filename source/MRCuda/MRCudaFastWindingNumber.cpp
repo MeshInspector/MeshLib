@@ -15,6 +15,7 @@
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
+#include "MRPch/MRSuppressWarning.h"
 
 #define RETURN_UNEXPECTED( expr ) if ( auto res = ( expr ); !res ) return MR::unexpected( std::move( res.error() ) )
 
@@ -427,6 +428,9 @@ static Expected<void> calcDistancesByParts( const FastWindingNumberData& data, c
     );
 }
 
+// GCC warns about the call of this deprecated function that it generates for the second base class
+MR_SUPPRESS_WARNING_PUSH
+MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
 Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb )
 {
     MR_TIMER;
@@ -440,6 +444,7 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
         },
         [&] ( VoxelScalars& data, const Vector3i& partDims, int zOffset ) { return resFunc( std::move( data ), partDims, zOffset ); } );
 }
+MR_SUPPRESS_WARNING_POP
 
 Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )
 {

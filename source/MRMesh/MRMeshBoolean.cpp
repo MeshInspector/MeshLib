@@ -893,7 +893,8 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
-        collapseZeroLengthEdges( result.mesh, params.mapper, params.outCutEdges );
+        if ( params.collapseZeroLengthEdges )
+            collapseZeroLengthEdges( result.mesh, params.mapper, params.outCutEdges );
     }
     else
         result.errorString = res.error();

@@ -130,6 +130,11 @@ struct BooleanParameters
     /// returns an error if a mesh is out of the integer range of the converters
     const CoordinateConverters* converters = nullptr;
 
+    /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
+    /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
+    /// if false, such edges remain, and the next boolean with the result can fail because of them
+    bool collapseZeroLengthEdges = true;
+
     ProgressCallback cb = {};
 };
 

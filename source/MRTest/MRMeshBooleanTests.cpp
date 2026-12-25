@@ -1412,6 +1412,15 @@ TEST( MRMesh, BooleanNoZeroLengthEdges )
         EXPECT_NE( res.mesh.orgPnt( ue ), res.mesh.destPnt( ue ) );
     }
 
+    // zero-length edges remain if their collapse is turned off
+    const auto resOff = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = false } );
+    ASSERT_TRUE( resOff.valid() ) << resOff.errorString;
+    int numZeroEdges = 0;
+    for ( auto ue : undirectedEdges( resOff.mesh.topology ) )
+        numZeroEdges += resOff.mesh.orgPnt( ue ) == resOff.mesh.destPnt( ue );
+    EXPECT_GT( numZeroEdges, 0 );
+    EXPECT_GT( resOff.mesh.topology.numValidVerts(), topology.numValidVerts() );
+
     for ( const auto& m : mapper.maps )
     {
         for ( auto f : m.cut2newFaces )

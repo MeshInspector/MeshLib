@@ -26,8 +26,8 @@ public:
 
     MRCUDA_API Expected<void> computeToolDistance( VoxelScalars& output, const Vector3i& dims,
         float voxelSize, const Vector3f& origin, float padding ) const override;
-    MRCUDA_API Expected<void> computeToolDistanceIsoPart( IsoVolumePart& output, float iso, const Vector3i& dims,
-        float voxelSize, const Vector3f& origin, float padding ) const override;
+    MRCUDA_API Expected<void> computeToolDistanceIsoPart( IsoVolumePart& output, const Vector3i& dims,
+        float voxelSize, const Vector3f& origin, float padding, float iso ) const override;
 
 private:
     /// computes the distances in first \p size voxels in GPU memory

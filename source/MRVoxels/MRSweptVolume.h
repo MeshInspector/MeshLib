@@ -74,11 +74,11 @@ public:
 class MRVOXELS_CLASS IComputeToolDistanceIsoPart : public IComputeToolDistance
 {
 public:
-    /// Compute tool distance reduced with given iso-value
+    /// Same as \ref computeToolDistance, but outputs only the data necessary for Marching Cubes with given iso-value
     virtual Expected<void> computeToolDistanceIsoPart(
-        IsoVolumePart& output, float iso,
+        IsoVolumePart& output,
         const Vector3i& dims, float voxelSize, const Vector3f& origin,
-        float padding
+        float padding, float iso
     ) const = 0;
 };
 

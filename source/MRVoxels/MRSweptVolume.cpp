@@ -446,12 +446,13 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         .voxelSize = Vector3f::diagonal( params.voxelSize ),
     };
     VolumeIndexer indexer( dims );
+    constexpr float iso = 0.f;
 
     Timer timer( "" );
     MarchingCubesByParts mesher( dims, {
         .origin = origin,
         .cb = subprogress( params.cb, 0.00f, 0.90f ),
-        .iso = 0.f,
+        .iso = iso,
         .lessInside = true,
         .freeVolume = [&] { decltype( volume.data )().swap( volume.data ); }
     } );
@@ -465,7 +466,7 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         // TODO: async
         if ( isoComp )
         {
-            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, 0.f, volume.dims, params.voxelSize, origin + shift, padding ) )
+            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, volume.dims, params.voxelSize, origin + shift, padding, iso ) )
         }
         else
         {

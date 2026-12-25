@@ -10,9 +10,9 @@ Usage: update_python_zip.py [--vcpkg-tag TAG | --lib-dir DIR] [--output PATH]
   --output     zip file or directory to write to (default: the current directory); a directory
                gets the file name python3XY.zip
 
-The port's version, source checksum and patches are read at that vcpkg tag, so the zip matches the
-Python that vcpkg builds. Run it with that Python minor version (e.g. `uv run --python 3.12`), or
-have `uv` on PATH and the script re-runs itself under the right version.
+Without --lib-dir, the port's version, source checksum and patches are read at that vcpkg tag, so the
+zip matches the Python that vcpkg builds. Run it with that Python minor version (e.g.
+`uv run --python 3.12`), or have `uv` on PATH and the script re-runs itself under the right version.
 
 The Windows builds of MREmbeddedPython run it with vcpkg's python.exe and its Lib to put the zip next to
 python3XY.dll; the repository no longer stores it.

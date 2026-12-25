@@ -10,7 +10,8 @@
 namespace MR::Cuda
 {
 
-/// reduces the parts of a volume on GPU to the data necessary for Marching Cubes, and copies only that data to the host
+/// reduces the parts of a volume on GPU to the data necessary for Marching Cubes, and copies only that data to the host;
+/// needs 1/16 of the volume's GPU memory and 6 MB more; getCudaSafeMemoryLimit() leaves enough for that
 class VolumePacker
 {
 public:

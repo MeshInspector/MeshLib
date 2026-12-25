@@ -3,13 +3,21 @@
 #include "MRCudaMath.h"
 
 #include <algorithm>
+#include <climits>
+#include <cstddef>
 #include <numeric>
 
 namespace MR::Cuda
 {
 
+// VoxelCrossing is copied from GPU as raw bytes
+static_assert( offsetof( VoxelCrossing, voxel ) == offsetof( MR::VoxelCrossing, voxel ) );
+static_assert( offsetof( VoxelCrossing, value ) == offsetof( MR::VoxelCrossing, value ) );
+static_assert( offsetof( VoxelCrossing, next ) == offsetof( MR::VoxelCrossing, next ) );
+
 Expected<void> VolumePacker::pack( const DynamicArrayF& volume, const Vector3i& dims, float iso, IsoVolumePart& res )
 {
+    assert( size_t( dims.x ) * dims.y <= INT_MAX );
     const VolumePartData part{ volume.data(), fromVec( dims ), iso };
     const auto groupCount = part.groupCount();
 
@@ -33,7 +41,7 @@ Expected<void> VolumePacker::pack( const DynamicArrayF& volume, const Vector3i& 
     constexpr size_t cMaxCrossings = 1 << 18;
     static_assert( cMaxCrossings >= VolumePartData::cGroupSize );
     CUDA_LOGE_RETURN_UNEXPECTED( crossings_.resize( cMaxCrossings ) );
-    res.crossings.resize( offsets.back() );
+    res.crossings.resizeNoInit( offsets.back() );
     for ( size_t groupBegin = 0; groupBegin < groupCount; )
     {
         const auto groupEnd = std::upper_bound( offsets.begin() + groupBegin, offsets.end(), offsets[groupBegin] + cMaxCrossings ) - offsets.begin() - 1;

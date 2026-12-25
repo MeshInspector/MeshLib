@@ -71,8 +71,11 @@ private:
 struct VoxelCrossing
 {
     VoxelId voxel; ///< in the grid of the part
-    float value = 0;
+    float value;
     Vector3f next; ///< values in next X, Y, Z neighbors, cQuietNan if there is no separation point on that edge
+
+    VoxelCrossing() noexcept : value( 0 ) {}
+    explicit VoxelCrossing( NoInit ) noexcept : voxel( noInit ), next( noInit ) {}
 };
 
 /// a part of a volume between two planes z=const, reduced to the data necessary for Marching Cubes with given iso-value

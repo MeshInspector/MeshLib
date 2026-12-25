@@ -41,4 +41,17 @@ MRMESH_API void calcDipoles( Dipoles& dipoles, const AABBTree& tree, const Mesh&
 [[nodiscard]] MRMESH_API float calcFastWindingNumber( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,
     const Vector3f & q, float beta, FaceId skipFace );
 
+/// the limits of winding number in a ball
+struct WindingNumberInBall
+{
+    float center = 0;  ///< the winding number in the center of the ball
+    float maxDiff = 0; ///< maximal difference between the winding numbers in any point of the ball and in its center
+};
+
+/// computes approximate winding number at \p q as \ref calcFastWindingNumber does,
+/// and estimates how much it can change within given radius from \p q
+/// \param distToMesh the distance from \p q to the mesh, must be more than radius
+[[nodiscard]] MRMESH_API WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,
+    const Vector3f & q, float radius, float distToMesh, float beta );
+
 } //namespace MR

@@ -15,6 +15,8 @@ struct MeshToDistanceVolumeParams
 
     SignedDistanceToMeshOptions dist;
 
+    /// only for SignDetectionMode::HoleWindingRule in meshToDistanceVolume: computes the whole volume (e.g. on GPU);
+    /// if not specified, then the volume is computed on CPU, which is faster than to pass FastWindingNumber here
     std::shared_ptr<IFastWindingNumber> fwn;
 };
 

@@ -142,4 +142,97 @@ float calcFastWindingNumber( const Dipoles& dipoles, const AABBTree& tree, const
     return INV_4PI * res;
 }
 
+/// the gradient of \ref triangleSolidAngle relative to p, as the sum of the integrals over triangle's edges
+static Vector3f triangleSolidAngleGradient( const Vector3f & p, const Triangle3f & tri )
+{
+    Vector3f res;
+    for ( int i = 0; i < 3; ++i )
+    {
+        const auto a = tri[i] - p;
+        const auto b = tri[( i + 1 ) % 3] - p;
+        const auto la = a.length();
+        const auto lb = b.length();
+        const auto den = la * lb * ( la * lb + dot( a, b ) );
+        if ( den > 0 )
+            res += ( la + lb ) / den * cross( a, b );
+    }
+    return res;
+}
+
+WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,
+    const Vector3f & q, float radius, float distToMesh, float beta )
+{
+    assert( radius < distToMesh );
+    if ( tree.empty() )
+        return {};
+    assert( dipoles.size() == tree.numNodes() );
+
+    // the change of the solid angle of a mesh part with the shift on t <= radius from q is dot( gradient( q ), t ) plus the remainder,
+    // and the second derivative of the solid angle of a small triangle in any direction is at most 6 * area / r^4 at the distance r from it;
+    // the integration of that gives the remainder per unit of area:
+    const auto remainder = [radius]( float r )
+    {
+        return 1 / sqr( r - radius ) - 1 / sqr( r ) - 2 * radius / ( r * r * r );
+    };
+    // the integration over infinite plane at distToMesh from q, which has not smaller remainder than any triangle
+    const auto x = radius / distToMesh;
+    const auto maxTriRemainder = 2 * PI_F * ( x / ( 1 - x ) - std::log( 1 - x ) - 2 * x );
+
+    const float betaSq = sqr( beta );
+    const auto & simdNodes = tree.simdNodes();
+    const auto & leafTris = tree.leafTris();
+    float sum = 0;       // of solid angles
+    Vector3f sumGrad;    // of their gradients
+    float sumRem = 0;    // of their remainders
+
+    InplaceStack<int, 64> subtasks;
+    subtasks.push( tree.rootRef() );
+    while ( !subtasks.empty() )
+    {
+        const int ref = subtasks.top();
+        subtasks.pop();
+        const auto & d = dipoles[tree.nodeId( ref )];
+        const auto dp = d.pos - q;
+        const auto dd = dp.lengthSq();
+        const bool goodApprox = dd > betaSq * d.rr;
+        if ( ref >= 0 && !goodApprox )
+        {
+            const auto & sn = simdNodes[ref];
+            for ( int c = AABBTree::MaxChildren - 1; c >= 0; --c )
+                if ( sn.child[c] )
+                    subtasks.push( sn.child[c] );
+            continue;
+        }
+
+        const auto dist = std::sqrt( dd );
+        // d.pos is the center of mass, and the remainder is a convex function of the distance, so its average is maximal if
+        // one half of the mass is in the closest possible point and another half is in the farthest one
+        const auto r = std::sqrt( d.rr );
+        auto rem = 0.5f * d.area * ( remainder( std::max( distToMesh, dist - r ) ) + remainder( std::max( distToMesh, dist + r ) ) );
+        if ( goodApprox )
+        {
+            const auto rd3 = 1 / ( dist * dd );
+            const auto dpa = dot( dp, d.dirArea );
+            sum += dpa * rd3;
+            sumGrad += rd3 * ( 3 * dpa / dd * dp - d.dirArea );
+        }
+        else
+        {
+            int numTris = 0;
+            for ( int t = ~ref * AABBTree::MaxLeafTris, end = t + AABBTree::MaxLeafTris; t < end && leafTris[t].face; ++t, ++numTris )
+            {
+                const auto & lt = leafTris[t];
+                const Triangle3f tri{ mesh.points[lt.verts[0]], mesh.points[lt.verts[1]], mesh.points[lt.verts[2]] };
+                sum += triangleSolidAngle( q, tri );
+                sumGrad += triangleSolidAngleGradient( q, tri );
+            }
+            rem = std::min( rem, numTris * maxTriRemainder );
+        }
+        sumRem += rem;
+    }
+
+    constexpr float INV_4PI = 1.0f / ( 4 * PI_F );
+    return { .center = INV_4PI * sum, .maxDiff = INV_4PI * ( sumGrad.length() * radius + sumRem ) };
+}
+
 } //namespace MR

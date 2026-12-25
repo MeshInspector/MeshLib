@@ -297,6 +297,57 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
     EXPECT_NO_THROW( meshToDistanceFunctionVolume( Mesh{}, params ) );
 }
 
+// finding the signs for whole blocks of voxels must not change them
+TEST( MRMesh, WindingNumberVolumeBlocks )
+{
+    // open surfaces close to one another make the winding number vary more than from 0 to 1
+    auto part = makeSphere( { .radius = 1, .numMeshVertices = 300 } );
+    FaceBitSet upper;
+    for ( auto f : part.topology.getValidFaces() )
+        if ( part.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    part.deleteFaces( upper );
+    auto stack = part;
+    for ( int i = 1; i < 8; ++i )
+    {
+        auto next = part;
+        next.transform( AffineXf3f::translation( { 0, 0, 0.01f * i } ) );
+        stack.addMesh( next );
+    }
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.13f );
+    params.vol.dimensions = Vector3i( 31, 32, 43 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( const Mesh* mesh : { &part, &stack } )
+    for ( bool nullOutsideMinMax : { false, true } )
+    for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, FLT_MAX ) } )
+    {
+        params.dist = {};
+        params.dist.signMode = SignDetectionMode::HoleWindingRule;
+        params.dist.nullOutsideMinMax = nullOutsideMinMax;
+        params.dist.minDist = minDist;
+        params.dist.maxDist = maxDist;
+        const auto vol = meshToDistanceVolume( *mesh, params );
+        ASSERT_TRUE( vol.has_value() );
+        int numDiff = 0, numInside = 0, numOutside = 0;
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
+            const auto expected = signedDistanceToMesh( *mesh, center, params.dist );
+            const auto d = vol->data[i];
+            if ( expected ? *expected != d : !std::isnan( d ) )
+                ++numDiff;
+            numInside += d < 0;
+            numOutside += d > 0;
+        }
+        EXPECT_EQ( numDiff, 0 );
+        EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        EXPECT_EQ( numOutside > 0, !nullOutsideMinMax || maxDist > 0 );
+    }
+}
+
 // ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface
 TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
 {

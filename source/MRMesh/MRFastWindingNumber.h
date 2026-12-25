@@ -3,7 +3,6 @@
 #include "MRProgressCallback.h"
 #include "MRExpected.h"
 #include "MRId.h"
-#include "MRSeparationPoint.h"
 
 namespace MR
 {
@@ -105,16 +104,6 @@ public:
     /// \param layerOverlap overlap between two blocks of the grid, set as XY layer count
     virtual Expected<void> calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims,
         const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb ) = 0;
-};
-
-/// Abstract class that complements \ref IFastWindingNumberByParts with the parts reduced to the data necessary for Marching Cubes
-class MRMESH_CLASS IFastWindingNumberByIsoParts : public IFastWindingNumberByParts
-{
-public:
-    /// same as \ref calcFromGridWithDistancesByParts with the blocks reduced with given iso-value
-    /// \param voxelSize only passed in the blocks
-    virtual Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims,
-        const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
 };
 
 } // namespace MR

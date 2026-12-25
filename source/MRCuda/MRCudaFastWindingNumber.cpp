@@ -6,7 +6,6 @@
 #include "MRCudaMath.cuh"
 #include "MRCudaPipeline.h"
 #include "MRCudaAABBTree.hpp"
-#include "MRCudaVolumePacker.h"
 
 #include "MRMesh/MRAABBTree.h"
 #include "MRMesh/MRBitSetParallelFor.h"
@@ -359,8 +358,7 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
     );
 }
 
-template <typename Part, typename ToHost, typename AddPart>
-Expected<void> FastWindingNumber::calcDistancesByParts_( const Part& init, ToHost toHost, AddPart addPart, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb )
+Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb )
 {
     MR_TIMER;
 
@@ -390,8 +388,8 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Part& init, ToHos
     size_t iterIndex = 0;
 
     const auto [begin, end] = splitByChunks( totalSize, bufferSize, layerSize * layerOverlap );
-    return cudaPipeline( init, begin, end,
-        [&] ( Part& part, Chunk chunk ) -> Expected<void>
+    return cudaPipeline( VoxelScalars{}, begin, end,
+        [&] ( VoxelScalars& data, Chunk chunk ) -> Expected<void>
         {
             spdlog::info( "CudaFastWindingNumber+dist: chunk [{}, {}) starting", chunk.offset, chunk.offset + chunk.size );
             signedDistance(
@@ -405,7 +403,8 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Part& init, ToHos
             );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            RETURN_UNEXPECTED( toHost( cudaResult, Vector3i( dims.x, dims.y, int( chunk.size / layerSize ) ), part ) );
+            data.resize( chunk.size );
+            CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.copyTo( data.data(), chunk.size ) );
             spdlog::info( "CudaFastWindingNumber+dist: chunk [{}, {}) computed", chunk.offset, chunk.offset + chunk.size );
 
             // it has to be checked only after the initial chuck (iterIndex == 0) when CPU does nothing,
@@ -415,12 +414,12 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Part& init, ToHos
 
             return {};
         },
-        [&] ( Part& part, Chunk chunk ) -> Expected<void>
+        [&] ( VoxelScalars& data, Chunk chunk ) -> Expected<void>
         {
             const auto cb2 = subprogress( cb1, iterIndex++, iterCount );
-            RETURN_UNEXPECTED( addPart(
-                part,
-                Vector3i( dims.x, dims.y, int( chunk.size / layerSize ) ),
+            RETURN_UNEXPECTED( resFunc(
+                std::move( data ),
+                { dims.x, dims.y, int( chunk.size / layerSize ) },
                 int( chunk.offset / layerSize )
             ) );
             if ( !reportProgress( cb2, 1.00f ) )
@@ -428,28 +427,6 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Part& init, ToHos
             return {};
         }
     );
-}
-
-Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb )
-{
-    return calcDistancesByParts_( VoxelScalars{},
-        [] ( const DynamicArrayF& volume, const Vector3i& partDims, VoxelScalars& data ) -> Expected<void>
-        {
-            data.resize( size_t( partDims.x ) * partDims.y * partDims.z );
-            CUDA_LOGE_RETURN_UNEXPECTED( volume.copyTo( data.data(), data.size() ) );
-            return {};
-        },
-        [&] ( VoxelScalars& data, const Vector3i& partDims, int zOffset ) { return resFunc( std::move( data ), partDims, zOffset ); },
-        dims, gridToMeshXf, options, layerOverlap, cb );
-}
-
-Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )
-{
-    VolumePacker packer;
-    return calcDistancesByParts_( IsoVolumePart{ .voxelSize = voxelSize },
-        [&] ( const DynamicArrayF& volume, const Vector3i& partDims, IsoVolumePart& part ) { return packer.pack( volume.data(), partDims, iso, part ); },
-        [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); },
-        dims, gridToMeshXf, options, 1, cb );
 }
 
 } //namespace Cuda

@@ -229,14 +229,14 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
     }
 
     std::shared_ptr<const ActiveBlocks> activeBlocks;
-    if ( distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX ) )
+    if ( params.skipBlocks && distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX ) )
         activeBlocks = std::make_shared<ActiveBlocks>( findActiveBlocks( mp, params.vol, std::sqrt( distOp.minDistSq() ), std::sqrt( distOp.maxDistSq() ) ) );
 
     return FunctionVolume
     {
         .data = [params, distOp, mp, insideVoxels, activeBlocks, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
-            assert( indexer.isInDims( pos ) ); // the signs and the blocks are found only for the voxels of the volume
+            assert( ( !insideVoxels && !activeBlocks ) || indexer.isInDims( pos ) ); // the signs and the blocks are found only for the voxels of the volume
             if ( activeBlocks && !activeBlocks->test( pos ) )
                 return cQuietNan;
             const bool inside = insideVoxels && insideVoxels->test( indexer.toVoxelId( pos ) );

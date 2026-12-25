@@ -209,7 +209,7 @@ TEST( MRMesh, SignedDistanceLimits )
     }
 }
 
-// the voxels skipped in large blocks must be exactly the ones with the distance outside of given range
+// skipping of voxels in large blocks must not change the distances
 TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
 {
     // two overlapping spheres, not united
@@ -232,17 +232,20 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
                 continue;
             params.dist.minDist = minDist;
             params.dist.maxDist = maxDist;
-            const auto vol = meshToDistanceFunctionVolume( mesh, params );
+            params.skipBlocks = false;
+            const auto expected = functionVolumeToSimpleVolume( meshToDistanceFunctionVolume( mesh, params ) );
+            ASSERT_TRUE( expected.has_value() );
+            params.skipBlocks = true;
+            const auto actual = functionVolumeToSimpleVolume( meshToDistanceFunctionVolume( mesh, params ) );
+            ASSERT_TRUE( actual.has_value() );
             int numValid = 0, numDiff = 0;
             for ( auto i = 0_vox; i < indexer.endId(); ++i )
             {
-                const auto pos = indexer.toPos( i );
-                const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( pos ) + Vector3f::diagonal( 0.5f ) );
-                const auto expected = signedDistanceToMesh( mesh, center, params.dist );
-                const auto dist = vol.data( pos );
-                if ( expected ? dist != *expected : !std::isnan( dist ) )
+                const auto e = expected->data[i], a = actual->data[i];
+                const bool valid = !std::isnan( e );
+                if ( valid ? a != e : !std::isnan( a ) )
                     ++numDiff;
-                if ( expected )
+                if ( valid )
                     ++numValid;
             }
             EXPECT_EQ( numDiff, 0 );

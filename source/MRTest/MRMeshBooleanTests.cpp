@@ -1062,8 +1062,8 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
     EXPECT_GT( checkSelfCrossings( mesh ), 50 );
 }
 
-// the contours of a crumpled mesh with holes: every intersection is in one even contour, and passed back in the next odd one;
-// neighbors in a contour are intersections of the same two triangles, and a contour ends only on a hole or in a common vertex of two triangles
+// a crumpled mesh with holes: neighbors in a contour are intersections of the same two triangles,
+// and a contour ends only on a hole or in a common vertex of two triangles
 TEST( MRMesh, OrderSelfIntersectionContours )
 {
     Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 3000 } );
@@ -1083,19 +1083,14 @@ TEST( MRMesh, OrderSelfIntersectionContours )
     ASSERT_EQ( contours.size() % 2, 0 );
     auto ahead = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.left( x.edge ), x.tri() } ); };
     auto behind = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.right( x.edge ), x.tri() } ); };
-    auto canEnd = [&]( const std::pair<FaceId, FaceId> & fs )
-    {
-        if ( !fs.first )
-            return true;
-        const auto vs = topology.getTriVerts( fs.first );
-        return std::any_of( vs.begin(), vs.end(), [&]( VertId v ) { return topology.isTriVert( fs.second, v ); } );
-    };
+    auto canEnd = [&]( const std::pair<FaceId, FaceId> & fs ) { return !fs.first || topology.sharedVertInOrg( fs.first, fs.second ); };
     std::vector<std::pair<EdgeId, FaceId>> ordered, expected;
     int numOpen = 0, numClosed = 0;
     for ( size_t i = 0; i < contours.size(); i += 2 )
     {
         const auto & c = contours[i];
         const auto & back = contours[i + 1];
+        const bool closed = isClosed( c );
         ASSERT_EQ( c.size(), back.size() );
         for ( size_t j = 0; j < c.size(); ++j )
         {
@@ -1104,12 +1099,11 @@ TEST( MRMesh, OrderSelfIntersectionContours )
             {
                 EXPECT_EQ( ahead( c[j - 1] ), behind( c[j] ) );
             }
-            if ( j > 0 || !isClosed( c ) )
+            if ( j > 0 || !closed )
                 ordered.emplace_back( c[j].isEdgeATriB() ? c[j].edge : c[j].edge.sym(), c[j].tri() );
         }
-        ++( isClosed( c ) ? numClosed : numOpen );
-        EXPECT_TRUE( !isClosed( c ) || c.front().isEdgeATriB() );
-        EXPECT_TRUE( isClosed( c ) || ( canEnd( behind( c.front() ) ) && canEnd( ahead( c.back() ) ) ) );
+        ++( closed ? numClosed : numOpen );
+        EXPECT_TRUE( closed ? c.front().isEdgeATriB() : canEnd( behind( c.front() ) ) && canEnd( ahead( c.back() ) ) );
     }
     EXPECT_GT( numOpen, 10 );
     EXPECT_GT( numClosed, 10 );
@@ -1120,8 +1114,7 @@ TEST( MRMesh, OrderSelfIntersectionContours )
     EXPECT_EQ( ordered, expected );
 }
 
-// a contour enters triangles 0_f and 2_f at both of their common intersections, which only inconsistent intersections give
-// (as those of a face that is not a triangle, tested as the triangle of its first three vertices): no contours are returned; Debug asserts there
+// a contour enters triangles 0_f and 2_f at both of their common intersections, which only a face that is not a triangle can give; Debug asserts there
 #ifdef NDEBUG
 TEST( MRMesh, OrderSelfIntersectionContoursInconsistent )
 {

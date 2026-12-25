@@ -447,7 +447,7 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
 {
     VolumePacker packer;
     return calcDistancesByParts_( IsoVolumePart{},
-        [&] ( const DynamicArrayF& volume, const Vector3i& partDims, IsoVolumePart& part ) { return packer.pack( volume.data(), partDims, iso, part ); },
+        [&] ( const DynamicArrayF& volume, const Vector3i& partDims, IsoVolumePart& part ) { return packer.pack( volume, partDims, iso, part ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); },
         dims, gridToMeshXf, options, 1, cb );
 }

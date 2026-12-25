@@ -543,6 +543,8 @@ void Viewport::setupView()
 {
     updateCameraAnimation_();
     setupViewMatrix_();
+    if ( rotationDepth_ > 0 )
+        rotateView_();
     setupProjMatrix_();
     setupAxesViewProjMatrix_();
 }

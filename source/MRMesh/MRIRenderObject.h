@@ -7,6 +7,7 @@
 #include "MRVector2.h"
 #include "MRVector4.h"
 #include "MRAffineXf3.h"
+#include "MRPlane3.h"
 #include <functional>
 #include <typeindex>
 #include <memory>
@@ -44,7 +45,7 @@ struct BaseRenderParams
 struct ModelBaseRenderParams : BaseRenderParams
 {
     const Matrix4f& modelMatrix;
-    const Plane3f& clipPlane;    // viewport clip plane (it is not applied while object does not have clipping flag set)
+    Plane3f clipPlane;           // viewport clip plane (it is not applied while object does not have clipping flag set)
     DepthFunction depthFunction = DepthFunction::Default;
 };
 

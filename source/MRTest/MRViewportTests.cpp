@@ -37,9 +37,7 @@ public:
     mutable Plane3d plane;
     bool render( const ModelRenderParams& params ) const override
     {
-        const Vector3d n( params.clipPlane.n );
-        const Vector3d shift( params.modelMatrix.x.w, params.modelMatrix.y.w, params.modelMatrix.z.w );
-        plane = Plane3d( n, params.clipPlane.d - dot( n, shift ) );
+        plane = invTransformed( Plane3d( params.clipPlane ), AffineXf3d( AffineXf3f( params.modelMatrix ) ) );
         return true;
     }
 };
@@ -83,10 +81,8 @@ TEST( MRViewer, ProjectFarFromWorldOrigin )
     for ( bool orthographic : { true, false } )
     {
         Viewport nearViewport, farViewport;
-        for ( auto [viewport, center] : { std::pair( &nearViewport, Vector3f() ), std::pair( &farViewport, farCenter ) } )
-        {
-            setupTestCamera( *viewport, center, orthographic );
-        }
+        setupTestCamera( nearViewport, Vector3f(), orthographic );
+        setupTestCamera( farViewport, farCenter, orthographic );
 
         for ( const auto& shift : { Vector3f(), Vector3f( 1, 2, -1 ), Vector3f( -2, 0.25f, 3 ), Vector3f( 3, -1.75f, 0.5f ) } )
         {
@@ -118,11 +114,10 @@ TEST( MRViewer, ClippingPlaneFarFromWorldOrigin )
 
 TEST( MRViewer, RotateAroundPivot )
 {
-    for ( const auto& center : { Vector3f(), farCenter } )
+    struct Case { Vector3f center; bool compensateRotation; float cameraEps; };
+    // far from world origin camera translation is rounded to 0.25, and compensateRotation is not checked since the center of the empty scene is too far
+    for ( const auto& [center, compensateRotation, cameraEps] : { Case{ {}, false, 1e-5f }, Case{ {}, true, 1e-5f }, Case{ farCenter, false, 0.3f * testZoom } } )
     {
-        // camera translation is rounded to 0.25 far from world origin
-        const bool isFar = center != Vector3f();
-        const float cameraEps = isFar ? 0.3f * testZoom : 1e-5f;
         const auto pivot = center + Vector3f( 1, -2, 0.5f );
         for ( bool orthographic : { true, false } )
         {
@@ -133,38 +128,31 @@ TEST( MRViewer, RotateAroundPivot )
             viewport.setupView();
             EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
 
-            for ( bool compensateRotation : { false, true } )
+            setupTestCamera( viewport, center, orthographic );
+            auto params = viewport.getParameters();
+            params.rotationMode = Viewport::Parameters::RotationCenterMode::Static;
+            params.staticRotationPivot = pivot;
+            params.compensateRotation = compensateRotation;
+            viewport.setParameters( params );
+
+            const auto pivotPixel = viewport.projectToViewportSpace( pivot );
+            const auto distToSceneCenter = viewport.getCameraPoint().length();
+            viewport.setRotation( true );
+            for ( int i = 0; i < 5; ++i )
             {
-                if ( compensateRotation && isFar )
-                    continue; // the distance to the center of the empty scene is too large here
-
-                setupTestCamera( viewport, center, orthographic );
-                auto params = viewport.getParameters();
-                params.rotationMode = Viewport::Parameters::RotationCenterMode::Static;
-                params.staticRotationPivot = pivot;
-                params.compensateRotation = compensateRotation;
-                viewport.setParameters( params );
-
-                const auto pivotPixel = viewport.projectToViewportSpace( pivot );
-                const auto distToSceneCenter = viewport.getCameraPoint().length();
-                viewport.setRotation( true );
-                for ( int i = 0; i < 5; ++i )
+                viewport.transformView( AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.1f ) ) );
+                viewport.setupView();
+                if ( compensateRotation )
                 {
-                    viewport.transformView( AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.1f ) ) );
-                    viewport.setupView();
-                    if ( compensateRotation )
-                    {
-                        // the pivot can move only along the view ray to keep the distance from the camera to scene center
-                        const auto shift = viewport.projectToViewportSpace( pivot ) - pivotPixel;
-                        EXPECT_LT( Vector2f( shift.x, shift.y ).length(), 0.05f );
-                        EXPECT_NEAR( viewport.getCameraPoint().length(), distToSceneCenter, 1e-3f );
-                    }
-                    else
-                    {
-                        EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
-                    }
+                    // the pivot can move only along the view ray to keep the distance from the camera to scene center
+                    const auto shift = viewport.projectToViewportSpace( pivot ) - pivotPixel;
+                    EXPECT_LT( Vector2f( shift.x, shift.y ).length(), 0.05f );
+                    EXPECT_NEAR( viewport.getCameraPoint().length(), distToSceneCenter, 1e-3f );
                 }
-                viewport.setRotation( false );
+                else
+                {
+                    EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
+                }
             }
         }
     }

@@ -57,25 +57,15 @@ Vector3f Viewport::getCameraPoint() const
 
 void Viewport::setCameraPoint( const Vector3f& cameraWorldPos )
 {
-    AffineXf3f rot = AffineXf3f::linear( Matrix3f( params_.cameraTrackballAngle ) * Matrix3f::scale( params_.cameraZoom ) );
-    params_.cameraTranslation = ( cXf * rot ).inverse().b - cameraWorldPos;
+    params_.cameraTranslation = calcLocalViewXf( params_ ).inverse().b - cameraWorldPos;
     needRedraw_ = true;
-}
-
-void Viewport::setupViewMatrix_( const Vector3f& cameraTranslation )
-{
-    params_.cameraTranslation = cameraTranslation;
-    viewM_ = calcViewXf( params_ );
-    localOrigin_ = -cameraTranslation;
-    localViewM_ = calcLocalViewXf( params_ );
 }
 
 void Viewport::setupViewMatrix_()
 {
-    setupViewMatrix_( params_.cameraTranslation );
-
-    if ( rotationDepth_ > 0 )
-        rotateView_();
+    viewM_ = calcViewXf( params_ );
+    localOrigin_ = -params_.cameraTranslation;
+    localViewM_ = calcLocalViewXf( params_ );
 }
 
 void Viewport::setupProjMatrix_()
@@ -180,8 +170,8 @@ void Viewport::rotateView_()
     // changing translation should not really be here, meanwhile it is because we need to keep distance(camera, scene center) static
 
     // the translation that keeps the pivot in static_point_ of camera space
-    auto translation = AffineXf3f( localViewM_ ).inverse()( static_point_ ) - rotationPivot_;
-    setupViewMatrix_( translation );
+    params_.cameraTranslation = AffineXf3f( localViewM_ ).inverse()( static_point_ ) - rotationPivot_;
+    setupViewMatrix_();
 
     if ( params_.compensateRotation )
     {
@@ -198,8 +188,8 @@ void Viewport::rotateView_()
         // distHDiffSq > 0.0f prevents view matrix degeneration in case of bad rotation center
         auto moveLength = ( distHDiffSq > 0.0f ) ? ( std::sqrt( distHDiffSq ) - dirOnMoveProjLength ) : 0.0f;
 
-        translation += moveLength * line.d;
-        setupViewMatrix_( translation );
+        params_.cameraTranslation += moveLength * line.d;
+        setupViewMatrix_();
     }
     assert( !std::isnan( params_.cameraTranslation.x ) );
 }
@@ -847,12 +837,8 @@ void Viewport::cameraRotateAround( const Line3f& axis, float angle )
     // find rotation around camera center
     params_.cameraTrackballAngle = params_.cameraTrackballAngle * Quaternionf( axis.d.normalized(), -angle );
 
-    // find shift in camera space
-    AffineXf3f localToCameraXf = calcLocalViewXf( params_ );
-    Vector3f shift = pivot - localToCameraXf( axis.p + params_.cameraTranslation );
-
-    // convert and set shift from camera space to world
-    params_.cameraTranslation += localToCameraXf.inverse().A * ( shift );
+    // keep the pivot in the same point of camera space
+    params_.cameraTranslation = calcLocalViewXf( params_ ).inverse()( pivot ) - axis.p;
 
     needRedraw_ = true;
 }

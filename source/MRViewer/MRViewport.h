@@ -424,11 +424,8 @@ private:
     Matrix4f viewM_;
     Matrix4f projM_;
 
-    // World coordinates can be large (e.g. in georeferenced data), then float matrices with large translations round every point:
-    // near 3e6 to a multiple of 0.25. So objects are drawn and points are projected relative to the point the camera looks at,
-    // where the large translations of the object and of the camera cancel each other:
-    // viewM_( p ) == localViewM_( p - localOrigin_ ).
-    // localOrigin_ is minus camera translation (not the scene center) for which the matrices were computed in setupViewMatrix_;
+    // objects are drawn and points are projected relative to localOrigin_, the point the camera looks at, because float matrices
+    // with large translations round every point (near 3e6 to a multiple of 0.25): viewM_( p ) == localViewM_( p - localOrigin_ );
     // it is stored because params_.cameraTranslation can be changed before the next setupView()
     Vector3f localOrigin_;
     Matrix4f localViewM_;
@@ -626,10 +623,8 @@ private:
     void setRotationPivot_( const Vector3f& point ) { needRedraw_ |= rotationPivot_ != point; rotationPivot_ = point; }
     /// finds world point of pickable objects visible in the viewport, which is the closest to the mouse cursor in viewport space
     std::optional<Vector3f> findVisiblePointClosestToMouse_() const;
-    // initializes view matrix based on camera position
+    // computes viewM_, localViewM_ and localOrigin_ from current camera parameters
     void setupViewMatrix_();
-    // sets camera translation and computes all view matrices for it
-    void setupViewMatrix_( const Vector3f& cameraTranslation );
 
     // initializes proj matrix based on camera angle and viewport rectangle size
     void setupProjMatrix_();

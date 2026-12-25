@@ -986,8 +986,31 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     std::sort( originNeis_.begin(), originNeis_.end() );
 
     EdgeId dBdEdge; // a boundary edge !right(e) incident to dest( edgeToCollapse )
+    // if vd has high degree, then the edges around it can fail here after every collapse nearby;
+    // so together with the walk around vd, look for vd around the neighbours of vo if they are few, which typically finds a common neighbour sooner;
+    // the neighbours of vo can have high degree as well, so visit only several their edges per one edge of vd
+    constexpr int cManyEdges = 32;
+    constexpr int cNeiEdgesPerDestEdge = 4;
+    int numDestEdges = 0;
+    size_t nei = originNeis_.size() < cManyEdges ? 0 : originNeis_.size(); // the index of current neighbour in originNeis_
+    EdgeId neiEdge; // the last visited edge with the origin in originNeis_[nei]
     for ( EdgeId e : orgRing0( topology, edgeToCollapse.sym() ) )
     {
+        if ( ++numDestEdges >= cManyEdges )
+        {
+            for ( int i = 0; i < cNeiEdgesPerDestEdge && nei < originNeis_.size(); ++i )
+            {
+                const auto firstNeiEdge = topology.edgeWithOrg( originNeis_[nei] );
+                neiEdge = neiEdge ? topology.next( neiEdge ) : firstNeiEdge;
+                if ( topology.dest( neiEdge ) == vd )
+                    return { .status =  CollapseStatus::MultipleEdge };
+                if ( topology.next( neiEdge ) == firstNeiEdge )
+                {
+                    ++nei;
+                    neiEdge = {};
+                }
+            }
+        }
         const auto eDest = topology.dest( e );
         assert ( eDest != vo );
         if ( std::binary_search( originNeis_.begin(), originNeis_.end(), eDest ) )

@@ -4,6 +4,7 @@
 #include "MRMesh.h"
 #include "MRParallelFor.h"
 #include "MRRingIterator.h"
+#include "MRSelectByKey.hpp"
 #include "MRTimer.h"
 
 #include <algorithm>
@@ -34,24 +35,11 @@ size_t partitionFacePoints( const FacePointSpan & span )
     for ( const auto & fp : span )
         box.include( fp.pt );
 
-    // define total order of face points: no two distinct face points must be equivalent
-    auto less = [sortedDims = findSortedBoxDims( box )]( const FacePoint & a, const FacePoint & b )
-    {
-        // first compare (and split later) by the largest box dimension
-        for ( int i = decltype( sortedDims )::elements - 1; i >= 0; --i )
-        {
-            const int splitDim = sortedDims[i];
-            const auto aDim = a.pt[splitDim];
-            const auto bDim = b.pt[splitDim];
-            if ( aDim != bDim )
-                return aDim < bDim;
-        }
-        // if two face points have equal coordinates then compare by id to distinguish them
-        return a.f < b.f;
-    };
-
+    // split by the largest box dimension;
+    // the points with equal coordinates are not ordered, selectByKey places them the same with any standard library
+    const int splitDim = findSortedBoxDims( box )[Vector3i::elements - 1];
     const auto mid = span.size() / 2;
-    std::nth_element( span.begin(), span.begin() + mid, span.end(), less );
+    selectByKey( span.data(), span.data() + mid, span.data() + span.size(), [splitDim]( const FacePoint & p ) { return p.pt[splitDim]; } );
     return mid;
 }
 

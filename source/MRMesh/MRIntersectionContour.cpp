@@ -52,17 +52,13 @@ VarEdgeTri getDirected( const Vector<VarEdgeTri>& intersections, int dir )
     return dir % 2 == 0 ? VarEdgeTri( true, x.edge, x.tri() ) : VarEdgeTri( false, x.edge.sym(), x.tri() );
 }
 
-struct FaceFaceHash
-{
-    size_t operator()( const FaceFace& t ) const { return 17 * size_t( t.aFace ) + 23 * size_t( t.bFace ); }
-};
-
 // returns the next direction in the contour for every direction, or -1 if the contour ends there;
 // the opposite directions are the same contours passed back: if next[a] == b then next[b ^ 1] == ( a ^ 1 )
 Vector<int> findNextDirections( const MeshTopology& topologyA, const MeshTopology& topologyB, const Vector<VarEdgeTri>& intersections, bool oneMesh )
 {
     MR_TIMER;
-    // neighbors in a contour are the ends of the segment where two triangles cross: here are these two triangles in front of every direction
+    // neighbors in a contour are the two ends of the segment where two triangles cross;
+    // for every direction, these are the two triangles whose segment the contour follows after it, or none at a hole
     Vector<FaceFace> tris( 2 * intersections.size() );
     ParallelFor( intersections, [&] ( size_t i )
     {
@@ -78,7 +74,7 @@ Vector<int> findNextDirections( const MeshTopology& topologyA, const MeshTopolog
     constexpr unsigned NumBuckets = 16;
     ParallelFor( 0u, NumBuckets, [&] ( unsigned ib )
     {
-        HashMap<FaceFace, int, FaceFaceHash> found; // the first direction found with two triangles in front, or its ~ if not along
+        HashMap<FaceFace, int> found; // the first direction found for two triangles, stored as ~dir if it is not along (see below)
         found.reserve( intersections.size() / NumBuckets );
         for ( int dir = 0; dir < tris.size(); ++dir )
         {

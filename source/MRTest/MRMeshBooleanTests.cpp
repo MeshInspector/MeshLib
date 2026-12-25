@@ -1090,7 +1090,7 @@ TEST( MRMesh, OrderSelfIntersectionContours )
         const auto vs = topology.getTriVerts( fs.first );
         return std::any_of( vs.begin(), vs.end(), [&]( VertId v ) { return topology.isTriVert( fs.second, v ); } );
     };
-    std::vector<std::pair<UndirectedEdgeId, FaceId>> ordered, expected;
+    std::vector<std::pair<EdgeId, FaceId>> ordered, expected;
     int numOpen = 0, numClosed = 0;
     for ( size_t i = 0; i < contours.size(); i += 2 )
     {
@@ -1105,26 +1105,25 @@ TEST( MRMesh, OrderSelfIntersectionContours )
                 EXPECT_EQ( ahead( c[j - 1] ), behind( c[j] ) );
             }
             if ( j > 0 || !isClosed( c ) )
-                ordered.emplace_back( c[j].edge.undirected(), c[j].tri() );
+                ordered.emplace_back( c[j].isEdgeATriB() ? c[j].edge : c[j].edge.sym(), c[j].tri() );
         }
         ++( isClosed( c ) ? numClosed : numOpen );
+        EXPECT_TRUE( !isClosed( c ) || c.front().isEdgeATriB() );
         EXPECT_TRUE( isClosed( c ) || ( canEnd( behind( c.front() ) ) && canEnd( ahead( c.back() ) ) ) );
     }
     EXPECT_GT( numOpen, 10 );
     EXPECT_GT( numClosed, 10 );
     for ( const auto & x : intersections )
-        expected.emplace_back( x.edge.undirected(), x.tri );
+        expected.emplace_back( x.edge, x.tri );
     std::sort( ordered.begin(), ordered.end() );
     std::sort( expected.begin(), expected.end() );
     EXPECT_EQ( ordered, expected );
 }
 
-// two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested
-// as the triangle of its first three vertices): the contour that enters the first triangle from the second one goes on between
-// the intersections of two of its edges, which follow each other in a loop without the start of the contour;
-// no contours are returned then instead of following that loop forever; Debug asserts there
+// a contour enters triangles 0_f and 2_f at both of their common intersections, which only inconsistent intersections give
+// (as those of a face that is not a triangle, tested as the triangle of its first three vertices): no contours are returned; Debug asserts there
 #ifdef NDEBUG
-TEST( MRMesh, OrderSelfIntersectionContoursCommonNext )
+TEST( MRMesh, OrderSelfIntersectionContoursInconsistent )
 {
     const auto topology = MeshBuilder::fromTriangles( { { 0_v, 1_v, 2_v }, { 1_v, 0_v, 3_v }, { 4_v, 5_v, 6_v } } );
     // each edge has the triangle that the contour enters on its left: 1_f, then 0_f twice

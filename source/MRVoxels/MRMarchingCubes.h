@@ -4,6 +4,7 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRProgressCallback.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRSignDetectionMode.h"
 #include "MRMesh/MRExpected.h"
 #include <climits>

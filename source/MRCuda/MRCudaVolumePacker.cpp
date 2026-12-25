@@ -18,14 +18,9 @@ Expected<void> VolumePacker::pack( const float* volume, const Vector3i& dims, fl
     const auto wordCount = grid.wordCount();
     const auto groupCount = grid.groupCount();
 
-    // the last part of a volume can be smaller, do not reallocate the buffers for it
-    if ( invalids_.size() < wordCount )
-    {
-        CUDA_LOGE_RETURN_UNEXPECTED( invalids_.resize( wordCount ) );
-        CUDA_LOGE_RETURN_UNEXPECTED( lowerIso_.resize( wordCount ) );
-    }
-    if ( groupOffsets_.size() <= groupCount )
-        CUDA_LOGE_RETURN_UNEXPECTED( groupOffsets_.resize( groupCount + 1 ) );
+    CUDA_LOGE_RETURN_UNEXPECTED( invalids_.resize( wordCount ) );
+    CUDA_LOGE_RETURN_UNEXPECTED( lowerIso_.resize( wordCount ) );
+    CUDA_LOGE_RETURN_UNEXPECTED( groupOffsets_.resize( groupCount + 1 ) );
     // small fixed buffer, the crossings are copied in several steps if they do not fit in it
     constexpr size_t cMaxCrossings = 1 << 18;
     static_assert( cMaxCrossings >= IsoGrid::cGroupSize );

@@ -474,7 +474,7 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         }
 
         timer.restart( "triangulating distance volume" );
-        MR_RETURN_IF_UNEXPECTED( isoComp ? mesher.addIsoPart( isoPart ) : mesher.addPart( volume ) )
+        MR_RETURN_IF_UNEXPECTED( isoComp ? mesher.addIsoPart( isoPart, volume.voxelSize ) : mesher.addPart( volume ) )
     }
     timer.restart( "building mesh" );
     return mesher.finalize().transform( [&] ( TriMesh&& mesh )

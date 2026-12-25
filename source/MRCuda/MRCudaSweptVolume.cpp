@@ -171,7 +171,6 @@ Expected<void> ComputeToolDistance::computeToolDistanceIsoPart( IsoVolumePart& o
     const Vector3f& origin, float padding ) const
 {
     MR_RETURN_IF_UNEXPECTED( compute_( size_t( dims.x ) * dims.y * dims.z, dims, voxelSize, origin, padding ) )
-    output.voxelSize = Vector3f::diagonal( voxelSize );
     return impl_->packer->pack( impl_->output.data(), dims, iso, output );
 }
 

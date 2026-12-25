@@ -24,7 +24,6 @@
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
 #include "MRMeshDecimate.h"
-#include "MRQuadraticForm.h"
 #include "MRphmap.h"
 #include <limits>
 #include <optional>
@@ -180,8 +179,6 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
 
     HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
     HashMap<VertId, VertId> replacedVerts; // deleted vertex -> the vertex in its place
-    // quadratic forms are not needed to collapse zero-length edges; zero forms are given to avoid their computation for the whole mesh
-    Vector<QuadraticForm3f, VertId> zeroForms( topology.vertSize() );
     decimateMesh( mesh, {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
         .maxCollapsibleEdgeLen = 0,
@@ -194,8 +191,7 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
             replacedVerts[topology.dest( e )] = topology.org( e );
             return true;
         },
-        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; },
-        .vertForms = &zeroForms
+        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; }
     } );
     if ( replacedVerts.empty() )
         return;

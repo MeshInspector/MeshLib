@@ -1114,6 +1114,58 @@ TEST( MRMesh, OrderSelfIntersectionContours )
     EXPECT_EQ( ordered, expected );
 }
 
+// the points of self-intersection contours are the same as computed for every element of every contour alone; the mesh is crumpled on a coarse
+// grid, where many triangles have zero area and lie on one line with the edges crossing them
+TEST( MRMesh, SelfIntersectionContourPoints )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 600 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.2f, 0.2f );
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x = std::round( ( x + shift( gen ) ) * 4 ) / 4;
+    const auto xf = AffineXf3f::translation( Vector3f( 0.125f, 0.f, 0.f ) );
+    const auto conv = getVectorConverters( mesh, mesh, &xf );
+    const auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, conv.toInt ) );
+    for ( const AffineXf3f * rigidB2A : { (const AffineXf3f *)nullptr, &xf } )
+    {
+        auto toA = [&]( const Vector3f & p ) { return rigidB2A ? ( *rigidB2A )( p ) : p; };
+        const auto res = getOneMeshSelfIntersectionContours( mesh, contours, conv, rigidB2A );
+        ASSERT_EQ( res.size(), contours.size() );
+        int numOnLine = 0;
+        for ( size_t i = 0; i < contours.size(); ++i )
+        {
+            EXPECT_EQ( res[i].closed, isClosed( contours[i] ) );
+            ASSERT_EQ( res[i].intersections.size(), contours[i].size() );
+            for ( size_t j = 0; j < contours[i].size(); ++j )
+            {
+                const auto & x = contours[i][j];
+                const auto & y = res.intersection( i, j );
+                Vector3f a, b, c;
+                mesh.getTriPoints( x.tri(), a, b, c );
+                const auto d = mesh.orgPnt( x.edge );
+                const auto e = mesh.destPnt( x.edge );
+                numOnLine += cross( b - a, c - a ) == Vector3f() && cross( a - d, e - d ) == Vector3f() && cross( b - d, e - d ) == Vector3f();
+                const auto p = findTriangleSegmentIntersectionPrecise( toA( a ), toA( b ), toA( c ), toA( d ), toA( e ), conv );
+                EXPECT_EQ( y.coordinate, rigidB2A ? rigidB2A->inverse()( p ) : p );
+                const bool onEdge = x.isEdgeATriB() == !rigidB2A;
+                EXPECT_EQ( y.edge(), onEdge ? x.edge : EdgeId{} );
+                EXPECT_EQ( y.face(), onEdge ? FaceId{} : x.tri() );
+            }
+        }
+        EXPECT_GT( numOnLine, 10 );
+    }
+#ifdef NDEBUG
+    // no contours are returned if any of them has no pair of the same length; Debug asserts there
+    auto unpaired = contours;
+    unpaired.pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+    unpaired = contours;
+    unpaired.back().pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+#endif
+}
+
 // a contour enters triangles 0_f and 2_f at both of their common intersections, which only a face that is not a triangle can give; Debug asserts there
 #ifdef NDEBUG
 TEST( MRMesh, OrderSelfIntersectionContoursInconsistent )

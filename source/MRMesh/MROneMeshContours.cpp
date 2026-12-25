@@ -709,28 +709,45 @@ OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const Cont
     AffineXf3f inverseXf;
     if ( rigidB2A )
         inverseXf = rigidB2A->inverse();
+    bool paired = contours.size() % 2 == 0;
     // the offsets are filled in a vector of their own: GCC sees resize() of the default { 0 } as out of its bounds
     Vector<int> offsets( contours.size() + 1 );
-    for ( int j = 0; j < contours.size(); ++j )
+    for ( int j = 0; paired && j < contours.size(); ++j )
     {
+        paired = contours[j].size() == contours[j ^ 1].size();
         offsets[j + 1] = offsets[j] + int( contours[j].size() );
         if ( isClosed( contours[j] ) )
             res.closed.autoResizeSet( j );
     }
+    assert( paired );
+    if ( !paired )
+        return {}; // otherwise the points below could be written outside of the array
     res.offsets = std::move( offsets );
     res.intersections.resizeNoInit( res.offsets.back() );
 
     parallelForContourPieces( res.offsets, [&] ( int j, int k0, int k1 )
     {
+        if ( j % 2 != 0 )
+            return; // filled together with the previous contour
         for ( int k = k0; k < k1; ++k )
         {
             const auto& inIntersection = contours[j][k - res.offsets[j]];
             auto& outIntersection = res.intersections[k];
+            // the same intersection in the next contour, which passes it in the opposite direction
+            const int twinK = 2 * res.offsets[j + 1] - 1 - k;
+            auto& outTwin = res.intersections[twinK];
+            assert( contours[j + 1][twinK - res.offsets[j + 1]] == VarEdgeTri( !inIntersection.isEdgeATriB(), inIntersection.edge.sym(), inIntersection.tri() ) );
 
             if ( !rigidB2A == inIntersection.isEdgeATriB() )
+            {
                 outIntersection.setPrimitive( inIntersection.edge );
+                outTwin.setPrimitive( inIntersection.tri() );
+            }
             else
+            {
                 outIntersection.setPrimitive( inIntersection.tri() );
+                outTwin.setPrimitive( inIntersection.edge.sym() );
+            }
 
             Vector3f a, b, c, d, e;
             mesh.getTriPoints( inIntersection.tri(), a, b, c );
@@ -747,6 +764,7 @@ OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const Cont
 
             if ( rigidB2A )
                 outIntersection.coordinate = inverseXf( outIntersection.coordinate );
+            outTwin.coordinate = outIntersection.coordinate;
         }
     } );
     return res;

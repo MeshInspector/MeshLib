@@ -5,7 +5,9 @@
 #include "MRVoxels/MRVoxelsVolume.h"
 #include "MRVoxels/MRMarchingCubes.h"
 #include <gtest/gtest.h>
+#include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
@@ -156,6 +158,77 @@ TEST( MRMesh, volumeToMeshByParts )
     }
     Mesh mesh = Mesh::fromTriMesh( *mc.finalize() );
     EXPECT_NEAR( expectedVolume, mesh.volume(), 0.001f );
+}
+
+// a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part
+TEST( MRMesh, MarchingCubesIsoParts )
+{
+    constexpr float iso = 0.2f;
+    const auto reduce = [&] ( const SimpleVolume& part )
+    {
+        IsoVolumePart res{ .dims = part.dims, .voxelSize = part.voxelSize };
+        const VolumeIndexer indexer( part.dims );
+        for ( auto v = 0_vox; v < indexer.endId(); )
+        {
+            BitSet invalids( indexer.sizeXY() ), lowerIso( indexer.sizeXY() );
+            for ( size_t i = 0; i < indexer.sizeXY(); ++i, ++v )
+            {
+                const float value = part.data[v];
+                invalids.set( i, isNanFast( value ) );
+                lowerIso.set( i, value < iso );
+                VoxelCrossing crossing;
+                crossing.voxel = v;
+                crossing.value = value;
+                bool found = false;
+                for ( int n = 0; n < 3; ++n )
+                {
+                    auto nextPos = indexer.toPos( v );
+                    ++nextPos[n];
+                    const float next = indexer.isInDims( nextPos ) ? part.data[indexer.toVoxelId( nextPos )] : cQuietNan;
+                    const bool crossed = ( value < iso && next >= iso ) || ( value >= iso && next < iso );
+                    crossing.next[n] = crossed ? next : cQuietNan;
+                    found = found || crossed;
+                }
+                if ( found )
+                    res.crossings.push_back( crossing );
+            }
+            res.invalids.insert( res.invalids.end(), invalids.bits().begin(), invalids.bits().end() );
+            res.lowerIso.insert( res.lowerIso.end(), lowerIso.bits().begin(), lowerIso.bits().end() );
+        }
+        return res;
+    };
+
+    // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
+    const Vector3i dims{ 35, 30, 25 };
+    constexpr int partLayers = 9;
+    constexpr int layersPerBlock = 5; // the second and the third part start inside a block
+    AffineXf3f gridToMeshXf, isoGridToMeshXf;
+    const Vector3f origin( 1, 2, 3 );
+    MarchingCubesByParts mesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &gridToMeshXf }, layersPerBlock );
+    MarchingCubesByParts isoMesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &isoGridToMeshXf }, layersPerBlock );
+    while ( mesher.nextZ() + 1 < dims.z )
+    {
+        SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
+        const VolumeIndexer indexer( part.dims );
+        part.data.resize( indexer.size() );
+        for ( auto v = 0_vox; v < part.data.size(); ++v )
+        {
+            const auto p = Vector3f( indexer.toPos( v ) + Vector3i( 0, 0, mesher.nextZ() ) );
+            part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
+        }
+        ASSERT_TRUE( mesher.addPart( part ).has_value() );
+        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ) ).has_value() );
+    }
+
+    const auto mesh = mesher.finalize();
+    const auto isoMesh = isoMesher.finalize();
+    ASSERT_TRUE( mesh.has_value() && isoMesh.has_value() );
+    EXPECT_EQ( gridToMeshXf, isoGridToMeshXf );
+    EXPECT_GT( mesh->tris.size(), 0 );
+    EXPECT_EQ( mesh->tris, isoMesh->tris );
+    ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+    for ( auto v = 0_v; v < mesh->points.size(); ++v )
+        EXPECT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
 }
 
 } //namespace MR

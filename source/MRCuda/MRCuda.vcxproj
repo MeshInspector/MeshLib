@@ -111,6 +111,7 @@
     <CudaCompile Include="MRCudaSolarRadiation.cu" />
     <CudaCompile Include="MRCudaSweptVolume.cu" />
     <CudaCompile Include="MRCudaTest.cu" />
+    <CudaCompile Include="MRCudaVolumePacker.cu" />
     <CudaCompile Include="MRCudaContoursDistanceMap.cu" />
     <CudaCompile Include="MRCudaPointsProject.cu" />
   </ItemGroup>
@@ -153,6 +154,8 @@
     <ClInclude Include="MRCudaLineSegm.cuh" />
     <ClInclude Include="MRCudaPolyline.cuh" />
     <ClInclude Include="MRCudaPolyline.h" />
+    <ClInclude Include="MRCudaVolumePacker.cuh" />
+    <ClInclude Include="MRCudaVolumePacker.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="MRCudaBasic.cpp" />
@@ -168,6 +171,7 @@
     <ClCompile Include="MRCudaPointCloud.cpp" />
     <ClCompile Include="MRCudaPointsProject.cpp" />
     <ClCompile Include="MRCudaPolyline.cpp" />
+    <ClCompile Include="MRCudaVolumePacker.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MRMesh\MRMesh.vcxproj">

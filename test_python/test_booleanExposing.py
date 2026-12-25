@@ -81,7 +81,7 @@ def test_intersection_contours():
 
     conv = mrmesh.getVectorConverters(meshA,meshB)
     intersections = mrmesh.findCollidingEdgeTrisPrecise(meshA,meshB,conv.toInt)
-    orderedIntersections = mrmesh.orderIntersectionContours(meshA.topology,meshA.topology,intersections)
+    orderedIntersections = mrmesh.orderIntersectionContours(meshA.topology,meshB.topology,intersections)
 
     aConts = mrmesh.OneMeshContours()
     bConts = mrmesh.OneMeshContours()

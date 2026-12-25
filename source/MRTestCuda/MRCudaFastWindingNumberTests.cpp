@@ -1,3 +1,4 @@
+#include <MRCuda/config.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
@@ -7,6 +8,12 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRVector.h>
+#ifndef MRCUDA_NO_VOXELS
+#include <MRMesh/MRTriMesh.h>
+#include <MRVoxels/MRMarchingCubes.h>
+#include <MRVoxels/MROffset.h>
+#include <MRVoxels/MRVoxelsVolume.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -68,3 +75,54 @@ TEST( MRCuda, FastWindingNumberFromGrid )
         }
     }
 }
+
+#ifndef MRCUDA_NO_VOXELS
+// the parts reduced on GPU must give the same mesh as the parts with all distances
+TEST( MRCuda, SignedDistancesByIsoParts )
+{
+    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
+    const Vector3i dims{ 60, 60, 20 };
+    const auto voxelSize = Vector3f::diagonal( 0.05f );
+    const MarchingCubesParams mcParams{ .origin = Vector3f( -1.5f, -1.5f, -0.5f ), .iso = 0.1f, .lessInside = true };
+    const AffineXf3f xf( Matrix3f::scale( voxelSize ), mcParams.origin + 0.5f * voxelSize );
+    Cuda::FastWindingNumber fwn( torus );
+    for ( bool nullOutside : { false, true } )
+    {
+        DistanceToMeshOptions opts;
+        opts.minDist = 0.04f;
+        opts.maxDist = 0.16f;
+        opts.nullOutsideMinMax = nullOutside;
+        MarchingCubesByParts mesher( dims, mcParams ), isoMesher( dims, mcParams );
+        ASSERT_TRUE( fwn.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& data, const Vector3i& partDims, int )
+        {
+            return mesher.addPart( { .data = std::move( data ), .dims = partDims, .voxelSize = voxelSize } );
+        }, dims, xf, opts, 1, {} ) );
+        ASSERT_TRUE( fwn.calcFromGridWithDistancesByIsoParts( [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); },
+            mcParams.iso, voxelSize, dims, xf, opts, {} ) );
+        const auto mesh = mesher.finalize();
+        const auto isoMesh = isoMesher.finalize();
+        ASSERT_TRUE( mesh && isoMesh );
+        EXPECT_GT( mesh->tris.size(), 0 );
+        EXPECT_TRUE( mesh->tris == isoMesh->tris );
+        ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+        for ( auto v = 0_v; v < mesh->points.size(); ++v )
+            ASSERT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
+    }
+}
+
+TEST( MRCuda, OffsetByWindingNumber )
+{
+    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    const auto cpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( cpuMesh ) << cpuMesh.error();
+    params.fwn = std::make_shared<Cuda::FastWindingNumber>( torus );
+    const auto gpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( gpuMesh ) << gpuMesh.error();
+
+    EXPECT_GT( cpuMesh->volume(), torus.volume() );
+    EXPECT_NEAR( gpuMesh->volume(), cpuMesh->volume(), 1e-3 );
+}
+#endif

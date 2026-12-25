@@ -1,10 +1,14 @@
 #include <MRViewer/MRViewport.h>
+#include <MRViewer/MRSelectScreenLasso.h>
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRConstants.h>
 #include <MRMesh/MRLine3.h>
 #include <MRMesh/MRObjectMesh.h>
+#include <MRMesh/MRObjectPoints.h>
+#include <MRMesh/MRPointCloud.h>
+#include <MRMesh/MRUVSphere.h>
 #include <gtest/gtest.h>
 
 namespace MR
@@ -153,6 +157,57 @@ TEST( MRViewer, RotateAroundPivot )
                 {
                     EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
                 }
+            }
+        }
+    }
+}
+
+TEST( MRViewer, LassoFarFromWorldOrigin )
+{
+    // sphere with outside normals, which is large enough to have the projections of neighbor points in different pixels
+    const auto mesh = std::make_shared<Mesh>( makeUVSphere( 2.0f, 200, 200 ) );
+    const auto cloud = std::make_shared<PointCloud>();
+    cloud->points = mesh->points;
+    cloud->validPoints = mesh->topology.getValidVerts();
+    for ( auto v : cloud->validPoints )
+        cloud->normals.autoResizeSet( v, mesh->normal( v ) );
+    ObjectMesh objMesh;
+    objMesh.setMesh( mesh );
+    ObjectPoints objPoints;
+    objPoints.setPointCloud( cloud );
+
+    // select the square in the middle of the viewport
+    BitSet pixels( 1000 * 1000 );
+    for ( int y = 450; y < 550; ++y )
+        for ( int x = 450; x < 550; ++x )
+            pixels.set( x + 1000 * y );
+
+    for ( bool orthographic : { true, false } )
+    {
+        VertBitSet nearVerts;
+        FaceBitSet nearFaces;
+        for ( const auto& center : { Vector3f(), farCenter } )
+        {
+            Viewport viewport;
+            setupTestCamera( viewport, center, orthographic );
+            objMesh.setXf( AffineXf3f::translation( center ) );
+            objPoints.setXf( AffineXf3f::translation( center ) );
+            const auto verts = findVertsInViewportArea( viewport, pixels, objPoints, false );
+            const auto faces = findIncidentFaces( viewport, pixels, objMesh, true, false );
+            if ( center == Vector3f() )
+            {
+                nearVerts = verts;
+                nearFaces = faces;
+                EXPECT_GT( nearVerts.count(), 10u );
+                EXPECT_GT( nearFaces.count(), 10u );
+                // back side is not selected
+                for ( auto v : nearVerts )
+                    EXPECT_GT( dot( cloud->normals[v], viewport.getBackwardDirection() ), 0.0f );
+            }
+            else
+            {
+                EXPECT_EQ( verts, nearVerts );
+                EXPECT_EQ( faces, nearFaces );
             }
         }
     }

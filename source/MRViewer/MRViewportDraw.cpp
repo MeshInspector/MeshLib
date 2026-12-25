@@ -46,7 +46,7 @@ bool Viewport::draw( const VisualObject& obj, const AffineXf3f& xf, const Matrix
     const Matrix4f modelM( xf.A, xf.b - localOrigin_ );
     Matrix4f normM;
     auto params = getModelRenderParams( modelM, getLocalBaseRenderParams_( projM ), &normM, depthFunc, pass, transparentMode );
-    params.clipPlane = getLocalClippingPlane_();
+    params.clipPlane = getLocalClippingPlane();
     return obj.render( params );
 }
 

@@ -8,6 +8,13 @@
 namespace MR
 {
 
+// Returns the transformation from the space, where the local points of given measurement are defined, to world space.
+// The points shall be converted by it only together with the shift to local space of the viewport, since world space rounds the points far from its origin.
+static AffineXf3f getParentWorldXf( const Object& object, ViewportId id = {} )
+{
+    return object.parent() ? object.parent()->worldXf( id ) : AffineXf3f{};
+}
+
 // Returns the UI color for the measurement `object`.
 static Color getMeasurementColor( const VisualObject& object, ViewportId viewport )
 {
@@ -32,12 +39,12 @@ void RenderPointObject::renderUi( const UiRenderParams& params )
     auto refPoint = object_->getComparisonReferenceValue( 0 );
     auto refNormal = object_->getComparisonReferenceValue( 1 );
     auto tol = object_->getComparisonTolerence( 0 );
-    task_ = RenderDimensions::PointTask( params, {}, getMeasurementColor( *object_, params.viewportId ), RenderDimensions::PointParams{
+    task_ = RenderDimensions::PointTask( params, getParentWorldXf( *object_, params.viewportId ), getMeasurementColor( *object_, params.viewportId ), RenderDimensions::PointParams{
         .common = {
             .objectToSelect = object_,
             .objectName = object_->name(),
         },
-        .point = object_->getWorldPoint( params.viewportId ),
+        .point = object_->getLocalPoint( params.viewportId ),
         .align = ImVec2( 1, 1 ),
         .referencePoint = refPoint.isSet ? std::optional( std::get<Vector3f>( refPoint.var ) ) : std::nullopt,
         .referenceNormal = refNormal.isSet ? std::get<Vector3f>( refNormal.var ) : Vector3f{},
@@ -54,11 +61,11 @@ RenderDistanceObject::RenderDistanceObject( const VisualObject& object )
 
 void RenderDistanceObject::renderUi( const UiRenderParams& params )
 {
-    Vector3f pointA = object_->getWorldPoint();
-    Vector3f pointB = pointA + object_->getWorldDelta();
+    Vector3f pointA = object_->getLocalPoint();
+    Vector3f pointB = pointA + object_->getLocalDelta();
     auto ref = object_->getComparisonReferenceValue( 0 );
     auto tol = object_->getComparisonTolerence( 0 );
-    task_ = RenderDimensions::LengthTask( params, {}, getMeasurementColor( *object_, params.viewportId ), {
+    task_ = RenderDimensions::LengthTask( params, getParentWorldXf( *object_ ), getMeasurementColor( *object_, params.viewportId ), {
         .common = {
             .objectToSelect = object_,
             .objectName = object_->name(),
@@ -84,14 +91,14 @@ RenderRadiusObject::RenderRadiusObject( const VisualObject& object )
 
 void RenderRadiusObject::renderUi( const UiRenderParams& params )
 {
-    task_ = RenderDimensions::RadiusTask( params, {}, getMeasurementColor( *object_, params.viewportId ), {
+    task_ = RenderDimensions::RadiusTask( params, getParentWorldXf( *object_ ), getMeasurementColor( *object_, params.viewportId ), {
         .common = {
             .objectToSelect = object_,
             .objectName = object_->name(),
         },
-        .center = object_->getWorldCenter(),
-        .radiusAsVector = object_->getWorldRadiusAsVector(),
-        .normal = object_->getWorldNormal(),
+        .center = object_->getLocalCenter(),
+        .radiusAsVector = object_->getLocalRadiusAsVector(),
+        .normal = object_->getLocalNormal(),
         .drawAsDiameter = object_->getDrawAsDiameter(),
         .isSpherical = object_->getIsSpherical(),
         .visualLengthMultiplier = object_->getVisualLengthMultiplier(),
@@ -106,15 +113,15 @@ RenderAngleObject::RenderAngleObject( const VisualObject& object )
 
 void RenderAngleObject::renderUi( const UiRenderParams& params )
 {
-    task_ = RenderDimensions::AngleTask( params, {}, getMeasurementColor( *object_, params.viewportId ), {
+    task_ = RenderDimensions::AngleTask( params, getParentWorldXf( *object_ ), getMeasurementColor( *object_, params.viewportId ), {
         .common = {
             .objectToSelect = object_,
             .objectName = object_->name(),
         },
-        .center = object_->getWorldPoint(),
+        .center = object_->getLocalPoint(),
         .rays = {
-            object_->getWorldRay( false ),
-            object_->getWorldRay( true ),
+            object_->getLocalRay( false ),
+            object_->getLocalRay( true ),
         },
         .isConical = object_->getIsConical(),
         .shouldVisualizeRay = {

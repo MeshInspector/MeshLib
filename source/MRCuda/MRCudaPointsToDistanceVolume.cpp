@@ -13,6 +13,7 @@
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
+#include "MRPch/MRSuppressWarning.h"
 
 #include <algorithm>
 
@@ -161,11 +162,14 @@ Expected<MR::SimpleVolumeMinMax> ComputePointsToDistanceVolume::compute( const P
     return MR::Cuda::pointsToDistanceVolume( cloud, params );
 }
 
+MR_SUPPRESS_WARNING_PUSH
+MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
 Expected<void> ComputePointsToDistanceVolume::computeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
     AddPartFunc addPart, int layerOverlap ) const
 {
     return MR::Cuda::pointsToDistanceVolumeByParts( cloud, params, std::move( addPart ), layerOverlap );
 }
+MR_SUPPRESS_WARNING_POP
 
 Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
     float iso, AddIsoPartFunc addPart ) const

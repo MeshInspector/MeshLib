@@ -104,9 +104,8 @@ public:
     /// \param gridToMeshXf transform from integer grid locations to voxel's centers in mesh reference frame
     /// \param layerOverlap overlap between two blocks of the grid, set as XY layer count
     [[deprecated( "Use IFastWindingNumberByIsoParts::calcFromGridWithDistancesByIsoParts" )]]
-    virtual Expected<void> calcFromGridWithDistancesByParts( GridByPartsFunc /*resFunc*/, const Vector3i& /*dims*/,
-        const AffineXf3f& /*gridToMeshXf*/, const DistanceToMeshOptions& /*options*/, int /*layerOverlap*/, const ProgressCallback& /*cb*/ )
-        { return unexpected( "calcFromGridWithDistancesByParts is not implemented" ); }
+    virtual Expected<void> calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims,
+        const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb ) = 0;
 };
 
 /// Abstract class that complements \ref IFastWindingNumberByParts with the parts reduced to the data necessary for Marching Cubes

@@ -70,8 +70,8 @@ public:
 
     /// makes the volume by z-slabs, passing each of them in addPart with layerOverlap layers shared by neighbours
     [[deprecated( "Use IComputePointsToDistanceVolumeByIsoParts::computeByIsoParts" )]]
-    virtual Expected<void> computeByParts( const PointCloud& /*cloud*/, const PointsToDistanceVolumeParams& /*params*/,
-        AddPartFunc /*addPart*/, int /*layerOverlap*/ ) const { return unexpected( "computeByParts is not implemented" ); }
+    virtual Expected<void> computeByParts( const PointCloud& cloud, const PointsToDistanceVolumeParams& params,
+        AddPartFunc addPart, int layerOverlap ) const = 0;
 };
 
 /// complements \ref IComputePointsToDistanceVolumeByParts with the parts reduced to the data necessary for Marching Cubes

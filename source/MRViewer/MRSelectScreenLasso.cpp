@@ -146,6 +146,13 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         FaceId f;
     };
 
+    // all points are considered to be in front of the camera in orthographic mode
+    auto isBehindCamera = [&localXf, orthographic = viewport.getParameters().orthographic,
+        backwards = viewport.getBackwardDirection(), cameraPoint = viewport.getLocalCameraPoint()] ( const Vector3f& meshPoint )
+    {
+        return !orthographic && dot( backwards, localXf( meshPoint ) - cameraPoint ) >= 0;
+    };
+
     const Box2f clipArea( { -1.f, -1.f }, { 1.f, 1.f } );
     tbb::enumerable_thread_specific<std::vector<Fragment>> tlsFragments;
     BitSetParallelFor( mesh->topology.getValidFaces(), [&]( FaceId f )
@@ -165,7 +172,7 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         {
             clip[i] = toClipSpace( v[i] );
             triClipBox.include( Vector2f{ clip[i].x, clip[i].y } );
-            if ( clip[i].z > 1.f )
+            if ( isBehindCamera( v[i] ) )
                 ++numBehind;
         }
         if ( numBehind == 3 )

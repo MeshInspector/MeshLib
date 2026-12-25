@@ -183,7 +183,7 @@ TEST( MRViewer, LassoFarFromWorldOrigin )
             pixels.set( x + 1000 * y );
 
     // the object is shifted from the point the camera looks at, and the shift is represented exactly near farCenter
-    const Vector3f shift( 1, -2, 0.5f );
+    const Vector3f shift( 0.5f, -1, 0.25f );
     const auto rotation = Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.7f );
 
     for ( bool orthographic : { true, false } )
@@ -239,6 +239,38 @@ TEST( MRViewer, LassoNonUniformScale )
         EXPECT_GT( faces.count(), 10u );
         EXPECT_TRUE( ( faces - viewport.findCameraLookingFaces( *mesh, objMesh.worldXf() ) ).none() );
     }
+}
+
+TEST( MRViewer, LassoLargeTriangleBeyondFarPlane )
+{
+    Viewport viewport;
+    setupTestCamera( viewport, Vector3f(), false );
+
+    // makes the triangle from the points in camera space, where the near plane is at z=-1 and the far plane is at z=-100
+    auto makeTriangle = [&]( const Vector3f& a, const Vector3f& b, const Vector3f& c )
+    {
+        VertCoords points;
+        for ( const auto& p : { a, b, c } )
+            points.push_back( viewport.getCameraPoint() + ( p.x * viewport.getRightDirection() + p.y * viewport.getUpDirection() + p.z * viewport.getBackwardDirection() ) / testZoom );
+        auto res = std::make_shared<ObjectMesh>();
+        res->setMesh( std::make_shared<Mesh>( Mesh::fromTriangles( std::move( points ), { { 0_v, 1_v, 2_v } } ) ) );
+        return res;
+    };
+
+    // the square below the center of the viewport
+    BitSet pixels( 1000 * 1000 );
+    for ( int y = 550; y < 650; ++y )
+        for ( int x = 450; x < 550; ++x )
+            pixels.set( x + 1000 * y );
+
+    // all vertices are in front of the camera, two of them are beyond the far plane
+    const auto inFront = makeTriangle( { 0, -0.5f, -3 }, { -60, -0.5f, -150 }, { 60, -0.5f, -150 } );
+    EXPECT_EQ( findIncidentFaces( viewport, pixels, *inFront, false, true ).count(), 1u );
+
+    // one vertex is behind the camera, the others are beyond the far plane
+    pixels.set();
+    const auto crossing = makeTriangle( { 0, -1, 50 }, { -300, -1, -150 }, { 300, -1, -150 } );
+    EXPECT_EQ( findIncidentFaces( viewport, pixels, *crossing, false, true ).count(), 1u );
 }
 
 TEST( MRViewer, LassoInsideObject )

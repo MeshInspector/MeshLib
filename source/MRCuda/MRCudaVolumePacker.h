@@ -5,6 +5,7 @@
 #include "MRCudaVolumePacker.cuh"
 
 #include "MRMesh/MRExpected.h"
+#include "MRMesh/MRSeparationPoint.h"
 
 namespace MR::Cuda
 {

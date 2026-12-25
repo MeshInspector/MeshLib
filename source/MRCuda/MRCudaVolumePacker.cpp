@@ -3,7 +3,6 @@
 #include "MRCudaBasic.h"
 #include "MRCudaMath.h"
 
-#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRVector.h"
 
 #include <algorithm>

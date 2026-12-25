@@ -2,8 +2,11 @@
 """Builds python3XY.zip, the pure-Python standard library of an embedded interpreter, from the CPython
 sources of vcpkg's python3 port, in the format of python.org's Windows embeddable package.
 
-Usage: update_python_zip.py [--vcpkg-tag TAG] [--output PATH]
+Usage: update_python_zip.py [--vcpkg-tag TAG | --lib-dir DIR] [--output PATH]
   --vcpkg-tag  vcpkg release tag (default: the vcpkg version in .github/workflows/config.yml)
+  --lib-dir    take the standard library from this directory instead of downloading it: tools/python3/Lib
+               of vcpkg's python3 installed on Windows, which has the port's patches; run the script with
+               that Python
   --output     zip file or directory to write to (default: the current directory); a directory
                gets the file name python3XY.zip
 
@@ -11,7 +14,7 @@ The port's version, source checksum and patches are read at that vcpkg tag, so t
 Python that vcpkg builds. Run it with that Python minor version (e.g. `uv run --python 3.12`), or
 have `uv` on PATH and the script re-runs itself under the right version.
 
-The Windows builds of MREmbeddedPython run it with vcpkg's python.exe to put the zip next to
+The Windows builds of MREmbeddedPython run it with vcpkg's python.exe and its Lib to put the zip next to
 python3XY.dll; the repository no longer stores it.
 """
 import argparse
@@ -60,41 +63,50 @@ def vcpkg_tag_from_config():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--vcpkg-tag')
+    parser.add_argument('--lib-dir')
     parser.add_argument('--output', default='.')
     args = parser.parse_args()
-    tag = args.vcpkg_tag or vcpkg_tag_from_config()
-    port = f'https://raw.githubusercontent.com/microsoft/vcpkg/{tag}/ports/python3'
-    version = re.search(r'"version":\s*"([^"]+)"', fetch(f'{port}/vcpkg.json').decode()).group(1)
-    major, minor = (int(x) for x in version.split('.')[:2])
-    if sys.version_info[:2] != (major, minor):
-        if shutil.which('uv'):
-            sys.exit(subprocess.call(['uv', 'run', '--no-project', '--python', f'{major}.{minor}',
-                                      'python', os.path.abspath(__file__), '--vcpkg-tag', tag,
-                                      '--output', os.path.abspath(args.output)]))
-        sys.exit(f'vcpkg {tag} has Python {version}; run this script with Python {major}.{minor}')
+    if args.lib_dir:
+        major, minor = sys.version_info[:2]
+        source = args.lib_dir
+    else:
+        tag = args.vcpkg_tag or vcpkg_tag_from_config()
+        port = f'https://raw.githubusercontent.com/microsoft/vcpkg/{tag}/ports/python3'
+        version = re.search(r'"version":\s*"([^"]+)"', fetch(f'{port}/vcpkg.json').decode()).group(1)
+        major, minor = (int(x) for x in version.split('.')[:2])
+        if sys.version_info[:2] != (major, minor):
+            if shutil.which('uv'):
+                sys.exit(subprocess.call(['uv', 'run', '--no-project', '--python', f'{major}.{minor}',
+                                          'python', os.path.abspath(__file__), '--vcpkg-tag', tag,
+                                          '--output', os.path.abspath(args.output)]))
+            sys.exit(f'vcpkg {tag} has Python {version}; run this script with Python {major}.{minor}')
 
-    portfile = fetch(f'{port}/portfile.cmake').decode()
-    sha512 = re.search(r'REPO python/cpython.*?SHA512\s+([0-9a-f]+)', portfile, re.S).group(1)
-    patches = re.findall(r'^\s+(\d{4}-[\w.-]+\.patch)', re.search(r'set\(PATCHES(.*?)\)', portfile, re.S).group(1), re.M)
-    archive = fetch(f'https://github.com/python/cpython/archive/v{version}.tar.gz')
-    if hashlib.sha512(archive).hexdigest() != sha512:
-        sys.exit(f'SHA512 of CPython {version} does not match vcpkg {tag}')
+        portfile = fetch(f'{port}/portfile.cmake').decode()
+        sha512 = re.search(r'REPO python/cpython.*?SHA512\s+([0-9a-f]+)', portfile, re.S).group(1)
+        patches = re.findall(r'^\s+(\d{4}-[\w.-]+\.patch)', re.search(r'set\(PATCHES(.*?)\)', portfile, re.S).group(1), re.M)
+        archive = fetch(f'https://github.com/python/cpython/archive/v{version}.tar.gz')
+        if hashlib.sha512(archive).hexdigest() != sha512:
+            sys.exit(f'SHA512 of CPython {version} does not match vcpkg {tag}')
+        source = f'CPython {version} (vcpkg {tag})'
 
     with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            # GitHub archives start with a pax_global_header entry, so find the root via Lib/os.py
-            prefix = next(n for n in tar.getnames() if n.endswith('/Lib/os.py'))[:-len('os.py')]
-            members = [m for m in tar.getmembers() if m.name.startswith(prefix)]
-            for m in members:
-                m.name = 'Lib/' + m.name[len(prefix):]
-            tar.extractall(tmp, members, filter='data')
-        for patch in patches:
-            path = os.path.join(tmp, patch)
-            with open(path, 'wb') as f:
-                f.write(fetch(f'{port}/{patch}'))
-            subprocess.check_call(['git', 'apply', '--include=Lib/*', path], cwd=tmp)
-
         lib = os.path.join(tmp, 'Lib')
+        if args.lib_dir:
+            shutil.copytree(args.lib_dir, lib, ignore=shutil.ignore_patterns(*EXCLUDE_DIRS))
+        else:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                # GitHub archives start with a pax_global_header entry, so find the root via Lib/os.py
+                prefix = next(n for n in tar.getnames() if n.endswith('/Lib/os.py'))[:-len('os.py')]
+                members = [m for m in tar.getmembers() if m.name.startswith(prefix)]
+                for m in members:
+                    m.name = 'Lib/' + m.name[len(prefix):]
+                tar.extractall(tmp, members, filter='data')
+            for patch in patches:
+                path = os.path.join(tmp, patch)
+                with open(path, 'wb') as f:
+                    f.write(fetch(f'{port}/{patch}'))
+                subprocess.check_call(['git', 'apply', '--include=Lib/*', path], cwd=tmp)
+
         for address, dirs, files in os.walk(lib):
             for d in [d for d in dirs if d in EXCLUDE_DIRS]:
                 shutil.rmtree(os.path.join(address, d))
@@ -120,7 +132,7 @@ def main():
                     info = zipfile.ZipInfo(os.path.relpath(src, lib).replace(os.sep, '/'))
                     with open(src, 'rb') as data:
                         z.writestr(info, data.read(), zipfile.ZIP_DEFLATED, 9)
-    print(f'Wrote {zip_path} from CPython {version} (vcpkg {tag})')
+    print(f'Wrote {zip_path} from {source}')
 
 
 main()

@@ -976,6 +976,7 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
         .optimizeVertexPos = false
     };
     auto mesh1 = mesh;
+    auto mesh2 = mesh;
     const auto res = decimateMesh( mesh, settings );
     EXPECT_GT( res.vertsDeleted, 100 );
     EXPECT_TRUE( mesh.topology.checkValidity() );
@@ -986,6 +987,16 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
     EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
     EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
     EXPECT_EQ( mesh, mesh1 );
+
+    // these collapses have no error, so even the strictest limit does not change anything, with the computed forms and without them
+    settings.maxError = 0;
+    auto mesh3 = mesh2;
+    forms.clear(); // to be computed again
+    decimateMesh( mesh2, settings );
+    EXPECT_EQ( mesh, mesh2 );
+    settings.vertForms = nullptr;
+    decimateMesh( mesh3, settings );
+    EXPECT_EQ( mesh, mesh3 );
 }
 
 } //namespace MR

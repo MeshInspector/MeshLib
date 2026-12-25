@@ -101,8 +101,8 @@ private:
     const float maxCollapsibleEdgeLenSq_;
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
-    /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good,
-    /// so the forms are not computed for the whole mesh and are considered zero
+    /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good
+    /// and the error is zero (within any maxError), so the forms are not computed for the whole mesh and are considered zero
     const bool useVertForms_;
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -301,7 +301,7 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
-    , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse || settings.maxError < FLT_MAX
+    , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse
         || settings.strategy != DecimateStrategy::ShortestEdgeFirst || settings.maxCollapsibleEdgeLen != 0 )
     , initialEdges_( initialEdges )
     , minOutdatedPercent_( minOutdatedPercent )

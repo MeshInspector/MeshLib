@@ -636,9 +636,10 @@ Vector3f LengthTask::computeCornerPoint()
 LengthTask::LengthTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Color color, const LengthParams& params )
     : viewport_( &getViewerInstance().viewport( uiParams.viewportId ) ), color_( color ), params_( params )
 {
-    const auto localXf = viewport_->getLocalXf( xf );
-    for ( std::size_t i = 0; i < 2; i++ )
-        params_.points[i] = localXf( params_.points[i] );
+    // before the shift to local space, otherwise the shown length would slightly change together with the camera
+    worldDelta_ = xf.A * ( params.delta ? *params.delta : params.points[1] - params.points[0] );
+    params_.points[0] = viewport_->getLocalXf( xf )( params.points[0] );
+    params_.points[1] = params_.points[0] + worldDelta_;
 
     Vector3f depthRefPoint = params_.points[0] + ( ( params_.onlyOneAxis ? computeCornerPoint() : params_.points[1] ) - params_.points[0] ) / 2.f;
     renderTaskDepth = viewport_->projectLocalToViewportSpace( depthRefPoint ).z;
@@ -653,9 +654,9 @@ void LengthTask::renderPass()
 
     float distanceValue = 0;
     if ( params_.onlyOneAxis )
-        distanceValue = std::abs( params_.points[1][*params_.onlyOneAxis] - params_.points[0][*params_.onlyOneAxis] );
+        distanceValue = std::abs( worldDelta_[*params_.onlyOneAxis] );
     else
-        distanceValue = ( params_.points[1] - params_.points[0] ).length();
+        distanceValue = worldDelta_.length();
     distanceValue *= ( params_.drawAsNegative ? -1.f : 1.f );
 
     ImGuiMeasurementIndicators::Params indicatorParams;

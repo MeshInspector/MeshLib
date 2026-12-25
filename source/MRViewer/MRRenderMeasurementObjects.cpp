@@ -62,7 +62,7 @@ RenderDistanceObject::RenderDistanceObject( const VisualObject& object )
 void RenderDistanceObject::renderUi( const UiRenderParams& params )
 {
     Vector3f pointA = object_->getLocalPoint();
-    Vector3f pointB = pointA + object_->getLocalDelta();
+    Vector3f delta = object_->getLocalDelta();
     auto ref = object_->getComparisonReferenceValue( 0 );
     auto tol = object_->getComparisonTolerence( 0 );
     task_ = RenderDimensions::LengthTask( params, getParentWorldXf( *object_ ), getMeasurementColor( *object_, params.viewportId ), {
@@ -70,7 +70,7 @@ void RenderDistanceObject::renderUi( const UiRenderParams& params )
             .objectToSelect = object_,
             .objectName = object_->name(),
         },
-        .points = { pointA, pointB },
+        .points = { pointA, pointA + delta },
         .drawAsNegative = object_->isNegative(),
         .onlyOneAxis =
             object_->getDistanceMode() == DistanceMeasurementObject::DistanceMode::xAbsolute ? std::optional( 0 ) :
@@ -80,6 +80,7 @@ void RenderDistanceObject::renderUi( const UiRenderParams& params )
             ref.isSet ? std::optional( std::get<float>( ref.var ) ) : std::nullopt,
         .tolerance =
             tol ? std::optional( RenderDimensions::Tolerance{ .positive = tol->positive, .negative = tol->negative } ) : std::nullopt,
+        .delta = delta,
     } );
     params.tasks->push_back( { std::shared_ptr<void>{}, &task_ } ); // A non-owning shared pointer.
 }

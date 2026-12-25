@@ -167,6 +167,9 @@ struct LengthParams
 
     // Tolerances. Only make sense if `referenceValue` is set.
     std::optional<Tolerance> tolerance;
+
+    // If set, it is used instead of `points[1] - points[0]`, which is rounded if the points are far from the origin.
+    std::optional<Vector3f> delta;
 };
 
 class LengthTask : public BasicClickableRectUiRenderTask
@@ -174,6 +177,7 @@ class LengthTask : public BasicClickableRectUiRenderTask
     Viewport* viewport_ = nullptr;
     Color color_;
     LengthParams params_; // points are in local space of the viewport (see Viewport::getLocalXf)
+    Vector3f worldDelta_; // from the first point to the second one, does not depend on the camera
 
     // For single-axis measurements, this computes the corner point.
     MRVIEWER_API Vector3f computeCornerPoint();

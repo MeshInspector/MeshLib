@@ -182,6 +182,10 @@ TEST( MRViewer, LassoFarFromWorldOrigin )
         for ( int x = 450; x < 550; ++x )
             pixels.set( x + 1000 * y );
 
+    // the object is shifted from the point the camera looks at, and the shift is represented exactly near farCenter
+    const Vector3f shift( 1, -2, 0.5f );
+    const auto rotation = Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.7f );
+
     for ( bool orthographic : { true, false } )
     {
         VertBitSet nearVerts;
@@ -190,8 +194,9 @@ TEST( MRViewer, LassoFarFromWorldOrigin )
         {
             Viewport viewport;
             setupTestCamera( viewport, center, orthographic );
-            objMesh.setXf( AffineXf3f::translation( center ) );
-            objPoints.setXf( AffineXf3f::translation( center ) );
+            const AffineXf3f xf( rotation, center + shift );
+            objMesh.setXf( xf );
+            objPoints.setXf( xf );
             const auto verts = findVertsInViewportArea( viewport, pixels, objPoints, false );
             const auto faces = findIncidentFaces( viewport, pixels, objMesh, true, false );
             if ( center == Vector3f() )
@@ -202,7 +207,10 @@ TEST( MRViewer, LassoFarFromWorldOrigin )
                 EXPECT_GT( nearFaces.count(), 10u );
                 // back side is not selected
                 for ( auto v : nearVerts )
-                    EXPECT_GT( dot( cloud->normals[v], viewport.getBackwardDirection() ), 0.0f );
+                {
+                    const auto toCamera = orthographic ? viewport.getBackwardDirection() : viewport.getCameraPoint() - xf( cloud->points[v] );
+                    EXPECT_GT( dot( rotation * cloud->normals[v], toCamera ), -1e-4f );
+                }
             }
             else
             {
@@ -211,6 +219,57 @@ TEST( MRViewer, LassoFarFromWorldOrigin )
             }
         }
     }
+}
+
+TEST( MRViewer, LassoNonUniformScale )
+{
+    const auto mesh = std::make_shared<Mesh>( makeUVSphere( 1.0f, 50, 50 ) );
+    ObjectMesh objMesh;
+    objMesh.setMesh( mesh );
+    objMesh.setXf( AffineXf3f::linear( Matrix3f::scale( 1.f, 1.f, 3.f ) ) );
+
+    BitSet pixels( 1000 * 1000 );
+    pixels.set();
+
+    for ( bool orthographic : { true, false } )
+    {
+        Viewport viewport;
+        setupTestCamera( viewport, Vector3f(), orthographic );
+        const auto faces = findIncidentFaces( viewport, pixels, objMesh, false, false );
+        EXPECT_GT( faces.count(), 10u );
+        EXPECT_TRUE( ( faces - viewport.findCameraLookingFaces( *mesh, objMesh.worldXf() ) ).none() );
+    }
+}
+
+TEST( MRViewer, LassoInsideObject )
+{
+    // the camera is in the center of the sphere
+    const auto mesh = std::make_shared<Mesh>( makeUVSphere( 20.0f, 50, 50 ) );
+    const auto cloud = std::make_shared<PointCloud>();
+    cloud->points = mesh->points;
+    cloud->validPoints = mesh->topology.getValidVerts();
+    ObjectMesh objMesh;
+    objMesh.setMesh( mesh );
+    ObjectPoints objPoints;
+    objPoints.setPointCloud( cloud );
+
+    BitSet pixels( 1000 * 1000 );
+    pixels.set();
+
+    Viewport viewport;
+    setupTestCamera( viewport, Vector3f(), false );
+    viewport.setCameraPoint( Vector3f() );
+    viewport.setupView();
+
+    // nothing behind the camera is selected
+    const auto verts = findVertsInViewportArea( viewport, pixels, objPoints, true );
+    EXPECT_GT( verts.count(), 10u );
+    for ( auto v : verts )
+        EXPECT_LT( dot( cloud->points[v], viewport.getBackwardDirection() ), 0.0f );
+    const auto faces = findIncidentFaces( viewport, pixels, objMesh, false, true );
+    EXPECT_GT( faces.count(), 10u );
+    for ( auto f : faces )
+        EXPECT_LT( dot( mesh->triCenter( f ), viewport.getBackwardDirection() ), 0.0f );
 }
 
 } //namespace MR

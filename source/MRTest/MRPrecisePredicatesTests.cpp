@@ -1261,6 +1261,18 @@ TEST( MRMesh, findTwoSegmentsIntersection )
     v = findTwoSegmentsIntersection( Vector3i{}, Vector3i{}, { -100, 1, 0 }, { 100, 1, 0 } );
     EXPECT_FALSE( v.has_value() );
 
+    // both on one line: the middle of the common part for any directions of the segments
+    auto onLine = [] ( int x ) { return x * Vector3i( 1, 2, -3 ); };
+    struct { int c, d, middle; } const overlaps[] = { { 2, 20, 6 }, { -20, 6, 3 }, { 2, 6, 4 }, { -10, 30, 5 }, { 10, 20, 10 } };
+    for ( auto [c, d, middle] : overlaps )
+        for ( auto [p, q] : { std::pair{ 0, 10 }, std::pair{ 10, 0 } } )
+        {
+            EXPECT_EQ( findTwoSegmentsIntersection( onLine( p ), onLine( q ), onLine( c ), onLine( d ) ), onLine( middle ) );
+            EXPECT_EQ( findTwoSegmentsIntersection( onLine( p ), onLine( q ), onLine( d ), onLine( c ) ), onLine( middle ) );
+        }
+    EXPECT_FALSE( findTwoSegmentsIntersection( onLine( 0 ), onLine( 10 ), onLine( 12 ), onLine( 20 ) ).has_value() );
+    EXPECT_FALSE( findTwoSegmentsIntersection( onLine( 0 ), onLine( 10 ), onLine( 20 ), onLine( 12 ) ).has_value() );
+
     // test with largest possible values
     constexpr int h = INT_MAX / 2 - 3;
     const Vector3i d( 1, 2, 3 );
@@ -1273,6 +1285,12 @@ TEST( MRMesh, findTwoSegmentsIntersection )
                                      Vector3i{-h,  h,-h } + d, Vector3i{  h, -h,  h } + d );
     EXPECT_TRUE( v.has_value() );
     EXPECT_EQ( *v, d );
+
+    // long segments on one line, with scalar products above 2^63
+    const Vector3i longA = Vector3i::diagonal( -1052654814 ), longB = Vector3i::diagonal( 915464297 );
+    const Vector3i longC = Vector3i::diagonal( -870272227 ), longD = Vector3i::diagonal( 834399754 );
+    EXPECT_EQ( findTwoSegmentsIntersection( longA, longB, longC, longD ), Vector3i::diagonal( -17936236 ) );
+    EXPECT_EQ( findTwoSegmentsIntersection( longA, longB, longD, longC ), Vector3i::diagonal( -17936236 ) );
 }
 
 TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
@@ -1304,6 +1322,11 @@ TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
     v = findTriangleSegmentIntersectionPreciseInt( a, a, c, c, a );
     EXPECT_TRUE( v.has_value() );
     EXPECT_EQ( *v, a );
+
+    // a triangle and the segment on one line: the average of the middles of the sides' parts 2..10, 6..10 and 2..6, in both directions
+    const Vector3i p0, p10( 10, 0, 0 ), p6( 6, 0, 0 ), p2( 2, 0, 0 ), p20( 20, 0, 0 );
+    EXPECT_EQ( findTriangleSegmentIntersectionPreciseInt( p0, p10, p6, p2, p20 ), p6 );
+    EXPECT_EQ( findTriangleSegmentIntersectionPreciseInt( p0, p10, p6, p20, p2 ), p6 );
 }
 
 TEST( MRMesh, orientParaboloid3d )

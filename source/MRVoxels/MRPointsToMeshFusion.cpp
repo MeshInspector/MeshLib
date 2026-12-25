@@ -67,6 +67,7 @@ Expected<Mesh> pointsToMeshFusion( const PointCloud & cloud, const PointsToMeshP
     if ( params.computeVolume && params.computeVolume->canCompute( cloud, p2vParams ) )
         computeVolume = params.computeVolume.get();
 
+    const auto * byIsoParts = dynamic_cast<const IComputePointsToDistanceVolumeByIsoParts *>( computeVolume );
     const auto * byParts = dynamic_cast<const IComputePointsToDistanceVolumeByParts *>( computeVolume );
     const auto * funcVolume = dynamic_cast<const IComputePointsToDistanceFunctionVolume *>( computeVolume );
 
@@ -77,15 +78,18 @@ Expected<Mesh> pointsToMeshFusion( const PointCloud & cloud, const PointsToMeshP
         vmParams.cb = subprogress( triCb, 0.00f, 0.90f );
 
         MarchingCubesByParts mesher( p2vParams.dimensions, vmParams );
-        res =
-            byParts->computeByParts( cloud, p2vParams, [&mesher] ( const SimpleVolumeMinMax& volume, [[maybe_unused]] int zOffset )
+        const auto partsAdded = byIsoParts
+            ? byIsoParts->computeByIsoParts( cloud, p2vParams, vmParams.iso, [&mesher] ( const IsoVolumePart& part )
+            {
+                return mesher.addIsoPart( part );
+            } )
+            : byParts->computeByParts( cloud, p2vParams, [&mesher] ( const SimpleVolumeMinMax& volume, [[maybe_unused]] int zOffset )
             {
                 assert( zOffset == mesher.nextZ() );
                 return mesher.addPart( volume );
-            }, 1 )
-            .and_then( [&mesher] {
-                return mesher.finalize();
-            } )
+            }, 1 );
+        res = partsAdded
+            .and_then( [&mesher] { return mesher.finalize(); } )
             .transform( [&] ( TriMesh&& mesh )
             {
                 return Mesh::fromTriMesh( std::move( mesh ), {}, subprogress( triCb, 0.90f, 1.00f ) );

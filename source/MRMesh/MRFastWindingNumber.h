@@ -112,7 +112,8 @@ class MRMESH_CLASS IFastWindingNumberByIsoParts : public IFastWindingNumberByPar
 {
 public:
     /// same as \ref calcFromGridWithDistancesByParts with the blocks reduced with given iso-value
-    virtual Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3i& dims,
+    /// \param voxelSize only passed in the blocks
+    virtual Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims,
         const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
 };
 

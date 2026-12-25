@@ -34,12 +34,12 @@ public:
     MRCUDA_API Expected<void> calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb ) override;
 
     // see methods' descriptions in IFastWindingNumberByIsoParts
-    MRCUDA_API Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) override;
+    MRCUDA_API Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) override;
 
 private:
     Expected<void> prepareData_( ProgressCallback cb );
 
-    /// computes signed distances by parts, each of them is brought from GPU memory by \p toHost( const DynamicArrayF& volume, const Vector3i& dims, Part& part ),
+    /// computes signed distances by parts, each of them is brought from GPU memory by \p toHost( Part& part, const DynamicArrayF& volume, const Vector3i& dims ),
     /// and then processed by \p addPart( Part& part, const Vector3i& dims, int zOffset ) in parallel with the computation of the next one
     template <typename Part, typename ToHost, typename AddPart>
     Expected<void> calcDistancesByParts_( const Part& init, ToHost toHost, AddPart addPart, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb );

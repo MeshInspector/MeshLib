@@ -178,7 +178,8 @@ TEST( MRMesh, SignedDistanceLimits )
         params.dist.signMode = signMode;
         const auto all = meshToDistanceVolume( torus, params );
         ASSERT_TRUE( all.has_value() );
-        const auto allFunc = meshToDistanceFunctionVolume( torus, params );
+        const auto allFunc = functionVolumeToSimpleVolume( meshToDistanceFunctionVolume( torus, params ) );
+        ASSERT_TRUE( allFunc.has_value() );
         for ( auto [minDist, maxDist] : { std::pair( 0.1f, 0.2f ), std::pair( -0.2f, -0.1f ), std::pair( -0.05f, 0.15f ), std::pair( -0.15f, 0.05f ),
             std::pair( -FLT_MAX, 0.1f ), std::pair( -0.1f, FLT_MAX ), std::pair( -FLT_MAX, -0.1f ), std::pair( 0.1f, FLT_MAX ) } )
         {
@@ -190,9 +191,8 @@ TEST( MRMesh, SignedDistanceLimits )
             int numValid = 0, numDiff = 0;
             for ( auto i = 0_vox; i < indexer.endId(); ++i )
             {
-                const auto pos = indexer.toPos( i );
                 // the volume and the function can round voxel centers differently
-                for ( auto [d, v] : { std::pair( all->data[i], vol->data[i] ), std::pair( allFunc.data( pos ), func.data( pos ) ) } )
+                for ( auto [d, v] : { std::pair( all->data[i], vol->data[i] ), std::pair( allFunc->data[i], func.data( indexer.toPos( i ) ) ) } )
                 {
                     const bool valid = d >= minDist && d <= maxDist;
                     if ( valid )

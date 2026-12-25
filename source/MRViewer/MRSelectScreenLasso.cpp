@@ -146,12 +146,9 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         FaceId f;
     };
 
-    // all points are considered to be in front of the camera in orthographic mode
-    auto isBehindCamera = [&localXf, orthographic = viewport.getParameters().orthographic,
-        backwards = viewport.getBackwardDirection(), cameraPoint = viewport.getLocalCameraPoint()] ( const Vector3f& meshPoint )
-    {
-        return !orthographic && dot( backwards, localXf( meshPoint ) - cameraPoint ) >= 0;
-    };
+    const bool orthographic = viewport.getParameters().orthographic;
+    const auto backwards = viewport.getBackwardDirection();
+    const auto localCameraPoint = viewport.getLocalCameraPoint();
 
     const Box2f clipArea( { -1.f, -1.f }, { 1.f, 1.f } );
     tbb::enumerable_thread_specific<std::vector<Fragment>> tlsFragments;
@@ -170,9 +167,11 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         int numBehind = 0;
         for ( int i = 0; i < 3; ++i )
         {
-            clip[i] = toClipSpace( v[i] );
+            const auto localPoint = localXf( v[i] );
+            clip[i] = viewport.projectLocalToClipSpace( localPoint );
             triClipBox.include( Vector2f{ clip[i].x, clip[i].y } );
-            if ( isBehindCamera( v[i] ) )
+            // all points are considered to be in front of the camera in orthographic mode
+            if ( !orthographic && dot( backwards, localPoint - localCameraPoint ) >= 0 )
                 ++numBehind;
         }
         if ( numBehind == 3 )
@@ -217,7 +216,6 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         std::vector<Vector3f> cameraEyes; //relative to mesh
         std::vector<Line3fMesh> lineMeshes;
         xfMeshToOccMesh.emplace_back();
-        const auto localCameraPoint = viewport.getLocalCameraPoint();
         cameraEyes.push_back( localXf.inverse()( localCameraPoint ) );
         (void)mesh->getAABBTree(); // build the tree of the rays before the parallel region
         lineMeshes.push_back( Line3fMesh{ .mesh = mesh } );

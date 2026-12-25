@@ -271,6 +271,16 @@ TEST( MRViewer, LassoLargeTriangleBeyondFarPlane )
     pixels.set();
     const auto crossing = makeTriangle( { 0, -1, 50 }, { -300, -1, -150 }, { 300, -1, -150 } );
     EXPECT_EQ( findIncidentFaces( viewport, pixels, *crossing, false, true ).count(), 1u );
+
+    // the triangles entirely beyond the far plane are not selected
+    for ( bool orthographic : { true, false } )
+    {
+        setupTestCamera( viewport, Vector3f(), orthographic );
+        const auto beforeFar = makeTriangle( { -50, -50, -90 }, { 50, -50, -90 }, { 0, 50, -90 } );
+        EXPECT_EQ( findIncidentFaces( viewport, pixels, *beforeFar, false, true ).count(), 1u );
+        const auto beyondFar = makeTriangle( { -50, -50, -150 }, { 50, -50, -150 }, { 0, 50, -150 } );
+        EXPECT_EQ( findIncidentFaces( viewport, pixels, *beyondFar, false, true ).count(), 0u );
+    }
 }
 
 TEST( MRViewer, LassoInsideObject )

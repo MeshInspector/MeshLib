@@ -10,6 +10,9 @@ namespace MR
 namespace Cuda
 {
 
+template<typename T>
+class DynamicArray;
+
 struct FastWindingNumberDataBuffers;
 
 /// the class for fast approximate computation of winding number for a mesh (using its AABB tree)
@@ -39,10 +42,10 @@ public:
 private:
     Expected<void> prepareData_( ProgressCallback cb );
 
-    /// computes signed distances by parts, each of them is brought from GPU memory by \p toHost( Part& part, const DynamicArrayF& volume, const Vector3i& dims ),
-    /// and then processed by \p addPart( Part& part, const Vector3i& dims, int zOffset ) in parallel with the computation of the next one
-    template <typename Part, typename ToHost, typename AddPart>
-    Expected<void> calcDistancesByParts_( const Part& init, ToHost toHost, AddPart addPart, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb );
+    template <typename Part>
+    Expected<void> calcDistancesByParts_( const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb,
+        std::function<Expected<void> ( Part& part, const DynamicArray<float>& volume, const Vector3i& dims )> toHost,
+        std::function<Expected<void> ( Part& part, const Vector3i& dims, int zOffset )> addPart );
 };
 
 } // namespace Cuda

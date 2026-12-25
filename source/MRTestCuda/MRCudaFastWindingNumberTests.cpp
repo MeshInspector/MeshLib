@@ -1,3 +1,4 @@
+#include <MRCuda/config.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
@@ -7,6 +8,9 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRVector.h>
+#ifndef MRCUDA_NO_VOXELS
+#include <MRVoxels/MROffset.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -68,3 +72,21 @@ TEST( MRCuda, FastWindingNumberFromGrid )
         }
     }
 }
+
+#ifndef MRCUDA_NO_VOXELS
+TEST( MRCuda, OffsetByWindingNumber )
+{
+    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    const auto cpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( cpuMesh ) << cpuMesh.error();
+    params.fwn = std::make_shared<Cuda::FastWindingNumber>( torus );
+    const auto gpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( gpuMesh ) << gpuMesh.error();
+
+    EXPECT_GT( cpuMesh->volume(), torus.volume() );
+    EXPECT_NEAR( gpuMesh->volume(), cpuMesh->volume(), 1e-3 );
+}
+#endif

@@ -215,15 +215,13 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             data = std::move( res.data ); // give the buffer back to be reused for next parts
             return maybe;
         };
-        const auto addIsoPart = [&] ( const IsoVolumePart& part ) { return mesher.addIsoPart( part ); };
+        const auto addIsoPart = [&mesher] ( const IsoVolumePart& part ) { return mesher.addIsoPart( part ); };
         const auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn );
-        return ( fwnByIsoParts
+        const auto partsAdded = fwnByIsoParts
             ? fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addIsoPart, vmParams.iso, vol.voxelSize, vol.dimensions, basis, dist, vol.cb )
-            : fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb ) )
-            .and_then( [&mesher]
-            {
-                return mesher.finalize();
-            } )
+            : fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb );
+        return partsAdded
+            .and_then( [&mesher] { return mesher.finalize(); } )
             .transform( [&] ( TriMesh&& mesh )
             {
                 return Mesh::fromTriMesh( std::move( mesh ), {}, subprogress( params.callBack, 0.90f, 1.00f ) );

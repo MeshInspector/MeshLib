@@ -1803,7 +1803,7 @@ TEST( MRMesh, CutMeshIdsFollowContours )
                 contours.push_back( contour );
         }
         const auto cut = cutWithFourThreadsAndOne( mesh, contours, {} );
-        // one split piece per intersection that cuts an edge; from 512 of them, cutMesh splits every step between threads
+        // one split piece per intersection with an edge; from 512 of them, cutMesh connects the pieces in parallel
         EXPECT_EQ( cut.new2OldEdges.splitEdges.count() >= 512, numCopies > 1 );
         const auto& topology = cut.mesh.topology;
         EXPECT_TRUE( cut.badFaces.none() );

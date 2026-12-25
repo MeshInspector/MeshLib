@@ -29,7 +29,7 @@ __device__ bool isNaN( float v )
 }
 
 /// returns false if there are no crossings on the edges from the voxel to its next neighbors
-__device__ bool findCrossings( const VolumePartData& part, int z, int pos, VoxelCrossing& res )
+__device__ bool findCrossings( VoxelCrossing& res, const VolumePartData& part, int z, int pos )
 {
     res.voxel = size_t( z ) * part.layerSize() + pos;
     const float* value = part.values + res.voxel;
@@ -51,7 +51,7 @@ __device__ bool findCrossings( const VolumePartData& part, int z, int pos, Voxel
     return found;
 }
 
-__global__ void isoBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ invalids, uint64_t* __restrict__ lowerIso, uint64_t* __restrict__ groupCrossings )
+__global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ invalids, uint64_t* __restrict__ lowerIso, uint64_t* __restrict__ groupCrossings )
 {
     const size_t groupIndex = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( groupIndex >= part.groupCount() )
@@ -71,7 +71,7 @@ __global__ void isoBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ i
             else if ( layer[pos] < part.iso )
                 lower |= bit;
             VoxelCrossing crossing;
-            if ( findCrossings( part, group.z, pos, crossing ) )
+            if ( findCrossings( crossing, part, group.z, pos ) )
                 ++numCrossings;
         }
         invalids[word] = invalid;
@@ -80,7 +80,7 @@ __global__ void isoBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ i
     groupCrossings[groupIndex] = numCrossings;
 }
 
-__global__ void crossingsKernelImpl( VolumePartData part, const uint64_t* __restrict__ groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* __restrict__ res )
+__global__ void packVolumeCrossingsKernelImpl( VolumePartData part, const uint64_t* __restrict__ groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* __restrict__ res )
 {
     const size_t groupIndex = groupBegin + size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( groupIndex >= groupEnd )
@@ -91,21 +91,21 @@ __global__ void crossingsKernelImpl( VolumePartData part, const uint64_t* __rest
     for ( int pos = group.begin; out < outEnd; ++pos )
     {
         VoxelCrossing crossing;
-        if ( findCrossings( part, group.z, pos, crossing ) )
+        if ( findCrossings( crossing, part, group.z, pos ) )
             *out++ = crossing;
     }
 }
 
-void isoBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings )
+void packVolumeBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings )
 {
     const auto numBlocks = (unsigned int)( ( part.groupCount() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    isoBitsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, lowerIso, groupCrossings );
+    packVolumeBitsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, lowerIso, groupCrossings );
 }
 
-void crossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res )
+void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res )
 {
     const auto numBlocks = (unsigned int)( ( groupEnd - groupBegin + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    crossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, groupOffsets, groupBegin, groupEnd, res );
+    packVolumeCrossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, groupOffsets, groupBegin, groupEnd, res );
 }
 
 } // namespace MR::Cuda

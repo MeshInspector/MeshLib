@@ -27,7 +27,7 @@ Expected<void> negatePicture( Image& image )
     return {};
 }
 
-Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, float iso )
+Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, const Vector3f& voxelSize, float iso )
 {
     CUDA_LOGE_RETURN_UNEXPECTED( cudaSetDevice( 0 ) );
 
@@ -35,7 +35,7 @@ Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector
     CUDA_LOGE_RETURN_UNEXPECTED( cudaValues.fromVector( values ) );
 
     IsoVolumePart part;
-    MR_RETURN_IF_UNEXPECTED( VolumePacker{}.pack( cudaValues, dims, iso, part ) )
+    MR_RETURN_IF_UNEXPECTED( VolumePacker{}.pack( part, cudaValues, dims, voxelSize, iso ) )
     return part;
 }
 

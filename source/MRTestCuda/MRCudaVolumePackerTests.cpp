@@ -40,10 +40,10 @@ TEST( MRCuda, VolumePacker )
     while ( isoMesher.nextZ() + 1 < dims.z )
     {
         const auto first = volume.data.data() + indexer.sizeXY() * isoMesher.nextZ();
-        const auto part = Cuda::packVolumePart( VoxelScalars( first, first + indexer.sizeXY() * cPartLayers ), Vector3i( dims.x, dims.y, cPartLayers ), params.iso );
+        const auto part = Cuda::packVolumePart( VoxelScalars( first, first + indexer.sizeXY() * cPartLayers ), Vector3i( dims.x, dims.y, cPartLayers ), volume.voxelSize, params.iso );
         ASSERT_TRUE( part ) << part.error();
         EXPECT_GT( part->crossings.size(), size_t( 1 ) << 18 ); // more than the packer copies at once
-        ASSERT_TRUE( isoMesher.addIsoPart( *part, volume.voxelSize ) );
+        ASSERT_TRUE( isoMesher.addIsoPart( *part ) );
     }
 
     const auto mesh = marchingCubesAsTriMesh( volume, params );
@@ -65,7 +65,7 @@ TEST( MRCuda, VolumePackerBigLayer )
     VoxelScalars values( indexer.size(), 1.0f );
     values[lastInLayer] = -1.0f;
 
-    const auto part = Cuda::packVolumePart( values, dims, 0.0f );
+    const auto part = Cuda::packVolumePart( values, dims, Vector3f::diagonal( 1.0f ), 0.0f );
     ASSERT_TRUE( part ) << part.error();
     ASSERT_EQ( part->crossings.size(), 3 ); // that voxel and its previous neighbors in X and Y
     EXPECT_EQ( part->crossings.back().voxel, lastInLayer );

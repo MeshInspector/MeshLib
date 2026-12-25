@@ -709,16 +709,19 @@ OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const Cont
     AffineXf3f inverseXf;
     if ( rigidB2A )
         inverseXf = rigidB2A->inverse();
-    assert( contours.size() % 2 == 0 );
+    bool paired = contours.size() % 2 == 0;
     // the offsets are filled in a vector of their own: GCC sees resize() of the default { 0 } as out of its bounds
     Vector<int> offsets( contours.size() + 1 );
-    for ( int j = 0; j < contours.size(); ++j )
+    for ( int j = 0; paired && j < contours.size(); ++j )
     {
-        assert( contours[j].size() == contours[j ^ 1].size() );
+        paired = contours[j].size() == contours[j ^ 1].size();
         offsets[j + 1] = offsets[j] + int( contours[j].size() );
         if ( isClosed( contours[j] ) )
             res.closed.autoResizeSet( j );
     }
+    assert( paired );
+    if ( !paired )
+        return {}; // otherwise the points below could be written outside of the array
     res.offsets = std::move( offsets );
     res.intersections.resizeNoInit( res.offsets.back() );
 

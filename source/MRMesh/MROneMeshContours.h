@@ -142,7 +142,8 @@ MRMESH_API void getOneMeshIntersectionContours( const Mesh& meshA, const Mesh& m
     bool addSelfyTerminalVerts = false ); ///< if true, then open self-intersection contours will be prolonged to terminal vertices
 
 /// Converts the self-intersection contours of a mesh, as orderSelfIntersectionContours returns them, to OneMeshContours;
-/// contours 2i and 2i+1 must be the same intersections in opposite order, because their points are computed only once;
+/// contours 2i and 2i+1 must be the same intersections in opposite order, because their points are computed only once,
+/// and no contours are returned if any of them has no pair of the same length;
 /// converters are required for better precision in case of degenerations
 [[nodiscard]]
 MRMESH_API OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const ContinuousContours& contours,

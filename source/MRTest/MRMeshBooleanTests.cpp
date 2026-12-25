@@ -1155,6 +1155,15 @@ TEST( MRMesh, SelfIntersectionContourPoints )
         }
         EXPECT_GT( numOnLine, 10 );
     }
+#ifdef NDEBUG
+    // no contours are returned if any of them has no pair of the same length; Debug asserts there
+    auto unpaired = contours;
+    unpaired.pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+    unpaired = contours;
+    unpaired.back().pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+#endif
 }
 
 // a contour enters triangles 0_f and 2_f at both of their common intersections, which only a face that is not a triangle can give; Debug asserts there

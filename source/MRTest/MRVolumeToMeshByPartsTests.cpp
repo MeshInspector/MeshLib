@@ -168,39 +168,30 @@ TEST( MRMesh, MarchingCubesIsoParts )
     {
         IsoVolumePart res{ .dims = part.dims };
         const VolumeIndexer indexer( part.dims );
-        const auto layerWords = ( indexer.sizeXY() + 63 ) / 64;
-        res.invalids.resize( layerWords * part.dims.z );
-        res.lowerIso.resize( layerWords * part.dims.z );
-        for ( auto v = 0_vox; v < part.data.size(); ++v )
+        for ( auto v = 0_vox; v < indexer.endId(); )
         {
-            const auto voxel = indexer.toPos( v );
-            const auto pos = size_t( v ) % indexer.sizeXY();
-            const auto word = layerWords * voxel.z + pos / 64;
-            const auto bit = uint64_t( 1 ) << ( pos % 64 );
-            const float value = part.data[v];
-            if ( isNanFast( value ) )
+            BitSet invalids( indexer.sizeXY() ), lowerIso( indexer.sizeXY() );
+            for ( size_t i = 0; i < indexer.sizeXY(); ++i, ++v )
             {
-                res.invalids[word] |= bit;
-                continue;
+                const float value = part.data[v];
+                invalids.set( i, isNanFast( value ) );
+                lowerIso.set( i, value < iso );
+                VoxelCrossing crossing{ .voxel = v, .value = value };
+                bool found = false;
+                for ( int n = 0; n < 3; ++n )
+                {
+                    auto nextPos = indexer.toPos( v );
+                    ++nextPos[n];
+                    const float next = indexer.isInDims( nextPos ) ? part.data[indexer.toVoxelId( nextPos )] : cQuietNan;
+                    const bool crossed = ( value < iso && next >= iso ) || ( value >= iso && next < iso );
+                    crossing.next[n] = crossed ? next : cQuietNan;
+                    found = found || crossed;
+                }
+                if ( found )
+                    res.crossings.push_back( crossing );
             }
-            const bool lower = value < iso;
-            if ( lower )
-                res.lowerIso[word] |= bit;
-            VoxelCrossing crossing{ .voxel = v, .value = value, .next = Vector3f::diagonal( cQuietNan ) };
-            bool found = false;
-            for ( int n = 0; n < 3; ++n )
-            {
-                auto nextVoxel = voxel;
-                if ( ++nextVoxel[n] >= part.dims[n] )
-                    continue;
-                const float next = part.data[indexer.toVoxelId( nextVoxel )];
-                if ( isNanFast( next ) || ( next < iso ) == lower )
-                    continue;
-                crossing.next[n] = next;
-                found = true;
-            }
-            if ( found )
-                res.crossings.push_back( crossing );
+            res.invalids.insert( res.invalids.end(), invalids.bits().begin(), invalids.bits().end() );
+            res.lowerIso.insert( res.lowerIso.end(), lowerIso.bits().begin(), lowerIso.bits().end() );
         }
         return res;
     };

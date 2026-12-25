@@ -78,7 +78,7 @@ Expected<Mesh> pointsToMeshFusion( const PointCloud & cloud, const PointsToMeshP
         vmParams.cb = subprogress( triCb, 0.00f, 0.90f );
 
         MarchingCubesByParts mesher( p2vParams.dimensions, vmParams );
-        res = ( byIsoParts
+        const auto partsAdded = byIsoParts
             ? byIsoParts->computeByIsoParts( cloud, p2vParams, vmParams.iso, [&] ( const IsoVolumePart& part )
             {
                 return mesher.addIsoPart( part, p2vParams.voxelSize );
@@ -87,7 +87,8 @@ Expected<Mesh> pointsToMeshFusion( const PointCloud & cloud, const PointsToMeshP
             {
                 assert( zOffset == mesher.nextZ() );
                 return mesher.addPart( volume );
-            }, 1 ) )
+            }, 1 );
+        res = partsAdded
             .and_then( [&mesher] {
                 return mesher.finalize();
             } )

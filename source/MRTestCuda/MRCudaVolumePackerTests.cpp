@@ -9,62 +9,65 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <random>
 
 using namespace MR;
 
-// the parts packed on GPU must give the same mesh as the original parts
+// the parts packed on GPU must give the same mesh as the whole volume
 TEST( MRCuda, VolumePacker )
 {
     const Vector3i dims{ 130, 110, 103 };
     constexpr int cPartLayers = 35; // 3 parts with one common layer
-    constexpr float cIso = 0.25f;
 
     // noise with many values equal to iso, single invalid voxels, and the layers with only invalid, only lower and only higher values
     const VolumeIndexer indexer( dims );
-    VoxelScalars values( indexer.size() );
+    SimpleVolume volume{ .data = VoxelScalars( indexer.size() ), .dims = dims, .voxelSize = Vector3f( 0.1f, 0.2f, 0.3f ) };
     std::mt19937 gen;
-    for ( auto v = 0_vox; v < values.size(); ++v )
+    for ( auto v = 0_vox; v < volume.data.size(); ++v )
     {
         const int z = indexer.toPos( v ).z;
         const auto random = gen();
         if ( random % 8 == 0 || z / 2 == 40 )
-            values[v] = cQuietNan;
+            volume.data[v] = cQuietNan;
         else if ( z / 2 == 45 )
-            values[v] = z % 2 ? 1.0f : -1.0f;
+            volume.data[v] = z % 2 ? 1.0f : -1.0f;
         else
-            values[v] = float( random / 8 % 9 ) / 4 - 1;
+            volume.data[v] = float( random / 8 % 9 ) / 4 - 1;
     }
 
-    const MarchingCubesParams params{ .origin = Vector3f( 1, 2, 3 ), .iso = cIso };
-    MarchingCubesByParts mesher( dims, params ), isoMesher( dims, params );
-    while ( mesher.nextZ() + 1 < dims.z )
+    const MarchingCubesParams params{ .origin = Vector3f( 1, 2, 3 ), .iso = 0.25f };
+    MarchingCubesByParts isoMesher( dims, params );
+    while ( isoMesher.nextZ() + 1 < dims.z )
     {
-        const auto first = values.data() + indexer.sizeXY() * mesher.nextZ();
-        const SimpleVolume part
-        {
-            .data = VoxelScalars( first, first + indexer.sizeXY() * cPartLayers ),
-            .dims = Vector3i( dims.x, dims.y, cPartLayers ),
-            .voxelSize = Vector3f( 0.1f, 0.2f, 0.3f )
-        };
-        auto isoPart = Cuda::packVolumePart( part.data, part.dims, cIso );
-        ASSERT_TRUE( isoPart ) << isoPart.error();
-        EXPECT_GT( isoPart->crossings.size(), size_t( 1 ) << 18 ); // more than the packer copies at once
-
-        ASSERT_TRUE( mesher.addPart( part ) );
-        ASSERT_TRUE( isoMesher.addIsoPart( *isoPart, part.voxelSize ) );
+        const auto first = volume.data.data() + indexer.sizeXY() * isoMesher.nextZ();
+        const auto part = Cuda::packVolumePart( VoxelScalars( first, first + indexer.sizeXY() * cPartLayers ), Vector3i( dims.x, dims.y, cPartLayers ), params.iso );
+        ASSERT_TRUE( part ) << part.error();
+        EXPECT_GT( part->crossings.size(), size_t( 1 ) << 18 ); // more than the packer copies at once
+        ASSERT_TRUE( isoMesher.addIsoPart( *part, volume.voxelSize ) );
     }
 
-    const auto mesh = mesher.finalize();
+    const auto mesh = marchingCubesAsTriMesh( volume, params );
     const auto isoMesh = isoMesher.finalize();
     ASSERT_TRUE( mesh && isoMesh );
     EXPECT_GT( mesh->tris.size(), 0 );
     EXPECT_TRUE( mesh->tris == isoMesh->tris );
     ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
-    float maxDist = 0; // compilers can round the points of the two paths differently on ARM
     for ( auto v = 0_v; v < mesh->points.size(); ++v )
-        maxDist = std::max( maxDist, distance( mesh->points[v], isoMesh->points[v] ) );
-    EXPECT_LT( maxDist, 1e-4f );
+        ASSERT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-4f );
+}
+
+// positions above 2^24 are not exact in float
+TEST( MRCuda, VolumePackerBigLayer )
+{
+    const Vector3i dims{ 4097, 4097, 2 };
+    const VolumeIndexer indexer( dims );
+    const VoxelId lastInLayer( indexer.sizeXY() - 1 );
+    VoxelScalars values( indexer.size(), 1.0f );
+    values[lastInLayer] = -1.0f;
+
+    const auto part = Cuda::packVolumePart( values, dims, 0.0f );
+    ASSERT_TRUE( part ) << part.error();
+    ASSERT_EQ( part->crossings.size(), 3 ); // that voxel and its previous neighbors in X and Y
+    EXPECT_EQ( part->crossings.back().voxel, lastInLayer );
 }
 #endif

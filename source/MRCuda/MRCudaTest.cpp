@@ -35,7 +35,7 @@ Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector
     CUDA_LOGE_RETURN_UNEXPECTED( cudaValues.fromVector( values ) );
 
     IsoVolumePart part;
-    MR_RETURN_IF_UNEXPECTED( VolumePacker{}.pack( cudaValues.data(), dims, iso, part ) )
+    MR_RETURN_IF_UNEXPECTED( VolumePacker{}.pack( cudaValues, dims, iso, part ) )
     return part;
 }
 

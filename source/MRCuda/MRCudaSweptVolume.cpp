@@ -171,7 +171,7 @@ Expected<void> ComputeToolDistance::computeToolDistanceIsoPart( IsoVolumePart& o
     const Vector3f& origin, float padding ) const
 {
     MR_RETURN_IF_UNEXPECTED( compute_( size_t( dims.x ) * dims.y * dims.z, dims, voxelSize, origin, padding ) )
-    return impl_->packer->pack( impl_->output, dims, iso, output );
+    return impl_->packer->pack( output, impl_->output, dims, Vector3f::diagonal( voxelSize ), iso );
 }
 
 } // namespace MR::Cuda

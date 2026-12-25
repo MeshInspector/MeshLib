@@ -154,6 +154,8 @@ Running our script generates the code for the bindings, at `source/MeshLibC2` an
 
 Then you must build MeshLib with a special CMake flag, which will build the generated bindings in addition to the rest of the MeshLib.
 
+Make sure the third-party libraries for MeshLib are already installed, by running `thirdparty\install.bat` on Windows, or `scripts/build_cpm_thirdparty.sh` on Linux and MacOS (reply `n` if asked whether to build for Emscripten).
+
 ### Windows
 
 * On Windows you must install Emscripten SDK (for [complicated reasons](./../../thirdparty/mrbind/docs/generating_c.md#option-a)). You only need to do this once.
@@ -184,8 +186,6 @@ Then you must build MeshLib with a special CMake flag, which will build the gene
 
      On Ubuntu, install `sudo apt install libc6-dev-i386`. On other distros, install the package providing `/usr/include/gnu/stubs-32.h` if it doesn't already exist.
 
-     Make sure the third-party libraries for MeshLib are already built, by running `scripts/build_cpm_thirdparty.sh` (reply `n` if asked whether to build for Emscripten).
-
   2. **With Emscripten SDK.**
 
      Install Emscripten SDK (we need it for [complicated reasons](./../../thirdparty/mrbind/docs/generating_c.md#option-a)). You only need to do this once.
@@ -204,6 +204,8 @@ Then you must build MeshLib with a special CMake flag, which will build the gene
      ```
 
      If done correctly, `em++ --version` should run successfully.
+
+     Make sure `cmake` and `git` are in `PATH`. The first run of the generator downloads the headers of the third-party libraries.
 
      In the next step, add `EM_USE_HOST_HEADERS=0` to the end of the `make ...` command.
 

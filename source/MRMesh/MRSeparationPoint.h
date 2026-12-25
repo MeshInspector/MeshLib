@@ -68,9 +68,9 @@ private:
 };
 
 /// a voxel having separation points on the edges to its next neighbors
-struct VoxelCrossings
+struct VoxelCrossing
 {
-    int pos = 0; ///< index of the voxel in its z-layer
+    VoxelId voxel; ///< in the grid of the part
     float value = 0;
     Vector3f next; ///< values in next X, Y, Z neighbors, cQuietNan if there is no separation point on that edge
 };
@@ -79,11 +79,9 @@ struct VoxelCrossings
 struct IsoVolumePart
 {
     Vector3i dims;
-    Vector3f voxelSize;
     BitSet::Blocks invalids; ///< one bit per voxel, set for not-a-number values; the bits of every z-layer start from a new block
     BitSet::Blocks lowerIso; ///< same for the values lower than iso-value
-    std::vector<VoxelCrossings> crossings; ///< ordered by z-layer, then by pos
-    std::vector<size_t> layerCrossings; ///< the crossings of z-layer are [layerCrossings[z], layerCrossings[z+1])
+    Vector<VoxelCrossing> crossings; ///< ordered by voxel
 };
 
 /// callback that gets consecutive parts of a volume, the last z-layer of a part is repeated as the first z-layer of the next one

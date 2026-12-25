@@ -14,14 +14,13 @@ class VolumePacker
 {
 public:
     /// \param volume a part of the volume in GPU memory
-    /// \param res everything except voxelSize is written here
     Expected<void> pack( const float* volume, const Vector3i& dims, float iso, IsoVolumePart& res );
 
 private:
     DynamicArrayU64 invalids_;
     DynamicArrayU64 lowerIso_;
     DynamicArrayU64 groupOffsets_;
-    DynamicArray<VoxelCrossings> crossings_;
+    DynamicArray<VoxelCrossing> crossings_;
 };
 
 } // namespace MR::Cuda

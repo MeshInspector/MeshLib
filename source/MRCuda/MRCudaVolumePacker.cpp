@@ -4,6 +4,7 @@
 #include "MRCudaMath.h"
 
 #include "MRMesh/MRSeparationPoint.h"
+#include "MRMesh/MRVector.h"
 
 #include <algorithm>
 #include <numeric>
@@ -40,14 +41,10 @@ Expected<void> VolumePacker::pack( const float* volume, const Vector3i& dims, fl
     CUDA_LOGE_RETURN_UNEXPECTED( lowerIso_.copyTo( res.lowerIso.data(), wordCount ) );
 
     // convert the number of crossings in each group into the number of crossings before it
-    std::vector<uint64_t> offsets( groupCount + 1 );
+    Vector<uint64_t> offsets( groupCount + 1 );
     CUDA_LOGE_RETURN_UNEXPECTED( groupOffsets_.copyTo( offsets.data() + 1, groupCount ) );
     std::partial_sum( offsets.begin(), offsets.end(), offsets.begin() );
     CUDA_LOGE_RETURN_UNEXPECTED( groupOffsets_.copyFrom( offsets.data(), offsets.size() ) );
-
-    res.layerCrossings.resize( dims.z + 1 );
-    for ( int z = 0; z <= dims.z; ++z )
-        res.layerCrossings[z] = offsets[size_t( z ) * grid.layerGroups()];
 
     res.crossings.resize( offsets.back() );
     for ( size_t group = 0; group < groupCount; )

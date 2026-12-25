@@ -235,7 +235,7 @@ static void testClosestPointInThinTriangle( const Vector3<T>& p, const Vector3<T
     EXPECT_LT( distance( pos, p ), 1e-6 );
     EXPECT_GE( bary.a, 0 );
     EXPECT_GE( bary.b, 0 );
-    EXPECT_LE( bary.a + bary.b, 1 + 1e-6 );
+    EXPECT_LE( bary.a + bary.b, 1 );
     EXPECT_LT( distance( bary.interpolate( a, b, c ), pos ), 1e-6 );
 }
 

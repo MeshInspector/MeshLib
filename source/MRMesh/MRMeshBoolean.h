@@ -114,7 +114,7 @@ struct BooleanParameters
     
     /// Optional output cut edges of booleaned meshes;
     /// if collapseZeroLengthEdges is set, then a loop can pass one edge there and back after the collapse,
-    /// and the loops with all edges of zero length are not returned
+    /// and the loops with all edges deleted by the collapse are not returned
     std::vector<EdgeLoop>* outCutEdges = nullptr;
     
     /// By default produce valid operation on disconnected components

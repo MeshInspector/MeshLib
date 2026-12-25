@@ -389,7 +389,9 @@ std::vector<ViewportGL::PickColor> ViewportGL::pickObjectsInRect_( const PickPar
         if ( !objPtr )
             continue;
         auto& obj = *objPtr;
-        auto modelTemp = Matrix4f( obj.worldXf( params.baseRenderParams.viewportId ) );
+        auto xf = obj.worldXf( params.baseRenderParams.viewportId );
+        xf.b -= params.origin;
+        const Matrix4f modelTemp( xf );
         obj.renderForPicker( {
             params.baseRenderParams,
             modelTemp,

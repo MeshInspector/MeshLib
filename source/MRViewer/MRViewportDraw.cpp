@@ -42,8 +42,12 @@ bool Viewport::draw(const VisualObject& obj, const AffineXf3f& xf,
 bool Viewport::draw( const VisualObject& obj, const AffineXf3f& xf, const Matrix4f& projM,
      DepthFunction depthFunc, RenderModelPassMask pass, const TransparencyMode& transparentMode ) const
 {
+    // draw relative to localOrigin_ not to lose precision if the object is far from world origin
+    const Matrix4f modelM( xf.A, xf.b - localOrigin_ );
     Matrix4f normM;
-    return obj.render( getModelRenderParams( xf, getBaseRenderParams( projM ), &normM, depthFunc, pass, transparentMode ) );
+    auto params = getModelRenderParams( modelM, getLocalBaseRenderParams_( projM ), &normM, depthFunc, pass, transparentMode );
+    params.clipPlane = getLocalClippingPlane_();
+    return obj.render( params );
 }
 
 bool Viewport::drawOrthoFixedPos( const VisualObject& obj, const AffineXf3f& xf, 

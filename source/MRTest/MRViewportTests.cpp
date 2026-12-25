@@ -3,10 +3,46 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRConstants.h>
+#include <MRMesh/MRLine3.h>
+#include <MRMesh/MRObjectMesh.h>
 #include <gtest/gtest.h>
 
 namespace MR
 {
+
+namespace
+{
+
+// typical georeferenced coordinates in meters, where the distance between neighbor float values is 0.25 along Y
+const Vector3f farCenter( 323142.875f, 3135387.f, 826.125f );
+
+constexpr float testZoom = 0.3f;
+
+void setupTestCamera( Viewport& viewport, const Vector3f& center, bool orthographic )
+{
+    viewport.setViewportRect( ViewportRectangle( { 0, 0 }, { 1000, 1000 } ) );
+    viewport.cameraLookAlong( Vector3f( 1, 1, -1 ), Vector3f( 1, 1, 2 ) );
+    auto params = viewport.getParameters();
+    params.orthographic = orthographic;
+    params.cameraZoom = testZoom;
+    params.cameraTranslation = -center;
+    viewport.setParameters( params );
+    viewport.setupView();
+}
+
+// keeps the clipping plane in the space of the object instead of drawing
+class ClippingPlaneCatcher : public ObjectMesh
+{
+public:
+    mutable Plane3d plane;
+    bool render( const ModelRenderParams& params ) const override
+    {
+        plane = invTransformed( Plane3d( params.clipPlane ), AffineXf3d( AffineXf3f( params.modelMatrix ) ) );
+        return true;
+    }
+};
+
+} // anonymous namespace
 
 TEST( MRViewer, FindCameraLookingFaces )
 {
@@ -36,6 +72,88 @@ TEST( MRViewer, FindCameraLookingFaces )
             viewport.setParameters( params );
             viewport.setupView();
             EXPECT_EQ( viewport.findCameraLookingFaces( cube, meshToWorld ), expected );
+        }
+    }
+}
+
+TEST( MRViewer, ProjectFarFromWorldOrigin )
+{
+    for ( bool orthographic : { true, false } )
+    {
+        Viewport nearViewport, farViewport;
+        setupTestCamera( nearViewport, Vector3f(), orthographic );
+        setupTestCamera( farViewport, farCenter, orthographic );
+
+        for ( const auto& shift : { Vector3f(), Vector3f( 1, 2, -1 ), Vector3f( -2, 0.25f, 3 ), Vector3f( 3, -1.75f, 0.5f ) } )
+        {
+            const auto nearPixel = nearViewport.projectToViewportSpace( shift );
+            const auto farPixel = farViewport.projectToViewportSpace( farCenter + shift );
+            EXPECT_LT( ( nearPixel - farPixel ).length(), 0.01f );
+            EXPECT_LT( ( nearViewport.worldToCameraSpace( shift ) - farViewport.worldToCameraSpace( farCenter + shift ) ).length(), 1e-4f );
+            EXPECT_LE( ( farViewport.unprojectFromViewportSpace( farPixel ) - ( farCenter + shift ) ).length(), 0.3f );
+        }
+        EXPECT_LE( ( farViewport.getCameraPoint() - farCenter - nearViewport.getCameraPoint() ).length(), 0.3f );
+    }
+}
+
+TEST( MRViewer, ClippingPlaneFarFromWorldOrigin )
+{
+    // the tilted plane must not move relative to the object, when the camera moves
+    const auto plane = Plane3f::fromDirAndPt( Vector3f( 1, 2, 3 ).normalized(), farCenter );
+    const auto expectedD = double( plane.d ) - dot( Vector3d( plane.n ), Vector3d( farCenter ) );
+    const ClippingPlaneCatcher object;
+    for ( int i = 0; i < 20; ++i )
+    {
+        Viewport viewport;
+        setupTestCamera( viewport, farCenter + Vector3f( 0.7f * i, -1.25f * i, 0.3f * i ), true );
+        viewport.setClippingPlane( plane );
+        EXPECT_TRUE( viewport.draw( object, AffineXf3f::translation( farCenter ) ) );
+        EXPECT_NEAR( object.plane.d, expectedD, 1e-5 );
+    }
+}
+
+TEST( MRViewer, RotateAroundPivot )
+{
+    struct Case { Vector3f center; bool compensateRotation; float cameraEps; };
+    // far from world origin camera translation is rounded to 0.25, and compensateRotation is not checked since the center of the empty scene is too far
+    for ( const auto& [center, compensateRotation, cameraEps] : { Case{ {}, false, 1e-5f }, Case{ {}, true, 1e-5f }, Case{ farCenter, false, 0.3f * testZoom } } )
+    {
+        const auto pivot = center + Vector3f( 1, -2, 0.5f );
+        for ( bool orthographic : { true, false } )
+        {
+            Viewport viewport;
+            setupTestCamera( viewport, center, orthographic );
+            const auto pivotInCamera = viewport.worldToCameraSpace( pivot );
+            viewport.cameraRotateAround( Line3f( pivot, Vector3f( 1, 1, 1 ) ), 0.7f );
+            viewport.setupView();
+            EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
+
+            setupTestCamera( viewport, center, orthographic );
+            auto params = viewport.getParameters();
+            params.rotationMode = Viewport::Parameters::RotationCenterMode::Static;
+            params.staticRotationPivot = pivot;
+            params.compensateRotation = compensateRotation;
+            viewport.setParameters( params );
+
+            const auto pivotPixel = viewport.projectToViewportSpace( pivot );
+            const auto distToSceneCenter = viewport.getCameraPoint().length();
+            viewport.setRotation( true );
+            for ( int i = 0; i < 5; ++i )
+            {
+                viewport.transformView( AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.1f ) ) );
+                viewport.setupView();
+                if ( compensateRotation )
+                {
+                    // the pivot can move only along the view ray to keep the distance from the camera to scene center
+                    const auto shift = viewport.projectToViewportSpace( pivot ) - pivotPixel;
+                    EXPECT_LT( Vector2f( shift.x, shift.y ).length(), 0.05f );
+                    EXPECT_NEAR( viewport.getCameraPoint().length(), distToSceneCenter, 1e-3f );
+                }
+                else
+                {
+                    EXPECT_LT( ( viewport.worldToCameraSpace( pivot ) - pivotInCamera ).length(), cameraEps );
+                }
+            }
         }
     }
 }

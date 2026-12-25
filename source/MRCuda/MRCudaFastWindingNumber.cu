@@ -192,7 +192,7 @@ __global__ void fastWindingNumberFromGridKernel( int3 dims, Matrix4 gridToMeshXf
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= chunkSize )
         return;
 
@@ -214,7 +214,7 @@ static constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
 __global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
     const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints, const FaceToThreeVerts* __restrict__ faces,
-    float* resVec, DistanceToMeshOptions options, size_t chunkSize, size_t chunkOffset ) // pass options by value to avoid reference on CPU memory
+    float* resVec, DistanceToMeshOptions options, float minDistSq, float maxDistSq, size_t chunkSize, size_t chunkOffset ) // pass options by value to avoid reference on CPU memory
 {
     if ( chunkSize == 0 )
     {
@@ -222,7 +222,7 @@ __global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= chunkSize )
         return;
 
@@ -237,8 +237,8 @@ __global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
     const float3 point{ float( voxel.x ), float( voxel.y ), float( voxel.z ) };
     const float3 transformedPoint = gridToMeshXf.isIdentity ? point : gridToMeshXf.transform( point );
 
-    float resSq = calcDistanceSq( transformedPoint, tree, meshPoints, options.maxDistSq, options.minDistSq );
-    if ( options.nullOutsideMinMax && ( resSq < options.minDistSq || resSq >= options.maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
+    float resSq = calcDistanceSq( transformedPoint, tree, meshPoints, maxDistSq, minDistSq );
+    if ( options.nullOutsideMinMax && ( resSq < minDistSq || resSq >= maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
     {
         resVec[index] = cQuietNan;
         return;
@@ -249,6 +249,8 @@ __global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
     float res = sqrt( resSq );
     if ( fwn > options.windingNumberThreshold )
         res = -res;
+    if ( options.nullOutsideMinMax && ( res < options.minDist || res > options.maxDist ) )
+        res = cQuietNan; // the distance has the other sign
     resVec[index] = res;
 }
 
@@ -280,7 +282,7 @@ void signedDistance( int3 dims, Matrix4 gridToMeshXf,
                      float* resVec, size_t chunkSize, size_t chunkOffset, const DistanceToMeshOptions& options )
 {
     int numBlocks = int( ( chunkSize + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    signedDistanceKernel<<< numBlocks, maxThreadsPerBlock >>>( dims, gridToMeshXf, data.dipoles, data.tree, data.meshPoints, data.faces, resVec, options, chunkSize, chunkOffset );
+    signedDistanceKernel<<< numBlocks, maxThreadsPerBlock >>>( dims, gridToMeshXf, data.dipoles, data.tree, data.meshPoints, data.faces, resVec, options, options.minDistSq(), options.maxDistSq(), chunkSize, chunkOffset );
 }
 
 } //namespace Cuda

@@ -132,7 +132,7 @@ struct BooleanParameters
 
     /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
     /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
-    /// only the edges near the cuts and near the vertices moved by the rounding are checked, so zero-length edges of the input meshes can remain elsewhere;
+    /// only the edges at the cuts are checked (all edges if forceCut is set), so zero-length edges can remain elsewhere;
     /// if false, no edges are collapsed, and the next boolean with the result can fail because of them
     bool collapseZeroLengthEdges = true;
 

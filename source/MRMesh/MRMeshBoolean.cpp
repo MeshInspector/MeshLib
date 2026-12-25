@@ -134,36 +134,48 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
 /// collapses the edges with both ends at the same point, e.g. the cut vertices rounded to one point of the integer grid; this moves no point
 /// and deletes only triangles of zero area, but otherwise the next boolean with this mesh breaks the ties of these coincident vertices
 /// by other vertex ids than this boolean did, and can find self-intersections there; updates the maps of the mapper and the cut edges;
-/// only the edges with an end on cutEdges or in movedVerts are checked, which is much faster than to check all edges of a large mesh
-void collapseZeroLengthEdges( Mesh& mesh, const std::vector<VertId>& movedVerts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
+/// if onlyCuts then only the edges with an end on cutEdges are checked, which is much faster than to check all edges of a large mesh
+void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
     UndirectedEdgeBitSet zeroEdges;
-    auto checkRing = [&] ( EdgeId e0 )
+    if ( onlyCuts )
     {
-        if ( !e0 )
-            return;
-        const auto p = mesh.orgPnt( e0 );
-        for ( auto e : orgRing( topology, e0 ) )
+        EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
+        for ( const auto& loop : cutEdges )
         {
-            if ( mesh.destPnt( e ) != p )
-                continue;
-            if ( zeroEdges.empty() )
-                zeroEdges.resize( topology.undirectedEdgeSize() );
-            zeroEdges.set( e.undirected() );
+            starts.insert( starts.end(), loop.begin(), loop.end() );
+            if ( !loop.empty() )
+                starts.push_back( loop.back().sym() ); // the last vertex of not closed path
         }
-    };
-    for ( const auto& loop : cutEdges )
-    {
-        for ( auto e : loop )
-            checkRing( e );
-        if ( !loop.empty() )
-            checkRing( loop.back().sym() ); // the last vertex of not closed path
+        tbb::enumerable_thread_specific<std::vector<UndirectedEdgeId>> threadZeroEdges;
+        ParallelFor( starts, threadZeroEdges, [&] ( size_t i, std::vector<UndirectedEdgeId>& myZeroEdges )
+        {
+            const auto p = mesh.orgPnt( starts[i] );
+            for ( auto e : orgRing( topology, starts[i] ) )
+                if ( mesh.destPnt( e ) == p )
+                    myZeroEdges.push_back( e.undirected() );
+        } );
+        for ( const auto& es : threadZeroEdges )
+        {
+            if ( es.empty() )
+                continue;
+            zeroEdges.resize( topology.undirectedEdgeSize() );
+            for ( auto ue : es )
+                zeroEdges.set( ue );
+        }
     }
-    for ( auto v : movedVerts )
-        checkRing( topology.edgeWithOrg( v ) );
-    if ( zeroEdges.empty() )
+    else
+    {
+        zeroEdges.resize( topology.undirectedEdgeSize() );
+        BitSetParallelForAll( zeroEdges, [&] ( UndirectedEdgeId ue )
+        {
+            if ( !topology.isLoneEdge( ue ) && mesh.orgPnt( ue ) == mesh.destPnt( ue ) )
+                zeroEdges.set( ue );
+        } );
+    }
+    if ( zeroEdges.none() )
         return;
 
     HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
@@ -248,26 +260,6 @@ void convertIntFloatAllVerts( Mesh & mesh, const CoordinateConverters& conv )
     {
         mesh.points[v] = conv.toFloat( conv.toInt( mesh.points[v] ) );
     } );
-}
-
-/// the same as convertIntFloatAllVerts, but also returns all vertices that changed their positions, in no particular order
-static std::vector<VertId> convertIntFloatAllVertsFindMoved( Mesh & mesh, const CoordinateConverters& conv )
-{
-    MR_TIMER;
-    tbb::enumerable_thread_specific<std::vector<VertId>> threadMoved;
-    BitSetParallelFor( mesh.topology.getValidVerts(), threadMoved, [&]( VertId v, std::vector<VertId>& moved )
-    {
-        auto& p = mesh.points[v];
-        const auto q = conv.toFloat( conv.toInt( p ) );
-        if ( p == q )
-            return;
-        p = q;
-        moved.push_back( v );
-    } );
-    std::vector<VertId> res;
-    for ( const auto& m : threadMoved )
-        res.insert( res.end(), m.begin(), m.end() );
-    return res;
 }
 
 /// a mesh given in intParams.originalMeshA (originalMeshB) is the caller's: it is only read, and meshA (meshB) must be empty to receive its copy;
@@ -931,19 +923,9 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     if ( res.has_value() )
     {
         result.mesh = std::move( res.value() );
-        if ( params.collapseZeroLengthEdges )
-        {
-            auto verts = convertIntFloatAllVertsFindMoved( result.mesh, converters );
-            if ( params.forceCut ) // the cuts of two meshes are not stitched, and outCutEdges has only one of them
-            {
-                verts.clear();
-                for ( auto v : result.mesh.topology.getValidVerts() )
-                    verts.push_back( v );
-            }
-            collapseZeroLengthEdges( result.mesh, verts, params.mapper, outCutEdges );
-        }
-        else
-            convertIntFloatAllVerts( result.mesh, converters );
+        convertIntFloatAllVerts( result.mesh, converters );
+        if ( params.collapseZeroLengthEdges ) // with forceCut the cuts of two meshes are not stitched, and outCutEdges has only one of them
+            collapseZeroLengthEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
     }
     else
         result.errorString = res.error();

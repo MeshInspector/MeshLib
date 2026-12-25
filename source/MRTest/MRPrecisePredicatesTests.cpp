@@ -1285,6 +1285,12 @@ TEST( MRMesh, findTwoSegmentsIntersection )
                                      Vector3i{-h,  h,-h } + d, Vector3i{  h, -h,  h } + d );
     EXPECT_TRUE( v.has_value() );
     EXPECT_EQ( *v, d );
+
+    // long segments on one line, with scalar products above 2^63
+    const Vector3i longA = Vector3i::diagonal( -1052654814 ), longB = Vector3i::diagonal( 915464297 );
+    const Vector3i longC = Vector3i::diagonal( -870272227 ), longD = Vector3i::diagonal( 834399754 );
+    EXPECT_EQ( findTwoSegmentsIntersection( longA, longB, longC, longD ), Vector3i::diagonal( -17936236 ) );
+    EXPECT_EQ( findTwoSegmentsIntersection( longA, longB, longD, longC ), Vector3i::diagonal( -17936236 ) );
 }
 
 TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )

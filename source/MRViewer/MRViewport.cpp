@@ -278,7 +278,7 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
     std::vector<Vector2i> picks( viewportPoints.size() );
     const auto params = overrideRenderParams
         ? ViewportGL::PickParameters{ renderVector, *overrideRenderParams, params_.clippingPlane }
-        : ViewportGL::PickParameters{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane_(), localOrigin_ };
+        : ViewportGL::PickParameters{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     for ( int i = 0; i < viewportPoints.size(); ++i )
         picks[i] = Vector2i( viewportPoints[i] );
@@ -372,7 +372,7 @@ std::vector<std::shared_ptr<MR::VisualObject>> Viewport::findObjectsInRect( cons
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
 
-    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane_(), localOrigin_ };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     auto viewportRect = Box2i( Vector2i( 0, 0 ), Vector2i( int( width( viewportRect_ ) ), int( height( viewportRect_ ) ) ) );
     auto pickResult = viewportGL_->findUniqueObjectsInRect( params, rect.intersection( viewportRect ), maxRenderResolutionSide );
@@ -394,7 +394,7 @@ std::optional<Vector3f> Viewport::findVisiblePointClosestToMouse_() const
 
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
-    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane_(), localOrigin_ };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     auto& viewer = getViewerInstance();
     bool needBindSceneTexture = viewer.isSceneTextureBound();
@@ -434,7 +434,7 @@ std::unordered_map<std::shared_ptr<MR::ObjectMesh>, MR::FaceBitSet> Viewport::fi
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
 
-    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane_(), localOrigin_ };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     int width = int( MR::width( viewportRect_ ) );
     int height = int( MR::height( viewportRect_ ) );

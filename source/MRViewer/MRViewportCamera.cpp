@@ -52,7 +52,12 @@ AffineXf3f calcViewXf( const Viewport::Parameters& params )
 
 Vector3f Viewport::getCameraPoint() const
 {
-    return localOrigin_ + AffineXf3f( localViewM_ ).inverse().b;
+    return localOrigin_ + getLocalCameraPoint();
+}
+
+Vector3f Viewport::getLocalCameraPoint() const
+{
+    return AffineXf3f( localViewM_ ).inverse().b;
 }
 
 void Viewport::setCameraPoint( const Vector3f& cameraWorldPos )
@@ -269,7 +274,12 @@ std::vector<Vector3f> Viewport::worldToCameraSpace( const std::vector<Vector3f>&
 
 Vector3f Viewport::projectToClipSpace( const Vector3f& worldPoint ) const
 {
-    return getLocalViewportMatrix_()( worldPoint - localOrigin_ );
+    return projectLocalToClipSpace( worldPoint - localOrigin_ );
+}
+
+Vector3f Viewport::projectLocalToClipSpace( const Vector3f& localPoint ) const
+{
+    return getLocalViewportMatrix_()( localPoint );
 }
 
 Vector3f Viewport::unprojectFromClipSpace( const Vector3f& clipPoint ) const
@@ -300,9 +310,14 @@ std::vector<Vector3f> Viewport::unprojectFromClipSpace( const std::vector<Vector
 
 Vector3f Viewport::projectToViewportSpace( const Vector3f& worldPoint ) const
 {
-    auto res = projectToClipSpace( worldPoint );
-    return clipSpaceToViewportSpace( res );
+    return projectLocalToViewportSpace( worldPoint - localOrigin_ );
 }
+
+Vector3f Viewport::projectLocalToViewportSpace( const Vector3f& localPoint ) const
+{
+    return clipSpaceToViewportSpace( projectLocalToClipSpace( localPoint ) );
+}
+
 Vector3f Viewport::unprojectFromViewportSpace( const Vector3f& viewportPoint ) const
 {
     auto clipPoint = viewportSpaceToClipSpace( viewportPoint );
@@ -311,8 +326,7 @@ Vector3f Viewport::unprojectFromViewportSpace( const Vector3f& viewportPoint ) c
 
 Vector3f Viewport::unprojectToObjectSpace_( const Vector3f& viewportPoint, const AffineXf3f& objectToWorldXf ) const
 {
-    const AffineXf3f objectToLocalXf( objectToWorldXf.A, objectToWorldXf.b - localOrigin_ );
-    return objectToLocalXf.inverse()( getLocalViewportInversedMatrix_()( viewportSpaceToClipSpace( viewportPoint ) ) );
+    return getLocalXf( objectToWorldXf ).inverse()( getLocalViewportInversedMatrix_()( viewportSpaceToClipSpace( viewportPoint ) ) );
 }
 
 std::vector<Vector3f> Viewport::projectToViewportSpace( const std::vector<Vector3f>& worldPoints ) const

@@ -20,6 +20,23 @@
 namespace MR
 {
 
+namespace
+{
+
+// returns the function giving the (not normalized) direction toward the camera from the object's point, both in object space,
+// where normals need no transformation
+auto makeDirToCamera( const Viewport& viewport, const AffineXf3f& localXf )
+{
+    const auto localToObj = localXf.inverse();
+    return [orthographic = viewport.getParameters().orthographic,
+        backwards = localToObj.A * viewport.getBackwardDirection(), cameraPoint = localToObj( viewport.getLocalCameraPoint() )] ( const Vector3f& objPoint )
+    {
+        return orthographic ? backwards : cameraPoint - objPoint;
+    };
+}
+
+} // anonymous namespace
+
 BitSet calculateSelectedPixelsInsidePolygon( const Contour2f & screenPoints )
 {
     if ( screenPoints.empty() )
@@ -92,12 +109,13 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
 
     const auto* mesh = obj.meshPtr();
     const auto& vpRect = viewport.getViewportRect();
-    const auto xf = obj.worldXf();
+    // not in world space, where the points far from its origin are rounded
+    const auto localXf = viewport.getLocalXf( obj.worldXf() );
+    const auto dirToCamera = makeDirToCamera( viewport, localXf );
 
     auto toClipSpace = [&]( const Vector3f & meshPoint )
     {
-        const auto p = xf( meshPoint );
-        return viewport.projectToClipSpace( p );
+        return viewport.projectLocalToClipSpace( localXf( meshPoint ) );
     };
 
     auto width = MR::width( vpRect );
@@ -106,6 +124,8 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
     auto inSelectedArea = [&]( const Vector3f & clipSpacePoint )
     {
         if ( clipSpacePoint[0] < -1.f || clipSpacePoint[0] > 1.f || clipSpacePoint[1] < -1.f || clipSpacePoint[1] > 1.f )
+            return false;
+        if ( clipSpacePoint[2] > 1.f ) // beyond the far plane, or behind the camera in perspective mode
             return false;
         auto y = std::clamp( std::lround( ( -clipSpacePoint[1] / 2.f + 0.5f ) * height ), long( 0 ), long( height )-1 );
         auto x = std::clamp( std::lround( ( clipSpacePoint[0] / 2.f + 0.5f ) * width ), long( 0 ), long( width ) - 1 );
@@ -126,7 +146,10 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         FaceId f;
     };
 
-    const auto orthoBackwards = viewport.getBackwardDirection();
+    const bool orthographic = viewport.getParameters().orthographic;
+    const auto backwards = viewport.getBackwardDirection();
+    const auto localCameraPoint = viewport.getLocalCameraPoint();
+
     const Box2f clipArea( { -1.f, -1.f }, { 1.f, 1.f } );
     tbb::enumerable_thread_specific<std::vector<Fragment>> tlsFragments;
     BitSetParallelFor( mesh->topology.getValidFaces(), [&]( FaceId f )
@@ -136,21 +159,27 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         if ( !includeBackfaces )
         {
             const auto n = cross( v[1] - v[0], v[2] - v[0] );
-            Vector3f cameraDir;
-            if ( viewport.getParameters().orthographic )
-                cameraDir = orthoBackwards;
-            else
-                cameraDir = -viewport.unprojectPixelRay( to2dim( viewport.projectToViewportSpace( mesh->triCenter( f ) ) ) ).d;
-            if ( dot( xf.A * n, cameraDir ) < 0 )
+            if ( dot( n, dirToCamera( mesh->triCenter( f ) ) ) < 0 )
                 return;
         }
         Vector3f clip[3];
         Box2f triClipBox;
+        int numBehind = 0;
         for ( int i = 0; i < 3; ++i )
         {
-            clip[i] = toClipSpace( v[i] );
+            const auto localPoint = localXf( v[i] );
+            clip[i] = viewport.projectLocalToClipSpace( localPoint );
             triClipBox.include( Vector2f{ clip[i].x, clip[i].y } );
+            // all points are considered to be in front of the camera in orthographic mode
+            if ( !orthographic && dot( backwards, localPoint - localCameraPoint ) >= 0 )
+                ++numBehind;
         }
+        if ( numBehind == 3 )
+            return;
+        // the projections of the vertices located on both sides of the camera cannot be interpolated
+        const bool projectSamples = numBehind > 0;
+        if ( projectSamples )
+            triClipBox = clipArea;
         triClipBox.intersect( clipArea );
         if ( !triClipBox.valid() )
             return;
@@ -165,10 +194,10 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
             for ( int ib = 1; ia + ib < steps; ++ib )
             {
                 int ic = steps - ia - ib;
-                const Vector3f cl = ia * rsteps * clip[0] + ib * rsteps * clip[1] + ic * rsteps * clip[2];
+                const Vector3f p = ia * rsteps * v[0] + ib * rsteps * v[1] + ic * rsteps * v[2];
+                const Vector3f cl = projectSamples ? toClipSpace( p ) : ia * rsteps * clip[0] + ib * rsteps * clip[1] + ic * rsteps * clip[2];
                 if ( !inSelectedArea( cl ) )
                     continue;
-                const Vector3f p = ia * rsteps * v[0] + ib * rsteps * v[1] + ic * rsteps * v[2];
                 fragments.push_back( { .p = p, .f = f } );
             }
     } );
@@ -187,7 +216,7 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         std::vector<Vector3f> cameraEyes; //relative to mesh
         std::vector<Line3fMesh> lineMeshes;
         xfMeshToOccMesh.emplace_back();
-        cameraEyes.push_back( xf.inverse()( viewport.getCameraPoint() ) );
+        cameraEyes.push_back( localXf.inverse()( localCameraPoint ) );
         (void)mesh->getAABBTree(); // build the tree of the rays before the parallel region
         lineMeshes.push_back( Line3fMesh{ .mesh = mesh } );
         if ( occludingMeshes )
@@ -196,9 +225,9 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
             {
                 if ( !occ || occ == &obj )
                     continue;
-                const auto worldToOccMesh = occ->worldXf().inverse();
-                xfMeshToOccMesh.push_back( worldToOccMesh * xf );
-                cameraEyes.push_back( worldToOccMesh( viewport.getCameraPoint() ) );
+                const auto localToOccMesh = viewport.getLocalXf( occ->worldXf() ).inverse();
+                xfMeshToOccMesh.push_back( localToOccMesh * localXf );
+                cameraEyes.push_back( localToOccMesh( localCameraPoint ) );
                 const auto * occmesh = occ->meshPtr();
                 (void)occmesh->getAABBTree();
                 lineMeshes.push_back( Line3fMesh{ .mesh = occmesh } );
@@ -206,12 +235,12 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         }
 
         tbb::enumerable_thread_specific<std::vector<Line3fMesh>> tlsLineMeshes( std::cref( lineMeshes ) );
-        const auto& clippingPlane = viewport.getParameters().clippingPlane;
+        const auto clippingPlane = viewport.getLocalClippingPlane();
         const bool useClipping = obj.globalClippedByPlane( viewport.id );
 
         auto isPointHidden = [&]( const Vector3f& point ) -> bool
         {
-            if ( useClipping && clippingPlane.distance( xf( point ) ) > 0 )
+            if ( useClipping && clippingPlane.distance( localXf( point ) ) > 0 )
                 return true;
 
             auto & myLineMeshes = tlsLineMeshes.local();
@@ -244,12 +273,7 @@ FaceBitSet findIncidentFaces( const Viewport& viewport, const BitSet& pixBs, con
         BitSetParallelFor( res, [&] ( FaceId f )
         {
             const auto& n = mesh->dirDblArea( f ); // non-unit norm (unnormalized)
-            Vector3f cameraDir;
-            if ( viewport.getParameters().orthographic )
-                cameraDir = orthoBackwards;
-            else
-                cameraDir = -viewport.unprojectPixelRay( to2dim( viewport.projectToViewportSpace( mesh->triCenter( f ) ) ) ).d;
-            if ( dot( xf.A * n, cameraDir ) < 0.f )
+            if ( dot( n, dirToCamera( mesh->triCenter( f ) ) ) < 0.f )
                 res.set( f, false );
         } );
     }
@@ -264,7 +288,6 @@ void appendGPUVisibleFaces( const Viewport& viewport, const BitSet& pixBs,
     const std::vector<std::shared_ptr<ObjectMesh>>& objects, 
     std::vector<FaceBitSet>& visibleFaces, bool includeBackfaces /*= true */ )
 {
-    const auto orthoBackwards = viewport.getBackwardDirection();
     auto gpuPickerVisibleFaces = viewport.findVisibleFaces( pixBs );
     for ( int i = 0; i < objects.size(); ++i )
     {
@@ -274,16 +297,12 @@ void appendGPUVisibleFaces( const Viewport& viewport, const BitSet& pixBs,
             continue;
         if ( !includeBackfaces )
         {
-            const auto xf = selMesh->worldXf();
+            const auto localXf = viewport.getLocalXf( selMesh->worldXf() );
+            const auto dirToCamera = makeDirToCamera( viewport, localXf );
             BitSetParallelFor( it->second, [&] ( FaceId f )
             {
                 auto n = selMesh->meshPtr()->dirDblArea( f );
-                Vector3f cameraDir;
-                if ( viewport.getParameters().orthographic )
-                    cameraDir = orthoBackwards;
-                else
-                    cameraDir = -viewport.unprojectPixelRay( to2dim( viewport.projectToViewportSpace( selMesh->meshPtr()->triCenter( f ) ) ) ).d;
-                if ( dot( xf.A * n, cameraDir ) < 0 )
+                if ( dot( n, dirToCamera( selMesh->meshPtr()->triCenter( f ) ) ) < 0 )
                     it->second.set( f, false );
             } );
         }
@@ -299,12 +318,13 @@ VertBitSet findVertsInViewportArea( const Viewport& viewport, const BitSet& pixB
 
     const auto* pointCloud = obj.pointCloudPtr();
     const auto& vpRect = viewport.getViewportRect();
-    const auto xf = obj.worldXf();
+    // not in world space, where the points far from its origin are rounded
+    const auto localXf = viewport.getLocalXf( obj.worldXf() );
+    const auto dirToCamera = makeDirToCamera( viewport, localXf );
 
     auto toClipSpace = [&]( const Vector3f& objPoint )
     {
-        const auto p = xf( objPoint );
-        return viewport.projectToClipSpace( p );
+        return viewport.projectLocalToClipSpace( localXf( objPoint ) );
     };
 
     auto width = MR::width( vpRect );
@@ -314,6 +334,8 @@ VertBitSet findVertsInViewportArea( const Viewport& viewport, const BitSet& pixB
     {
         if ( clipSpacePoint[0] < -1.f || clipSpacePoint[0] > 1.f || clipSpacePoint[1] < -1.f || clipSpacePoint[1] > 1.f )
             return false;
+        if ( clipSpacePoint[2] > 1.f ) // beyond the far plane, or behind the camera in perspective mode
+            return false;
         auto x = std::lround( ( clipSpacePoint[0] / 2.f + 0.5f ) * width );
         auto y = std::lround( ( -clipSpacePoint[1] / 2.f + 0.5f ) * height );
         return pixBs.test( x + y * long( width ) );
@@ -321,26 +343,20 @@ VertBitSet findVertsInViewportArea( const Viewport& viewport, const BitSet& pixB
 
     // find all verts inside
     auto verts = pointCloud->validPoints;
-    const auto orthoBackwards = viewport.getBackwardDirection();
     const auto& normals = pointCloud->normals;
     const bool excludeBackface = !includeBackfaces && normals.size() >= pointCloud->points.size();
-    const auto& clippingPlane = viewport.getParameters().clippingPlane;
+    const auto clippingPlane = viewport.getLocalClippingPlane();
     BitSetParallelFor( verts, [&]( VertId i )
     {
         if ( !inSelectedArea( toClipSpace( pointCloud->points[i] ) ) )
             verts.set( i, false );
         else if ( excludeBackface )
         {
-            Vector3f cameraDir;
-            if ( viewport.getParameters().orthographic )
-                cameraDir = orthoBackwards;
-            else
-                cameraDir = -viewport.unprojectPixelRay( to2dim( viewport.projectToViewportSpace( pointCloud->points[i] ) ) ).d;
-            if ( dot( xf.A * normals[i], cameraDir ) < 0 )
+            if ( dot( normals[i], dirToCamera( pointCloud->points[i] ) ) < 0 )
                 verts.set( i, false );
         }
         if ( onlyVisible && obj.globalClippedByPlane( viewport.id ) &&
-            clippingPlane.distance( xf( pointCloud->points[i] ) ) > 0 )
+            clippingPlane.distance( localXf( pointCloud->points[i] ) ) > 0 )
         {
             verts.set( i, false );
         }

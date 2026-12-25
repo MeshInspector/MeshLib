@@ -1,5 +1,0 @@
-{
-  "overlay-ports": [
-    "../scripts/vcpkg/ports"
-  ]
-}

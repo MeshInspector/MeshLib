@@ -1,5 +1,5 @@
 # Standalone consumer of the overlay port scripts/vcpkg/ports/meshlib, which vcpkg-configuration.json points at:
-#   cmake -S test_vcpkg -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake
+#   cmake -S examples/cpp-examples/vcpkg -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake
 cmake_minimum_required(VERSION 3.18 FATAL_ERROR)
 
 project(MeshLibVcpkgTest CXX)

@@ -35,16 +35,17 @@ IF(WIN32)
     file(COPY ${PYTHON_EXTENSION_MODULES} DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/DLLs)
     file(COPY ${PYTHON_EXTENSION_DEPENDENCIES} DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
 
-    # The pure-Python standard library, python3XY.zip, built from the CPython sources of vcpkg's python3 port
-    # by that port's own python.exe; rebuilt only when the script or that Python changes
-    set(VCPKG_PYTHON ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/python3/python.exe)
+    # The pure-Python standard library, python3XY.zip, built from the Lib of vcpkg's python3
+    # by its own python.exe; rebuilt only when the script or that Python changes
+    set(VCPKG_PYTHON_DIR ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/python3)
+    set(VCPKG_PYTHON ${VCPKG_PYTHON_DIR}/python.exe)
   ENDIF()
   IF(DEFINED VCPKG_PYTHON AND EXISTS ${VCPKG_PYTHON})
     set(PYTHON_ZIP_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/update_python_zip.py)
     set(PYTHON_ZIP ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.zip)
     add_custom_command(
       OUTPUT ${PYTHON_ZIP}
-      COMMAND ${VCPKG_PYTHON} ${PYTHON_ZIP_SCRIPT} --output ${PYTHON_ZIP}
+      COMMAND ${VCPKG_PYTHON} ${PYTHON_ZIP_SCRIPT} --lib-dir ${VCPKG_PYTHON_DIR}/Lib --output ${PYTHON_ZIP}
       DEPENDS ${PYTHON_ZIP_SCRIPT} ${VCPKG_PYTHON}
     )
     add_custom_target(MREmbeddedPythonZip ALL DEPENDS ${PYTHON_ZIP})

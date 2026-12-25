@@ -175,8 +175,8 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
 
     DistanceToMeshOptions dist {
         // we multiply by 1.001f to be sure not to have rounding errors (which may lead to unexpected NaN values )
-        .minDistSq = sqr( std::max( absOffset - 1.001f * params.voxelSize, 0.0f ) ),
-        .maxDistSq = sqr( absOffset + 1.001f * params.voxelSize ),
+        .minDist = offset - 1.001f * params.voxelSize,
+        .maxDist = offset + 1.001f * params.voxelSize,
         .nullOutsideMinMax = !isHoleWindingRule || !params.closeHolesInHoleWindingNumber,
         .windingNumberThreshold = params.windingNumberThreshold,
         .windingNumberBeta = params.windingNumberBeta,
@@ -211,7 +211,9 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
                 .dims = dims,
                 .voxelSize = vol.voxelSize,
             };
-            return mesher.addPart( res );
+            auto maybe = mesher.addPart( res );
+            data = std::move( res.data ); // give the buffer back to be reused for next parts
+            return maybe;
         };
         return
             fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb )

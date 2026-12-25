@@ -47,20 +47,24 @@ TEST( MRCuda, FastWindingNumberFromGrid )
     for ( size_t i = 0; i < numVoxels; ++i )
         ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
 
-    DistanceToMeshOptions opts;
-    opts.maxDistSq = 0.2f * 0.2f;
-    VoxelScalars cpuDist, gpuDist;
-    ASSERT_TRUE( cpu.calcFromGridWithDistances( cpuDist, dims, xf, opts, {} ) );
-    r = gpu.calcFromGridWithDistances( gpuDist, dims, xf, opts, {} );
-    ASSERT_TRUE( r ) << r.error();
-    ASSERT_EQ( gpuDist.size(), numVoxels );
-    for ( size_t i = 0; i < numVoxels; ++i )
+    for ( auto [minDist, maxDist] : { std::pair( -0.2f, 0.2f ), std::pair( 0.05f, 0.2f ), std::pair( -0.2f, -0.05f ) } )
     {
-        const float g = gpuDist.vec[i], c = cpuDist.vec[i];
-        ASSERT_EQ( std::isnan( g ), std::isnan( c ) ) << "voxel " << i;
-        if ( !std::isnan( c ) )
+        DistanceToMeshOptions opts;
+        opts.minDist = minDist;
+        opts.maxDist = maxDist;
+        VoxelScalars cpuDist, gpuDist;
+        ASSERT_TRUE( cpu.calcFromGridWithDistances( cpuDist, dims, xf, opts, {} ) );
+        r = gpu.calcFromGridWithDistances( gpuDist, dims, xf, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( gpuDist.size(), numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
         {
-            ASSERT_NEAR( g, c, 1e-5f ) << "voxel " << i;
+            const float g = gpuDist.vec[i], c = cpuDist.vec[i];
+            ASSERT_EQ( std::isnan( g ), std::isnan( c ) ) << "voxel " << i;
+            if ( !std::isnan( c ) )
+            {
+                ASSERT_NEAR( g, c, 1e-5f ) << "voxel " << i;
+            }
         }
     }
 }

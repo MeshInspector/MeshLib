@@ -38,7 +38,7 @@ public:
     virtual Expected<void> calcFromGrid( std::vector<float>& res, const Vector3i& dims, const AffineXf3f& gridToMeshXf, float beta, const ProgressCallback& cb = {} ) = 0;
 
     /// calculates distances with the sign obtained from generalized winding number in each point from a three-dimensional grid;
-    /// if sqr(res) < minDistSq or sqr(res) >= maxDistSq, then NaN is returned for such point
+    /// if options.nullOutsideMinMax and the distance is outside [options.minDist, options.maxDist] range, then NaN is returned for such point
     /// \param res resulting signed distances, will be resized automatically
     /// \param dims dimensions of the grid
     virtual Expected<void> calcFromGridWithDistances( VoxelScalars& res, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
@@ -97,7 +97,7 @@ public:
         const AffineXf3f& gridToMeshXf, float beta, int layerOverlap, const ProgressCallback& cb ) = 0;
 
     /// calculates distances with the sign obtained from generalized winding number in each point from a three-dimensional grid;
-    /// if sqr(res) < minDistSq or sqr(res) >= maxDistSq, then NaN is returned for such point
+    /// if options.nullOutsideMinMax and the distance is outside [options.minDist, options.maxDist] range, then NaN is returned for such point
     /// \param resFunc callback that gets a block of resulting winding numbers
     /// \param dims dimensions of the grid
     /// \param gridToMeshXf transform from integer grid locations to voxel's centers in mesh reference frame

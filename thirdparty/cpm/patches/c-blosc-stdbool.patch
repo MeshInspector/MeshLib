@@ -1,0 +1,14 @@
+Fixes the clash of the bool typedef with the stdbool.h that the Emscripten SSE headers include when building with -msse4.2.
+
+diff -rup a/blosc/shuffle.c b/blosc/shuffle.c
+--- a/blosc/shuffle.c
++++ b/blosc/shuffle.c
+@@ -23,7 +23,7 @@
+ /* Visual Studio < 2013 does not have stdbool.h so here it is a replacement: */
+ #if defined __STDC__ && defined __STDC_VERSION__ && __STDC_VERSION__ >= 199901L
+ /* have a C99 compiler */
+-typedef _Bool bool;
++#include <stdbool.h>
+ #else
+ /* do not have a C99 compiler */
+ typedef unsigned char bool;

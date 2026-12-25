@@ -226,20 +226,55 @@ TEST( MRMesh, closestPointInTriangle )
     EXPECT_NEAR( distance( res.second.interpolate( a, b, c ), x ), 0.0, 1e-15 );
 }
 
-// in this thin triangle, rounding errors made some barycentric coordinates of the inner region not positive,
-// and the found point was far from the triangle
-TEST( MRMesh, closestPointInThinTriangle )
+// p is almost on edge ab of thin triangle (0,b,c)
+template <typename T>
+static void testClosestPointInThinTriangle( const Vector3<T>& p, const Vector3<T>& b, const Vector3<T>& c )
 {
-    const Vector3f a;
-    const Vector3f b( -0.21875f, -0.765625f, -0.96875f );
-    const Vector3f c( 0.177732348f, 0.622065306f, 0.78710109f );
-    const Vector3f p( -0.152099073f, -0.532349288f, -0.673583925f ); // almost on ab
-    const auto res = closestPointInTriangle( p, a, b, c );
-    EXPECT_LT( distance( res.first, p ), 1e-5f );
-    EXPECT_GE( res.second.a, 0 );
-    EXPECT_GE( res.second.b, 0 );
-    EXPECT_LE( res.second.a + res.second.b, 1 );
-    EXPECT_LT( distance( res.second.interpolate( a, b, c ), res.first ), 1e-5f );
+    const Vector3<T> a;
+    const auto [pos, bary] = closestPointInTriangle( p, a, b, c );
+    EXPECT_LT( distance( pos, p ), 1e-6 );
+    EXPECT_GE( bary.a, 0 );
+    EXPECT_GE( bary.b, 0 );
+    EXPECT_LE( bary.a + bary.b, 1 );
+    EXPECT_LT( distance( bary.interpolate( a, b, c ), pos ), 1e-6 );
+}
+
+// in thin triangles, rounding errors made some barycentric coordinates of the inner region not positive, and the found point was far from p;
+// the errors depend on how the compiler uses fused multiply-add (FMA), so there are separate cases for two typical ways and for no FMA
+TEST( MRMesh, closestPointInThinTriangleFloat )
+{
+    // FMA
+    testClosestPointInThinTriangle<float>(
+        { -0.1631547212600708f, 0.19802388548851013f, 0.61666333675384521f },
+        { -0.24913941323757172f, 0.3023836612701416f, 0.94165045022964478f },
+        { 0.20195813477039337f, -0.2451227605342865f, -0.76331484317779541f } );
+    testClosestPointInThinTriangle<float>(
+        { 0.26641231775283813f, 0.33297869563102722f, -0.6689302921295166f },
+        { 0.29688724875450134f, 0.37106701731681824f, -0.7454492449760437f },
+        { -0.062654182314872742f, -0.078299015760421753f, 0.15731450915336609f } );
+    // no FMA
+    testClosestPointInThinTriangle<float>(
+        { 0.17825311422348022f, 0.11579407006502151f, 0.089912258088588715f },
+        { 0.29611200094223022f, 0.19235661625862122f, 0.14936012029647827f },
+        { -0.16658630967140198f, -0.10821527987718582f, -0.084025904536247253f } );
+}
+
+TEST( MRMesh, closestPointInThinTriangleDouble )
+{
+    // FMA
+    testClosestPointInThinTriangle<double>(
+        { 0.36294756914937037, -0.14525468628853247, 0.95387585619917847 },
+        { 0.36519655731493139, -0.14615475037001557, 0.95978650471822702 },
+        { -0.25212715976154415, 0.10090342134499428, -0.66262466215816263 } );
+    testClosestPointInThinTriangle<double>(
+        { -0.30179131083275429, -0.19919906573119642, -0.25301932245497349 },
+        { -0.34091889132298259, -0.22502544706904981, -0.28582356018351485 },
+        { 0.13401920860099842, 0.0884601384635951, 0.11236058872146851 } );
+    // no FMA
+    testClosestPointInThinTriangle<double>(
+        { 0.40905743513996318, 0.27706639178917092, -0.41721518189649048 },
+        { 0.90700081955177358, 0.61433779913319797, -0.92508894693477184 },
+        { 0.38325897141892801, 0.2595923486771457, -0.39090222481662473 } );
 }
 
 } //namespace MR

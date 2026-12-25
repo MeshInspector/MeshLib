@@ -103,10 +103,11 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
             .worldXf = AffineXf3f::translation( -cParams.vol.origin - 0.5f * cParams.vol.voxelSize ),
             .cb = subprogress( cParams.vol.cb, 0.0f, 0.8f )
         };
-        assert( cParams.dist.maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
-        if ( cParams.dist.maxDistSq < FLT_MAX )
+        const auto maxDistSq = cParams.dist.maxDistSq();
+        assert( maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
+        if ( maxDistSq < FLT_MAX )
         {
-            m2vPrams.surfaceOffset = std::sqrt( cParams.dist.maxDistSq )
+            m2vPrams.surfaceOffset = std::sqrt( maxDistSq )
                 / std::min( { cParams.vol.voxelSize.x, cParams.vol.voxelSize.y, cParams.vol.voxelSize.z } );
         }
         return meshToDistanceVdbVolume( mp, m2vPrams ).and_then(
@@ -162,24 +163,29 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
         findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
         distOp.signMode = SignDetectionMode::Unsigned;
+        distOp.minDist = std::sqrt( params.dist.minDistSq() );
+        distOp.maxDist = std::sqrt( params.dist.maxDistSq() );
     }
 
     return FunctionVolume
     {
         .data = [params, distOp, mp, insideVoxels, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
+            assert( !insideVoxels || indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
+            const bool inside = insideVoxels && insideVoxels->test( indexer.toVoxelId( pos ) );
+            const auto& range = params.dist;
+            if ( insideVoxels && range.nullOutsideMinMax && ( inside ? range.minDist > 0 : range.maxDist < 0 ) )
+                return cQuietNan; // all distances with this sign are out of range
+
             const auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             const auto voxelCenter = params.vol.origin + mult( params.vol.voxelSize, coord );
-            auto dist = signedDistanceToMesh( mp, voxelCenter, distOp );
-            if ( !dist )
+            const auto absDist = signedDistanceToMesh( mp, voxelCenter, distOp );
+            if ( !absDist )
                 return cQuietNan;
-            if ( insideVoxels )
-            {
-                assert( indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
-                if ( insideVoxels->test( indexer.toVoxelId( pos ) ) )
-                    return -*dist;
-            }
-            return *dist;
+            const auto dist = inside ? -*absDist : *absDist;
+            if ( insideVoxels && range.nullOutsideMinMax && ( dist < range.minDist || dist > range.maxDist ) )
+                return cQuietNan;
+            return dist;
         },
         .dims = params.vol.dimensions,
         .voxelSize = params.vol.voxelSize

@@ -77,7 +77,7 @@ TEST( MRCuda, FastWindingNumberFromGrid )
 }
 
 #ifndef MRCUDA_NO_VOXELS
-// the parts reduced on GPU must give the same mesh as the parts with all distances
+// the parts reduced on GPU must give the same mesh as the whole volume
 TEST( MRCuda, SignedDistancesByIsoParts )
 {
     const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
@@ -92,14 +92,12 @@ TEST( MRCuda, SignedDistancesByIsoParts )
         opts.minDist = 0.04f;
         opts.maxDist = 0.16f;
         opts.nullOutsideMinMax = nullOutside;
-        MarchingCubesByParts mesher( dims, mcParams ), isoMesher( dims, mcParams );
-        ASSERT_TRUE( fwn.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& data, const Vector3i& partDims, int )
-        {
-            return mesher.addPart( { .data = std::move( data ), .dims = partDims, .voxelSize = voxelSize } );
-        }, dims, xf, opts, 1, {} ) );
+        SimpleVolume volume{ .dims = dims, .voxelSize = voxelSize };
+        ASSERT_TRUE( fwn.calcFromGridWithDistances( volume.data, dims, xf, opts, {} ) );
+        MarchingCubesByParts isoMesher( dims, mcParams );
         ASSERT_TRUE( fwn.calcFromGridWithDistancesByIsoParts( [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); },
             mcParams.iso, voxelSize, dims, xf, opts, {} ) );
-        const auto mesh = mesher.finalize();
+        const auto mesh = marchingCubesAsTriMesh( volume, mcParams );
         const auto isoMesh = isoMesher.finalize();
         ASSERT_TRUE( mesh && isoMesh );
         EXPECT_GT( mesh->tris.size(), 0 );

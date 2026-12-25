@@ -69,8 +69,9 @@ public:
     using AddPartFunc = std::function<Expected<void>( const SimpleVolumeMinMax& volume, int zOffset )>;
 
     /// makes the volume by z-slabs, passing each of them in addPart with layerOverlap layers shared by neighbours
-    virtual Expected<void> computeByParts( const PointCloud& cloud, const PointsToDistanceVolumeParams& params,
-        AddPartFunc addPart, int layerOverlap ) const = 0;
+    [[deprecated( "Use IComputePointsToDistanceVolumeByIsoParts::computeByIsoParts" )]]
+    virtual Expected<void> computeByParts( const PointCloud& /*cloud*/, const PointsToDistanceVolumeParams& /*params*/,
+        AddPartFunc /*addPart*/, int /*layerOverlap*/ ) const { return unexpected( "computeByParts is not implemented" ); }
 };
 
 /// complements \ref IComputePointsToDistanceVolumeByParts with the parts reduced to the data necessary for Marching Cubes

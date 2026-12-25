@@ -16,7 +16,7 @@ MRCUDA_API Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointC
 
 /// makes SimpleVolume filled with signed distances to points with normals
 /// populate the volume by parts to the given callback
-MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+[[deprecated( "Use ComputePointsToDistanceVolume::computeByIsoParts" )]] MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
     std::function<Expected<void> ( const SimpleVolumeMinMax& volume, int zOffset )> addPart, int layerOverlap );
 
 /// returns the minimal amount of free GPU memory required to build a distance volume with given dimensions
@@ -31,7 +31,7 @@ public:
     /// sized to the free GPU memory, so this answers for any of them
     MRCUDA_API bool canCompute( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params ) const override;
     MRCUDA_API Expected<MR::SimpleVolumeMinMax> compute( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params ) const override;
-    MRCUDA_API Expected<void> computeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
+    [[deprecated( "Use computeByIsoParts" )]] MRCUDA_API Expected<void> computeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
         AddPartFunc addPart, int layerOverlap ) const override;
     MRCUDA_API Expected<void> computeByIsoParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params,
         float iso, AddIsoPartFunc addPart ) const override;

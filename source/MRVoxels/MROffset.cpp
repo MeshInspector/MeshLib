@@ -191,36 +191,19 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
         .outGridToMeshXf = outputs.gridToMeshXf,
     };
 
-    if ( auto fwnByParts = std::dynamic_pointer_cast<IFastWindingNumberByParts>( params.fwn ); fwnByParts && isHoleWindingRule )
+    if ( auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn ); fwnByIsoParts && isHoleWindingRule )
     {
         vol.cb = subprogress( params.callBack, 0.00f, 0.90f );
-        vmParams.cb = {}; // to avoid jumping progress between calcFromGridWithDistancesByParts and MarchingCubesByParts
-        // TODO: calcFromGridWithDistancesByParts passes subprogress into mesher.addPart
+        vmParams.cb = {}; // to avoid jumping progress between calcFromGridWithDistancesByIsoParts and MarchingCubesByParts
+        // TODO: calcFromGridWithDistancesByIsoParts passes subprogress into mesher.addIsoPart
 
         assert( !mp.region ); // only whole mesh is supported for now
 
         const AffineXf3f basis { Matrix3f::scale( vol.voxelSize ), origin + 0.5f * vol.voxelSize };
 
         MarchingCubesByParts mesher( vol.dimensions, vmParams );
-        const auto addPart = [&] ( VoxelScalars&& data, const Vector3i& dims, [[maybe_unused]] int zOffset )
-        {
-            assert( data.size() <= (size_t)dims.x * dims.y * dims.z );
-            assert( zOffset == mesher.nextZ() );
-            SimpleVolume res {
-                .data = std::move( data ),
-                .dims = dims,
-                .voxelSize = vol.voxelSize,
-            };
-            auto maybe = mesher.addPart( res );
-            data = std::move( res.data ); // give the buffer back to be reused for next parts
-            return maybe;
-        };
         const auto addIsoPart = [&mesher] ( const IsoVolumePart& part ) { return mesher.addIsoPart( part ); };
-        const auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn );
-        const auto partsAdded = fwnByIsoParts
-            ? fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addIsoPart, vmParams.iso, vol.voxelSize, vol.dimensions, basis, dist, vol.cb )
-            : fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb );
-        return partsAdded
+        return fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addIsoPart, vmParams.iso, vol.voxelSize, vol.dimensions, basis, dist, vol.cb )
             .and_then( [&mesher] { return mesher.finalize(); } )
             .transform( [&] ( TriMesh&& mesh )
             {

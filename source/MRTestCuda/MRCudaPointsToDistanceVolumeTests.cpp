@@ -10,7 +10,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
 
 using namespace MR;
@@ -18,7 +17,7 @@ using namespace MR;
 namespace
 {
 
-// compares the volumes made on CPU and on GPU (as a whole and by parts)
+// compares the volumes made on CPU and on GPU
 void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistanceVolumeParams& params )
 {
     const auto cpuRes = MR::pointsToDistanceVolume( cloud, params );
@@ -30,20 +29,6 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
     const auto& cuda = cudaRes->data;
     ASSERT_EQ( cuda.size(), cpu.size() );
 
-    Vector<float, VoxelId> parts( cpu.size(), 0.f );
-    const size_t layerSize = size_t( params.dimensions.x ) * params.dimensions.y;
-    const auto partsRes = Cuda::pointsToDistanceVolumeByParts( cloud, params,
-        [&] ( const SimpleVolumeMinMax& part, int zOffset ) -> Expected<void>
-    {
-        const size_t partSize = layerSize * part.dims.z;
-        const size_t offset = layerSize * zOffset;
-        if ( offset + partSize > parts.size() || partSize > part.data.size() )
-            return unexpected( "invalid part" );
-        std::copy_n( part.data.data(), partSize, parts.data() + offset );
-        return {};
-    }, 1 );
-    ASSERT_TRUE( partsRes.has_value() ) << partsRes.error();
-
     // a few voxels may differ: the weight of a voxel can be just at minWeight,
     // and a point on the very border of the ball of a voxel may be taken or not
     const float eps = 1e-4f * params.sigma;
@@ -53,9 +38,9 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
         const bool cpuNan = std::isnan( cpu[v] );
         if ( !cpuNan )
             ++numValid;
-        if ( std::isnan( cuda[v] ) != cpuNan || std::isnan( parts[v] ) != cpuNan )
+        if ( std::isnan( cuda[v] ) != cpuNan )
             ++numMismatched;
-        else if ( !cpuNan && ( std::abs( cuda[v] - cpu[v] ) > eps || std::abs( parts[v] - cpu[v] ) > eps ) )
+        else if ( !cpuNan && std::abs( cuda[v] - cpu[v] ) > eps )
             ++numDifferent;
     }
     ASSERT_GT( numValid, cpu.size() / 100 );

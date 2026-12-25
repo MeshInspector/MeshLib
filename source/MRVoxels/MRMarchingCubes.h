@@ -115,7 +115,7 @@ public:
     MRVOXELS_API Expected<void> addPart( const SimpleVolume& part );
 
     /// same as \ref addPart for a part already reduced with the same iso-value as in the parameters
-    MRVOXELS_API Expected<void> addIsoPart( const IsoVolumePart& part, const Vector3f& voxelSize );
+    MRVOXELS_API Expected<void> addIsoPart( const IsoVolumePart& part );
 
     /// finishes processing and outputs produced trimesh
     MRVOXELS_API Expected<TriMesh> finalize();

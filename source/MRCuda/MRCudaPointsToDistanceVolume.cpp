@@ -67,7 +67,7 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
 
 template <typename Part>
 static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params, int layerOverlap,
-    std::function<Expected<void> ( const DynamicArrayF& volume, const Vector3i& dims, Part& part )> toHost,
+    std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
     std::function<Expected<void> ( const Part& part, int zOffset )> addPart )
 {
     MR_TIMER;
@@ -111,7 +111,7 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
             pointsToDistanceVolumeKernel( ( *cudaCloud )->data(), cudaVolume.data(), cudaParams, chunk.size, chunk.offset );
             CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-            return toHost( cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ), part );
+            return toHost( part, cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ) );
         },
         [&] ( Part& part, Chunk chunk )
         {
@@ -124,7 +124,7 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
     std::function<Expected<void> ( const SimpleVolumeMinMax&, int )> addPart, int layerOverlap )
 {
     return computeVolumeByParts<SimpleVolumeMinMax>( cloud, params, layerOverlap,
-        [&] ( const DynamicArrayF& volume, const Vector3i& dims, SimpleVolumeMinMax& part ) -> Expected<void>
+        [&] ( SimpleVolumeMinMax& part, const DynamicArrayF& volume, const Vector3i& dims ) -> Expected<void>
         {
             part.dims = dims;
             part.voxelSize = params.voxelSize;
@@ -172,7 +172,7 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
 {
     VolumePacker packer;
     return computeVolumeByParts<IsoVolumePart>( cloud, params, 1,
-        [&] ( const DynamicArrayF& volume, const Vector3i& dims, IsoVolumePart& part ) { return packer.pack( volume, dims, iso, part ); },
+        [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims ) { return packer.pack( part, volume, dims, params.voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, int ) { return addPart( part ); } );
 }
 

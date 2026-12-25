@@ -32,9 +32,9 @@ struct VolumePartData
 };
 
 /// finds invalid and lower than iso voxels, and the number of voxels with crossings in each group
-void isoBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
+void packVolumeBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
 
 /// writes in \p res all crossings of the groups [groupBegin, groupEnd), given the number of crossings before each group
-void crossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res );
+void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res );
 
 } // namespace MR::Cuda

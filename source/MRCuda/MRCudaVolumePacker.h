@@ -15,7 +15,7 @@ namespace MR::Cuda
 class VolumePacker
 {
 public:
-    Expected<void> pack( const DynamicArrayF& volume, const Vector3i& dims, float iso, IsoVolumePart& res );
+    Expected<void> pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso );
 
 private:
     DynamicArrayU64 invalids_;

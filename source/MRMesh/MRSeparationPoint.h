@@ -82,6 +82,7 @@ struct VoxelCrossing
 struct IsoVolumePart
 {
     Vector3i dims;
+    Vector3f voxelSize;
     BitSet::Blocks invalids; ///< one bit per voxel, set for not-a-number values; the bits of every z-layer start from a new block
     BitSet::Blocks lowerIso; ///< same for the values lower than iso-value
     Vector<VoxelCrossing> crossings; ///< ordered by voxel

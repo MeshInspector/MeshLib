@@ -341,7 +341,7 @@ public: // custom interface
 
     /// adds one more part of volume into consideration,
     template<typename V>
-    Expected<void> addPart( const V& part, const Vector3f& voxelSize );
+    Expected<void> addPart( const V& part );
 
     /// finishes processing and outputs produced trimesh
     Expected<TriMesh> finalize();
@@ -365,7 +365,7 @@ private:
     template<typename V>
     void addPartBlock_( const V& volume, const BlockInfo& blockInfo );
     void addBinaryPartBlock_( const SimpleBinaryVolume& volume, const BlockInfo& blockInfo );
-    void addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& voxelSize, const BlockInfo& blockInfo );
+    void addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo& blockInfo );
 
     /// adds the point with iso-value on the edge from the voxel at \p pos0 to its next neighbor in direction \p n, given the values in both
     void addSeparationPoint_( SeparationPointStorage::Block& block, SeparationPointSet& set, int n, const Vector3f& pos0, const Vector3f& voxelSize, float v0, float v1 ) const;
@@ -392,7 +392,7 @@ Expected<TriMesh> VolumeMesher::run( const V& volume, const MarchingCubesParams&
     MR_TIMER;
 
     VolumeMesher mesher( volume.dims, params, layersPerBlock );
-    return mesher.addPart( volume, volume.voxelSize ).and_then( [&]
+    return mesher.addPart( volume ).and_then( [&]
     {
         // free input volume, since it will not be used below any more
         if ( params.freeVolume )
@@ -434,7 +434,7 @@ VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& pa
 }
 
 template<typename V>
-Expected<void> VolumeMesher::addPart( const V& part, const Vector3f& voxelSize )
+Expected<void> VolumeMesher::addPart( const V& part )
 {
     MR_TIMER;
 
@@ -460,7 +460,7 @@ Expected<void> VolumeMesher::addPart( const V& part, const Vector3f& voxelSize )
             else
                 return VoxelsVolumeAccessor<V>( part ).shift();
         }();
-        *params_.outGridToMeshXf = { Matrix3f::scale( voxelSize ), params_.origin + mult( shift, voxelSize ) };
+        *params_.outGridToMeshXf = { Matrix3f::scale( part.voxelSize ), params_.origin + mult( shift, part.voxelSize ) };
     }
 
     if constexpr ( binary )
@@ -542,7 +542,7 @@ Expected<void> VolumeMesher::addPart( const V& part, const Vector3f& voxelSize )
         if constexpr ( binary )
             addBinaryPartBlock_( part, blockInfo );
         else if constexpr ( isoPart )
-            addIsoPartBlock_( part, voxelSize, blockInfo );
+            addIsoPartBlock_( part, blockInfo );
         else
             addPartBlock_( part, blockInfo );
     } );
@@ -737,7 +737,7 @@ void VolumeMesher::addBinaryPartBlock_( const SimpleBinaryVolume& part, const Bl
     }
 }
 
-void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& voxelSize, const BlockInfo& blockInfo )
+void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo& blockInfo )
 {
     MR_TIMER;
 
@@ -748,7 +748,7 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& 
     assert( part.lowerIso.size() == layerWords * part.dims.z );
     const VolumeIndexer partIndexer( part.dims );
     /// grid point of this part with integer coordinates (0,0,0) will be shifted to this position in 3D space
-    const Vector3f zeroPoint = params_.origin + mult( Vector3f::diagonal( 0.5f ) + Vector3f( 0, 0, (float)blockInfo.partFirstZ ), voxelSize );
+    const Vector3f zeroPoint = params_.origin + mult( Vector3f::diagonal( 0.5f ) + Vector3f( 0, 0, (float)blockInfo.partFirstZ ), part.voxelSize );
 
     const auto blockFirstVoxel = partIndexer.toVoxelId( { 0, 0, blockInfo.layerBegin - blockInfo.partFirstZ } );
     auto crossing = std::partition_point( part.crossings.begin(), part.crossings.end(), [&]( const VoxelCrossing& c ) { return c.voxel < blockFirstVoxel; } );
@@ -771,12 +771,12 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& 
         const auto layerEndVoxel = partIndexer.toVoxelId( { 0, 0, partZ + 1 } );
         for ( ; crossing != part.crossings.end() && crossing->voxel < layerEndVoxel; ++crossing )
         {
-            const auto coords = zeroPoint + mult( voxelSize, Vector3f( partIndexer.toPos( crossing->voxel ) ) );
+            const auto coords = zeroPoint + mult( part.voxelSize, Vector3f( partIndexer.toPos( crossing->voxel ) ) );
             SeparationPointSet set;
             for ( int n = int( NeighborDir::X ); n < int( NeighborDir::Count ); ++n )
             {
                 if ( !isNanFast( crossing->next[n] ) )
-                    addSeparationPoint_( block, set, n, coords, voxelSize, crossing->value, crossing->next[n] );
+                    addSeparationPoint_( block, set, n, coords, part.voxelSize, crossing->value, crossing->next[n] );
             }
             block.smap.insert( { layerSize * blockInfo.partFirstZ + crossing->voxel, set } );
         }
@@ -1281,12 +1281,12 @@ int MarchingCubesByParts::nextZ() const
 
 Expected<void> MarchingCubesByParts::addPart( const SimpleVolume& part )
 {
-    return impl_->mesher.addPart( part, part.voxelSize );
+    return impl_->mesher.addPart( part );
 }
 
-Expected<void> MarchingCubesByParts::addIsoPart( const IsoVolumePart& part, const Vector3f& voxelSize )
+Expected<void> MarchingCubesByParts::addIsoPart( const IsoVolumePart& part )
 {
-    return impl_->mesher.addPart( part, voxelSize );
+    return impl_->mesher.addPart( part );
 }
 
 Expected<TriMesh> MarchingCubesByParts::finalize()

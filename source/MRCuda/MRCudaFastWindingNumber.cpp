@@ -360,15 +360,10 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
 }
 
 template <typename Part>
-Expected<void> FastWindingNumber::calcDistancesByParts_( const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb,
+static Expected<void> calcDistancesByParts( const FastWindingNumberData& data, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb,
     std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
     std::function<Expected<void> ( Part& part, const Vector3i& dims, int zOffset )> addPart )
 {
-    MR_TIMER;
-
-    if ( auto maybe = prepareData_( subprogress( cb, 0.0, 0.5f ) ); !maybe )
-        return unexpected( std::move( maybe.error() ) );
-
     const auto cudaGridToMeshXf = fromXf( gridToMeshXf );
 
     const auto layerSize = (size_t)dims.x * dims.y;
@@ -399,7 +394,7 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Vector3i& dims, c
             signedDistance(
                 int3 { dims.x, dims.y, dims.z },
                 cudaGridToMeshXf,
-                data_->toData(),
+                data,
                 cudaResult.data(),
                 chunk.size,
                 chunk.offset,
@@ -434,7 +429,9 @@ Expected<void> FastWindingNumber::calcDistancesByParts_( const Vector3i& dims, c
 
 Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb )
 {
-    return calcDistancesByParts_<VoxelScalars>( dims, gridToMeshXf, options, layerOverlap, cb,
+    MR_TIMER;
+    RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
+    return calcDistancesByParts<VoxelScalars>( data_->toData(), dims, gridToMeshXf, options, layerOverlap, cb,
         [] ( VoxelScalars& data, const DynamicArrayF& volume, const Vector3i& partDims ) -> Expected<void>
         {
             data.resize( size_t( partDims.x ) * partDims.y * partDims.z );
@@ -446,8 +443,10 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
 
 Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )
 {
+    MR_TIMER;
+    RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     VolumePacker packer;
-    return calcDistancesByParts_<IsoVolumePart>( dims, gridToMeshXf, options, 1, cb,
+    return calcDistancesByParts<IsoVolumePart>( data_->toData(), dims, gridToMeshXf, options, 1, cb,
         [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims ) { return packer.pack( part, volume, partDims, voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); } );
 }

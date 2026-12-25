@@ -111,8 +111,8 @@ public:
 class MRMESH_CLASS IFastWindingNumberByIsoParts : public IFastWindingNumberByParts
 {
 public:
-    /// same as \ref calcFromGridWithDistancesByParts with the blocks reduced with given iso-value
-    /// \param voxelSize only passed in the blocks
+    /// same as \ref calcFromGridWithDistancesByParts with layerOverlap = 1, but every part is reduced for Marching Cubes with given iso-value
+    /// \param voxelSize is only copied in every part, the computations use gridToMeshXf
     virtual Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims,
         const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
 };

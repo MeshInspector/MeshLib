@@ -70,6 +70,7 @@ Vector<int> findNextDirections( const MeshTopology& topologyA, const MeshTopolog
 
     Vector<int> next( segments.size(), -1 );
     std::atomic<bool> consistent{ true };
+    // faster than ParallelHashMap, where every task has to hash all pairs of triangles to find its own
     constexpr unsigned NumBuckets = 16;
     ParallelFor( 0u, NumBuckets, [&] ( unsigned ib )
     {

@@ -208,8 +208,11 @@ TEST( MRMesh, MarchingCubesIsoParts )
     // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
     const Vector3i dims{ 35, 30, 25 };
     constexpr int partLayers = 9;
-    const MarchingCubesParams params{ .iso = iso };
-    MarchingCubesByParts mesher( dims, params ), isoMesher( dims, params );
+    constexpr int layersPerBlock = 5; // the second and the third part start inside a block
+    AffineXf3f gridToMeshXf, isoGridToMeshXf;
+    const Vector3f origin( 1, 2, 3 );
+    MarchingCubesByParts mesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &gridToMeshXf }, layersPerBlock );
+    MarchingCubesByParts isoMesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &isoGridToMeshXf }, layersPerBlock );
     while ( mesher.nextZ() + 1 < dims.z )
     {
         SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
@@ -227,6 +230,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
     const auto mesh = mesher.finalize();
     const auto isoMesh = isoMesher.finalize();
     ASSERT_TRUE( mesh.has_value() && isoMesh.has_value() );
+    EXPECT_EQ( gridToMeshXf, isoGridToMeshXf );
     EXPECT_GT( mesh->tris.size(), 0 );
     EXPECT_EQ( mesh->tris, isoMesh->tris );
     ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );

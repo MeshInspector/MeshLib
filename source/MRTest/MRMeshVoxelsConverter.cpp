@@ -3,6 +3,7 @@
 #include "MRVoxels/MRBoolean.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
 #include "MRVoxels/MROffset.h"
+#include "MRVoxels/MRPolylineToVoxels.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
 #include "MRVoxels/MRVoxelsVolume.h"
@@ -14,6 +15,7 @@
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRPolyline.h"
 #include <gtest/gtest.h>
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
@@ -123,6 +125,23 @@ TEST( MRMesh, MakeInsideMeshVolumeRules )
         EXPECT_EQ( probe( shell, { 0.05f, 0.05f, 0.05f } ), B( { false, !flipInner, true } ) ); // in the cavity
         EXPECT_EQ( probe( shell, { 1.45f, 0.05f, 0.05f } ), B( { true, true, true } ) ); // in the wall
     }
+}
+
+// the returned function must stay valid after polylineToFunctionVolume has returned
+TEST( MRMesh, PolylineToFunctionVolume )
+{
+    const Polyline3 polyline( Contour3f{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0.5f } } );
+    PolylineToVolumeParams params;
+    params.vol.origin = Vector3f::diagonal( -0.5f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.2f );
+    params.vol.dimensions = Vector3i::diagonal( 10 );
+    const auto simple = polylineToSimpleVolume( polyline, params );
+    ASSERT_TRUE( simple.has_value() );
+    const auto func = polylineToFunctionVolume( polyline, params );
+    ASSERT_TRUE( func.has_value() );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        EXPECT_EQ( func->data( indexer.toPos( i ) ), simple->data[i] );
 }
 
 TEST( MRMesh, MeshToDistanceVolumeOddCrossings )

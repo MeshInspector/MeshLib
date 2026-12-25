@@ -361,9 +361,9 @@ emcmake cmake -S . -B build -DCMAKE_FIND_ROOT_PATH=path_to_install
 ```sh
 cd ~/MeshLib
 ```
- - Clone the third-party submodules:
+ - Clone the `thirdparty/imgui` submodule, the only one the build needs:
 ```sh
-git submodule update --init
+git submodule update --init thirdparty/imgui
 ```
  - Run the script to build [Third-Party Dependencies](\ref ThirdParty). When prompted, select **Emscripten** as the build target:
   - `y` - Emscripten, multi-threaded
@@ -371,9 +371,9 @@ git submodule update --init
   - `l` - Emscripten, multi-threaded 64-bit (wasm64)
   - any other key, or no keypress within 5 seconds - native, non-Emscripten build
 ```sh
-./scripts/build_thirdparty.sh
+./scripts/build_cpm_thirdparty.sh
 ```
- - Build the MeshLib source code. Make sure to select the same Emscripten option you used in the `build_thirdparty.sh` script:
+ - Build the MeshLib source code. Make sure to select the same Emscripten option you used in the `build_cpm_thirdparty.sh` script:
 ```sh
 ./scripts/build_source.sh
 ```
@@ -384,7 +384,7 @@ git submodule update --init
 > export MR_EMSCRIPTEN=ON               # same as 'y': multi-threaded
 > #export MR_EMSCRIPTEN_SINGLETHREAD=1  # ...plus this for 's': single-threaded
 > #export MR_EMSCRIPTEN_WASM64=1        # ...plus this for 'l': multi-threaded 64-bit
-> ./scripts/build_thirdparty.sh
+> ./scripts/build_cpm_thirdparty.sh
 > ./scripts/build_source.sh
 > ```
 
@@ -469,7 +469,7 @@ Failures most often hit while following the steps above, with the message each o
 | Windows, from source | `thirdparty\install.bat` finishes, but the Visual Studio solution stops with `fatal error C1083: Cannot open include file` on a third-party header. Hits **Visual Studio 2019 and 2022** builds, i.e. the ones step 4 of [Installing the local build](\ref CppSetupWindowsLocalBuild) has set `VCPKG_DEFAULT_TRIPLET` for. | The solution and vcpkg disagree on the triplet. `source/common.props` takes `VcpkgTriplet` from `VCPKG_DEFAULT_TRIPLET` and reads `<vcpkg>\installed\$(VcpkgTriplet)`, so this needs the variable to have reached `install.bat` but not the build: set with `set` in the one terminal that ran the script, or set after Visual Studio was started, so the build fell back to the `x64-windows-meshlib` default while the packages are in `installed\x64-windows-vs2019-meshlib`. A stale `CustomMRProps.props` above `source\` naming a third triplet does the same. Rerunning the script cannot help. | Name the triplet vcpkg actually installed — check which folder exists under `<vcpkg>\installed\` — and do not edit `common.props`. For the IDE, `setx VCPKG_DEFAULT_TRIPLET x64-windows-vs2022-meshlib` and restart Visual Studio; from the command line, `msbuild -m source\MeshLib.sln -p:Configuration=Release -p:VcpkgTriplet=x64-windows-vs2022-meshlib`, which overrides the environment. Both are step 5 of the same list. |
 | Linux, macOS, WASM (consuming an installed MeshLib) | `MRMeshFwd.h:70:10: fatal error: parallel_hashmap/phmap_fwd_decl.h: No such file or directory` | MeshLib's public headers include third-party headers, and `${MESHLIB_THIRDPARTY_INCLUDE_DIR}` is missing from your target's include directories. | Add it next to `${MESHLIB_INCLUDE_DIR}`: `target_include_directories(${TARGET} PUBLIC ${MESHLIB_INCLUDE_DIR} ${MESHLIB_THIRDPARTY_INCLUDE_DIR})`. See \ref MeshLibCmakeSetupGuide and [examples/cpp-examples/CMakeLists.txt](https://github.com/MeshInspector/MeshLib/blob/master/examples/cpp-examples/CMakeLists.txt). |
 | Linux, macOS (consuming an installed MeshLib) | CMake configuration stops with `Target "..." links to: MeshLib::MeshLibC2 but the target was not found`, suggesting a typo. | `meshlib-config.cmake` defines the C API target only when the project has the C language enabled. | Add `C` to the languages of your `project()` call. |
-| WASM | `build_thirdparty.sh` or `build_source.sh` silently produces a native build although Emscripten was selected. | The prompt is a `read -t 5`: with no keypress within five seconds it falls back to `OFF`. Each script asks separately, so the two can disagree. | Skip the prompt entirely — `export MR_EMSCRIPTEN=ON` once, before running **both** scripts. Each script prints its resolved mode (`Emscripten ON …`); check that line before waiting on a long build. |
+| WASM | `build_cpm_thirdparty.sh` or `build_source.sh` silently produces a native build although Emscripten was selected. | The prompt is a `read -t 5`: with no keypress within five seconds it falls back to `OFF`. Each script asks separately, so the two can disagree. | Skip the prompt entirely — `export MR_EMSCRIPTEN=ON` once, before running **both** scripts. Each script prints its resolved mode (`Emscripten ON …`); check that line before waiting on a long build. |
 | WASM, runtime | `SharedArrayBuffer is not defined` in the browser console. | The page is served without the cross-origin isolation headers that the multithreaded build needs for shared memory. | Serve with `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Opener-Policy: same-origin` — see [Running the WebAssembly Build](\ref CppSetupWASMRun). |
 | Any, runtime | `glfw_error_callback: X11: The DISPLAY environment variable is missing`, then `glfwInit failed`. | `MeshViewer` was started without a graphical session. Expected over plain SSH or on a headless server — not a broken installation. Its exit status is not a dependable success signal (`1` on the Ubuntu package, reported as `0` on other builds), so do not gate an automated check on it. | Open a desktop session, or run under a virtual display the way MeshLib CI does: `xvfb-run -a MeshViewer -hidden -noEventLoop -unloadPluginsAtEnd`. To check an installation without a display, use [Verify your setup](\ref CppSetupVerify) instead. |
 | Windows, runtime | `MeshViewer.exe` logs `icons path …\app\Release\resource\logos\X1 is not directory` (and `X3`). | Benign: those logo directories are not part of the release archive. The viewer still starts, creates its window and renders. | Nothing to fix — this is not an installation problem. |
@@ -477,6 +477,6 @@ Failures most often hit while following the steps above, with the message each o
 ### Where the logs are
 
  - **Runtime.** `MeshViewer` writes a log per run to `<system temp>/MeshLib/Logs/MRLog_<YYYY-MM-DD_HH-MM-SS>_<pid>.txt` — `/tmp/MeshLib/Logs/` on Linux, `%%TEMP%\MeshLib\Logs\` on Windows, `$TMPDIR/MeshLib/Logs/` on macOS. The exact path is printed on startup as a `Log file: …` line, which is the reliable way to find it. Logs older than 24 hours are deleted at startup, so collect the file before the next run.
- - **Third-party build.** `scripts/build_cpm_thirdparty.sh` (Linux, macOS) writes no log file, so its errors are only in the console output. `scripts/build_thirdparty.sh` (WebAssembly) writes `install_thirdparty_<dd-mm-YYYY_HH:MM:SS>.log` in the current directory and announces it on its second line of output (`You could find output in …`). The console shows only a fraction of the output; the failing compiler invocation is in that file.
+ - **Third-party build.** `scripts/build_cpm_thirdparty.sh` writes no log file, so its errors are only in the console output.
 
 Anything not listed here: please open an issue at [MeshLib Issues](https://github.com/MeshInspector/MeshLib/issues), attaching the relevant log above.

@@ -1457,4 +1457,55 @@ TEST( MRMesh, BooleanNoZeroLengthEdges )
     }
 }
 
+// if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty
+TEST( MRMesh, BooleanNoEmptyCutLoops )
+{
+    const auto a = makeCube();
+    int numLoops = 0;
+    for ( int code = 0; code < 125; ++code )
+    {
+        auto b = makeCube();
+        b.transform( AffineXf3f::translation( 0.5f * Vector3f( float( code % 5 - 2 ), float( code / 5 % 5 - 2 ), float( code / 25 - 2 ) ) ) );
+        for ( auto op : { BooleanOperation::Union, BooleanOperation::Intersection, BooleanOperation::DifferenceAB } )
+        {
+            std::vector<EdgeLoop> cut;
+            const auto res = boolean( a, b, op, { .outCutEdges = &cut } );
+            EXPECT_TRUE( res.valid() ) << res.errorString;
+            for ( const auto& loop : cut )
+            {
+                EXPECT_FALSE( loop.empty() );
+            }
+            numLoops += int( cut.size() );
+        }
+    }
+    EXPECT_GT( numLoops, 0 );
+}
+
+// chains of boxes cut a sphere through its poles; one chain is no stable test, so the passed chains are counted
+TEST( MRMesh, BooleanChainThroughPole )
+{
+    int numPassed[2] = {}; // without and with the collapse of zero-length edges
+    for ( bool collapse : { false, true } )
+    {
+        for ( float width : { 0.1f, 0.15f, 0.25f, 0.5f, 2.f } )
+        {
+            for ( float angle0 : { 0.f, 0.06f, 0.1f, 0.2f } )
+            {
+                auto mesh = makeUVSphere( 1, 32, 32 );
+                bool passed = true;
+                for ( int i = 0; passed && i < 8; ++i )
+                {
+                    auto box = makeCube( Vector3f( 2, width, 3 ), Vector3f( 0, 0, -1.5f ) );
+                    box.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), angle0 + float( i ) ) ) );
+                    auto res = boolean( mesh, box, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = collapse } );
+                    passed = res.valid();
+                    mesh = std::move( res.mesh );
+                }
+                numPassed[collapse] += passed;
+            }
+        }
+    }
+    EXPECT_GT( numPassed[1], numPassed[0] );
+}
+
 } //namespace MR

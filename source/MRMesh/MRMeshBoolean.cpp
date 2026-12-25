@@ -244,6 +244,7 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
             e = mapEdge( e );
         std::erase( loop, EdgeId{} );
     }
+    std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
 }
 
 bool isOneThread()

@@ -112,7 +112,9 @@ struct BooleanParameters
     /// Optional precut output of meshB, if present - does not perform boolean and just return them
     BooleanPreCutResult* outPreCutB = nullptr;
     
-    /// Optional output cut edges of booleaned meshes 
+    /// Optional output cut edges of booleaned meshes;
+    /// if collapseZeroLengthEdges is set, then a loop can pass one edge there and back after the collapse,
+    /// and the loops with all edges of zero length are not returned
     std::vector<EdgeLoop>* outCutEdges = nullptr;
     
     /// By default produce valid operation on disconnected components

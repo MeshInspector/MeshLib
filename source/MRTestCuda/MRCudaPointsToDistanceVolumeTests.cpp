@@ -4,6 +4,8 @@
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRTriMesh.h>
+#include <MRVoxels/MRMarchingCubes.h>
 #include <MRVoxels/MRPointsToDistanceVolume.h>
 
 #include <gtest/gtest.h>
@@ -59,6 +61,21 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
     ASSERT_GT( numValid, cpu.size() / 100 );
     ASSERT_LE( numMismatched, numValid / 1000 );
     ASSERT_LE( numDifferent, numValid / 1000 );
+
+    // the parts reduced on GPU must give the same mesh as the parts with all values
+    const MarchingCubesParams mcParams{ .origin = params.origin, .lessInside = true };
+    MarchingCubesByParts mesher( params.dimensions, mcParams ), isoMesher( params.dimensions, mcParams );
+    Cuda::ComputePointsToDistanceVolume compute;
+    ASSERT_TRUE( compute.computeByParts( cloud, params, [&] ( const SimpleVolumeMinMax& part, int ) { return mesher.addPart( part ); }, 1 ) );
+    ASSERT_TRUE( compute.computeByIsoParts( cloud, params, mcParams.iso, [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part, params.voxelSize ); } ) );
+    const auto mesh = mesher.finalize();
+    const auto isoMesh = isoMesher.finalize();
+    ASSERT_TRUE( mesh && isoMesh );
+    EXPECT_GT( mesh->tris.size(), 0 );
+    EXPECT_TRUE( mesh->tris == isoMesh->tris );
+    ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+    for ( auto v = 0_v; v < mesh->points.size(); ++v )
+        EXPECT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
 }
 
 } // namespace

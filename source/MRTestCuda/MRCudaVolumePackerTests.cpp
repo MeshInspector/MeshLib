@@ -9,11 +9,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <random>
 
 using namespace MR;
 
-// the parts packed on GPU must give exactly the same mesh as the original parts
+// the parts packed on GPU must give the same mesh as the original parts
 TEST( MRCuda, VolumePacker )
 {
     const Vector3i dims{ 130, 110, 103 };
@@ -60,6 +61,10 @@ TEST( MRCuda, VolumePacker )
     ASSERT_TRUE( mesh && isoMesh );
     EXPECT_GT( mesh->tris.size(), 0 );
     EXPECT_TRUE( mesh->tris == isoMesh->tris );
-    EXPECT_TRUE( mesh->points == isoMesh->points );
+    ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+    float maxDist = 0; // compilers can round the points of the two paths differently on ARM
+    for ( auto v = 0_v; v < mesh->points.size(); ++v )
+        maxDist = std::max( maxDist, distance( mesh->points[v], isoMesh->points[v] ) );
+    EXPECT_LT( maxDist, 1e-4f );
 }
 #endif

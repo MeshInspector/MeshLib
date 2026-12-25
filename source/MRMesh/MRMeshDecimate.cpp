@@ -101,6 +101,9 @@ private:
     const float maxCollapsibleEdgeLenSq_;
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
+    /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good,
+    /// so the forms are not computed for the whole mesh and are considered zero
+    const bool useVertForms_;
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
     UndirectedEdgeBitSet regionEdges_;
@@ -125,6 +128,8 @@ private:
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
     void updateQueue_();
+    /// the current quadratic form of given vertex
+    QuadraticForm3f vertForm_( VertId v ) const { return useVertForms_ ? (*pVertForms_)[v] : QuadraticForm3f{}; }
     /// returns false if the edge is not flippable, or if in a parallel part its flip would connect a vertex from bdVerts, which can be shared with another part;
     /// bdVerts also has the vertices fixed for other reasons (holes, region boundary, settings.bdVerts): the flips towards them are race-free,
     /// but they are postponed till the final pass as well, and never happen if decimateBetweenParts = false
@@ -226,7 +231,8 @@ void MeshDecimator::prefetchNextTops_( const CacheLinePriorityQueue<QueueElement
         topology.prefetchEdge( topology.prev( e ).undirected() );
         const auto v = topology.org( e );
         MR_PREFETCH( &mesh_.points[v] );
-        MR_PREFETCH( &(*pVertForms_)[v] );
+        if ( useVertForms_ )
+            MR_PREFETCH( &(*pVertForms_)[v] );
         // the collapse of the edge deletes one of these vertices and both faces, and changes the ring of the other vertex
         if ( v )
             topology.prefetchVert( v );
@@ -295,6 +301,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
+    , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse || settings.maxError < FLT_MAX
+        || settings.strategy != DecimateStrategy::ShortestEdgeFirst || settings.maxCollapsibleEdgeLen != 0 )
     , initialEdges_( initialEdges )
     , minOutdatedPercent_( minOutdatedPercent )
     , parallelPart_( parallelPart )
@@ -396,7 +404,7 @@ bool MeshDecimator::initialize_()
     else
         pVertForms_ = &myVertForms_;
 
-    if ( pVertForms_->empty() )
+    if ( useVertForms_ && pVertForms_->empty() )
         *pVertForms_ = computeFormsAtVertices( MeshPart{ mesh_, settings_.region }, settings_.stabilizer, settings_.angleWeightedDistToPlane, settings_.notFlippable );
 
     if ( settings_.progressCallback && !settings_.progressCallback( 0.1f ) )
@@ -630,7 +638,8 @@ void MeshDecimator::updateQueue_()
             for ( VertId v : { topology.org( e ), topology.dest( e ) } )
             {
                 MR_PREFETCH( &mesh_.points[v] );
-                MR_PREFETCH( &(*pVertForms_)[v] );
+                if ( useVertForms_ )
+                    MR_PREFETCH( &(*pVertForms_)[v] );
             }
         }
         auto & qe = vec[keep + i];
@@ -677,8 +686,8 @@ QuadraticForm3f MeshDecimator::collapseForm_( UndirectedEdgeId ue, const Vector3
     const auto d = mesh_.topology.dest( e );
     const auto po = mesh_.points[o];
     const auto pd = mesh_.points[d];
-    const auto vo = (*pVertForms_)[o];
-    const auto vd = (*pVertForms_)[d];
+    const auto vo = vertForm_( o );
+    const auto vd = vertForm_( d );
     return sumAt( vo, po, vd, pd, collapsePos );
 }
 
@@ -690,8 +699,8 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
     const auto d = mesh_.topology.dest( e );
     const auto po = mesh_.points[o];
     const auto pd = mesh_.points[d];
-    const auto vo = (*pVertForms_)[o];
-    const auto vd = (*pVertForms_)[d];
+    const auto vo = vertForm_( o );
+    const auto vd = vertForm_( d );
 
     bool found = false;
     float resC = 0;
@@ -1130,7 +1139,8 @@ VertId MeshDecimator::forceCollapse_( EdgeId edgeToCollapse, const Vector3f & co
     if ( vo )
     {
         // must be done before computeQueueElement_ in addInQueueIfMissing_
-        (*pVertForms_)[vo] = collapseForm;
+        if ( useVertForms_ )
+            (*pVertForms_)[vo] = collapseForm;
 
         // update edges around remaining vertex
         for ( EdgeId e : orgRing( mesh_.topology, vo ) )
@@ -1180,10 +1190,9 @@ void MeshDecimator::removeTetrahedron_( EdgeId e )
         return;
 
     // the error of collapsing all four vertices in one point, and the longest of the collapsing edges, which maxCollapsibleEdgeLen limits
-    const auto & fm = *pVertForms_;
     const auto & pts = mesh_.points;
-    const auto [q01, p01] = sum( fm[vs[0]], pts[vs[0]], fm[vs[1]], pts[vs[1]] );
-    const auto [q23, p23] = sum( fm[vs[2]], pts[vs[2]], fm[vs[3]], pts[vs[3]] );
+    const auto [q01, p01] = sum( vertForm_( vs[0] ), pts[vs[0]], vertForm_( vs[1] ), pts[vs[1]] );
+    const auto [q23, p23] = sum( vertForm_( vs[2] ), pts[vs[2]], vertForm_( vs[3] ), pts[vs[3]] );
     auto [q, pos] = sum( q01, p01, q23, p23 );
     const auto pos0 = pos;
     float maxLenSq = 0;
@@ -1427,7 +1436,7 @@ DecimateResult MeshDecimator::run()
                 {
                     auto vo = mesh_.topology.org( en );
                     collapsePos = mesh_.points[vo];
-                    collapseForm = (*pVertForms_)[vo];
+                    collapseForm = vertForm_( vo );
                     canCollapseRes = CanCollapseRes{ en };
                     ue = en;
                 }
@@ -1435,7 +1444,7 @@ DecimateResult MeshDecimator::run()
                 {
                     auto vo = mesh_.topology.org( ep );
                     collapsePos = mesh_.points[vo];
-                    collapseForm = (*pVertForms_)[vo];
+                    collapseForm = vertForm_( vo );
                     canCollapseRes = CanCollapseRes{ ep };
                     ue = ep;
                 }

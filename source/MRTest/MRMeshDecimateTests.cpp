@@ -951,4 +951,41 @@ TEST( MRMesh, MeshDecimatePlaneNoStabilizer )
         EXPECT_EQ( mesh.points[v].z, 0 );
 }
 
+// if only zero-length edges can be collapsed, then the decimation does not compute quadratic forms, and the result is the same as with them
+TEST( MRMesh, MeshDecimateZeroLengthEdges )
+{
+    auto mesh = makeUVSphere( 1, 32, 32 );
+    int numZeroEdges = 0;
+    for ( auto ue : undirectedEdges( mesh.topology ) )
+    {
+        if ( ue % 7 == 0 )
+        {
+            mesh.points[mesh.topology.dest( ue )] = mesh.orgPnt( ue );
+        }
+    }
+    for ( auto ue : undirectedEdges( mesh.topology ) )
+        numZeroEdges += mesh.orgPnt( ue ) == mesh.destPnt( ue );
+    EXPECT_GT( numZeroEdges, 100 );
+
+    DecimateSettings settings
+    {
+        .strategy = DecimateStrategy::ShortestEdgeFirst,
+        .maxCollapsibleEdgeLen = 0,
+        .maxTriangleAspectRatio = FLT_MAX,
+        .preventNormalFlips = false,
+        .optimizeVertexPos = false
+    };
+    auto mesh1 = mesh;
+    const auto res = decimateMesh( mesh, settings );
+    EXPECT_GT( res.vertsDeleted, 100 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+
+    auto forms = computeFormsAtVertices( mesh1, settings.stabilizer, settings.angleWeightedDistToPlane );
+    settings.vertForms = &forms;
+    const auto res1 = decimateMesh( mesh1, settings );
+    EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
+    EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
+    EXPECT_EQ( mesh, mesh1 );
+}
+
 } //namespace MR

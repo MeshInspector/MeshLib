@@ -986,8 +986,18 @@ auto MeshDecimator::canCollapse_( EdgeId edgeToCollapse, const Vector3f & collap
     std::sort( originNeis_.begin(), originNeis_.end() );
 
     EdgeId dBdEdge; // a boundary edge !right(e) incident to dest( edgeToCollapse )
+    int numDestEdges = 0;
     for ( EdgeId e : orgRing0( topology, edgeToCollapse.sym() ) )
     {
+        // vd has high degree, and the edges around it can fail here after every collapse nearby:
+        // look for a common neighbour of vo and vd around the few neighbours of vo, which is faster than around vd
+        if ( ++numDestEdges == 32 && originNeis_.size() < 32 )
+        {
+            for ( auto n : originNeis_ )
+                for ( EdgeId ne : orgRing( topology, n ) )
+                    if ( topology.dest( ne ) == vd )
+                        return { .status =  CollapseStatus::MultipleEdge };
+        }
         const auto eDest = topology.dest( e );
         assert ( eDest != vo );
         if ( std::binary_search( originNeis_.begin(), originNeis_.end(), eDest ) )

@@ -19,6 +19,9 @@
 #include "MRPch/MRTBB.h"
 #include <openvdb/version.h>
 
+#include <cfloat>
+#include <climits>
+#include <cmath>
 #include <sstream>
 
 namespace MR
@@ -205,6 +208,74 @@ TEST( MRMesh, SignedDistanceLimits )
             EXPECT_EQ( numValid > 0, signMode != SignDetectionMode::Unsigned || maxDist > 0 );
         }
     }
+}
+
+// skipping of voxels in large blocks must not change the distances
+TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
+{
+    // two overlapping spheres, not united
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    const auto firstSphere = mesh.topology.getValidFaces();
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    // the volume is much longer than the mesh to have large blocks both too close and too far
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.55f, -1.5f );
+    params.vol.voxelSize = Vector3f( 0.14f, 0.16f, 0.18f );
+    params.vol.dimensions = Vector3i( 66, 20, 18 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( const auto& mp : { MeshPart( mesh ), MeshPart( mesh, &firstSphere ) } )
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        if ( mp.region && signMode == SignDetectionMode::HoleWindingRule )
+            continue; // regions are not supported
+        params.dist = {};
+        params.dist.signMode = signMode;
+        const auto allFunc = meshToDistanceFunctionVolume( mp, params );
+        const auto all = functionVolumeToSimpleVolume( allFunc );
+        ASSERT_TRUE( all.has_value() );
+        for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, 0.3f ), std::pair( 4.0f, FLT_MAX ) } )
+        {
+            if ( signMode == SignDetectionMode::Unsigned && maxDist < 0 )
+                continue;
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
+            const auto isSame = [minDist, maxDist] ( float d, float limited )
+            {
+                return d >= minDist && d <= maxDist ? limited == d : std::isnan( limited );
+            };
+            const auto func = meshToDistanceFunctionVolume( mp, params );
+            const auto vol = functionVolumeToSimpleVolume( func );
+            ASSERT_TRUE( vol.has_value() );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                if ( !isSame( all->data[i], vol->data[i] ) )
+                    ++numDiff;
+                if ( !std::isnan( vol->data[i] ) )
+                    ++numValid;
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_GT( numValid, 100 );
+            EXPECT_LT( numValid, (int)indexer.size() / 2 );
+
+            // the signs in OddCrossings mode are known only inside the volume
+            if ( signMode != SignDetectionMode::OddCrossings )
+            {
+                for ( const auto& pos : { Vector3i( -50, 10, 9 ), Vector3i( 12, 60, 9 ), Vector3i( 12, 10, -40 ), Vector3i( 100, 10, 9 ) } )
+                    EXPECT_TRUE( isSame( allFunc.data( pos ), func.data( pos ) ) );
+            }
+        }
+    }
+
+    // mcOffsetMesh passes such dimensions for an empty mesh
+    params.vol.dimensions = Vector3i::diagonal( -INT_MAX );
+    params.dist = {};
+    params.dist.minDist = -0.1f;
+    params.dist.maxDist = 0.1f;
+    EXPECT_NO_THROW( meshToDistanceFunctionVolume( Mesh{}, params ) );
 }
 
 // ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface

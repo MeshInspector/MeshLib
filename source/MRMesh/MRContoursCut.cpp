@@ -1538,14 +1538,15 @@ struct FaceCrossingsBuffers
     }
 };
 
-// finds the intersections of the contours of a mesh with itself whose points are not the exact ones, as the predicates have them, rounded
-// to the integer grid and then to float: mesh vertices, and intersections of an edge in the plane of the triangle, where the perturbation
-// of the predicates chooses the exact point on the edge, and the contours can have another one (see findTriangleSegmentIntersectionPreciseInt)
-BitSet findNotRoundedIntersections( const OneMeshContours& contours, const SortIntersectionsData& sortData )
+// finds the intersections whose float point is not the rounded exact one: mesh vertices, and edges in the plane of the triangle,
+// where the perturbation of the predicates chooses the exact point
+BitSet findMisplacedIntersections( const OneMeshContours& contours, const SortIntersectionsData& sortData )
 {
     MR_TIMER;
+    assert( !sortData.rigidB2A || contours.intersections.empty() );
     BitSet res( contours.intersections.size() );
     const auto& topology = sortData.otherMesh.topology;
+    // preciseOtherVert would be slower here
     auto pointOf = [&] ( VertId v ) { return Vector3i64( sortData.converter( sortData.otherMesh.points[v] ) ); };
     forContourPieces( contours.offsets, [&] ( int c, int k0, int k1 )
     {
@@ -1562,17 +1563,16 @@ BitSet findNotRoundedIntersections( const OneMeshContours& contours, const SortI
     return res;
 }
 
-// whether the segments of one face surely do not cross, because every two of them without a common end have boxes apart: rounding the exact
-// points keeps their order along every axis, so the exact segments are apart too; the predicates would not fail on them either, as they fail only
-// on points that coincide; false if the point of an end is not a rounded one (see findNotRoundedIntersections)
+// whether the boxes prove that the segments of one face do not cross: rounding keeps the order of the exact points along every axis, so segments
+// with boxes apart are apart exactly, and the predicates do not fail on them, as on valid contours they fail only on points that coincide
 bool areSegmentsApart( FaceCrossingsBuffers& buf, const MeshTopology& topology, const OneMeshContours& contours, const PreCutResult& preRes,
-    const BitSet& notRounded, std::span<const FaceSegment> segs )
+    const BitSet& misplaced, std::span<const FaceSegment> segs )
 {
     buf.boxes.clear();
     for ( const auto& s : segs )
     {
         const int k = contours.offsets[s.c] + s.i;
-        if ( notRounded.test( k ) || notRounded.test( k + 1 ) )
+        if ( misplaced.test( k ) || misplaced.test( k + 1 ) )
             return false;
         const auto e = preRes.paths[s.c][s.i];
         const TwoVertIds ends{ topology.org( e ), topology.dest( e ) };
@@ -1661,10 +1661,9 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
-    // in a cut of a mesh along its self-intersections (the ids are not shifted then), the boxes of the segments clear most faces
-    // much faster than the exact predicates
+    // in a cut of a mesh along its self-intersections, the boxes clear most faces much faster than the exact predicates
     const bool byBoxes = sortData && sortData->meshAVertsNum == 0;
-    const auto notRounded = byBoxes ? findNotRoundedIntersections( contours, *sortData ) : BitSet{};
+    const auto misplaced = byBoxes ? findMisplacedIntersections( contours, *sortData ) : BitSet{};
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1676,7 +1675,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         if ( faceSegs.size() < 2 )
             return;
         if ( byBoxes && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs
-            && areSegmentsApart( buf, mesh.topology, contours, preRes, notRounded, faceSegs ) )
+            && areSegmentsApart( buf, mesh.topology, contours, preRes, misplaced, faceSegs ) )
             return;
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers
         if ( tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); } ) )

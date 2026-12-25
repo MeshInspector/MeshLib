@@ -26,7 +26,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Get the ABI policy exclusively from the installation.
-set(probe ../../test_msvc_iterator_abi.cpp)
+set(probe ../probe.cpp)
 foreach(order header_first stl_first)
   add_library(${order} OBJECT ${probe})
   target_link_libraries(${order} PRIVATE MeshLib::MRMesh)

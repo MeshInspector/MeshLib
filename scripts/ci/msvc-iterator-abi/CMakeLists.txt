@@ -11,7 +11,7 @@ add_subdirectory("${MESHLIB_SOURCE_DIR}" meshlib EXCLUDE_FROM_ALL)
 
 foreach(order header_first stl_first)
   set(target "meshlib_abi_${order}")
-  add_library(${target} OBJECT ../test_msvc_iterator_abi.cpp)
+  add_library(${target} OBJECT probe.cpp)
   target_compile_features(${target} PRIVATE cxx_std_20)
   target_include_directories(${target} PRIVATE "${MESHLIB_SOURCE_DIR}/source")
   target_link_libraries(${target} PRIVATE MRMesh)

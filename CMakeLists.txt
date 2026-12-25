@@ -47,10 +47,22 @@ IF(${CMAKE_GENERATOR} MATCHES "^Visual Studio")
   endforeach()
 ENDIF()
 
-option(MESHLIB_PYTHON_SUPPORT "Python support" ON)
+# Multi-config builds share these options. Debug can use a different CRT from vcpkg's Release Python.
+set(_meshlib_python_default ON)
+IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL)
+  IF(MESHLIB_PYTHON_SUPPORT OR MESHLIB_BUILD_PYTHON_MODULES)
+    message(FATAL_ERROR "The standard MSVC iterator ABI requires MESHLIB_PYTHON_SUPPORT=OFF and MESHLIB_BUILD_PYTHON_MODULES=OFF in all configurations.")
+  ENDIF()
+  IF(NOT DEFINED MESHLIB_PYTHON_SUPPORT OR NOT DEFINED MESHLIB_BUILD_PYTHON_MODULES)
+    message(WARNING "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON disables Python by default in all configurations, including Release.")
+  ENDIF()
+  set(_meshlib_python_default OFF)
+ENDIF()
+
+option(MESHLIB_PYTHON_SUPPORT "Python support" ${_meshlib_python_default})
 option(MESHLIB_BUILD_MRVIEWER "Build MRViewer library" ON)
 option(MESHLIB_BUILD_MESHVIEWER "Build MeshViewer application" ON)
-option(MESHLIB_BUILD_PYTHON_MODULES "Build Python modules" ON)
+option(MESHLIB_BUILD_PYTHON_MODULES "Build Python modules" ${_meshlib_python_default})
 option(MESHLIB_BUILD_MESHCONV "Build meshconv utility" ON)
 option(MESHLIB_BUILD_SYMBOLMESH "Build symbol-to-mesh library" ON)
 option(MESHLIB_BUILD_VOXELS "Build voxels library" ON)
@@ -59,13 +71,6 @@ option(MESHLIB_BUILD_MCP "Enable MCP server" ON)
 option(MESHLIB_BUILD_GENERATED_C_BINDINGS "Build C bindings (assuming they are already generated)" OFF)
 option(MESHLIB_BUILD_WASM_MODULE "Build the headless WebAssembly module" OFF)
 option(MESHLIB_BUILD_JS_BINDINGS "Build the wasm module of the generated JS bindings (Emscripten only, needs the C and JS bindings already generated)" OFF)
-
-# The opt-in is supported with Python disabled in every configuration. Debug
-# can use a different CRT from vcpkg's Release Python, and multi-config
-# generators configure Debug and Release together.
-IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL AND (MESHLIB_PYTHON_SUPPORT OR MESHLIB_BUILD_PYTHON_MODULES))
-  message(FATAL_ERROR "MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON requires MESHLIB_PYTHON_SUPPORT=OFF and MESHLIB_BUILD_PYTHON_MODULES=OFF for all configurations.")
-ENDIF()
 
 option(MESHLIB_BUILD_MRCUDA "Build MRCuda library" ON)
 option(MESHLIB_EXPERIMENTAL_HIP "(experimental) Use HIP toolkit for MRCuda library" OFF)

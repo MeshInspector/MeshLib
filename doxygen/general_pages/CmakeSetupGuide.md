@@ -180,8 +180,13 @@ The triplet must be the one the dependencies were actually installed with. `x64-
 When building MeshLib with CMake, opt in with `-DMESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON`.
 Install the dependencies for a matching standard triplet, for example `x64-windows`, and pass
 `-DVCPKG_TARGET_TRIPLET=x64-windows`. Do not reuse dependencies installed for an iterator level
-forced by a MeshLib triplet. This opt-in requires Python to be disabled for all configurations,
-including Release: `-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF`.
+forced by a MeshLib triplet.
+
+With this option enabled, CMake defaults both Python options to OFF and warns when it applies
+the defaults. This applies to all configurations, including Release, because multi-config
+generators share the options and Debug can use a different CRT from vcpkg's Release Python.
+If either option is already ON in the CMake cache, configure with
+`-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF` or use a clean build directory.
 
 Build and consume the same configuration and CRT: Debug uses iterator level 2, while Release
 uses level 0. No iterator macros are required in the consumer. This option is off by default and

@@ -1,9 +1,8 @@
 # Included by the parent project and loaded with cmake -C for the standalone build.
 set(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL ON CACHE BOOL "")
-set(MESHLIB_PYTHON_SUPPORT OFF CACHE BOOL "")
 set(BUILD_TESTING OFF CACHE BOOL "")
 foreach(component EXTRA_IO_FORMATS GENERATED_C_BINDINGS MCP MESHCONV MESHVIEWER
-                  MRCUDA MRVIEWER PYTHON_MODULES SYMBOLMESH VOXELS)
+                  MRCUDA MRVIEWER SYMBOLMESH VOXELS)
   set(MESHLIB_BUILD_${component} OFF CACHE BOOL "")
 endforeach()
 

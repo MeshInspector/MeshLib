@@ -3,13 +3,13 @@
 ## Run both checks
 
 From an x64 Visual Studio Developer Command Prompt with Ninja, CMake 3.22+
-and Python 3.9+, set `VCPKG_ROOT` and `VCPKG_INSTALLED_DIR` (the directory
+and PowerShell 7.4+, set `VCPKG_ROOT` and `VCPKG_INSTALLED_DIR` (the directory
 containing `x64-windows`). The dependency list is in
 [`msvc-iterator-abi.yml`](../../../.github/workflows/msvc-iterator-abi.yml).
 Run from the repository root:
 
 ```cmd
-python scripts/ci/msvc-iterator-abi/run.py
+pwsh -NoProfile -File scripts/ci/msvc-iterator-abi/run.ps1
 ```
 
 The script tests the current checkout in Debug and Release. It compiles the
@@ -39,8 +39,8 @@ These are compile checks; they do not prove that the DLL runs.
 ## Installed consumer
 
 Use CMake 3.22 or newer and clean Debug and Release installations of this revision
-built with `MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON`, `MESHLIB_PYTHON_SUPPORT=OFF`,
-`MESHLIB_BUILD_PYTHON_MODULES=OFF` and standard `x64-windows` dependencies, without the overlay patch. Set
+built with `MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON` and standard `x64-windows`
+dependencies without the overlay patch. Leave both Python options at their default of OFF. Set
 `MR_DEBUG` and `MR_RELEASE` to the respective install prefixes. Use separate
 prefixes when installing directly with CMake because the DLL names are identical.
 Use absolute paths. The test requires `meshlib-config.cmake` in the specified
@@ -77,11 +77,11 @@ directory in the install prefix containing `MRMesh/`, and `VCPKG_INCLUDE` to the
 triplet's include directory. Run these commands from the repository root:
 
 ```cmd
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 /DSTL_FIRST scripts/ci/test_msvc_iterator_abi.cpp
-cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DMR_TEST_EXPECT_MISMATCH /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/test_msvc_iterator_abi.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 scripts/ci/msvc-iterator-abi/probe.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=2 /DSTL_FIRST scripts/ci/msvc-iterator-abi/probe.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 scripts/ci/msvc-iterator-abi/probe.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MD /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DEXPECTED_LEVEL=0 /DSTL_FIRST scripts/ci/msvc-iterator-abi/probe.cpp
+cl /nologo /std:c++20 /EHsc /Zs /MDd /I"%MR_INCLUDE%" /I"%VCPKG_INCLUDE%" /DMR_TEST_EXPECT_MISMATCH /D_ITERATOR_DEBUG_LEVEL=0 /DMR_ITERATOR_DEBUG_LEVEL=0 scripts/ci/msvc-iterator-abi/probe.cpp
 ```
 
 The first four commands must pass; the last must fail with MeshLib's

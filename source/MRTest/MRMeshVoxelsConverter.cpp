@@ -264,7 +264,7 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
             // the signs in OddCrossings mode are known only inside the volume
             if ( signMode != SignDetectionMode::OddCrossings )
             {
-                for ( const auto& pos : { Vector3i( -1, 10, 9 ), Vector3i( 12, 20, 9 ), Vector3i( 12, 10, -2 ), Vector3i( 100, 10, 9 ) } )
+                for ( const auto& pos : { Vector3i( -50, 10, 9 ), Vector3i( 12, 60, 9 ), Vector3i( 12, 10, -40 ), Vector3i( 100, 10, 9 ) } )
                     EXPECT_TRUE( isSame( allFunc.data( pos ), func.data( pos ) ) );
             }
         }
@@ -273,6 +273,7 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
     // mcOffsetMesh passes such dimensions for an empty mesh
     params.vol.dimensions = Vector3i::diagonal( -INT_MAX );
     params.dist = {};
+    params.dist.minDist = -0.1f;
     params.dist.maxDist = 0.1f;
     EXPECT_NO_THROW( meshToDistanceFunctionVolume( Mesh{}, params ) );
 }

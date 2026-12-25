@@ -108,6 +108,8 @@ ActiveBlocks findActiveBlocks( const MeshPart& mp, const DistanceVolumeParams& p
     MR_TIMER;
     constexpr int cTopBlockSize = 8 * cBlockSize;
     const auto& dims = params.dimensions;
+    if ( dims.x <= 0 || dims.y <= 0 || dims.z <= 0 )
+        return { .indexer = VolumeIndexer( Vector3i() ), .active = {} };
     const auto numBlocks = [&dims] ( int size ) { return ( dims + Vector3i::diagonal( size - 1 ) ) / size; };
 
     ActiveBlocks res{ .indexer = VolumeIndexer( numBlocks( cBlockSize ) ), .active = {} };
@@ -217,6 +219,9 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
     // in OddCrossings mode, the signs of all voxels are found first by one ray per row of voxels, and then only unsigned distances are computed
     std::shared_ptr<VoxelBitSet> insideVoxels;
     auto distOp = params.dist;
+    if ( distOp.signMode == SignDetectionMode::Unsigned )
+        distOp.minDist = std::max( distOp.minDist, 0.0f ); // as in signedDistanceToMesh
+    const bool limitedRange = distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX );
     if ( distOp.signMode == SignDetectionMode::OddCrossings )
     {
         insideVoxels = std::make_shared<VoxelBitSet>();
@@ -229,15 +234,15 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
     }
 
     std::shared_ptr<const ActiveBlocks> activeBlocks;
-    if ( params.skipBlocks && distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX ) )
+    if ( limitedRange )
         activeBlocks = std::make_shared<ActiveBlocks>( findActiveBlocks( mp, params.vol, std::sqrt( distOp.minDistSq() ), std::sqrt( distOp.maxDistSq() ) ) );
 
     return FunctionVolume
     {
         .data = [params, distOp, mp, insideVoxels, activeBlocks, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
-            assert( ( !insideVoxels && !activeBlocks ) || indexer.isInDims( pos ) ); // the signs and the blocks are found only for the voxels of the volume
-            if ( activeBlocks && !activeBlocks->test( pos ) )
+            assert( !insideVoxels || indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
+            if ( activeBlocks && indexer.isInDims( pos ) && !activeBlocks->test( pos ) )
                 return cQuietNan;
             const bool inside = insideVoxels && insideVoxels->test( indexer.toVoxelId( pos ) );
             const auto& range = params.dist;

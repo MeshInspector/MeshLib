@@ -16,18 +16,12 @@ struct MeshToDistanceVolumeParams
     SignedDistanceToMeshOptions dist;
 
     std::shared_ptr<IFastWindingNumber> fwn;
-
-    /// if true, meshToDistanceFunctionVolume finds in advance the blocks of voxels with all distances outside [dist.minDist, dist.maxDist],
-    /// and returns NaN for them without computing the distance of each voxel; it does not change the result, and
-    /// it is ignored if dist.nullOutsideMinMax is false or the range is unlimited
-    bool skipBlocks = true;
 };
 
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings
 MRVOXELS_API Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
-/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings;
-/// the function can be called only for the voxels within given dimensions if params.skipBlocks is set or in SignDetectionMode::OddCrossings
+/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings
 MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
 struct CloseToMeshVolumeParams

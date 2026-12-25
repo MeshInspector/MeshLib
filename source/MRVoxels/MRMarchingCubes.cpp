@@ -750,8 +750,8 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& 
     /// grid point of this part with integer coordinates (0,0,0) will be shifted to this position in 3D space
     const Vector3f zeroPoint = params_.origin + mult( Vector3f::diagonal( 0.5f ) + Vector3f( 0, 0, (float)blockInfo.partFirstZ ), voxelSize );
 
-    auto crossing = std::lower_bound( part.crossings.begin(), part.crossings.end(), VoxelId( layerSize * ( blockInfo.layerBegin - blockInfo.partFirstZ ) ),
-        []( const VoxelCrossing& c, VoxelId voxel ) { return c.voxel < voxel; } );
+    const auto blockFirstVoxel = partIndexer.toVoxelId( { 0, 0, blockInfo.layerBegin - blockInfo.partFirstZ } );
+    auto crossing = std::partition_point( part.crossings.begin(), part.crossings.end(), [&]( const VoxelCrossing& c ) { return c.voxel < blockFirstVoxel; } );
 
     for ( int z = blockInfo.layerBegin; z < blockInfo.layerEnd; ++z )
     {
@@ -768,7 +768,7 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const Vector3f& 
         copyLayer( part.invalids, invalids_[z] );
         copyLayer( part.lowerIso, lowerIso_[z] );
 
-        const VoxelId layerEndVoxel( layerSize * ( partZ + 1 ) );
+        const auto layerEndVoxel = partIndexer.toVoxelId( { 0, 0, partZ + 1 } );
         for ( ; crossing != part.crossings.end() && crossing->voxel < layerEndVoxel; ++crossing )
         {
             const auto coords = zeroPoint + mult( voxelSize, Vector3f( partIndexer.toPos( crossing->voxel ) ) );

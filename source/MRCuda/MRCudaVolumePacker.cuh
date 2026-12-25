@@ -14,14 +14,13 @@ struct VoxelCrossing
     float3 next;
 };
 
-/// a part of a volume with the iso-value to be found in it;
-/// each layer is split on groups of voxels, and one thread processes one group
-struct IsoGrid
+/// a part of a volume in GPU memory with the iso-value to be found in it
+struct VolumePartData
 {
     static constexpr int cWordSize = 64;
-    static constexpr int cGroupSize = 64 * cWordSize;
+    static constexpr int cGroupSize = 64 * cWordSize; ///< the voxels for one thread, all from the same z-layer
 
-    const float* volume;
+    const float* values;
     int3 dims;
     float iso;
 
@@ -33,9 +32,9 @@ struct IsoGrid
 };
 
 /// finds invalid and lower than iso voxels, and the number of voxels with crossings in each group
-void isoBitsKernel( IsoGrid grid, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
+void isoBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
 
-/// writes the crossings of the groups [firstGroup, lastGroup), starting from the ones with number groupOffsets[firstGroup]
-void crossingsKernel( IsoGrid grid, const uint64_t* groupOffsets, size_t firstGroup, size_t lastGroup, VoxelCrossing* res );
+/// writes in \p res all crossings of the groups [groupBegin, groupEnd), given the number of crossings before each group
+void crossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res );
 
 } // namespace MR::Cuda

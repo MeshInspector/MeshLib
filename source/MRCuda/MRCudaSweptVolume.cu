@@ -80,7 +80,7 @@ __device__ float sqrtSgn( float v )
 template <typename PosToDistFunc>
 __device__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer indexer, Polyline3Data toolpath, float toolRadius, float toolMinHeight, float toolMaxHeight, float padding, PosToDistFunc posToDistFunc )
 {
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= size )
         return;
 

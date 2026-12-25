@@ -192,7 +192,7 @@ __global__ void fastWindingNumberFromGridKernel( int3 dims, Matrix4 gridToMeshXf
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= chunkSize )
         return;
 
@@ -222,7 +222,7 @@ __global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= chunkSize )
         return;
 

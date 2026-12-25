@@ -36,40 +36,36 @@ constexpr Vector3f cameraUp{0.0f,1.0f,0.0f};
 constexpr Vector3f cameraCenter;
 const AffineXf3f cXf = lookAt( cameraCenter, cameraEye, cameraUp );
 
+// transformation to camera space from world space shifted to have the point the camera looks at in the origin
+AffineXf3f calcLocalViewXf( const Viewport::Parameters& params )
+{
+    return cXf * AffineXf3f::linear( Matrix3f( params.cameraTrackballAngle ) * Matrix3f::scale( params.cameraZoom ) );
+}
+
 // world space to camera space transformation for given camera parameters
 AffineXf3f calcViewXf( const Viewport::Parameters& params )
 {
-    AffineXf3f rot = AffineXf3f::linear( Matrix3f( params.cameraTrackballAngle ) * Matrix3f::scale( params.cameraZoom ) );
-    AffineXf3f tr = AffineXf3f::translation( params.cameraTranslation );
-    return cXf * rot * tr;
+    return calcLocalViewXf( params ) * AffineXf3f::translation( params.cameraTranslation );
 }
 
-}
-
-AffineXf3f Viewport::getViewXf_() const
-{
-    return calcViewXf( params_ );
 }
 
 Vector3f Viewport::getCameraPoint() const
 {
-    AffineXf3f xfInv = AffineXf3f( viewM_ ).inverse();
-    return xfInv.b;
+    return localOrigin_ + AffineXf3f( localViewM_ ).inverse().b;
 }
 
 void Viewport::setCameraPoint( const Vector3f& cameraWorldPos )
 {
-    AffineXf3f rot = AffineXf3f::linear( Matrix3f( params_.cameraTrackballAngle ) * Matrix3f::scale( params_.cameraZoom ) );
-    params_.cameraTranslation = ( cXf * rot ).inverse().b - cameraWorldPos;
+    params_.cameraTranslation = calcLocalViewXf( params_ ).inverse().b - cameraWorldPos;
     needRedraw_ = true;
 }
 
 void Viewport::setupViewMatrix_()
 {
-    viewM_ = getViewXf_();
-
-    if ( rotationDepth_ > 0 )
-        rotateView_();
+    viewM_ = calcViewXf( params_ );
+    localOrigin_ = -params_.cameraTranslation;
+    localViewM_ = calcLocalViewXf( params_ );
 }
 
 void Viewport::setupProjMatrix_()
@@ -171,10 +167,11 @@ void Viewport::setRotation( bool state )
 
 void Viewport::rotateView_()
 {
-    // TODO: try to simplify
-    AffineXf3f xf(viewM_);
-    Vector3f shift = static_point_ - xf.A * rotationPivot_;
-    viewM_.setTranslation( shift );
+    // changing translation should not really be here, meanwhile it is because we need to keep distance(camera, scene center) static
+
+    // the translation that keeps the pivot in static_point_ of camera space
+    params_.cameraTranslation = AffineXf3f( localViewM_ ).inverse()( static_point_ ) - rotationPivot_;
+    setupViewMatrix_();
 
     if ( params_.compensateRotation )
     {
@@ -191,14 +188,10 @@ void Viewport::rotateView_()
         // distHDiffSq > 0.0f prevents view matrix degeneration in case of bad rotation center
         auto moveLength = ( distHDiffSq > 0.0f ) ? ( std::sqrt( distHDiffSq ) - dirOnMoveProjLength ) : 0.0f;
 
-        Vector3f transformedDir = xf.A * ( moveLength * line.d );
-        shift += transformedDir;
+        params_.cameraTranslation += moveLength * line.d;
+        setupViewMatrix_();
     }
-    // changing translation should not really be here, so const cast is OK
-    // meanwhile it is because we need to keep distance(camera, scene center) static
-    params_.cameraTranslation = Matrix3f( params_.cameraTrackballAngle.inverse() ) * ( shift + cameraEye ) / params_.cameraZoom;
     assert( !std::isnan( params_.cameraTranslation.x ) );
-    viewM_.setTranslation( shift );
 }
 
 void Viewport::transformView( const AffineXf3f & xf )
@@ -221,7 +214,8 @@ float Viewport::getPixelSize() const
 
 float Viewport::getPixelSizeAtPoint( const Vector3f& worldPoint ) const
 {
-    Vector4f clipVec = getFullViewportMatrix() * Vector4f( worldPoint.x, worldPoint.y, worldPoint.z, 1 );
+    const auto p = worldPoint - localOrigin_;
+    Vector4f clipVec = getLocalViewportMatrix_() * Vector4f( p.x, p.y, p.z, 1 );
     return clipVec.w / projM_.y.y / params_.cameraZoom / ( viewportRect_.max.y - viewportRect_.min.y ) * 2.0f;
 }
 
@@ -239,67 +233,67 @@ AffineXf3f Viewport::getUnscaledViewXf() const
     return res;
 }
 
-Matrix4f Viewport::getFullViewportInversedMatrix() const
+Matrix4f Viewport::getLocalViewportInversedMatrix_() const
 {
     // compute inverse in double precision to avoid NaN for very small scales
-    return Matrix4f( ( Matrix4d( projM_ ) * Matrix4d( viewM_ ) ).inverse() );
+    return Matrix4f( ( Matrix4d( projM_ ) * Matrix4d( localViewM_ ) ).inverse() );
 }
 
 Line3f Viewport::unprojectPixelRay( const Vector2f& viewportPoint ) const
 {
-    auto M = getFullViewportInversedMatrix();
+    auto M = getLocalViewportInversedMatrix_();
     Vector3f clipNear = viewportSpaceToClipSpace( Vector3f( viewportPoint.x, viewportPoint.y, 0.0f ) );
     auto clipFar = clipNear;
     clipFar.z = 1.0f;
     auto p = M( clipNear );
     auto d = M( clipFar ) - p;
     assert ( !std::isnan( d.x ) );
-    return Line3f( p, d );
+    return Line3f( localOrigin_ + p, d );
 }
 
 Vector3f Viewport::worldToCameraSpace( const Vector3f& p ) const
 {
-    return viewM_(p);
+    return localViewM_( p - localOrigin_ );
 }
 
 std::vector<Vector3f> Viewport::worldToCameraSpace( const std::vector<Vector3f>& points ) const
 {
     std::vector<Vector3f> res( points.size() );
-    auto xf = getViewXf();
+    const AffineXf3f xf( localViewM_ );
     for( int i = 0; i < points.size(); i++ )
     {
-        res[i] = xf( points[i] );
+        res[i] = xf( points[i] - localOrigin_ );
     }
     return res;
 }
 
 Vector3f Viewport::projectToClipSpace( const Vector3f& worldPoint ) const
 {
-    return getFullViewportMatrix()(worldPoint);
+    return getLocalViewportMatrix_()( worldPoint - localOrigin_ );
 }
 
 Vector3f Viewport::unprojectFromClipSpace( const Vector3f& clipPoint ) const
 {
-    return getFullViewportInversedMatrix()(clipPoint);
+    return localOrigin_ + getLocalViewportInversedMatrix_()( clipPoint );
 }
 
 std::vector<Vector3f> Viewport::projectToClipSpace( const std::vector<Vector3f>& worldPoints ) const
 {
     std::vector<Vector3f> res(worldPoints.size());
-    auto M = getFullViewportMatrix();
+    auto M = getLocalViewportMatrix_();
     for( int i = 0; i < worldPoints.size(); i++ )
     {
-        res[i] = M( worldPoints[i] );
+        res[i] = M( worldPoints[i] - localOrigin_ );
     }
     return res;
 }
 std::vector<Vector3f> Viewport::unprojectFromClipSpace( const std::vector<Vector3f>& clipPoints ) const
 {
     std::vector<Vector3f> res( clipPoints.size() );
-    auto M = getFullViewportInversedMatrix();
+    auto M = getLocalViewportInversedMatrix_();
     for( int i = 0; i < clipPoints.size(); i++ )
     {
-        res[i] = M( clipPoints[i] );
+        res[i] = localOrigin_ + M( clipPoints[i] );
     }
     return res;
 }
@@ -315,24 +309,30 @@ Vector3f Viewport::unprojectFromViewportSpace( const Vector3f& viewportPoint ) c
     return unprojectFromClipSpace( clipPoint );
 }
 
+Vector3f Viewport::unprojectToObjectSpace_( const Vector3f& viewportPoint, const AffineXf3f& objectToWorldXf ) const
+{
+    const AffineXf3f objectToLocalXf( objectToWorldXf.A, objectToWorldXf.b - localOrigin_ );
+    return objectToLocalXf.inverse()( getLocalViewportInversedMatrix_()( viewportSpaceToClipSpace( viewportPoint ) ) );
+}
+
 std::vector<Vector3f> Viewport::projectToViewportSpace( const std::vector<Vector3f>& worldPoints ) const
 {
     std::vector<Vector3f> res( worldPoints.size() );
-    auto M = getFullViewportMatrix();
+    auto M = getLocalViewportMatrix_();
     for( int i = 0; i < worldPoints.size(); i++ )
     {
-        res[i] = clipSpaceToViewportSpace( M( worldPoints[i] ) );
+        res[i] = clipSpaceToViewportSpace( M( worldPoints[i] - localOrigin_ ) );
     }
     return res;
 }
 std::vector<Vector3f> Viewport::unprojectFromViewportSpace( const std::vector<Vector3f>& worldPoints ) const
 {
     std::vector<Vector3f> res(worldPoints.size());
-    auto M = getFullViewportInversedMatrix();
+    auto M = getLocalViewportInversedMatrix_();
     for( int i = 0; i < worldPoints.size(); i++ )
     {
         auto clipPoint = viewportSpaceToClipSpace( worldPoints[i] );
-        res[i] = M( clipPoint );
+        res[i] = localOrigin_ + M( clipPoint );
     }
     return res;
 }
@@ -579,7 +579,7 @@ bool Viewport::allModelsInsideViewportRectangle() const
 {
     auto res = getZoomFOVtoScreen_( params_, [&] ()
     {
-        return calcBox_( getAllObjectsInTree<VisualObject>( &SceneRoot::get(), ObjectSelectivityType::Any ), params_.orthographic ? Space::CameraOrthographic : Space::CameraPerspective, getViewXf_() );
+        return calcBox_( getAllObjectsInTree<VisualObject>( &SceneRoot::get(), ObjectSelectivityType::Any ), params_.orthographic ? Space::CameraOrthographic : Space::CameraPerspective, calcViewXf( params_ ) );
     } );
     return res.second && params_.cameraViewAngle > res.first;
 }
@@ -837,12 +837,8 @@ void Viewport::cameraRotateAround( const Line3f& axis, float angle )
     // find rotation around camera center
     params_.cameraTrackballAngle = params_.cameraTrackballAngle * Quaternionf( axis.d.normalized(), -angle );
 
-    // find shift in camera space
-    AffineXf3f worldToCameraXf = getViewXf_();
-    Vector3f shift = pivot - worldToCameraXf( axis.p );
-
-    // convert and set shift from camera space to world
-    params_.cameraTranslation += worldToCameraXf.inverse().A * ( shift );
+    // keep the pivot in the same point of camera space
+    params_.cameraTranslation = calcLocalViewXf( params_ ).inverse()( pivot ) - axis.p;
 
     needRedraw_ = true;
 }

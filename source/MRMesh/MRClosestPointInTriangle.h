@@ -25,6 +25,32 @@
 namespace MR
 {
 
+/// returns the point on the edges of triangle abc closest to p, and its barycentric coordinates;
+/// unlike closestPointInTriangle, it is accurate for thin triangles, where rounding errors are comparable with the triangle's height
+template <typename T>
+std::pair<Vector3<T>, TriPoint<T>> closestPointOnTriangleEdges( const Vector3<T>& p, const Vector3<T>& a, const Vector3<T>& b, const Vector3<T>& c )
+{
+    // the position in [0,1] on segment xy closest to p
+    auto param = [&p]( const Vector3<T>& x, const Vector3<T>& y )
+    {
+        const T num = dot( y - x, p - x );
+        const T den = ( y - x ).lengthSq();
+        return num <= 0 ? T( 0 ) : num >= den ? T( 1 ) : num / den;
+    };
+    const T ab = param( a, b );
+    const T ac = param( a, c );
+    const T bc = param( b, c );
+    std::pair<Vector3<T>, TriPoint<T>> res{ a + ab * ( b - a ), { ab, 0 } };
+    auto update = [&]( const Vector3<T>& x, const TriPoint<T>& tp )
+    {
+        if ( ( x - p ).lengthSq() < ( res.first - p ).lengthSq() )
+            res = { x, tp };
+    };
+    update( a + ac * ( c - a ), { 0, ac } );
+    update( b + bc * ( c - b ), { 1 - bc, bc } );
+    return res;
+}
+
 // forced inline: through a call, the vertices are stored in memory and reloaded, which can stall on store forwarding
 template <typename T>
 MR_FORCE_INLINE std::pair<Vector3<T>, TriPoint<T>> closestPointInTriangle( const Vector3<T>& p, const Vector3<T>& a, const Vector3<T>& b, const Vector3<T>& c )
@@ -80,6 +106,9 @@ MR_FORCE_INLINE std::pair<Vector3<T>, TriPoint<T>> closestPointInTriangle( const
         const T v = ( d4 - d3 ) / ( ( d4 - d3 ) + ( d5 - d6 ) );
         return { b + v * ( c - b ), { 1 - v, v } }; //#6
     }
+
+    if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors in a thin triangle
+        return closestPointOnTriangleEdges( p, a, b, c );
 
     assert( va > 0 && vb > 0 && vc > 0 );
     const T denom = 1 / ( va + vb + vc );

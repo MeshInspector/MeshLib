@@ -183,6 +183,23 @@ TEST( MRMesh, makeInterHoleBridgeEdges )
     EXPECT_TRUE( makeInterHoleBridgeEdges( mesh2, bdEdges ).empty() );
 }
 
+// a bridge going deep inside a thin triangle was created because of float errors in the search of the closest point in it
+TEST( MRMesh, makeInterHoleBridgeEdgesThinTriangle )
+{
+    VertCoords points;
+    points.push_back( { 0.f, 0.f, 0.f } );
+    points.push_back( { 0.6875f, -0.359375f, 0.484375f } );
+    points.push_back( { -0.461691052f, 0.241258621f, -0.325301409f } );
+    points.push_back( { 0.262011707f, -0.139624029f, 0.190600589f } );
+    points.push_back( { 0.246386707f, -0.905249f, 0.768725574f } );
+    points.push_back( { 0.402636707f, -1.061499f, 0.315600574f } );
+    Triangulation t;
+    t.push_back( { 0_v, 1_v, 2_v } );
+    t.push_back( { 3_v, 4_v, 5_v } );
+    auto mesh = Mesh::fromTriangles( std::move( points ), t );
+    EXPECT_TRUE( makeInterHoleBridgeEdges( mesh, mesh.topology.findHoleRepresentiveEdges() ).empty() );
+}
+
 TEST( MRMesh, bridgeFillAllHoles )
 {
     // two separate triangles, one on top of the other with opposite orientations, with a hole around each

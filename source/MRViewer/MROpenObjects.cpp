@@ -11,6 +11,7 @@
 #include <MRPch/MRSpdlog.h>
 #include <MRMesh/MRParallelProgressReporter.h>
 #include <MRMesh/MRParallelFor.h>
+#include <MRMesh/MRProtectedRun.h>
 #include <fstream>
 #include "MRPch/MRTBB.h"
 #include "MRUnitSettings.h"
@@ -155,13 +156,13 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
     std::atomic<int> completed{ 0 };
     std::atomic<bool> loadingCanceled{ false };
     const auto targetUnit = UnitSettings::getActualModelLengthUnit();
+    // without TBB workers (e.g. on one core) all tasks are executed by this thread in group.wait()
+    const bool hasWorkers = tbb::this_task_arena::max_concurrency() > 1 && tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) > 1;
 
     for ( auto& nodeAndRes : nodes )
     {
-        group.run( [&nodeAndRes, &completed, &loadingCanceled, targetUnit]
+        auto load = [&nodeAndRes, targetUnit]
         {
-            if ( loadingCanceled.load( std::memory_order_relaxed ) )
-                return;
             if ( !nodeAndRes.node.dicomFolder )
             {
                 nodeAndRes.result = loadObjectFromFile( nodeAndRes.node.path, nodeAndRes.cb );
@@ -179,11 +180,21 @@ Expected<LoadedObject> makeObjectTreeFromFolder( const std::filesystem::path & f
                 if ( const auto s = convertUnits( res->lengthUnit, targetUnit, 1.f ); s != 1 )
                     for ( auto& obj : res->objs )
                         obj->changeLengthUnits( s );
+        };
+        group.run( [&nodeAndRes, &completed, &loadingCanceled, &cb, hasWorkers, load]
+        {
+            if ( loadingCanceled.load( std::memory_order_relaxed ) )
+                return;
+            // an exception leaving the task would cancel the group, and parallel_for's of other loaders would stop halfway
+            if ( auto ok = protectedRun( load ); !ok )
+                nodeAndRes.result = unexpected( std::move( ok.error() ) );
             completed += 1;
+            if ( !hasWorkers && !cb() )
+                loadingCanceled = true;
         } );
     }
 #if !defined( __EMSCRIPTEN__ ) || defined( __EMSCRIPTEN_PTHREADS__ )
-    while ( !loadingCanceled && completed < nodes.size() )
+    while ( hasWorkers && !loadingCanceled && completed < nodes.size() )
     {
         std::this_thread::sleep_for( std::chrono::milliseconds ( 200 ) );
         loadingCanceled = !cb();

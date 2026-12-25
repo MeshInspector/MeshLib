@@ -7,6 +7,7 @@
 #include "MRCudaBasic.hpp"
 #include "MRCudaMath.cuh"
 #include "MRCudaPolyline.h"
+#include "MRCudaVolumePacker.h"
 
 #include "MRMesh/MRAABBTreePolyline.h"
 #include "MRMesh/MRPolyline.h"
@@ -22,6 +23,7 @@ struct ComputeToolDistance::Impl
     Polyline3DataHolder toolpath;
     Polyline2DataHolder toolProfile;
     DynamicArrayF output;
+    std::optional<VolumePacker> packer;
 
     Box2f toolBox;
     std::optional<std::variant<FlatEndMillTool, BallEndMillTool, BullNoseEndMillTool, ChamferEndMillTool>> toolSpec;
@@ -31,6 +33,7 @@ struct ComputeToolDistance::Impl
         toolpath.reset();
         toolProfile.reset();
         output.resize( 0 );
+        packer.emplace();
         toolSpec.reset();
     }
 };
@@ -114,8 +117,7 @@ Expected<Vector3i> ComputeToolDistance::prepare( const Vector3i& dims, const Pol
     return Vector3i { dims.x, dims.y, int( bufferSize / layerSize ) };
 }
 
-Expected<void> ComputeToolDistance::computeToolDistance( VoxelScalars& output, const Vector3i& dims, float voxelSize,
-    const Vector3f& origin, float padding ) const
+Expected<void> ComputeToolDistance::compute_( size_t size, const Vector3i& dims, float voxelSize, const Vector3f& origin, float padding ) const
 {
     MR_TIMER;
 
@@ -128,7 +130,7 @@ Expected<void> ComputeToolDistance::computeToolDistance( VoxelScalars& output, c
         std::visit( overloaded { [&] ( auto&& tool )
         {
             computeToolDistanceKernel(
-                impl_->output.data(), output.size(),
+                impl_->output.data(), size,
                 indexer,
                 impl_->toolpath,
                 tool,
@@ -143,7 +145,7 @@ Expected<void> ComputeToolDistance::computeToolDistance( VoxelScalars& output, c
         const auto toolMaxHeight = impl_->toolBox.max.y + padding;
 
         computeToolDistanceKernel(
-            impl_->output.data(), output.size(),
+            impl_->output.data(), size,
             indexer,
             impl_->toolpath,
             impl_->toolProfile,
@@ -154,9 +156,23 @@ Expected<void> ComputeToolDistance::computeToolDistance( VoxelScalars& output, c
     CUDA_LOGE_RETURN_UNEXPECTED( cudaDeviceSynchronize() );
     CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
 
-    CUDA_LOGE_RETURN_UNEXPECTED( impl_->output.copyTo( output.data(), output.size() ) );
-
     return {};
+}
+
+Expected<void> ComputeToolDistance::computeToolDistance( VoxelScalars& output, const Vector3i& dims, float voxelSize,
+    const Vector3f& origin, float padding ) const
+{
+    MR_RETURN_IF_UNEXPECTED( compute_( output.size(), dims, voxelSize, origin, padding ) )
+    CUDA_LOGE_RETURN_UNEXPECTED( impl_->output.copyTo( output.data(), output.size() ) );
+    return {};
+}
+
+Expected<void> ComputeToolDistance::computeToolDistanceIsoPart( IsoVolumePart& output, float iso, const Vector3i& dims, float voxelSize,
+    const Vector3f& origin, float padding ) const
+{
+    MR_RETURN_IF_UNEXPECTED( compute_( size_t( dims.x ) * dims.y * dims.z, dims, voxelSize, origin, padding ) )
+    output.voxelSize = Vector3f::diagonal( voxelSize );
+    return impl_->packer->pack( impl_->output.data(), dims, iso, output );
 }
 
 } // namespace MR::Cuda

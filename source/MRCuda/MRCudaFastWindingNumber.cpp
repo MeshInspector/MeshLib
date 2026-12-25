@@ -443,10 +443,10 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
         dims, gridToMeshXf, options, layerOverlap, cb );
 }
 
-Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )
+Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )
 {
     VolumePacker packer;
-    return calcDistancesByParts_( IsoVolumePart{ .voxelSize = voxelSize },
+    return calcDistancesByParts_( IsoVolumePart{},
         [&] ( const DynamicArrayF& volume, const Vector3i& partDims, IsoVolumePart& part ) { return packer.pack( volume.data(), partDims, iso, part ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); },
         dims, gridToMeshXf, options, 1, cb );

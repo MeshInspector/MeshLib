@@ -240,7 +240,7 @@ WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const A
     {
         .center = INV_4PI * sum,
         .maxDiff = INV_4PI * ( sumGrad.length() * radius + sumRem ),
-        .approxError = 0.1f * std::max( 1.0f, sqr( 2 / beta ) ) // 0.1 was selected for beta = 2, and the errors grow if beta is decreased
+        .approxError = 0.1f * std::max( 1.0f, sqr( 2 / beta ) ) // selected for beta = 2, see the limitation in the header
     };
 }
 

@@ -194,10 +194,6 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     return res;
 }
 
-/// \param cb reports the progress of the preparation only, before any voxel is computed
-/// \return std::nullopt if the operation was canceled by cb
-std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& cb );
-
 } // anonymous namespace
 
 Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
@@ -249,23 +245,20 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
     ProgressCallback prepareCb;
     if ( params.vol.cb )
         prepareCb = [&] ( float v ) { return params.vol.cb( prepared = 0.2f * v ); };
-    const auto func = makeDistanceFunctionVolume( mp, params, prepareCb );
+    const auto func = meshToDistanceFunctionVolume( mp, params, prepareCb );
     if ( !func )
-        return unexpectedOperationCanceled();
+        return unexpected( func.error() );
     return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, prepared, 1.0f ) );
 }
 
 FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
 {
-    MR_TIMER;
-    return *makeDistanceFunctionVolume( mp, params, {} );
+    return *meshToDistanceFunctionVolume( mp, params, ProgressCallback{} ); // cannot fail without callback
 }
 
-namespace
+Expected<FunctionVolume> meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
 {
-
-std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& cb )
-{
+    MR_TIMER;
     assert( params.dist.signMode != SignDetectionMode::OpenVDB );
 
     // prepare all trees before returned function will be called from parallel threads
@@ -298,10 +291,10 @@ std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, co
     if ( limitedRange || distOp.signMode == SignDetectionMode::HoleWindingRule )
     {
         auto volParams = params.vol;
-        volParams.cb = cb;
+        volParams.cb = prepareCb;
         auto states = findBlockStates( mp, volParams, distOp );
         if ( !states )
-            return std::nullopt;
+            return unexpectedOperationCanceled();
         blocks = std::make_shared<BlockStates>( std::move( *states ) );
     }
 
@@ -343,8 +336,6 @@ std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, co
         .voxelSize = params.vol.voxelSize
     };
 }
-
-} // anonymous namespace
 
 Expected<SimpleBinaryVolume> makeCloseToMeshVolume( const MeshPart& mp, const CloseToMeshVolumeParams& params )
 {

@@ -417,8 +417,8 @@ TEST( MRMesh, MeshToDistanceVolumeProgress )
     const auto mesh = makeTorus( 1.0f, 0.4f, 32, 16 );
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
-    params.vol.voxelSize = Vector3f::diagonal( 0.04f );
-    params.vol.dimensions = Vector3i::diagonal( 100 );
+    params.vol.voxelSize = Vector3f::diagonal( 0.08f );
+    params.vol.dimensions = Vector3i::diagonal( 50 );
     for ( auto signMode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::HoleWindingRule } )
     {
         params.dist = {};
@@ -442,6 +442,10 @@ TEST( MRMesh, MeshToDistanceVolumeProgress )
 
         params.vol.cb = [] ( float ) { return false; };
         EXPECT_FALSE( meshToDistanceVolume( mesh, params ).has_value() );
+
+        // the preparation of function volume can be canceled only if there is something to prepare
+        const auto prepared = meshToDistanceFunctionVolume( mesh, params, params.vol.cb );
+        EXPECT_EQ( prepared.has_value(), signMode == SignDetectionMode::ProjectionNormal );
     }
 }
 

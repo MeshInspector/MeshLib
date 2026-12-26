@@ -49,10 +49,12 @@ struct WindingNumberInBall
     float maxDiff = 0; ///< maximal difference between the winding numbers in any point of the ball and in its center, if they were computed precisely
 
     /// the margin for the errors of fast winding number in the center and in any other point of the ball, and of its gradient;
-    /// it was selected experimentally and not strictly proven
+    /// it was selected experimentally for a surface with one layer and depends only on beta, but the errors also grow with the number
+    /// of overlapping layers, so for them and beta near 1 calcFastWindingNumber in some points can be on another side of the threshold
+    /// than \ref isSameSide promises; the precise winding number was on the promised side in all such points found
     float approxError = 0;
 
-    /// returns true if the winding number is on the same side of given threshold in all points of the ball
+    /// returns true if the winding number is on the same side of given threshold in all points of the ball, see the limitation in \ref approxError
     [[nodiscard]] bool isSameSide( float threshold ) const { return std::abs( center - threshold ) > maxDiff + approxError; }
 };
 

@@ -233,8 +233,15 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     if ( isFuncVolume )
     {
         msParams.vol.cb = {};
-        vmParams.cb = params.callBack;
-        return marchingCubes( meshToDistanceFunctionVolume( mp, msParams ), vmParams );
+        float prepared = 0; // stays zero if the preparation has nothing to report
+        ProgressCallback prepareCb;
+        if ( params.callBack )
+            prepareCb = [&] ( float v ) { return params.callBack( prepared = 0.1f * v ); };
+        return meshToDistanceFunctionVolume( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
+        {
+            vmParams.cb = subprogress( params.callBack, prepared, 1.0f );
+            return marchingCubes( volume, vmParams );
+        } );
     }
 
     return meshToDistanceVolume( mp, msParams ).and_then( [&vmParams] ( SimpleVolumeMinMax&& volume )

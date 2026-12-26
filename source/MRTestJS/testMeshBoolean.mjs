@@ -100,6 +100,7 @@ export function booleanMapper()
     {
         const parameters = new ml.BooleanParameters();
         parameters.mapper = mapper;
+        parameters.collapseZeroLengthEdges = false; // to have all the cut faces in the result
         result = ml.boolean(meshA, meshB, ml.BooleanOperation.Union, parameters);
     }
     check(result.valid(), "valid");

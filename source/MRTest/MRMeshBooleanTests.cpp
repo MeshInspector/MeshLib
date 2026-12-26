@@ -1608,7 +1608,11 @@ TEST( MRMesh, BooleanChainMilling )
                     EXPECT_FALSE( mappedFaces.test_set( f ) );
                     const auto vs = old.topology.getTriVerts( of );
                     const Vector3d center( mesh.triCenter( f ) );
-                    EXPECT_LT( ( closestPointInTriangle( center, oldPnt( vs[0] ), oldPnt( vs[1] ), oldPnt( vs[2] ) ).first - center ).length(), eps );
+                    const auto a = oldPnt( vs[0] ), b = oldPnt( vs[1] ), c = oldPnt( vs[2] );
+                    // the old triangle can be a needle, where closestPointInTriangle is not accurate or even returns NaN (then min returns its first argument)
+                    const auto dist = std::min( ( closestPointOnTriangleEdges( center, a, b, c ).first - center ).length(),
+                        ( closestPointInTriangle( center, a, b, c ).first - center ).length() );
+                    EXPECT_LT( dist, eps );
                 }
 
                 const auto& maps = mapper.getMaps( obj );

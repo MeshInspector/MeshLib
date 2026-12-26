@@ -113,6 +113,7 @@ fn boolean_mapper()
     let result = {
         let mut parameters = meshlib::BooleanParameters::new();
         parameters.set_mapper(Some(&mut mapper));
+        parameters.set_collapse_zero_length_edges(false); // to have all the cut faces in the result
         meshlib::boolean(&mesh_a, &mesh_b, BooleanOperation::Union, Some(&parameters))
     };
     assert!(result.valid());

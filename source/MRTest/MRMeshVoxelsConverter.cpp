@@ -23,10 +23,12 @@
 #include "MRPch/MRTBB.h"
 #include <openvdb/version.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <climits>
 #include <cmath>
 #include <sstream>
+#include <vector>
 
 namespace MR
 {
@@ -444,9 +446,40 @@ TEST( MRMesh, MeshToDistanceVolumeProgress )
         EXPECT_FALSE( meshToDistanceVolume( mesh, params ).has_value() );
 
         // the preparation of function volume can be canceled only if there is something to prepare
-        const auto prepared = meshToDistanceFunctionVolume( mesh, params, params.vol.cb );
+        const auto prepared = meshToDistanceFunctionVolumeWithProgress( mesh, params, params.vol.cb );
         EXPECT_EQ( prepared.has_value(), signMode == SignDetectionMode::ProjectionNormal );
     }
+}
+
+// the callback must be passed in both stages of memory efficient offset: the processing of blocks and marching cubes
+TEST( MRMesh, McOffsetMeshMemoryEfficientProgress )
+{
+    const auto mesh = makeTorus( 1.0f, 0.4f, 32, 16 );
+    OffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    params.memoryEfficient = true;
+    params.voxelSize = 0.08f;
+
+    std::vector<float> reports;
+    params.callBack = [&] ( float v ) { reports.push_back( v ); return true; };
+    // progress is reported only from the calling thread, so let it do all the work not to depend on the speed of other threads
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_TRUE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
+    ASSERT_FALSE( reports.empty() );
+    EXPECT_GE( reports.front(), 0.0f );
+    EXPECT_LT( reports.front(), 0.1f );
+    EXPECT_GT( std::count( reports.begin(), reports.end(), 0.1f ), 0 ); // reported after the last block
+    EXPECT_GT( reports.back(), 0.5f );
+    EXPECT_TRUE( std::is_sorted( reports.begin(), reports.end() ) );
+
+    // cancel while the blocks are processed
+    float last = 0;
+    params.callBack = [&] ( float v ) { last = std::max( last, v ); return false; };
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_FALSE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
+    EXPECT_LE( last, 0.1f );
+
+    // cancel in marching cubes
+    params.callBack = [] ( float v ) { return v < 0.3f; };
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_FALSE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
 }
 
 // ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface

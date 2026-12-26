@@ -242,10 +242,8 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
     }
 
     float prepared = 0; // stays zero if the preparation has nothing to report
-    ProgressCallback prepareCb;
-    if ( params.vol.cb )
-        prepareCb = [&] ( float v ) { return params.vol.cb( prepared = 0.2f * v ); };
-    const auto func = meshToDistanceFunctionVolume( mp, params, prepareCb );
+    const auto prepareCb = subprogress( params.vol.cb, [&prepared] ( float v ) { return prepared = 0.2f * v; } );
+    const auto func = meshToDistanceFunctionVolumeWithProgress( mp, params, prepareCb );
     if ( !func )
         return unexpected( func.error() );
     return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, prepared, 1.0f ) );
@@ -253,10 +251,10 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
 
 FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
 {
-    return *meshToDistanceFunctionVolume( mp, params, ProgressCallback{} ); // cannot fail without callback
+    return *meshToDistanceFunctionVolumeWithProgress( mp, params, {} ); // cannot fail without callback
 }
 
-Expected<FunctionVolume> meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
+Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
 {
     MR_TIMER;
     assert( params.dist.signMode != SignDetectionMode::OpenVDB );

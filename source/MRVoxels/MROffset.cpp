@@ -234,10 +234,8 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     {
         msParams.vol.cb = {};
         float prepared = 0; // stays zero if the preparation has nothing to report
-        ProgressCallback prepareCb;
-        if ( params.callBack )
-            prepareCb = [&] ( float v ) { return params.callBack( prepared = 0.1f * v ); };
-        return meshToDistanceFunctionVolume( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
+        const auto prepareCb = subprogress( params.callBack, [&prepared] ( float v ) { return prepared = 0.1f * v; } );
+        return meshToDistanceFunctionVolumeWithProgress( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
         {
             vmParams.cb = subprogress( params.callBack, prepared, 1.0f );
             return marchingCubes( volume, vmParams );

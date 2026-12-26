@@ -50,8 +50,8 @@ struct WindingNumberInBall
 
     /// the margin for the errors of fast winding number in the center and in any other point of the ball, and of its gradient;
     /// it was selected experimentally for a surface with one layer and depends only on beta, but the errors also grow with the number
-    /// of overlapping layers, so for them and beta near 1 calcFastWindingNumber in some points can be on another side of the threshold
-    /// than \ref isSameSide promises; the precise winding number was on the promised side in all such points found
+    /// of overlapping layers, so for them, mostly with beta below 2, calcFastWindingNumber in some points can be on another side of the threshold
+    /// than \ref isSameSide promises
     float approxError = 0;
 
     /// returns true if the winding number is on the same side of given threshold in all points of the ball, see the limitation in \ref approxError

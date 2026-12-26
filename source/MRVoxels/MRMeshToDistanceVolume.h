@@ -27,8 +27,8 @@ MRVOXELS_API Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& 
 /// params.vol.cb is ignored: the preparation before return reports no progress and cannot be canceled
 MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
-/// same as above, but the preparation before return reports its progress in \p prepareCb (not called if there is nothing to report) and can be canceled by it
-MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+/// same as \ref meshToDistanceFunctionVolume, but the preparation before return reports its progress in \p prepareCb (not called if there is nothing to report) and can be canceled by it
+MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
     const ProgressCallback& prepareCb );
 
 struct CloseToMeshVolumeParams

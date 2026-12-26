@@ -138,7 +138,7 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
-    UndirectedEdgeBitSet zeroEdges;
+    UndirectedEdgeBitSet zeroEdges( topology.undirectedEdgeSize() );
     if ( onlyCuts )
     {
         EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
@@ -148,26 +148,16 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
             if ( !loop.empty() )
                 starts.push_back( loop.back().sym() ); // the last vertex of not closed path
         }
-        tbb::enumerable_thread_specific<std::vector<UndirectedEdgeId>> threadZeroEdges;
-        ParallelFor( starts, threadZeroEdges, [&] ( size_t i, std::vector<UndirectedEdgeId>& myZeroEdges )
+        ParallelFor( starts, [&] ( size_t i )
         {
             const auto p = mesh.orgPnt( starts[i] );
             for ( auto e : orgRing( topology, starts[i] ) )
                 if ( mesh.destPnt( e ) == p )
-                    myZeroEdges.push_back( e.undirected() );
+                    zeroEdges.atomicTestSetQuick( e.undirected() );
         } );
-        for ( const auto& es : threadZeroEdges )
-        {
-            if ( es.empty() )
-                continue;
-            zeroEdges.resize( topology.undirectedEdgeSize() );
-            for ( auto ue : es )
-                zeroEdges.set( ue );
-        }
     }
     else
     {
-        zeroEdges.resize( topology.undirectedEdgeSize() );
         BitSetParallelForAll( zeroEdges, [&] ( UndirectedEdgeId ue )
         {
             if ( !topology.isLoneEdge( ue ) && mesh.orgPnt( ue ) == mesh.destPnt( ue ) )

@@ -86,6 +86,12 @@ struct DecimateSettings
     /// minimize local shape change, if false then the edge is collapsed in one of its vertices, which keeps its position
     bool optimizeVertexPos = true;
 
+    /// if true, an edge collapsed without optimization of vertex position is collapsed in the end with the smaller error;
+    /// if false, it can be collapsed in any end, then quadratic forms are not computed for the whole mesh, which is much faster if only few edges are to be collapsed;
+    /// false is ignored if the forms are necessary for another reason: strategy is not ShortestEdgeFirst, or optimizeVertexPos = true,
+    /// or any of adjustCollapse, vertForms, finite maxError is given
+    bool selectBetterEnd = true;
+
     /// Limit on the number of deleted vertices
     int maxDeletedVertices = INT_MAX;
 
@@ -153,12 +159,19 @@ struct DecimateSettings
     /// if valid (rem) is given then dest(del) = dest(rem) and their origins are in different ends of collapsing edge, (rem) shall take the place of (del)
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel;
 
+    /// this function is called immediately before each flip of an edge, when its left and right triangles are not changed yet;
+    /// the flip keeps the ids of the edge and of both triangles;
+    /// if the callback returns false, then this flip and all later flips of the edge are prohibited, but it still can be collapsed;
+    /// if twinMap is given, then the callback is called for both twin edges, and they are flipped only if it permits both
+    std::function<bool( EdgeId e )> preFlip;
+
     /**
      * \brief  If not null, then vertex quadratic forms are stored there;
      * if on input the vector is not empty then initialization is skipped in favor of values from there;
      * on output: quadratic form for each remaining vertex is returned there.
      * If null, then the forms may be not computed if only zero-length edges are collapsed without moving vertices
-     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, optimizeVertexPos = false, no adjustCollapse), since they do not affect the result
+     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, optimizeVertexPos = false, no adjustCollapse), since they do not affect the result;
+     * see also selectBetterEnd
      */
     Vector<QuadraticForm3f, VertId> * vertForms = nullptr;
 

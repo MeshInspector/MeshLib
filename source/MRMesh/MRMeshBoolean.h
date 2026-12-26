@@ -132,10 +132,11 @@ struct BooleanParameters
     /// returns an error if a mesh is out of the integer range of the converters
     const CoordinateConverters* converters = nullptr;
 
-    /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
-    /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
-    /// only the edges at the cuts are checked (all edges if forceCut is set), so zero-length edges can remain elsewhere;
-    /// if false, no edges are collapsed, and the next boolean with the result can fail because of them
+    /// if true, the edges of the result with both ends at (almost) the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
+    /// where it keeps the mesh manifold, and the longest edges of needle triangles are flipped; the limit on the length and on the deviation of flips is
+    /// only a few last digits of float coordinates; the remaining vertices do not move, and a vertex merged into another one is mapped to it;
+    /// only the edges and triangles at the cuts are checked (all of them if forceCut is set), so short edges can remain elsewhere;
+    /// if false, nothing is collapsed or flipped, and the next boolean with the result can fail because of such edges and triangles
     bool collapseZeroLengthEdges = true;
 
     ProgressCallback cb = {};

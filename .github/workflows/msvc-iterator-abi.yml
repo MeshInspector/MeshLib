@@ -1,0 +1,109 @@
+name: MSVC iterator ABI
+
+on:
+  pull_request:
+    branches: [master]
+    paths: &abi-paths
+      - '.github/workflows/msvc-iterator-abi.yml'
+      - '.github/actions/locate-visual-studio/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'meshlib-config.cmake.in'
+      - 'source/MRMesh/CMakeLists.txt'
+      - 'source/MRMesh/MRMeshConfig.cmake.in'
+      - 'source/MRMesh/MRCube.h'
+      - 'source/MRMesh/MRMesh.h'
+      - 'source/MRMesh/MRMeshFwd.h'
+      - 'source/MRMesh/config.h'
+      - 'source/MRMesh/config_*.h.in'
+      - 'source/MRPch/**'
+      - 'scripts/ci/msvc-iterator-abi/**'
+      - 'thirdparty/vcpkg/vcpkg.json'
+  push:
+    branches: [master]
+    paths: *abi-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  iterator-abi:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!contains(github.event.pull_request.labels.*.name, 'disable-build-windows') &&
+       !contains(github.event.pull_request.labels.*.name, 'update-doc-only'))
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}\vcpkg\installed
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/locate-visual-studio
+
+      - name: Read the vcpkg baseline and MSVC toolset version
+        id: versions
+        shell: bash
+        run: |
+          ref=$(jq -er '.configuration["default-registry"].baseline' thirdparty/vcpkg/vcpkg.json)
+          ref=${ref%$'\r'}
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+          if vs=$(cygpath -u "$VC_PATH") &&
+             raw=$(cat "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt") &&
+             [[ "$raw" =~ ^[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+            echo "prefix=msvc-iterator-abi-$ref-${BASH_REMATCH[1]}-" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Cannot determine MSVC toolset version. Skipping dependency cache."
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.versions.outputs.ref }}
+          path: vcpkg
+          persist-credentials: false
+
+      - uses: actions/cache/restore@v5
+        id: packages
+        if: steps.versions.outputs.prefix != ''
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.versions.outputs.prefix }}${{ hashFiles('.github/workflows/msvc-iterator-abi.yml') }}
+          restore-keys: ${{ steps.versions.outputs.prefix }}
+
+      # Use the stock triplet and only MRMesh dependencies. The Windows PCH includes gtest.
+      - name: Install x64-windows dependencies
+        shell: cmd
+        run: |
+          set "VCPKG_VISUAL_STUDIO_PATH=%VC_PATH%"
+          if not exist vcpkg-cache mkdir vcpkg-cache
+          call vcpkg\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
+          vcpkg\vcpkg.exe install --triplet x64-windows ^
+            boost-algorithm boost-exception boost-serialization boost-signals2 boost-spirit boost-stacktrace ^
+            eigen3 fmt gtest jsoncpp libzip mimalloc parallel-hashmap spdlog tbb tl-expected zlib zlib-ng
+
+      # Keep dependencies even if the source or consumer fails to build.
+      - uses: actions/cache/save@v5
+        if: steps.versions.outputs.prefix != '' && steps.packages.outputs.cache-hit != 'true'
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
+      - name: Test the parent project and installed consumer
+        shell: cmd
+        run: |
+          call "%VC_PATH%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+          rem VsDevCmd can select Visual Studio's bundled vcpkg.
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\vcpkg"
+          pwsh -NoProfile -File scripts\ci\msvc-iterator-abi\run.ps1 || exit /b 1

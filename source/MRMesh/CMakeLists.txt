@@ -7,6 +7,13 @@ list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/MRPchCreate.cpp")
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
+IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL)
+  # Parent projects using add_subdirectory() do not inherit our directory definitions.
+  # Installed consumers get the same policy from config_msvc_abi.h instead.
+  target_compile_definitions(${PROJECT_NAME} INTERFACE
+    $<BUILD_INTERFACE:MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=1>)
+ENDIF()
+
 # SLP vectorization makes sumMinValue slower: https://github.com/llvm/llvm-project/issues/253696
 IF(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   IF(MSVC)
@@ -21,6 +28,12 @@ ENDIF()
 
 include(Mimalloc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h.in ${CMAKE_CURRENT_SOURCE_DIR}/config_cmake.h)
+
+IF(MSVC)
+  # Debug and Release install the same ABI policy header.
+  set(MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL ${MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config_msvc_abi.h.in ${CMAKE_CURRENT_BINARY_DIR}/config_msvc_abi.h)
+ENDIF()
 
 # Emscripten's Boost package doesn't contain CMake config files
 IF(EMSCRIPTEN)
@@ -120,6 +133,12 @@ install(
   FILES ${HEADERS} "config_cmake.h"
   DESTINATION "${MR_INCLUDE_DIR}/${PROJECT_NAME}"
 )
+IF(MSVC)
+  install(
+    FILES ${CMAKE_CURRENT_BINARY_DIR}/config_msvc_abi.h
+    DESTINATION "${MR_INCLUDE_DIR}/${PROJECT_NAME}"
+  )
+ENDIF()
 
 install(
   TARGETS ${PROJECT_NAME}

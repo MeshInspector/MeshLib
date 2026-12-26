@@ -8,6 +8,11 @@
 #include "config_cmake.h"
 #endif
 
+// not present for non-CMake (e.g. vcxproj-only) MSVC builds, which stay with the legacy behavior
+#if defined( _MSC_VER ) && __has_include( "config_msvc_abi.h" )
+#include "config_msvc_abi.h"
+#endif
+
 // written by scripts/make_install_folder.py, present in distribution packages only
 #if __has_include( "config_dist.h" )
 #include "config_dist.h"

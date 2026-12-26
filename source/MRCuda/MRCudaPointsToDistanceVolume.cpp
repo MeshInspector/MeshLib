@@ -97,7 +97,7 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
             "Required memory: {}, available memory: {}, iterations: {}",
             bytesString( totalSize * sizeof( float ) ),
             bytesString( bufferSize * sizeof( float ) ),
-            chunkCount( totalSize, bufferSize )
+            chunkCount( totalSize, bufferSize, layerSize * layerOverlap )
         );
     }
 

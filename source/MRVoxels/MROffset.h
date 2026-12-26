@@ -43,7 +43,9 @@ struct OffsetParameters : BaseShellParameters
     /// determines the precision of fast approximation: the more the better, minimum value is 1
     float windingNumberBeta = 2;
 
-    /// defines particular implementation of IFastWindingNumber interface that will compute windings. If it is not specified, default FastWindingNumber is used
+    /// defines particular implementation of IFastWindingNumber interface that will compute windings;
+    /// if it is not specified, then \ref offsetMesh uses default FastWindingNumber,
+    /// and \ref mcOffsetMesh and \ref sharpOffsetMesh compute windings on CPU, for whole blocks of voxels where possible
     /// this only used if signDetectionMode == SignDetectionMode::HoleWindingRule, otherwise it is ignored
     /// providing this will disable memoryEfficient (as if memoryEfficient == false)
     std::shared_ptr<IFastWindingNumber> fwn;

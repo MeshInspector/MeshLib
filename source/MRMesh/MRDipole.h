@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MRVector3.h"
+#include <cmath>
 
 namespace MR
 {
@@ -40,5 +41,27 @@ MRMESH_API void calcDipoles( Dipoles& dipoles, const AABBTree& tree, const Mesh&
 /// \param skipFace this triangle (if it is close to \p q) will be skipped from summation
 [[nodiscard]] MRMESH_API float calcFastWindingNumber( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,
     const Vector3f & q, float beta, FaceId skipFace );
+
+/// the limits of winding number in a ball
+struct WindingNumberInBall
+{
+    float center = 0;  ///< the winding number in the center of the ball
+    float maxDiff = 0; ///< maximal difference between the winding numbers in any point of the ball and in its center, if they were computed precisely
+
+    /// the margin for the errors of fast winding number in the center and in any other point of the ball, and of its gradient;
+    /// it was selected experimentally for a surface with one layer and depends only on beta, but the errors also grow with the number
+    /// of overlapping layers, so for them, mostly with beta below 2, calcFastWindingNumber in some points can be on another side of the threshold
+    /// than \ref isSameSide promises
+    float approxError = 0;
+
+    /// returns true if the winding number is on the same side of given threshold in all points of the ball, see the limitation in \ref approxError
+    [[nodiscard]] bool isSameSide( float threshold ) const { return std::abs( center - threshold ) > maxDiff + approxError; }
+};
+
+/// computes approximate winding number at \p q as \ref calcFastWindingNumber does,
+/// and estimates how much it can change within given radius from \p q
+/// \param distToMesh the distance from \p q to the mesh, must be more than radius
+[[nodiscard]] MRMESH_API WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const AABBTree& tree, const Mesh& mesh,
+    const Vector3f & q, float radius, float distToMesh, float beta );
 
 } //namespace MR

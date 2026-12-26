@@ -15,14 +15,21 @@ struct MeshToDistanceVolumeParams
 
     SignedDistanceToMeshOptions dist;
 
+    /// only for SignDetectionMode::HoleWindingRule in meshToDistanceVolume: computes the whole volume (e.g. on GPU);
+    /// if not specified, then the volume is computed on CPU, which is faster than to pass FastWindingNumber here
     std::shared_ptr<IFastWindingNumber> fwn;
 };
 
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings
 MRVOXELS_API Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
-/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings
+/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings;
+/// params.vol.cb is ignored: the preparation before return reports no progress and cannot be canceled
 MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
+
+/// same as \ref meshToDistanceFunctionVolume, but the preparation before return reports its progress in \p prepareCb (not called if there is nothing to report) and can be canceled by it
+MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb );
 
 struct CloseToMeshVolumeParams
 {

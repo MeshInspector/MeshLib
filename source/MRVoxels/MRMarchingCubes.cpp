@@ -377,8 +377,8 @@ private:
     int layersPerBlock_ = 0;
     int nextZ_ = 0;
 
-    std::vector<BitSet> invalids_; ///< invalid voxels in each layer
-    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
+    std::vector<BitSet> invalids_; ///< invalid voxels in each layer, empty bit set if there are none
+    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso in each layer, empty bit set if there are none
 
     SeparationPointStorage sepStorage_;
 };
@@ -798,23 +798,6 @@ BitSet::block_type getWord( const BitSet& bs, size_t pos )
     return low | high;
 }
 
-// i-th bit is set if the cube starting at (pos + i) has both set and not-set corners
-BitSet::block_type findMixedCubes( const BitSet& layer0, const BitSet& layer1, size_t pos, size_t dimsX )
-{
-    BitSet::block_type any = 0;
-    BitSet::block_type all = ~any;
-    for ( const auto* layer : { &layer0, &layer1 } )
-    {
-        for ( auto cornerPos : { pos, pos + 1, pos + dimsX, pos + dimsX + 1 } )
-        {
-            const auto word = getWord( *layer, cornerPos );
-            any |= word;
-            all &= word;
-        }
-    }
-    return any & ~all;
-}
-
 } // anonymous namespace
 
 Expected<TriMesh> VolumeMesher::finalize()
@@ -877,17 +860,29 @@ Expected<TriMesh> VolumeMesher::finalize()
         unsigned char voxelConfiguration;
         for ( int z = layerBegin; z < layerEnd; ++z )
         {
-            // no cube starts in the last row, and two empty layers have no mixed cubes
+            // no cube starts in the last row, and there are no triangles between two empty layers
             const size_t endXY = lowerIso_[z].empty() && lowerIso_[z + 1].empty() ? 0 : layerSize - dimsX;
             for ( size_t wordXY = 0; wordXY < endXY; wordXY += BitSet::bits_per_block )
             {
                 if ( params_.cb && !keepGoing.load( std::memory_order_relaxed ) )
                     return;
 
-                for ( auto cubes = findMixedCubes( lowerIso_[z], lowerIso_[z + 1], wordXY, dimsX ); cubes; cubes &= cubes - 1 )
+                // lower-than-iso bits of 64 consecutive cubes in each of their 8 corners
+                BitSet::block_type lower[8];
+                BitSet::block_type any = 0;
+                BitSet::block_type all = ~any;
+                for ( int i = 0; i < 8; ++i )
                 {
-                    const auto posXY = wordXY + std::countr_zero( cubes );
-                    if ( posXY >= endXY || ( posXY + 1 ) % dimsX == 0 )
+                    lower[i] = getWord( lowerIso_[z + i / 4], wordXY + cVoxelNeighborsIndexAdd[i % 4] );
+                    any |= lower[i];
+                    all &= lower[i];
+                }
+
+                for ( auto cubes = any & ~all; cubes; cubes &= cubes - 1 ) // only cubes with corners both lower and not lower than iso
+                {
+                    const auto bit = std::countr_zero( cubes );
+                    const auto posXY = wordXY + bit;
+                    if ( posXY >= endXY || ( posXY + 1 ) % dimsX == 0 ) // no cube starts in the last column
                         continue;
                     const VoxelId voxel( z * layerSize + posXY );
 
@@ -897,10 +892,9 @@ Expected<TriMesh> VolumeMesher::finalize()
                     [[maybe_unused]] bool ivx[8] = {};
                     for ( int i = 0; i < 8; ++i )
                     {
-                        const auto cornerXY = posXY + cVoxelNeighborsIndexAdd[i % 4];
-                        vx[i] = lowerIso_[z + i / 4].test( cornerXY );
+                        vx[i] = ( lower[i] >> bit ) & 1;
                         if ( hasInvalidVoxels )
-                            ivx[i] = invalids_[z + i / 4].test( cornerXY );
+                            ivx[i] = invalids_[z + i / 4].test( posXY + cVoxelNeighborsIndexAdd[i % 4] );
                     }
                     [[maybe_unused]] bool atLeastOneNan = false;
                     for ( int i = 0; i < cVoxelNeighbors.size(); ++i )

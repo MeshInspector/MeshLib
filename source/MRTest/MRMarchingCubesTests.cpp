@@ -1,5 +1,6 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBitSetParallelFor.h>
+#include <MRMesh/MRIsNaN.h>
 #include <MRMesh/MRTriMesh.h>
 #include <MRMesh/MRVolumeIndexer.h>
 #include <gtest/gtest.h>
@@ -54,7 +55,7 @@ TEST( MRMesh, MarchingCubes )
     EXPECT_EQ( *maybeMeshA, *maybeMeshB );
 }
 
-// cubes are searched by 64-bit words, check the ends of rows and words, and a layer without lower voxels
+// cubes are found by 64-bit words: check the ends of rows and words, and a layer without lower voxels
 TEST( MRMesh, MarchingCubesRowLength )
 {
     std::mt19937 rng( 0 );
@@ -71,7 +72,7 @@ TEST( MRMesh, MarchingCubesRowLength )
         for ( auto v = vol.data.beginId(); v < vol.data.endId(); ++v )
         {
             const auto pos = indexer.toPos( v );
-            if ( pos.x + 1 >= vol.dims.x || pos.y + 1 >= vol.dims.y || pos.z + 1 >= vol.dims.z )
+            if ( !indexer.isInDims( pos + Vector3i::diagonal( 1 ) ) )
                 continue;
             int numLower = 0;
             for ( int i = 0; i < 8; ++i )
@@ -84,8 +85,19 @@ TEST( MRMesh, MarchingCubesRowLength )
         ASSERT_TRUE( marchingCubesAsTriMesh( vol, { .iso = 0, .outVoxelPerFaceMap = &cubePerFace } ).has_value() );
         Vector<VoxelId> cubes;
         std::unique_copy( cubePerFace.begin(), cubePerFace.end(), std::back_inserter( cubes ) );
-        EXPECT_EQ( cubes, expectedCubes );
+        EXPECT_EQ( cubes, expectedCubes ) << "dims.x = " << dimX;
     }
+}
+
+// the expected number of faces is from the previous voxel-by-voxel search
+TEST( MRMesh, MarchingCubesInvalidVoxels )
+{
+    std::mt19937 rng( 0 );
+    SimpleVolume vol{ .dims = { 65, 20, 20 } };
+    vol.data.resize( VolumeIndexer( vol.dims ).size() );
+    for ( auto& v : vol.data )
+        v = rng() % 8 == 0 ? cQuietNan : rng() % 2 ? 1.f : -1.f;
+    EXPECT_EQ( marchingCubesAsTriMesh( vol, { .iso = 0 } )->tris.size(), 31060 );
 }
 
 } //namespace MR

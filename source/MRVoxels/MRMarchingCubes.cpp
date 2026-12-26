@@ -377,7 +377,6 @@ private:
     int layersPerBlock_ = 0;
     int nextZ_ = 0;
 
-    BitSet noneLayerBitset_; ///< bitset that has valid layer size but no set bits, used to optimize memory and "uncheckedTest"s
     std::vector<BitSet> invalids_; ///< invalid voxels in each layer
     std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
 
@@ -428,7 +427,6 @@ VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& pa
 
     sepStorage_.resize( blockCount_, blockSize );
 
-    noneLayerBitset_.resize( layerSize );
     invalids_.resize( layerCount );
     lowerIso_.resize( layerCount );
 }
@@ -743,7 +741,7 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo&
 
     auto & block = sepStorage_.getBlock( blockInfo.blockIndex );
     const auto layerSize = indexer_.sizeXY();
-    const auto layerWords = noneLayerBitset_.num_blocks();
+    const auto layerWords = ( layerSize + BitSet::bits_per_block - 1 ) / BitSet::bits_per_block;
     assert( part.invalids.size() == layerWords * part.dims.z );
     assert( part.lowerIso.size() == layerWords * part.dims.z );
     const VolumeIndexer partIndexer( part.dims );
@@ -796,16 +794,16 @@ BitSet::block_type getWord( const BitSet& bs, size_t pos )
     const auto i = pos / BitSet::bits_per_block;
     const auto shift = pos % BitSet::bits_per_block;
     const auto low = i < words.size() ? words[i] >> shift : 0;
-    const auto high = i + 1 < words.size() ? words[i + 1] << 1 << ( BitSet::bits_per_block - 1 - shift ) : 0; // two shifts, since one shift by 64 is undefined
+    const auto high = i + 1 < words.size() ? words[i + 1] << 1 << ( BitSet::bits_per_block - 1 - shift ) : 0; // a single shift by 64 is undefined
     return low | high;
 }
 
-// for each of 64 cubes between two layers starting from the given position: whether the bits in 8 corners of the cube are not all the same
-BitSet::block_type findMixedCubes( const BitSet* const ( &layers )[2], size_t pos, size_t dimsX )
+// i-th bit is set if the cube starting at (pos + i) has both set and not-set corners
+BitSet::block_type findMixedCubes( const BitSet& layer0, const BitSet& layer1, size_t pos, size_t dimsX )
 {
     BitSet::block_type any = 0;
     BitSet::block_type all = ~any;
-    for ( const auto* layer : layers )
+    for ( const auto* layer : { &layer0, &layer1 } )
     {
         for ( auto cornerPos : { pos, pos + 1, pos + dimsX, pos + dimsX + 1 } )
         {
@@ -840,10 +838,10 @@ Expected<TriMesh> VolumeMesher::finalize()
         1,
         dimsX,
         dimsX + 1,
-        indexer_.sizeXY(),
-        indexer_.sizeXY() + 1,
-        indexer_.sizeXY() + dimsX,
-        indexer_.sizeXY() + dimsX + 1
+        layerSize,
+        layerSize + 1,
+        layerSize + dimsX,
+        layerSize + dimsX + 1
     };
 
     const bool hasInvalidVoxels =
@@ -879,41 +877,30 @@ Expected<TriMesh> VolumeMesher::finalize()
         unsigned char voxelConfiguration;
         for ( int z = layerBegin; z < layerEnd; ++z )
         {
-            const BitSet* layerInvalids[2];
-            layerInvalids[0] = invalids_[z].empty() ? &noneLayerBitset_ : &invalids_[z];
-            layerInvalids[1] = invalids_[z + 1].empty() ? &noneLayerBitset_ : &invalids_[z + 1];
-            const BitSet* layerLowerIso[2];
-            layerLowerIso[0] = lowerIso_[z].empty() ? &noneLayerBitset_ : &lowerIso_[z];
-            layerLowerIso[1] = lowerIso_[z + 1].empty() ? &noneLayerBitset_ : &lowerIso_[z + 1];
-
-            // no cube starts in the last row, and there is nothing to find between two empty layers
+            // no cube starts in the last row, and two empty layers have no mixed cubes
             const size_t endXY = lowerIso_[z].empty() && lowerIso_[z + 1].empty() ? 0 : layerSize - dimsX;
             for ( size_t wordXY = 0; wordXY < endXY; wordXY += BitSet::bits_per_block )
             {
                 if ( params_.cb && !keepGoing.load( std::memory_order_relaxed ) )
                     return;
 
-                for ( auto cubes = findMixedCubes( layerLowerIso, wordXY, dimsX ); cubes; cubes &= cubes - 1 )
+                for ( auto cubes = findMixedCubes( lowerIso_[z], lowerIso_[z + 1], wordXY, dimsX ); cubes; cubes &= cubes - 1 )
                 {
                     const auto posXY = wordXY + std::countr_zero( cubes );
-                    const auto loc = indexer_.toLoc( VoxelId( z * layerSize + posXY ) );
-                    if ( loc.pos.x + 1 >= indexer_.dims().x || loc.pos.y + 1 >= indexer_.dims().y )
+                    if ( posXY >= endXY || ( posXY + 1 ) % dimsX == 0 )
                         continue;
+                    const VoxelId voxel( z * layerSize + posXY );
 
                     bool voxelValid = true;
                     voxelConfiguration = 0;
                     bool vx[8] = {};
                     [[maybe_unused]] bool ivx[8] = {};
-                    for ( int i = 0; i < 4; ++i )
+                    for ( int i = 0; i < 8; ++i )
                     {
-                        const auto cornerXY = posXY + cVoxelNeighborsIndexAdd[i];
-                        vx[i] = layerLowerIso[0]->uncheckedTest( cornerXY );
-                        vx[i + 4] = layerLowerIso[1]->uncheckedTest( cornerXY );
+                        const auto cornerXY = posXY + cVoxelNeighborsIndexAdd[i % 4];
+                        vx[i] = lowerIso_[z + i / 4].test( cornerXY );
                         if ( hasInvalidVoxels )
-                        {
-                            ivx[i] = layerInvalids[0]->uncheckedTest( cornerXY );
-                            ivx[i + 4] = layerInvalids[1]->uncheckedTest( cornerXY );
-                        }
+                            ivx[i] = invalids_[z + i / 4].test( cornerXY );
                     }
                     [[maybe_unused]] bool atLeastOneNan = false;
                     for ( int i = 0; i < cVoxelNeighbors.size(); ++i )
@@ -963,7 +950,7 @@ Expected<TriMesh> VolumeMesher::finalize()
                     voxelValid = false;
                     auto findNei = [&]( int i, auto check )
                     {
-                        const auto index = loc.id + cVoxelNeighborsIndexAdd[i];
+                        const auto index = voxel + cVoxelNeighborsIndexAdd[i];
                         auto * pSet = sepStorage_.findSeparationPointSet( index );
                         if ( pSet && check( *pSet ) )
                         {
@@ -1030,7 +1017,7 @@ Expected<TriMesh> VolumeMesher::finalize()
                                 (*neis[interIndex2])[int( dir2 )]
                             } );
                         if ( params_.outVoxelPerFaceMap )
-                            block.faceMap.emplace_back( loc.id );
+                            block.faceMap.emplace_back( voxel );
                     }
                 }
             }

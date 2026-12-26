@@ -54,7 +54,7 @@ TEST( MRMesh, MarchingCubes )
     EXPECT_EQ( *maybeMeshA, *maybeMeshB );
 }
 
-// marchingCubes looks for cubes with triangles by 64-bit words, check that none is lost or added at the ends of rows and words
+// cubes are searched by 64-bit words, check the ends of rows and words, and a layer without lower voxels
 TEST( MRMesh, MarchingCubesRowLength )
 {
     std::mt19937 rng( 0 );
@@ -65,8 +65,9 @@ TEST( MRMesh, MarchingCubesRowLength )
         vol.data.resize( indexer.size() );
         for ( auto& v : vol.data )
             v = rng() % 2 ? 1.f : -1.f;
+        std::fill_n( vol.data.begin(), indexer.sizeXY(), 1.f );
 
-        std::vector<VoxelId> expectedCubes;
+        Vector<VoxelId> expectedCubes;
         for ( auto v = vol.data.beginId(); v < vol.data.endId(); ++v )
         {
             const auto pos = indexer.toPos( v );
@@ -81,7 +82,7 @@ TEST( MRMesh, MarchingCubesRowLength )
 
         Vector<VoxelId, FaceId> cubePerFace;
         ASSERT_TRUE( marchingCubesAsTriMesh( vol, { .iso = 0, .outVoxelPerFaceMap = &cubePerFace } ).has_value() );
-        std::vector<VoxelId> cubes;
+        Vector<VoxelId> cubes;
         std::unique_copy( cubePerFace.begin(), cubePerFace.end(), std::back_inserter( cubes ) );
         EXPECT_EQ( cubes, expectedCubes );
     }

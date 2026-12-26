@@ -6,6 +6,7 @@
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRVector.h>
 #ifndef MRCUDA_NO_VOXELS
@@ -17,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cfloat>
 #include <cmath>
 
 using namespace MR;
@@ -87,6 +89,84 @@ TEST( MRCuda, FastWindingNumberFromGrid )
             if ( !std::isnan( c ) )
             {
                 ASSERT_NEAR( g, c, 1e-5f ) << "voxel " << i;
+            }
+        }
+    }
+}
+
+// the distances are computed by blocks of voxels, many of which get their signs or values at once;
+// the result must be the same as if each voxel was computed separately
+TEST( MRCuda, SignedDistancesByVoxelBlocks )
+{
+    auto mesh = makeTorus( 1.0f, 0.7f, 32, 16 );
+    FaceBitSet toDelete;
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).x > 0.2f )
+            toDelete.autoResizeSet( f );
+    mesh.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
+    ASSERT_FALSE( mesh.topology.isClosed() );
+
+    const Vector3i dims{ 61, 58, 31 }; // not divisible by the size of a block
+    const auto voxelSize = Vector3f( 0.05f, 0.055f, 0.045f );
+    const auto rot = Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.4f );
+    const auto center = 0.5f * mult( voxelSize, Vector3f( dims ) );
+    const AffineXf3f simpleXf( Matrix3f::scale( voxelSize ), -center );
+    const AffineXf3f rotXf( rot * Matrix3f::scale( voxelSize ), -( rot * center ) );
+    const auto numVoxels = size_t( dims.x ) * dims.y * dims.z;
+
+    Cuda::FastWindingNumber gpu( mesh );
+    for ( const auto & xf : { simpleXf, rotXf } )
+    {
+        std::vector<float> wn;
+        auto r = gpu.calcFromGrid( wn, dims, xf, 2, {} );
+        ASSERT_TRUE( r ) << r.error();
+
+        std::vector<float> dists( numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
+        {
+            const Vector3i pos( int( i % dims.x ), int( i / dims.x % dims.y ), int( i / dims.x / dims.y ) );
+            dists[i] = std::sqrt( findProjection( xf( Vector3f( pos ) ), mesh ).distSq );
+        }
+        for ( auto [minDist, maxDist] : { std::pair( -0.05f, 0.05f ), std::pair( 0.15f, 0.25f ), std::pair( -0.2f, -0.1f ), std::pair( -FLT_MAX, FLT_MAX ) } )
+        {
+            for ( bool nullOutside : { false, true } )
+            {
+                DistanceToMeshOptions opts;
+                opts.minDist = minDist;
+                opts.maxDist = maxDist;
+                opts.nullOutsideMinMax = nullOutside;
+                VoxelScalars res;
+                r = gpu.calcFromGridWithDistances( res, dims, xf, opts, {} );
+                ASSERT_TRUE( r ) << r.error();
+                ASSERT_EQ( res.size(), numVoxels );
+                const auto absMin = std::sqrt( opts.minDistSq() );
+                const auto absMax = std::sqrt( opts.maxDistSq() );
+                int numValid = 0;
+                for ( size_t i = 0; i < numVoxels; ++i )
+                {
+                    const auto g = res.vec[i];
+                    const auto d = dists[i];
+                    const bool inside = wn[i] > opts.windingNumberThreshold;
+                    if ( nullOutside )
+                    {
+                        const auto sd = inside ? -d : d;
+                        if ( std::abs( sd - minDist ) < 1e-5f || std::abs( sd - maxDist ) < 1e-5f )
+                            continue; // rounding errors decide
+                        ASSERT_EQ( std::isnan( g ), sd < minDist || sd > maxDist ) << "voxel " << i;
+                    }
+                    if ( std::isnan( g ) )
+                    {
+                        ASSERT_TRUE( nullOutside );
+                        continue;
+                    }
+                    ++numValid;
+                    ASSERT_EQ( std::signbit( g ), inside ) << "voxel " << i;
+                    if ( d > absMin ) // otherwise the distance is approximate
+                    {
+                        ASSERT_NEAR( std::abs( g ), std::min( d, absMax ), 1e-5f ) << "voxel " << i;
+                    }
+                }
+                ASSERT_GT( numValid, 100 );
             }
         }
     }

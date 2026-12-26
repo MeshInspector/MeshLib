@@ -298,7 +298,8 @@ static void testClosestPointInNeedles( double relTolerance )
     {
         Vector3f a = 16.f * rndVec();
         a.z = 10;
-        const float len = ( 1 + rnd() ) * float( 1 << gen() % 13 ) / 1024; // in [1/1024, 8)
+        const int power = gen() % 13;
+        const float len = ( 1 + rnd() ) * float( 1 << power ) / 1024; // in [1/1024, 8)
         const bool collinear = i % 3 == 0; // along x
         Vector3f dir = rndVec() + Vector3f( 0.125f, 0, 0 );
         dir.z = 0;

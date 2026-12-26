@@ -287,6 +287,8 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
         bytesString( bufferSize * sizeof( float ) ),
         iterCount
     );
+    if ( iterCount == 0 )
+        return unexpected( "Not enough GPU memory" );
 
     DynamicArrayF cudaResult;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.resize( bufferSize ) );

@@ -55,7 +55,7 @@ TEST( MRMesh, MarchingCubes )
     EXPECT_EQ( *maybeMeshA, *maybeMeshB );
 }
 
-// cubes are found by 64-bit words: check the ends of rows and words, and a layer without lower voxels
+// cubes are found by 64-bit words: check the ends of rows and words, and two layers without lower voxels
 TEST( MRMesh, MarchingCubesRowLength )
 {
     std::mt19937 rng( 0 );
@@ -66,7 +66,7 @@ TEST( MRMesh, MarchingCubesRowLength )
         vol.data.resize( indexer.size() );
         for ( auto& v : vol.data )
             v = rng() % 2 ? 1.f : -1.f;
-        std::fill_n( vol.data.begin(), indexer.sizeXY(), 1.f );
+        std::fill_n( vol.data.begin(), 2 * indexer.sizeXY(), 1.f );
 
         Vector<VoxelId> expectedCubes;
         for ( auto v = vol.data.beginId(); v < vol.data.endId(); ++v )

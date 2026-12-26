@@ -10,6 +10,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
 
+#include <bit>
 #include <thread>
 
 namespace MR

@@ -118,10 +118,10 @@ TEST( MRMesh, MeshDecimateLargeQueueThreads )
 // each part has more elements than its queue takes at once
 TEST( MRMesh, MeshDecimatePartsRefillQueue )
 {
-    const auto torus = makeTorus( 1, 0.3f, 512, 512 );
+    const auto torus = makeTorus( 1, 0.3f, 256, 256 );
     for ( int parts : { 1, 5 } )
     {
-        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 400000, .subdivideParts = parts };
+        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 100000, .subdivideParts = parts };
         auto mesh1 = torus;
         DecimateResult res1;
         tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );

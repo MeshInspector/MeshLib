@@ -10,6 +10,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
 
+#include <bit>
 #include <thread>
 
 namespace MR
@@ -377,9 +378,9 @@ private:
     int layersPerBlock_ = 0;
     int nextZ_ = 0;
 
-    BitSet noneLayerBitset_; ///< bitset that has valid layer size but no set bits, used to optimize memory and "uncheckedTest"s
-    std::vector<BitSet> invalids_; ///< invalid voxels in each layer
-    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
+    // a layer without set bits is stored as an empty bit set
+    Vector<BitSet> invalids_; ///< invalid voxels in each layer
+    Vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
 
     SeparationPointStorage sepStorage_;
 };
@@ -428,7 +429,6 @@ VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& pa
 
     sepStorage_.resize( blockCount_, blockSize );
 
-    noneLayerBitset_.resize( layerSize );
     invalids_.resize( layerCount );
     lowerIso_.resize( layerCount );
 }
@@ -743,7 +743,7 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo&
 
     auto & block = sepStorage_.getBlock( blockInfo.blockIndex );
     const auto layerSize = indexer_.sizeXY();
-    const auto layerWords = noneLayerBitset_.num_blocks();
+    const auto layerWords = ( layerSize + BitSet::bits_per_block - 1 ) / BitSet::bits_per_block;
     assert( part.invalids.size() == layerWords * part.dims.z );
     assert( part.lowerIso.size() == layerWords * part.dims.z );
     const VolumeIndexer partIndexer( part.dims );
@@ -789,86 +789,14 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo&
 namespace
 {
 
-struct BitSetBounds
+BitSet::block_type get64Bits( const BitSet& bs, size_t firstBit )
 {
-    MinMax<size_t> setBounds;
-    MinMax<size_t> unsetBounds;
-};
-
-// returns min and max unset bits in bitset
-MinMax<size_t> findNonSetBitSetBounds( const BitSet& bs )
-{
-    return { bs.find_first_not_set(),bs.find_last_not_set() };
-}
-
-// returns min and max set bits along with min and max unset bits
-BitSetBounds findBitSetBounds( const BitSet& bs )
-{
-    BitSetBounds res;
-    res.setBounds.min = bs.find_first();
-    res.setBounds.max = bs.find_last();
-    res.unsetBounds = findNonSetBitSetBounds( bs );
-    return res;
-}
-
-// finds bounds of `lowValue` layers (min and max bits where value changes)
-MinMax<size_t> trianglulatedVoxelBounds( const BitSetBounds& valueBounds0, const BitSetBounds& valueBounds1, size_t layerSize )
-{
-    MinMax<size_t> res;
-    if ( valueBounds0.unsetBounds.min == 0 )
-        res.min = std::min( valueBounds0.setBounds.min, valueBounds1.setBounds.min );
-    else
-        res.min = std::min( valueBounds0.unsetBounds.min, valueBounds1.unsetBounds.min );
-
-    if ( valueBounds0.unsetBounds.max + 1 == layerSize )
-        res.max = std::max( valueBounds0.setBounds.max, valueBounds1.setBounds.max );
-    else
-        res.max = std::max( valueBounds0.unsetBounds.max, valueBounds1.unsetBounds.max );
-    return res;
-}
-
-// function to find current layer processing bounds (voxels outside of it are guaranteed to be empty)
-// valueBounds: two `BitSetBounds` for this and next layer, 
-//     if valueBounds[1] is valid it will be copied to valueBounds[0] (as it is same layer calculated on previous step)
-//     updated in this function
-// invalidBounds: two `MinMax<size_t>` for this and next layer, 
-//     if invalidBounds[1] is valid it will be copied to invalidBounds[0] (as it is same layer calculated on previous step)
-//     updated in this function
-// lowValues: two `const BitSet*` for this and next layer (each bit means voxel with value lower than iso)
-// invalids: two `const BitSet*` for this and next layer (each bit means invalid voxel)
-// haveInvalids: flag to skip `invalidBounds` update if there is no `invalids` in current run
-MinMax<size_t> prepareLayerBounds(
-    BitSetBounds* valueBounds, MinMax<size_t>* invalidBounds,
-    const BitSet** lowValues, const BitSet** invalids,
-    bool haveInvalids, const VolumeIndexer& indexer )
-{
-    // find layer bounds to fast discard invalid and empty voxels on ends of the layer
-    MinMax<size_t> positionBounds{ 0,indexer.sizeXY() };
-
-    if ( valueBounds[1].setBounds.valid() )
-        valueBounds[0] = valueBounds[1]; // take from previous step instead of calculating
-    else
-        valueBounds[0] = findBitSetBounds( *lowValues[0] );
-    valueBounds[1] = findBitSetBounds( *lowValues[1] );
-    positionBounds.intersect( trianglulatedVoxelBounds( valueBounds[0], valueBounds[1], indexer.sizeXY() ) );
-    if ( haveInvalids )
-    {
-        if ( invalidBounds[1].valid() )
-            invalidBounds[0] = invalidBounds[1]; // take from previous step instead of calculating
-        else
-            invalidBounds[0] = findNonSetBitSetBounds( *invalids[0] );
-        invalidBounds[1] = findNonSetBitSetBounds( *invalids[1] );
-        auto commonInvalidsBounds = invalidBounds[0];
-        commonInvalidsBounds.include( invalidBounds[1] );
-        positionBounds.intersect( commonInvalidsBounds );
-    }
-
-    if ( positionBounds.min > ( indexer.dims().x + 2 ) )
-        positionBounds.min -= ( indexer.dims().x + 2 );
-    else
-        positionBounds.min = 0;
-    positionBounds.max += ( indexer.dims().x + 2 );
-    return positionBounds;
+    const auto& words = bs.bits();
+    const auto i = firstBit / BitSet::bits_per_block;
+    const auto shift = firstBit % BitSet::bits_per_block;
+    const auto low = i < words.size() ? words[i] >> shift : 0;
+    const auto high = i + 1 < words.size() ? words[i + 1] << 1 << ( BitSet::bits_per_block - 1 - shift ) : 0; // a single shift by 64 is undefined
+    return low | high;
 }
 
 } // anonymous namespace
@@ -887,6 +815,7 @@ Expected<TriMesh> VolumeMesher::finalize()
         return unexpectedOperationCanceled();
 
     const size_t dimsX = indexer_.dims().x;
+    const size_t lastRowBegin = indexer_.sizeXY() - dimsX;
     const size_t cVoxelNeighborsIndexAdd[8] =
     {
         0,
@@ -930,76 +859,39 @@ Expected<TriMesh> VolumeMesher::finalize()
         // cell data
         std::array<const SeparationPointSet*, 7> neis;
         unsigned char voxelConfiguration;
-        VoxelLocation loc = indexer_.toLoc( Vector3i( 0, 0, layerBegin ) );
-        BitSetBounds valueBSBounds[2];
-        [[maybe_unused]] MinMax<size_t> invalidBSBounds[2];
-        for ( ; loc.pos.z < layerEnd; ++loc.pos.z )
+        for ( int z = layerBegin; z < layerEnd; ++z )
         {
-            const BitSet* layerInvalids[2];
-            layerInvalids[0] = invalids_[loc.pos.z].empty() ? &noneLayerBitset_ : &invalids_[loc.pos.z];
-            layerInvalids[1] = invalids_[loc.pos.z + 1].empty() ? &noneLayerBitset_ : &invalids_[loc.pos.z + 1];
-            const BitSet* layerLowerIso[2];
-            layerLowerIso[0] = lowerIso_[loc.pos.z].empty() ? &noneLayerBitset_ : &lowerIso_[loc.pos.z];
-            layerLowerIso[1] = lowerIso_[loc.pos.z + 1].empty() ? &noneLayerBitset_ : &lowerIso_[loc.pos.z + 1];
-
-            auto positionBounds = prepareLayerBounds( valueBSBounds, invalidBSBounds, layerLowerIso, layerInvalids, hasInvalidVoxels, indexer_ );
-
-            for ( loc.pos.y = 0; loc.pos.y + 1 < indexer_.dims().y; ++loc.pos.y )
+            const size_t endXY = lowerIso_[z].empty() && lowerIso_[z + 1].empty() ? 0 : lastRowBegin;
+            for ( size_t wordXY = 0; wordXY < endXY; wordXY += BitSet::bits_per_block )
             {
-                loc.pos.x = 0;
-                loc.id = indexer_.toVoxelId( loc.pos );
-                auto posXY = dimsX * loc.pos.y;
+                if ( params_.cb && !keepGoing.load( std::memory_order_relaxed ) )
+                    return;
 
-                // imitate previous X filling, so we can safely take it later
-                bool vx[8] = {};
-                [[maybe_unused]] bool ivx[8] = {};
-                vx[1] = layerLowerIso[0]->uncheckedTest( posXY );
-                vx[3] = layerLowerIso[0]->uncheckedTest( posXY + dimsX );
-                vx[5] = layerLowerIso[1]->uncheckedTest( posXY );
-                vx[7] = layerLowerIso[1]->uncheckedTest( posXY + dimsX );
-                if ( hasInvalidVoxels )
+                BitSet::block_type cornerLower[8];
+                BitSet::block_type crossedCubes = 0;
+                for ( int i = 0; i < 8; ++i )
                 {
-                    ivx[1] = layerInvalids[0]->uncheckedTest( posXY );
-                    ivx[3] = layerInvalids[0]->uncheckedTest( posXY + dimsX );
-                    ivx[5] = layerInvalids[1]->uncheckedTest( posXY );
-                    ivx[7] = layerInvalids[1]->uncheckedTest( posXY + dimsX );
+                    cornerLower[i] = get64Bits( lowerIso_[z + i / 4], wordXY + cVoxelNeighborsIndexAdd[i % 4] );
+                    crossedCubes |= cornerLower[i] ^ cornerLower[0];
                 }
 
-                for ( ; loc.pos.x + 1 < dimsX; ++loc.pos.x, ++loc.id, ++posXY )
+                for ( ; crossedCubes; crossedCubes &= crossedCubes - 1 )
                 {
-                    assert( indexer_.toVoxelId( loc.pos ) == loc.id );
-
-                    if ( !positionBounds.contains( posXY ) )
+                    const auto bit = std::countr_zero( crossedCubes );
+                    const auto posXY = wordXY + bit;
+                    if ( posXY >= lastRowBegin || posXY % dimsX + 1 == dimsX )
                         continue;
-
-                    if ( params_.cb && !keepGoing.load( std::memory_order_relaxed ) )
-                        return;
+                    const auto voxel = indexer_.toVoxelId( { 0, 0, z } ) + posXY;
 
                     bool voxelValid = true;
                     voxelConfiguration = 0;
-                    // update vx and ivx
+                    bool vx[8] = {};
+                    [[maybe_unused]] bool ivx[8] = {};
+                    for ( int i = 0; i < 8; ++i )
                     {
-                        for ( int i = 0; i < 4; ++i )
-                            vx[i * 2] = vx[i * 2 + 1]; // take lower values from previous vx filling to minimize "test"
-                        vx[1] = layerLowerIso[0]->uncheckedTest( posXY + 1 );
-                        vx[3] = layerLowerIso[0]->uncheckedTest( posXY + dimsX + 1 );
-                        vx[5] = layerLowerIso[1]->uncheckedTest( posXY + 1 );
-                        vx[7] = layerLowerIso[1]->uncheckedTest( posXY + dimsX + 1 );
-                    }
-                    if ( hasInvalidVoxels )
-                    {
-                        for ( int i = 0; i < 4; ++i )
-                            ivx[i * 2] = ivx[i * 2 + 1]; // take lower values from previous vx filling to minimize "test"
-                        ivx[1] = layerInvalids[0]->uncheckedTest( posXY + 1 );
-                        ivx[3] = layerInvalids[0]->uncheckedTest( posXY + dimsX + 1 );
-                        ivx[5] = layerInvalids[1]->uncheckedTest( posXY + 1 );
-                        ivx[7] = layerInvalids[1]->uncheckedTest( posXY + dimsX + 1 );
-                        if ( ivx[0] && ivx[1] && ivx[2] && ivx[3] && ivx[4] && ivx[5] && ivx[6] && ivx[7] )
-                        {
-                            // fast check invalid box
-                            voxelValid = false;
-                            continue;
-                        }
+                        vx[i] = ( cornerLower[i] >> bit ) & 1;
+                        if ( hasInvalidVoxels )
+                            ivx[i] = invalids_[z + i / 4].test( posXY + cVoxelNeighborsIndexAdd[i % 4] );
                     }
                     [[maybe_unused]] bool atLeastOneNan = false;
                     for ( int i = 0; i < cVoxelNeighbors.size(); ++i )
@@ -1049,7 +941,7 @@ Expected<TriMesh> VolumeMesher::finalize()
                     voxelValid = false;
                     auto findNei = [&]( int i, auto check )
                     {
-                        const auto index = loc.id + cVoxelNeighborsIndexAdd[i];
+                        const auto index = voxel + cVoxelNeighborsIndexAdd[i];
                         auto * pSet = sepStorage_.findSeparationPointSet( index );
                         if ( pSet && check( *pSet ) )
                         {
@@ -1116,20 +1008,20 @@ Expected<TriMesh> VolumeMesher::finalize()
                                 (*neis[interIndex2])[int( dir2 )]
                             } );
                         if ( params_.outVoxelPerFaceMap )
-                            block.faceMap.emplace_back( loc.id );
+                            block.faceMap.emplace_back( voxel );
                     }
                 }
             }
             // free memory containing unused data
-            if ( loc.pos.z > layerBegin || loc.pos.z == 0 ) // processed layer, not the first in the block (or the first in the first block)
+            if ( z > layerBegin || z == 0 ) // processed layer, not the first in the block (or the first in the first block)
             {
-                invalids_[loc.pos.z] = {};
-                lowerIso_[loc.pos.z] = {};
+                invalids_[z] = {};
+                lowerIso_[z] = {};
             }
-            if ( loc.pos.z + 2 == layerCount ) // the very last layer after this one
+            if ( z + 2 == layerCount ) // the very last layer after this one
             {
-                invalids_[loc.pos.z + 1] = {};
-                lowerIso_[loc.pos.z + 1] = {};
+                invalids_[z + 1] = {};
+                lowerIso_[z + 1] = {};
             }
 
             const auto numProcessedLayers = 1 + cacheLineStorage.numProcessedLayers.fetch_add( 1, std::memory_order_relaxed );

@@ -96,9 +96,10 @@ const mesh = ml.makeUVSphere(1, 64, 64);
 mesh.delete();
 ```
 
-References into other objects (`mesh.points`, `mesh.topology`, `result.mesh`) don't own anything. They protect their owner
-from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a
-part longer, copy it, e.g. `new ml.Mesh(result.mesh)`.
+References into other objects (`mesh.points`, `mesh.topology`, `result.mesh` of a `BooleanResult`, the elements returned by
+`index()`) don't own anything. They protect their owner from the garbage collector, but not from `using` or `.delete()`:
+don't use them after the owner is freed. To keep such a part longer, copy it: `new ml.Mesh(result.mesh)`, or
+`.copy()` for a small struct such as `Vector3f`.
 
 Objects don't keep alive what they reference: a `MeshPart` points at its mesh (and face region), so declare those with
 `using` or `.delete()` them after the last use of the part, rather than passing a temporary like `ml.makeCube(...)`.

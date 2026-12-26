@@ -239,7 +239,7 @@ import * as ml from '@meshinspector/meshlib';
 This doesn't provide `DisposableStack`, which needs a polyfill of its own.
 
 ### References Need No Freeing {#JsReferences}
-References into other objects (`mesh.points`, `mesh.topology`, `result.mesh`, the elements returned by `index()`) own nothing and need no freeing. They protect their owner from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a part longer, copy it, e.g. `new ml.Mesh(result.mesh)`.
+References into other objects (`mesh.points`, `mesh.topology`, `result.mesh` of a `BooleanResult`, the elements returned by `index()`) own nothing and need no freeing. They protect their owner from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a part longer, copy it: `new ml.Mesh(result.mesh)`, or `.copy()` for a small struct such as `Vector3f`.
 
 ## Files in the Browser
 In Node.js, `init()` picks the build of the module with access to the real file system, so `MeshLoad`, `MeshSave` and the other file functions take paths. In the browser the module has an in-memory file system (`ml.ffi.M.FS`): write the bytes you fetched into it, then load from that path, and read the saved files back from it.

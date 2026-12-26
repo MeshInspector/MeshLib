@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MRVector3.h"
+#include <cmath>
 
 namespace MR
 {
@@ -45,7 +46,14 @@ MRMESH_API void calcDipoles( Dipoles& dipoles, const AABBTree& tree, const Mesh&
 struct WindingNumberInBall
 {
     float center = 0;  ///< the winding number in the center of the ball
-    float maxDiff = 0; ///< maximal difference between the winding numbers in any point of the ball and in its center
+    float maxDiff = 0; ///< maximal difference between the winding numbers in any point of the ball and in its center, if they were computed precisely
+
+    /// the margin for the errors of fast winding number in the center and in any other point of the ball, and of its gradient;
+    /// it was selected experimentally and not strictly proven
+    float approxError = 0;
+
+    /// returns true if the winding number is on the same side of given threshold in all points of the ball
+    [[nodiscard]] bool isSameSide( float threshold ) const { return std::abs( center - threshold ) > maxDiff + approxError; }
 };
 
 /// computes approximate winding number at \p q as \ref calcFastWindingNumber does,

@@ -12,6 +12,8 @@
 #include "MRMesh/MRMakeSphereMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRMesh/MRDipole.h"
+#include "MRMesh/MRAABBTree.h"
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
 #include "MRMesh/MRMesh.h"
@@ -367,10 +369,34 @@ TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
     params.dist.minDist = -0.1f;
     params.dist.maxDist = 0.1f;
     const VolumeIndexer indexer( params.vol.dimensions );
-    // the winding numbers are too imprecise for 0.25 to find the sign of any block, but not for 1 and 1.5
     for ( float beta : { 0.25f, 1.0f, 1.5f } )
     {
         params.dist.windingNumberBeta = beta;
+
+        // the winding numbers are too imprecise for 0.25 to find the sign of any block, but not for 1 and 1.5;
+        // otherwise only the computations in separate voxels are tested below
+        int numSigned = 0;
+        const int blockSize = 4;
+        const float radius = 0.5f * ( blockSize - 1 ) * params.vol.voxelSize.length();
+        for ( int z = 0; z + blockSize <= params.vol.dimensions.z; z += blockSize )
+        for ( int y = 0; y + blockSize <= params.vol.dimensions.y; y += blockSize )
+        for ( int x = 0; x + blockSize <= params.vol.dimensions.x; x += blockSize )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( Vector3i( x, y, z ) ) + Vector3f::diagonal( 0.5f * blockSize ) );
+            const auto dist = std::sqrt( findProjection( center, mesh ).distSq );
+            if ( dist > 2 * radius && calcFastWindingNumberInBall( mesh.getDipoles(), mesh.getAABBTree(), mesh, center, radius, dist, beta )
+                .isSameSide( params.dist.windingNumberThreshold ) )
+                ++numSigned;
+        }
+        if ( beta < 1 )
+        {
+            EXPECT_EQ( numSigned, 0 );
+        }
+        else
+        {
+            EXPECT_GT( numSigned, 100 ) << "beta = " << beta;
+        }
+
         const auto vol = meshToDistanceVolume( mesh, params );
         ASSERT_TRUE( vol.has_value() );
         int numDiff = 0;

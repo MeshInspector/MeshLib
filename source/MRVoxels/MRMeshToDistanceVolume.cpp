@@ -132,9 +132,6 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     const float minDist = std::sqrt( dist.minDistSq() );
     const float maxDist = std::sqrt( dist.maxDistSq() );
     const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
-    // the margin for the errors of fast winding number in block's center and in the voxels, and of its gradient;
-    // it was selected for beta = 2, and the errors grow if beta is decreased
-    const float approxError = 0.1f * std::max( 1.0f, sqr( 2 / dist.windingNumberBeta ) );
 
     // to compensate rounding errors in voxel centers and in distances
     const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
@@ -169,9 +166,8 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
         {
             const auto w = calcFastWindingNumberInBall( mp.mesh.getDipoles(), mp.mesh.getAABBTree(), mp.mesh,
                 center, radius, centerDist, dist.windingNumberBeta );
-            const auto diff = w.center - dist.windingNumberThreshold;
-            if ( std::abs( diff ) > w.maxDiff + approxError )
-                sign = diff > 0 ? BlockState::Inside : BlockState::Outside;
+            if ( w.isSameSide( dist.windingNumberThreshold ) )
+                sign = w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
         }
         if ( sign != BlockState::Compute )
         {

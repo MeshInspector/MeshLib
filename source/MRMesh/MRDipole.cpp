@@ -236,7 +236,12 @@ WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const A
     }
 
     constexpr float INV_4PI = 1.0f / ( 4 * PI_F );
-    return { .center = INV_4PI * sum, .maxDiff = INV_4PI * ( sumGrad.length() * radius + sumRem ) };
+    return
+    {
+        .center = INV_4PI * sum,
+        .maxDiff = INV_4PI * ( sumGrad.length() * radius + sumRem ),
+        .approxError = 0.1f * std::max( 1.0f, sqr( 2 / beta ) ) // 0.1 was selected for beta = 2, and the errors grow if beta is decreased
+    };
 }
 
 } //namespace MR

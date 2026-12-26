@@ -1494,4 +1494,119 @@ TEST( MRMesh, UniteManyMeshesOneGrid )
     EXPECT_EQ( numMoved, 0 );
 }
 
+
+// a cut through the pole of a sphere, where many of its vertices are, rounds several cut vertices to one point:
+// boolean collapses the edges between them, so the next boolean does not break the ties of these vertices by other ids
+TEST( MRMesh, BooleanNoZeroLengthEdges )
+{
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    const auto wedge = makeCube( Vector3f( 2, 2, 3 ), Vector3f( 0, -2, -1.5f ) ); // two faces through the poles
+    BooleanResultMapper mapper;
+    std::vector<EdgeLoop> cut;
+    const auto res = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .mapper = &mapper, .outCutEdges = &cut } );
+    ASSERT_TRUE( res.valid() ) << res.errorString;
+    const auto& topology = res.mesh.topology;
+    EXPECT_TRUE( topology.checkValidity() );
+    EXPECT_EQ( topology.findNumHoles(), 0 );
+    for ( auto ue : undirectedEdges( topology ) )
+    {
+        EXPECT_NE( res.mesh.orgPnt( ue ), res.mesh.destPnt( ue ) );
+    }
+
+    // zero-length edges remain if their collapse is turned off
+    const auto resOff = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = false } );
+    ASSERT_TRUE( resOff.valid() ) << resOff.errorString;
+    int numZeroEdges = 0;
+    for ( auto ue : undirectedEdges( resOff.mesh.topology ) )
+        numZeroEdges += resOff.mesh.orgPnt( ue ) == resOff.mesh.destPnt( ue );
+    EXPECT_GT( numZeroEdges, 0 );
+    EXPECT_GT( resOff.mesh.topology.numValidVerts(), topology.numValidVerts() );
+
+    for ( const auto& m : mapper.maps )
+    {
+        for ( auto f : m.cut2newFaces )
+        {
+            if ( f )
+            {
+                EXPECT_TRUE( topology.hasFace( f ) );
+            }
+        }
+        for ( auto e : m.old2newEdges )
+        {
+            if ( e )
+            {
+                EXPECT_TRUE( topology.hasEdge( e ) );
+            }
+        }
+        for ( auto v : m.old2newVerts )
+        {
+            if ( v )
+            {
+                EXPECT_TRUE( topology.hasVert( v ) );
+            }
+        }
+    }
+    ASSERT_FALSE( cut.empty() );
+    for ( const auto& loop : cut )
+    {
+        ASSERT_FALSE( loop.empty() );
+        for ( size_t i = 0; i < loop.size(); ++i )
+        {
+            EXPECT_TRUE( topology.hasEdge( loop[i] ) );
+            EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
+        }
+    }
+}
+
+// if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty
+TEST( MRMesh, BooleanNoEmptyCutLoops )
+{
+    const auto a = makeCube();
+    int numLoops = 0;
+    for ( int code = 0; code < 125; ++code )
+    {
+        auto b = makeCube();
+        b.transform( AffineXf3f::translation( 0.5f * Vector3f( float( code % 5 - 2 ), float( code / 5 % 5 - 2 ), float( code / 25 - 2 ) ) ) );
+        for ( auto op : { BooleanOperation::Union, BooleanOperation::Intersection, BooleanOperation::DifferenceAB } )
+        {
+            std::vector<EdgeLoop> cut;
+            const auto res = boolean( a, b, op, { .outCutEdges = &cut } );
+            EXPECT_TRUE( res.valid() ) << res.errorString;
+            for ( const auto& loop : cut )
+            {
+                EXPECT_FALSE( loop.empty() );
+            }
+            numLoops += int( cut.size() );
+        }
+    }
+    EXPECT_GT( numLoops, 0 );
+}
+
+// chains of boxes cut a sphere through its poles; one chain is no stable test, so the passed chains are counted
+TEST( MRMesh, BooleanChainThroughPole )
+{
+    int numPassed[2] = {}; // without and with the collapse of zero-length edges
+    for ( bool collapse : { false, true } )
+    {
+        for ( float width : { 0.1f, 0.15f, 0.25f, 0.5f, 2.f } )
+        {
+            for ( float angle0 : { 0.f, 0.06f, 0.1f, 0.2f } )
+            {
+                auto mesh = makeUVSphere( 1, 32, 32 );
+                bool passed = true;
+                for ( int i = 0; passed && i < 8; ++i )
+                {
+                    auto box = makeCube( Vector3f( 2, width, 3 ), Vector3f( 0, 0, -1.5f ) );
+                    box.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), angle0 + float( i ) ) ) );
+                    auto res = boolean( mesh, box, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = collapse } );
+                    passed = res.valid();
+                    mesh = std::move( res.mesh );
+                }
+                numPassed[collapse] += passed;
+            }
+        }
+    }
+    EXPECT_GT( numPassed[1], numPassed[0] );
+}
+
 } //namespace MR

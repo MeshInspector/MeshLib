@@ -10,6 +10,7 @@
 #include "MRFillContour.h"
 #include "MRPrecisePredicates3.h"
 #include "MRRegionBoundary.h"
+#include "MRRingIterator.h"
 #include "MRMeshComponents.h"
 #include "MRMeshCollide.h"
 #include "MRMeshBuilder.h"
@@ -22,6 +23,8 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
+#include "MRMeshDecimate.h"
+#include "MRphmap.h"
 #include <limits>
 #include <optional>
 
@@ -125,6 +128,109 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     for ( auto t : res )
         split( t.sym() );
     return res;
+}
+
+/// collapses the edges with both ends at the same point, e.g. the cut vertices rounded to one point of the integer grid; this moves no point
+/// and deletes only triangles of zero area, but otherwise the next boolean with this mesh breaks the ties of these coincident vertices
+/// by other vertex ids than this boolean did, and can find self-intersections there; updates the maps of the mapper and the cut edges;
+/// if onlyCuts then only the edges with an end on cutEdges are checked, which is much faster than to check all edges of a large mesh
+void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
+{
+    MR_TIMER;
+    const auto& topology = mesh.topology;
+    UndirectedEdgeBitSet zeroEdges( topology.undirectedEdgeSize() );
+    if ( onlyCuts )
+    {
+        EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
+        for ( const auto& loop : cutEdges )
+        {
+            starts.insert( starts.end(), loop.begin(), loop.end() );
+            if ( !loop.empty() )
+                starts.push_back( loop.back().sym() ); // the last vertex of not closed path
+        }
+        ParallelFor( starts, [&] ( size_t i )
+        {
+            const auto p = mesh.orgPnt( starts[i] );
+            for ( auto e : orgRing( topology, starts[i] ) )
+                if ( mesh.destPnt( e ) == p )
+                    zeroEdges.atomicTestSetQuick( e.undirected() );
+        } );
+    }
+    else
+    {
+        BitSetParallelForAll( zeroEdges, [&] ( UndirectedEdgeId ue )
+        {
+            if ( !topology.isLoneEdge( ue ) && mesh.orgPnt( ue ) == mesh.destPnt( ue ) )
+                zeroEdges.set( ue );
+        } );
+    }
+    if ( zeroEdges.none() )
+        return;
+
+    HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
+    HashMap<VertId, VertId> replacedVerts; // deleted vertex -> the vertex in its place
+    decimateMesh( mesh, {
+        .strategy = DecimateStrategy::ShortestEdgeFirst,
+        .maxCollapsibleEdgeLen = 0,
+        .maxTriangleAspectRatio = FLT_MAX,
+        .preventNormalFlips = false, // no point moves
+        .optimizeVertexPos = false,
+        .edgesToCollapse = &zeroEdges,
+        .preCollapse = [&] ( EdgeId e, const Vector3f& )
+        {
+            replacedVerts[topology.dest( e )] = topology.org( e );
+            return true;
+        },
+        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; }
+    } );
+    if ( replacedVerts.empty() )
+        return;
+
+    const auto mapEdge = [&] ( EdgeId x )
+    {
+        while ( x )
+        {
+            const auto it = replacedEdges.find( x.undirected() );
+            if ( it == replacedEdges.end() )
+                break;
+            const auto [del, rem] = it->second;
+            x = !rem ? EdgeId{} : x == del ? rem : rem.sym();
+        }
+        return x;
+    };
+    const auto mapVert = [&] ( VertId v )
+    {
+        for ( auto it = replacedVerts.find( v ); it != replacedVerts.end(); it = replacedVerts.find( v ) )
+            v = it->second;
+        return topology.hasVert( v ) ? v : VertId{}; // a tetrahedron with all vertices at one point is deleted completely
+    };
+    if ( mapper )
+    {
+        for ( auto& m : mapper->maps )
+        {
+            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+            {
+                if ( auto& nf = m.cut2newFaces[f]; nf && !topology.hasFace( nf ) )
+                    nf = {};
+            } );
+            ParallelFor( m.old2newEdges, [&] ( UndirectedEdgeId ue )
+            {
+                m.old2newEdges[ue] = mapEdge( m.old2newEdges[ue] );
+            } );
+            ParallelFor( m.old2newVerts, [&] ( VertId v )
+            {
+                if ( auto& nv = m.old2newVerts[v] )
+                    nv = mapVert( nv );
+            } );
+        }
+    }
+    for ( auto& loop : cutEdges )
+    {
+        for ( auto& e : loop )
+            e = mapEdge( e );
+        std::erase( loop, EdgeId{} );
+    }
+    std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
 }
 
 bool isOneThread()
@@ -789,7 +895,9 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     if ( params.outPreCutA || params.outPreCutB )
         return {};
 
-    intParams.optionalOutCut = params.outCutEdges;
+    std::vector<EdgeLoop> myCutEdges;
+    std::vector<EdgeLoop>& outCutEdges = params.outCutEdges ? *params.outCutEdges : myCutEdges;
+    intParams.optionalOutCut = &outCutEdges;
     intParams.graphCutSeparation = params.forceCut;
     intParams.converters = &converters;
     // do operation
@@ -803,6 +911,8 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
+        if ( params.collapseZeroLengthEdges ) // with forceCut the cuts of two meshes are not stitched, and outCutEdges has only one of them
+            collapseZeroLengthEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
     }
     else
         result.errorString = res.error();

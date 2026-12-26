@@ -30,8 +30,10 @@ def decimate_2(size, pos1, pos2, pos3):
     meshB = mrmesh.makeCube(size, pos2)
 
     bOperation = mrmesh.BooleanOperation.Intersection
-    bResMapper = mrmesh.BooleanResultMapper()
-    bResult = mrmesh.boolean(meshA, meshB, bOperation, None, bResMapper)
+    # keep coincident vertices in the result, so that decimation has something to delete
+    bParams = mrmesh.BooleanParameters()
+    bParams.collapseZeroLengthEdges = False
+    bResult = mrmesh.boolean(meshA, meshB, bOperation, bParams)
     assert bResult.valid(), bResult.errorString
 
     mesh = bResult.mesh

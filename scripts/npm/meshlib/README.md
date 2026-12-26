@@ -12,7 +12,8 @@ This package ships the **single-threaded** build. The multi-threaded build is
 
 ## Requirements
 
-- Node.js >= 21 (>= 24 for `using`), or a current browser.
+- Node.js >= 21, or a current browser.
+- For `using`: Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3 or newer.
 
 ## Install
 
@@ -26,8 +27,9 @@ Import the package as a namespace, initialize it once (this downloads and instan
 whole MeshLib API is there: the classes of the `MR` namespace at the top level, the nested namespaces
 (`MeshLoad`, `MeshSave`, `MeshBuilder`, ...) as namespace objects.
 
-> `using` requires Node.js 24+ or a current browser. On older runtimes, call `.delete()`
-> instead — see [Memory management](#memory-management).
+> Declare MeshLib objects with `using` instead of `const`, as below, and their memory is freed automatically
+> at the end of the scope. On runtimes without `using`, call `.delete()` instead — see
+> [Memory management](#memory-management).
 
 ```js
 import * as ml from '@meshinspector/meshlib';
@@ -77,12 +79,16 @@ same classes, functions, parameters and defaults. What's different:
 
 Values returned from the API (meshes, bit sets, settings, result objects, ...) hold WebAssembly memory.
 They are freed when the JavaScript garbage collector collects them, but it does so late and unpredictably,
-so free the large ones explicitly: declare them with `using`, or call `.delete()`.
+so don't rely on it for the large ones. Declare them with `using`:
 
 ```js
-using mesh = ml.makeUVSphere(1, 64, 64);
-// ... use mesh; it is freed at the end of this scope
+{
+  using mesh = ml.makeUVSphere(1, 64, 64);
+  // ... use mesh
+} // mesh is freed here, even if an exception is thrown
 ```
+
+For an object that must outlive the scope, or on older runtimes (where `using` is a syntax error), call `.delete()`:
 
 ```js
 const mesh = ml.makeUVSphere(1, 64, 64);
@@ -90,9 +96,15 @@ const mesh = ml.makeUVSphere(1, 64, 64);
 mesh.delete();
 ```
 
-References into other objects (`mesh.points`, `mesh.topology`) don't own anything and keep their owner alive.
+References into other objects (`mesh.points`, `mesh.topology`, `result.mesh`) don't own anything. They protect their owner
+from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a
+part longer, copy it, e.g. `new ml.Mesh(result.mesh)`.
+
 Objects don't keep alive what they reference: a `MeshPart` points at its mesh (and face region), so declare those with
 `using` or `.delete()` them after the last use of the part, rather than passing a temporary like `ml.makeCube(...)`.
+
+The [setup guide](https://meshlib.io/documentation/MeshLibJsSetupGuide.html) also covers `DisposableStack` and compiling `using`
+for older runtimes.
 
 ## Node.js and the browser
 
@@ -141,12 +153,13 @@ The package ships type definitions for the whole API:
 import * as ml from '@meshinspector/meshlib';
 
 await ml.init();
-const mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
-const settings = new ml.DecimateSettings();
+using mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
+using settings = new ml.DecimateSettings();
 settings.maxError = 0.05;
-const result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
-mesh.delete();
+using result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
 ```
+
+`using` requires TypeScript 5.2 or newer, with `ESNext` (or `ESNext.Disposable`) in the `lib` compiler option.
 
 Also make sure to add `"type": "module"` to your package.json.
 
@@ -161,4 +174,4 @@ and file names (`meshlib-light.mjs`, `meshlib-light.wasm`). This package has a d
 - On the CDN the entry point is `index.mjs` instead of `meshlib.mjs`.
 - The classes, functions and fields now follow the C++ API one to one (the same names, parameters and defaults as in the C++
   reference), so the hand-written helpers of the old module have no direct counterparts: look up the C++ function instead.
-- Objects are still freed with `.delete()` (or `using`), and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
+- Objects are freed with `using` (recommended) or, as before, with `.delete()`, and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.

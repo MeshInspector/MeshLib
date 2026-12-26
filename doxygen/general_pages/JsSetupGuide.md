@@ -169,7 +169,7 @@ The bindings follow the C++ API: the same classes, functions, parameters and def
  - **Fields are properties**: `settings.maxError = 0.05`, `mesh.topology`, `box.min.x`. The math types (`Vector3f`, `Matrix3f`, `AffineXf3f`, `Box3f`, the ids) are small structs with accessor properties over wasm memory.
  - **Overloads** keep their names and are resolved by the argument types at runtime. The few overloads that JavaScript can't tell apart (`int` vs `float` parameters) are exported under the names of their C bindings as well, e.g. `foo_float`.
  - **Default arguments**: trailing parameters with defaults can be omitted, any parameter with a default takes `null` to use it.
- - **Return values**: `std::string` results are strings, `Expected` results are unwrapped and an error throws `UnexpectedResultException` with the message, C++ exceptions throw `CppException`. Functions returning references give you references that keep their owner alive.
+ - **Return values**: `std::string` results are strings, `Expected` results are unwrapped and an error throws `UnexpectedResultException` with the message, C++ exceptions throw `CppException`. Functions returning references give you references that protect their owner from the garbage collector, but not from `using` or `.delete()` (see [References](\ref JsReferences)).
  - **Callbacks**: `std::function` parameters (progress callbacks and such) take a plain JavaScript function. In `@meshinspector/meshlib-mt` the function can only run on the thread that called `init()`, so a callback that MeshLib calls from its worker threads aborts the module, e.g. `preCollapse` and `adjustCollapse` of `DecimateSettings` with `subdivideParts > 1` (keep it at 1 when passing them) or the `data` of a `FunctionVolume` in `marchingCubes()` (use `@meshinspector/meshlib` for that); progress callbacks are safe, MeshLib reports progress only from the calling thread.
  - **Containers**: `VertCoords`, `Triangulation`, `std::vector`s and the other contiguous containers have `toArray()` (a typed array copy), `view()` (a typed array over the wasm memory, valid until the next allocation), `setFromArray()` and `static fromArray()`.
  - **Mesh parts**: the functions taking `MeshPart` in C++ take a `new ml.MeshPart(mesh)` (optionally with a face region). The part doesn't keep the mesh alive (an object storing a reference doesn't keep its target alive): declare the mesh and the region with `using`, or `.delete()` them after the last use of the part, rather than passing temporaries like `new ml.MeshPart(ml.makeCube(...))`, which the garbage collector can free under the part.
@@ -213,7 +213,7 @@ A `using` declaration in a loop body frees its object at the end of each iterati
 ```
 
 ### Older Runtimes: .delete() {#JsOlderRuntimes}
-`using` and `DisposableStack` are part of JavaScript's Explicit Resource Management, available since Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3. In older versions `using` is a syntax error, so the whole script or module containing it fails to load. Safari got it later than the other browsers, so check which versions your users have. MeshLib itself doesn't need it: call `.delete()` on each object when you are done instead:
+`using` and `DisposableStack` are part of JavaScript's Explicit Resource Management, available since Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3 (on iOS, other browsers normally need iOS 27.3 too). In older versions `using` is a syntax error, so the whole script or module containing it fails to load. Safari got it later than the other browsers, so check which versions your users have. MeshLib itself doesn't need it: call `.delete()` on each object when you are done instead:
 ```js
 const mesh = ml.Mesh.fromTriangles(coords, tris);
 // ... use mesh
@@ -225,6 +225,12 @@ Alternatively, keep `using` in your sources and let a compiler rewrite it, e.g. 
 // dispose-polyfill.js
 Symbol.dispose ??= Symbol('Symbol.dispose');
 ```
+In TypeScript, where `Symbol.dispose` is declared read-only:
+```ts
+// dispose-polyfill.ts
+(Symbol as any).dispose ??= Symbol('Symbol.dispose');
+```
+The import is the same in both cases:
 ```js
 import './dispose-polyfill.js'; // must be the first import
 import * as ml from '@meshinspector/meshlib';
@@ -232,8 +238,8 @@ import * as ml from '@meshinspector/meshlib';
 
 This doesn't provide `DisposableStack`, which needs a polyfill of its own.
 
-### References Need No Freeing
-References into other objects (`mesh.points`, `mesh.topology`, the elements returned by `index()`) own nothing and need no freeing; they keep their owner alive while they exist.
+### References Need No Freeing {#JsReferences}
+References into other objects (`mesh.points`, `mesh.topology`, `result.mesh`, the elements returned by `index()`) own nothing and need no freeing. They protect their owner from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a part longer, copy it, e.g. `new ml.Mesh(result.mesh)`.
 
 ## Files in the Browser
 In Node.js, `init()` picks the build of the module with access to the real file system, so `MeshLoad`, `MeshSave` and the other file functions take paths. In the browser the module has an in-memory file system (`ml.ffi.M.FS`): write the bytes you fetched into it, then load from that path, and read the saved files back from it.

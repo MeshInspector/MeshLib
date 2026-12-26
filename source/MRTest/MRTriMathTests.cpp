@@ -2,6 +2,8 @@
 #include <MRMesh/MRPlane3.h>
 #include <gtest/gtest.h>
 #include <MRMesh/MRClosestPointInTriangle.h>
+#include <limits>
+#include <random>
 
 namespace MR
 {
@@ -275,6 +277,73 @@ TEST( MRMesh, closestPointInThinTriangleDouble )
         { 0.40905743513996318, 0.27706639178917092, -0.41721518189649048 },
         { 0.90700081955177358, 0.61433779913319797, -0.92508894693477184 },
         { 0.38325897141892801, 0.2595923486771457, -0.39090222481662473 } );
+}
+
+// the points of needle triangles with float coordinates: all vertices are on one line or a few float steps from it, or two vertices coincide;
+// the found point must not be farther than the closest point on the edges, which is computed accurately there
+template <typename T>
+static void testClosestPointInNeedles( double relTolerance )
+{
+    std::mt19937 gen( 1 );
+    auto rnd = [&gen] { return float( gen() >> 8 ) / ( 1 << 24 ); }; // in [0,1), the same on all platforms
+    for ( int i = 0; i < 30000; ++i )
+    {
+        const Vector3f a( 16 * rnd(), 9 * rnd(), 10.f );
+        const float len = std::pow( 10.f, 4 * rnd() - 3 );
+        const bool collinear = i % 3 == 0; // along x
+        const Vector3f b = a + len * ( collinear ? Vector3f( 1, 0, 0 ) : Vector3f( rnd() + 0.1f, rnd(), 0 ) );
+        Vector3f c = a + ( i % 4 == 0 ? 1e-5f : rnd() ) * ( b - a );
+        if ( i % 10 == 0 )
+            c = i % 20 == 0 ? a : b;
+        else if ( !collinear )
+            c.y += 1e-6f * int( 10 * rnd() );
+
+        Vector3f tri[3] = { a, b, c };
+        std::swap( tri[0], tri[gen() % 3] );
+        std::swap( tri[1], tri[1 + gen() % 2] );
+        const Vector3f center = ( tri[0] + tri[1] + tri[2] ) / 3.f;
+
+        const Vector3<T> p( center ), ta( tri[0] ), tb( tri[1] ), tc( tri[2] );
+        const auto [pos, bary] = closestPointInTriangle( p, ta, tb, tc );
+        ASSERT_GE( bary.a, 0 ) << i;
+        ASSERT_GE( bary.b, 0 ) << i;
+        ASSERT_LE( bary.a + bary.b, 1 + 4 * std::numeric_limits<T>::epsilon() ) << i;
+        const auto edgeDist = distance( Vector3d( center ),
+            closestPointOnTriangleEdges( Vector3d( center ), Vector3d( tri[0] ), Vector3d( tri[1] ), Vector3d( tri[2] ) ).first );
+        // the second term is for rounding errors of far coordinates
+        ASSERT_LE( distance( Vector3d( pos ), Vector3d( center ) ), edgeDist + relTolerance * len + 64 * std::numeric_limits<T>::epsilon() ) << i;
+    }
+}
+
+TEST( MRMesh, closestPointInNeedleTriangleFloat )
+{
+    testClosestPointInNeedles<float>( 2e-3 );
+}
+
+TEST( MRMesh, closestPointInNeedleTriangleDouble )
+{
+    testClosestPointInNeedles<double>( 1e-7 );
+}
+
+// all vertices are on one line along x: without FMA all terms were computed exactly enough,
+// but with FMA the found point was far from p even in double
+TEST( MRMesh, closestPointInCollinearTriangleDouble )
+{
+    struct Case
+    {
+        float ax, bx, cx, px, y;
+    };
+    for ( const auto& [ax, bx, cx, px, y] : {
+        Case{ 10.6399994f, 8.31999969f, 10.3339996f, 9.76466656f, 4.03000021f },
+        Case{ 16.7200012f, 16.6390438f, 14.5600004f, 15.9730167f, 3.97000003f },
+        Case{ 14.2399998f, 12.7799997f, 13.367487f, 13.4624968f, 6.67999983f },
+        Case{ 5.15999985f, 3.98136449f, 3.73000002f, 4.29045486f, 2.49000001f } } )
+    {
+        const Vector3d p( px, y, 10 ), a( ax, y, 10 ), b( bx, y, 10 ), c( cx, y, 10 );
+        const auto [pos, bary] = closestPointInTriangle( p, a, b, c );
+        EXPECT_LT( distance( pos, p ), 1e-12 );
+        EXPECT_LT( distance( bary.interpolate( a, b, c ), p ), 1e-12 );
+    }
 }
 
 } //namespace MR

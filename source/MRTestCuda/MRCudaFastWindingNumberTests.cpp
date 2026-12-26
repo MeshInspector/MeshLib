@@ -54,6 +54,22 @@ TEST( MRCuda, FastWindingNumberFromGrid )
     for ( size_t i = 0; i < numVoxels; ++i )
         ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
 
+    VoxelScalars parts;
+    r = gpu.calcFromGridByParts( [&] ( VoxelScalars&& data, const Vector3i&, int zOffset ) -> Expected<void>
+    {
+        EXPECT_EQ( parts.size(), size_t( dims.x ) * dims.y * zOffset );
+        parts.vec.insert( parts.vec.end(), data.begin(), data.end() );
+        return {};
+    }, dims, xf, 2, 0, {} );
+    ASSERT_TRUE( r ) << r.error();
+    ASSERT_EQ( parts.size(), numVoxels );
+    for ( size_t i = 0; i < numVoxels; ++i )
+        ASSERT_EQ( parts.vec[i], gpuWn[i] ) << "voxel " << i;
+
+    r = gpu.calcFromGridByParts( [] ( VoxelScalars&&, const Vector3i&, int ) -> Expected<void> { ADD_FAILURE(); return {}; },
+        dims, xf, 2, 0, [] ( float v ) { return v < 0.7f; } ); // canceled right after the first part is computed
+    EXPECT_FALSE( r );
+
     for ( auto [minDist, maxDist] : { std::pair( -0.2f, 0.2f ), std::pair( 0.05f, 0.2f ), std::pair( -0.2f, -0.05f ) } )
     {
         DistanceToMeshOptions opts;

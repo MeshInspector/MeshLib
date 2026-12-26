@@ -78,20 +78,40 @@ MR_FORCE_INLINE std::pair<Vector3<T>, TriPoint<T>> closestPointInTriangle( const
         return { c, { 0, 1 } }; //#3
 
     const T vc = d1 * d4 - d3 * d2;
+    const T vb = d5 * d2 - d1 * d6;
+    const T va = d3 * d6 - d5 * d4;
+    const T sum = va + vb + vc; // the squared doubled area of the triangle
+
+    // in a needle triangle (or if some vertices coincide) the rounding errors in va, vb, vc are comparable with their values, and their signs can be wrong,
+    // but the edges are close to all points of the triangle; the limit is much above the rounding errors and yet below the usual long triangles
+    const T edgesSq = ( d1 - d3 ) + ( d2 - d6 ); // ab^2 + ac^2
+    constexpr T cThin = sizeof( T ) <= sizeof( float ) ? T( 1e-4 ) : T( 1e-9 );
+    if ( sum <= cThin * edgesSq * edgesSq ) [[unlikely]]
+    {
+        const auto onEdges = closestPointOnTriangleEdges( p, a, b, c );
+        if ( va > 0 && vb > 0 && vc > 0 )
+        {
+            const T v = vb / sum;
+            const T w = vc / sum;
+            const auto inside = a + v * ab + w * ac;
+            if ( ( inside - p ).lengthSq() < ( onEdges.first - p ).lengthSq() )
+                return { inside, { v, w } };
+        }
+        return onEdges;
+    }
+
     if ( vc <= 0 && d1 >= 0 && d3 <= 0 )
     {
         const T v = d1 / ( d1 - d3 );
         return { a + v * ab, { v, 0 } }; //#4
     }
 
-    const T vb = d5 * d2 - d1 * d6;
     if ( vb <= 0 && d6 <= 0 && d2 >= 0 )
     {
         const T v = d2 / ( d2 - d6 );
         return { a + v * ac, { 0, v } }; //#5
     }
 
-    const T va = d3 * d6 - d5 * d4;
     if ( va <= 0 )
     {
         // d4-d3 = dot(bc,bp) >= 0 in #6
@@ -107,11 +127,11 @@ MR_FORCE_INLINE std::pair<Vector3<T>, TriPoint<T>> closestPointInTriangle( const
         return { b + v * ( c - b ), { 1 - v, v } }; //#6
     }
 
-    if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors in a thin triangle
+    if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors
         return closestPointOnTriangleEdges( p, a, b, c );
 
     assert( va > 0 && vb > 0 && vc > 0 );
-    const T denom = 1 / ( va + vb + vc );
+    const T denom = 1 / sum;
     const T v = vb * denom;
     const T w = vc * denom;
     return { a + v * ab + w * ac, { v, w } }; //#0

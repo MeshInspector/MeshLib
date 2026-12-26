@@ -105,4 +105,31 @@ TEST( MRMesh, WindingNumberInBall )
     EXPECT_GT( maxRatio, 0.7f ); // the estimation is not too rough
 }
 
+// most of the area is in the point closest to the ball, and the rest is far behind it
+TEST( MRMesh, WindingNumberInBallUnevenMass )
+{
+    const float side = 1e-2f;
+    Triangulation t;
+    VertCoords points;
+    for ( float z : { 2.5f, 2.5f, 4.0f } )
+    {
+        const auto v = points.endId();
+        points.push_back( { -side, -side, z } );
+        points.push_back( { side, -side, z } );
+        points.push_back( { 0, 2 * side, z } );
+        t.push_back( { v, v + 1, v + 2 } );
+    }
+    const auto mesh = Mesh::fromTriangles( std::move( points ), t );
+    const float area = float( mesh.area() );
+
+    // center of mass is at the distance 3, and the whole mesh is approximated by one dipole
+    const auto w = calcFastWindingNumberInBall( mesh.getDipoles(), mesh.getAABBTree(), mesh, Vector3f(), 1.0f, 2.5f, 1.9f );
+    const float scale = area / ( 4 * PI_F );
+    EXPECT_NEAR( std::abs( w.center ) / scale, 1 / 9.0f, 1e-3f );
+    const auto remainder = [] ( float r ) { return 1 / sqr( r - 1 ) - 1 / sqr( r ) - 2 / ( r * r * r ); };
+    const float expected = 2 / 27.0f + ( 2 * remainder( 2.5f ) + remainder( 4.0f ) ) / 3;
+    EXPECT_GE( w.maxDiff / scale, expected - 1e-3f );
+    EXPECT_LE( w.maxDiff / scale, 1.1f * expected );
+}
+
 } //namespace MR

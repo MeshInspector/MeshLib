@@ -348,6 +348,39 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
     }
 }
 
+// small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels
+TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 3000 } );
+    FaceBitSet upper;
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    mesh.deleteFaces( upper );
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.1f, -1.1f, -1.1f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.035f );
+    params.vol.dimensions = Vector3i( 63, 63, 40 );
+    params.dist.signMode = SignDetectionMode::HoleWindingRule;
+    params.dist.windingNumberBeta = 0.25f;
+    params.dist.nullOutsideMinMax = false;
+    params.dist.minDist = -0.1f;
+    params.dist.maxDist = 0.1f;
+    const auto vol = meshToDistanceVolume( mesh, params );
+    ASSERT_TRUE( vol.has_value() );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    int numDiff = 0;
+    for ( auto i = 0_vox; i < indexer.endId(); ++i )
+    {
+        const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
+        const auto expected = signedDistanceToMesh( mesh, center, params.dist );
+        ASSERT_TRUE( expected.has_value() );
+        numDiff += *expected != vol->data[i];
+    }
+    EXPECT_EQ( numDiff, 0 );
+}
+
 // ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface
 TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
 {

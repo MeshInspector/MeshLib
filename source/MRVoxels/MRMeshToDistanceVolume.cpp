@@ -19,6 +19,7 @@
 #include "MRPch/MROpenVDB.h"
 #include "MRPch/MRTBB.h"
 #include <algorithm>
+#include <optional>
 #include <tuple>
 
 namespace MR
@@ -114,14 +115,15 @@ struct BlockStates
 };
 
 /// starts from large blocks, and subdivides only those where voxels can be in different states;
-/// the signs of blocks are found only in SignDetectionMode::HoleWindingRule
-BlockStates findBlockStates( const MeshPart& mp, const DistanceVolumeParams& params, const SignedDistanceToMeshOptions& dist )
+/// the signs of blocks are found only in SignDetectionMode::HoleWindingRule;
+/// \return std::nullopt if the operation was canceled by params.cb
+std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVolumeParams& params, const SignedDistanceToMeshOptions& dist )
 {
     MR_TIMER;
     constexpr int cTopBlockSize = 8 * cBlockSize;
     const auto& dims = params.dimensions;
     if ( dims.x <= 0 || dims.y <= 0 || dims.z <= 0 )
-        return { .indexer = VolumeIndexer( Vector3i() ), .states = {} };
+        return BlockStates{ .indexer = VolumeIndexer( Vector3i() ), .states = {} };
     const auto numBlocks = [&dims] ( int size ) { return ( dims + Vector3i::diagonal( size - 1 ) ) / size; };
 
     BlockStates res{ .indexer = VolumeIndexer( numBlocks( cBlockSize ) ), .states = {} };
@@ -130,6 +132,9 @@ BlockStates findBlockStates( const MeshPart& mp, const DistanceVolumeParams& par
     const float minDist = std::sqrt( dist.minDistSq() );
     const float maxDist = std::sqrt( dist.maxDistSq() );
     const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
+    // the margin for the errors of fast winding number in block's center and in the voxels, and of its gradient;
+    // it was selected for beta = 2, and the errors grow if beta is decreased
+    const float approxError = 0.1f * std::max( 1.0f, sqr( 2 / dist.windingNumberBeta ) );
 
     // to compensate rounding errors in voxel centers and in distances
     const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
@@ -162,11 +167,10 @@ BlockStates findBlockStates( const MeshPart& mp, const DistanceVolumeParams& par
         const auto centerDist = std::sqrt( proj.distSq );
         if ( findSigns && sign == BlockState::Compute && centerDist > 2 * radius ) // closer to the mesh the winding number usually changes too much
         {
-            constexpr float cApproxError = 0.1f; // of fast winding number in the voxels
             const auto w = calcFastWindingNumberInBall( mp.mesh.getDipoles(), mp.mesh.getAABBTree(), mp.mesh,
                 center, radius, centerDist, dist.windingNumberBeta );
             const auto diff = w.center - dist.windingNumberThreshold;
-            if ( std::abs( diff ) > w.maxDiff + cApproxError )
+            if ( std::abs( diff ) > w.maxDiff + approxError )
                 sign = diff > 0 ? BlockState::Inside : BlockState::Outside;
         }
         if ( sign != BlockState::Compute )
@@ -186,12 +190,17 @@ BlockStates findBlockStates( const MeshPart& mp, const DistanceVolumeParams& par
     };
 
     const VolumeIndexer topIndexer( numBlocks( cTopBlockSize ) );
-    ParallelFor( 0_vox, topIndexer.endId(), [&] ( VoxelId i )
+    if ( !ParallelFor( 0_vox, topIndexer.endId(), [&] ( VoxelId i )
     {
         processBlock( processBlock, cTopBlockSize * topIndexer.toPos( i ), cTopBlockSize, BlockState::Compute );
-    } );
+    }, params.cb, 1 ) )
+        return std::nullopt;
     return res;
 }
+
+/// \param cb reports the progress of the preparation only, before any voxel is computed
+/// \return std::nullopt if the operation was canceled by cb
+std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& cb );
 
 } // anonymous namespace
 
@@ -240,14 +249,23 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
         return res;
     }
 
-    const auto func = meshToDistanceFunctionVolume( mp, params );
-    return functionVolumeToSimpleVolume( func, params.vol.cb );
-
+    const auto func = makeDistanceFunctionVolume( mp, params, subprogress( params.vol.cb, 0.0f, 0.2f ) );
+    if ( !func )
+        return unexpectedOperationCanceled();
+    return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, 0.2f, 1.0f ) );
 }
 
 FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
 {
     MR_TIMER;
+    return *makeDistanceFunctionVolume( mp, params, {} );
+}
+
+namespace
+{
+
+std::optional<FunctionVolume> makeDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& cb )
+{
     assert( params.dist.signMode != SignDetectionMode::OpenVDB );
 
     // prepare all trees before returned function will be called from parallel threads
@@ -278,7 +296,14 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
     // in HoleWindingRule mode, the blocks save time even if no voxel can be skipped, because the winding number is not computed in each voxel
     std::shared_ptr<const BlockStates> blocks;
     if ( limitedRange || distOp.signMode == SignDetectionMode::HoleWindingRule )
-        blocks = std::make_shared<BlockStates>( findBlockStates( mp, params.vol, distOp ) );
+    {
+        auto volParams = params.vol;
+        volParams.cb = cb;
+        auto states = findBlockStates( mp, volParams, distOp );
+        if ( !states )
+            return std::nullopt;
+        blocks = std::make_shared<BlockStates>( std::move( *states ) );
+    }
 
     // to compute only the distances of the voxels with known signs
     auto unsignedOp = distOp;
@@ -318,6 +343,8 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         .voxelSize = params.vol.voxelSize
     };
 }
+
+} // anonymous namespace
 
 Expected<SimpleBinaryVolume> makeCloseToMeshVolume( const MeshPart& mp, const CloseToMeshVolumeParams& params )
 {

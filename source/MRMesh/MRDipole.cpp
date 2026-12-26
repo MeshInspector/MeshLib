@@ -205,10 +205,14 @@ WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const A
         }
 
         const auto dist = std::sqrt( dd );
-        // d.pos is the center of mass, and the remainder is a convex function of the distance, so its average is maximal if
-        // one half of the mass is in the closest possible point and another half is in the farthest one
+        // all distances to the mass are in [minR, maxR], and their average is not less than the distance to the center of mass d.pos;
+        // the remainder is a convex decreasing function of the distance, so its average is maximal if the mass is only in
+        // the closest and in the farthest possible points, and the average distance is the least possible
         const auto r = std::sqrt( d.rr );
-        auto rem = 0.5f * d.area * ( remainder( std::max( distToMesh, dist - r ) ) + remainder( std::max( distToMesh, dist + r ) ) );
+        const auto minR = std::max( distToMesh, dist - r );
+        const auto maxR = std::max( minR, dist + r );
+        const auto farPart = maxR > minR ? std::max( dist - minR, 0.0f ) / ( maxR - minR ) : 0.0f;
+        auto rem = d.area * ( ( 1 - farPart ) * remainder( minR ) + farPart * remainder( maxR ) );
         if ( goodApprox )
         {
             const auto rd3 = 1 / ( dist * dd );

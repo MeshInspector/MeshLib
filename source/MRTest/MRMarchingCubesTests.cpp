@@ -1,7 +1,13 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRBitSetParallelFor.h>
+#include <MRMesh/MRIsNaN.h>
+#include <MRMesh/MRTriMesh.h>
+#include <MRMesh/MRVolumeIndexer.h>
 #include <gtest/gtest.h>
 #include <MRVoxels/MRMarchingCubes.h>
+#include <algorithm>
+#include <iterator>
+#include <random>
 
 namespace MR
 {
@@ -47,6 +53,41 @@ TEST( MRMesh, MarchingCubes )
     EXPECT_TRUE( maybeMeshB.has_value() );
     EXPECT_TRUE( maybeMeshB->topology.numValidFaces() > 0 );
     EXPECT_EQ( *maybeMeshA, *maybeMeshB );
+}
+
+// cubes are found by 64-bit words: check the ends of rows and words, and two layers without lower voxels
+TEST( MRMesh, MarchingCubesRowLength )
+{
+    for ( int dimX : { 1, 2, 63, 64, 65, 66, 130 } )
+    {
+        SimpleVolume vol{ .dims = { dimX, 5, 4 } };
+        Vector<VoxelId> expectedCubes;
+        for ( int z = 0; z < 4; ++z )
+            for ( int y = 0; y < 5; ++y )
+                for ( int x = 0; x < dimX; ++x )
+                {
+                    if ( x + 1 < dimX && y + 1 < 5 && z + 1 < 4 && z > 0 )
+                        expectedCubes.push_back( vol.data.endId() );
+                    vol.data.push_back( z > 1 && ( x + y + z ) % 2 ? -1.f : 1.f ); // two constant layers, then a checkerboard
+                }
+
+        Vector<VoxelId, FaceId> cubePerFace;
+        ASSERT_TRUE( marchingCubesAsTriMesh( vol, { .iso = 0, .outVoxelPerFaceMap = &cubePerFace } ).has_value() );
+        Vector<VoxelId> cubes;
+        std::unique_copy( cubePerFace.begin(), cubePerFace.end(), std::back_inserter( cubes ) );
+        EXPECT_EQ( cubes, expectedCubes ) << "dims.x = " << dimX;
+    }
+}
+
+// the expected number of faces is from the previous voxel-by-voxel search
+TEST( MRMesh, MarchingCubesInvalidVoxels )
+{
+    std::mt19937 rng( 0 );
+    SimpleVolume vol{ .dims = { 65, 20, 20 } };
+    vol.data.resize( VolumeIndexer( vol.dims ).size() );
+    for ( auto& v : vol.data )
+        v = rng() % 8 == 0 ? cQuietNan : rng() % 2 ? 1.f : -1.f;
+    EXPECT_EQ( marchingCubesAsTriMesh( vol, { .iso = 0 } )->tris.size(), 31060 );
 }
 
 } //namespace MR

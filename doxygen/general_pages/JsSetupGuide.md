@@ -45,7 +45,7 @@ The packages up to 3.1.x shipped a hand-written Embind module with a part of the
  - The default export (`import createMeshLib`, `const ml = await createMeshLib()`) became a namespace import and an `init()` call: `import * as ml from "@meshinspector/meshlib"; await ml.init();`.
  - On the CDN the entry point is `index.mjs` instead of `meshlib.mjs`.
  - The classes, functions and fields follow the C++ API one to one (see [How the API Maps to C++](#MeshLibJsApiMapping) below), so the helpers of the old module have no direct counterparts: look up the C++ function instead.
- - Objects are still freed with `.delete()` (or `using`), and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
+ - Objects are freed with `using` (recommended) or, as before, with `.delete()`, and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
 
 ### Use from CDN
 In the browser you can skip npm entirely and import the module directly:
@@ -135,8 +135,8 @@ So on a page that is not cross-origin isolated you have three options: send the 
 ## Getting Started: Your First Example
 Import the package as a namespace and call `init()` once: it downloads and instantiates the wasm, after which the whole MeshLib API is there, the classes and functions of the `MR` namespace at the top level and the nested namespaces (`MeshLoad`, `MeshSave`, `MeshBuilder`, ...) as namespace objects:
 
-> [!NOTE]
-> The `using` declaration requires Node.js 24+ or a current browser. On older runtimes, call `.delete()` on each object instead (see the **Memory Management** section below).
+> [!TIP]
+> Declare MeshLib objects with `using` instead of `const`, as below: their WebAssembly memory is then freed automatically at the end of the scope, with no `.delete()` calls. `using` requires Node.js 24+ or a current browser; for older runtimes see [Memory Management](\ref JsMemoryManagement).
 
 ```js
 import * as ml from '@meshinspector/meshlib';
@@ -181,22 +181,26 @@ The package ships type definitions for the whole API, with the doc comments of t
 import * as ml from '@meshinspector/meshlib';
 
 await ml.init();
-const mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
-const settings = new ml.DecimateSettings();
+using mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
+using settings = new ml.DecimateSettings();
 settings.maxError = 0.05;
-const result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
-mesh.delete();
+using result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
 ```
+
+The `using` declarations require TypeScript 5.2 or newer, with `ESNext` (or `ESNext.Disposable`) in the `lib` compiler option.
 
 ## Memory Management {#JsMemoryManagement}
-Values returned from the API (meshes, bit sets, settings, result objects, and so on) hold WebAssembly memory. They are released when the JavaScript garbage collector collects them, but it does so late and unpredictably, so free the large ones explicitly.
-
-The preferred way is JavaScript's explicit resource management: declare a handle with [`using`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using) and it is freed automatically when its scope ends, even if an exception is thrown.
+**Declare MeshLib objects with `using`, and you don't have to free them by hand:**
 ```js
-using mesh = ml.Mesh.fromTriangles(coords, tris);
-// ... use mesh; it is freed at the end of this scope
+{
+  using mesh = ml.Mesh.fromTriangles(coords, tris);
+  // ... use mesh
+} // mesh is freed here, even if an exception is thrown
 ```
 
+Values returned from the API (meshes, bit sets, settings, result objects, and so on) hold WebAssembly memory. They are released when the JavaScript garbage collector collects them, but it does so late and unpredictably, so don't rely on it for the large ones. A [`using`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using) declaration frees the object as soon as its scope ends. Use `const` only for an object that must outlive the scope, such as one you return or store, and free it later with `.delete()`.
+
+### Many Objects: DisposableStack
 When the number of handles is dynamic (for example built in a loop), collect them in a [`DisposableStack`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack), which frees everything it holds, in reverse order, at the end of the scope:
 ```js
 using stack = new DisposableStack();
@@ -207,6 +211,7 @@ for (const path of inputPaths) {
 // every handle passed to stack.use(...) is freed here
 ```
 
+### Older Runtimes: .delete()
 `using` and `DisposableStack` are part of JavaScript's Explicit Resource Management, available in Node.js 24+ and current browsers. On older runtimes and browsers, call `.delete()` on each object when you are done instead:
 ```js
 const mesh = ml.Mesh.fromTriangles(coords, tris);
@@ -214,6 +219,7 @@ const mesh = ml.Mesh.fromTriangles(coords, tris);
 mesh.delete();
 ```
 
+### References Need No Freeing
 References into other objects (`mesh.points`, `mesh.topology`, the elements returned by `index()`) own nothing and need no freeing; they keep their owner alive while they exist.
 
 ## Files in the Browser

@@ -102,7 +102,7 @@ TEST( MRMesh, MeshDecimateLargeQueue )
     EXPECT_EQ( numMoved, 0 );
 }
 
-// the queue is filled in parallel if there are at least 2^21 elements, which the threads collect in arbitrary order
+// the threads collect the initial elements in arbitrary order, and the result must not depend on it
 TEST( MRMesh, MeshDecimateLargeQueueThreads )
 {
     const auto sphere = makeSphere( { .numMeshVertices = 1000000 } );

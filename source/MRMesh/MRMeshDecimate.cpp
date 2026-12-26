@@ -26,7 +26,6 @@
 #include "MRBitCast.h"
 #include "MRSelectByKey.hpp"
 
-#include <tbb/parallel_reduce.h>
 #include <atomic>
 #include <bit>
 
@@ -548,9 +547,6 @@ void MeshDecimator::fillQueue_()
     const size_t queueSize = std::max( cMinQueueSize, size / cQueueShare );
 
     Vector<QueueElement> top;
-    // the result of decimation must not depend on the order in waiting_, which depends on the threads;
-    // the best elements are selected in parallel only among many
-    constexpr size_t cMinParallelSize = 1 << 21;
     if ( size <= queueSize + queueSize / 4 )
     {
         minQueueKey_ = 0;
@@ -558,8 +554,9 @@ void MeshDecimator::fillQueue_()
         top = std::move( waiting_ );
         waiting_ = {};
     }
-    else if ( size < cMinParallelSize )
+    else
     {
+        // the selected elements do not depend on the order in waiting_, since all keys are different
         const auto first = waiting_.data();
         const auto nth = first + ( size - queueSize );
         selectByKey( first, nth, first + size, []( const QueueElement & qe ) { return qe.key; } );
@@ -567,42 +564,6 @@ void MeshDecimator::fillQueue_()
         top.reserve( queueSize + Queue::cPad );
         top.insert( top.end(), nth, first + size );
         waiting_.resize( size - queueSize );
-    }
-    else
-    {
-        // the separating key is rounded to its high bits, and found by the histogram of them
-        constexpr int cShift = 48;
-        using Histogram = Vector<size_t>;
-        const auto histogram = tbb::parallel_reduce( tbb::blocked_range<size_t>( 0, size, size_t( 1 ) << 20 ), Histogram{},
-            [&]( const tbb::blocked_range<size_t> & range, Histogram h )
-            {
-                h.resize( size_t( 1 ) << ( 64 - cShift ) );
-                for ( size_t i = range.begin(); i < range.end(); ++i )
-                    ++h[size_t( waiting_[i].key >> cShift )];
-                return h;
-            },
-            []( Histogram a, const Histogram & b )
-            {
-                for ( size_t i = 0; i < b.size(); ++i )
-                    a[i] += b[i];
-                return a;
-            } );
-        size_t bin = histogram.size(), topSize = 0;
-        while ( topSize < queueSize )
-            topSize += histogram[--bin];
-        minQueueKey_ = std::uint64_t( bin ) << cShift;
-
-        BitSet selected( size, false );
-        BitSetParallelForAll( selected, [&]( size_t i )
-        {
-            if ( waiting_[i].key >= minQueueKey_ )
-                selected.set( i );
-        } );
-        top.reserve( topSize + Queue::cPad );
-        for ( auto i : selected )
-            top.push_back( waiting_[i] );
-        assert( top.size() == topSize );
-        waiting_.resize( parallelCompact( waiting_.data(), selected.flip() ) );
     }
     queue_ = Queue{ std::less<QueueElement>(), std::move( top ) };
 }

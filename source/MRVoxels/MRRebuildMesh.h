@@ -42,7 +42,8 @@ struct RebuildMeshSettings
     float windingNumberBeta = 2;
 
     /// defines particular implementation of IFastWindingNumber interface that will compute windings (if required).
-    /// If it is not specified, default FastWindingNumber is used
+    /// If it is not specified, then default FastWindingNumber is used in OffsetMode::Smooth,
+    /// and in other modes the windings are computed on CPU, for whole blocks of voxels where possible
     std::shared_ptr<IFastWindingNumber> fwn;
 
     /// the number of iterations to minimize summed deviation of triangle-triangle angles from plane;

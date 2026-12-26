@@ -25,6 +25,8 @@
 #include "MRAABBTree.h"
 #include "MRMeshDecimate.h"
 #include "MRphmap.h"
+#include "MRConstants.h"
+#include <cfloat>
 #include <limits>
 #include <optional>
 
@@ -130,71 +132,154 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     return res;
 }
 
-/// collapses the edges with both ends at the same point, e.g. the cut vertices rounded to one point of the integer grid; this moves no point
-/// and deletes only triangles of zero area, but otherwise the next boolean with this mesh breaks the ties of these coincident vertices
-/// by other vertex ids than this boolean did, and can find self-intersections there; updates the maps of the mapper and the cut edges;
-/// if onlyCuts then only the edges with an end on cutEdges are checked, which is much faster than to check all edges of a large mesh
-void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
+/// eliminates the smallest degeneracies of the boolean's result, which appear when several cut vertices are (almost) in one point and are rounded:
+/// collapses the edges not longer than a few last digits of float coordinates, and flips the longest edges of the needle triangles;
+/// the remaining vertices do not move. Otherwise the triangles there can be folded onto each other, and the next boolean with this mesh
+/// finds self-intersections there; updates the maps of the mapper and the cut edges;
+/// if onlyCuts then only the edges and triangles with a vertex on cutEdges are checked, which is much faster than to check the whole large mesh
+void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
 {
     MR_TIMER;
     const auto& topology = mesh.topology;
-    UndirectedEdgeBitSet zeroEdges( topology.undirectedEdgeSize() );
+    EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
+    Box3f box;
     if ( onlyCuts )
     {
-        EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
         for ( const auto& loop : cutEdges )
         {
             starts.insert( starts.end(), loop.begin(), loop.end() );
             if ( !loop.empty() )
                 starts.push_back( loop.back().sym() ); // the last vertex of not closed path
         }
+        for ( auto e : starts )
+            box.include( mesh.orgPnt( e ) );
+    }
+    else
+        box = mesh.computeBoundingBox();
+    if ( !box.valid() )
+        return;
+
+    float maxCoord = 0;
+    for ( int i = 0; i < 3; ++i )
+        maxCoord = std::max( { maxCoord, std::abs( box.min[i] ), std::abs( box.max[i] ) } );
+    const float maxLen = 2 * FLT_EPSILON * maxCoord; // from 2 to 4 distances between neighbor float values near maxCoord
+    const float maxLenSq = sqr( maxLen );
+
+    // returns the longest edge of the left triangle of given edge
+    const auto longestEdge = [&] ( EdgeId e )
+    {
+        auto res = e;
+        for ( auto x : leftRing( topology, e ) )
+            if ( mesh.edgeLengthSq( x ) > mesh.edgeLengthSq( res ) )
+                res = x;
+        return res;
+    };
+    // whether the height of the left triangle on its longest edge is not more than maxLen;
+    // large aspect ratio is not enough: an obtuse triangle can have it and be rather wide
+    const auto isNeedle = [&] ( EdgeId longest )
+    {
+        return mesh.leftDirDblArea( longest ).lengthSq() <= maxLenSq * mesh.edgeLengthSq( longest );
+    };
+
+    UndirectedEdgeBitSet badEdges( topology.undirectedEdgeSize() ); // short edges and the longest edges of needles
+    // checks given edge and its left triangle
+    const auto check = [&] ( EdgeId e )
+    {
+        if ( mesh.edgeLengthSq( e ) <= maxLenSq )
+            badEdges.atomicTestSetQuick( e.undirected() );
+        if ( !topology.left( e ) )
+            return;
+        if ( const auto longest = longestEdge( e ); isNeedle( longest ) )
+            badEdges.atomicTestSetQuick( longest.undirected() );
+    };
+    if ( onlyCuts )
+    {
         ParallelFor( starts, [&] ( size_t i )
         {
-            const auto p = mesh.orgPnt( starts[i] );
             for ( auto e : orgRing( topology, starts[i] ) )
-                if ( mesh.destPnt( e ) == p )
-                    zeroEdges.atomicTestSetQuick( e.undirected() );
+                check( e );
         } );
     }
     else
     {
-        BitSetParallelForAll( zeroEdges, [&] ( UndirectedEdgeId ue )
+        ParallelFor( 0_ue, UndirectedEdgeId( badEdges.size() ), [&] ( UndirectedEdgeId ue )
         {
-            if ( !topology.isLoneEdge( ue ) && mesh.orgPnt( ue ) == mesh.destPnt( ue ) )
-                zeroEdges.set( ue );
+            if ( topology.isLoneEdge( ue ) )
+                return;
+            check( EdgeId( ue ) );
+            check( EdgeId( ue ).sym() );
         } );
     }
-    if ( zeroEdges.none() )
+    if ( badEdges.none() )
         return;
 
-    HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
+    // the edges between the parts of two meshes keep their places
+    UndirectedEdgeBitSet notFlippable( topology.undirectedEdgeSize() );
+    for ( const auto& loop : cutEdges )
+        for ( auto e : loop )
+            notFlippable.set( e.undirected() );
+
+    // the order of changes is important: if (rem) takes the place of (del), then only the later flips of (rem) move the edge from that place
+    struct DeletedEdge
+    {
+        EdgeId del, rem;
+        int time = 0;
+    };
+    int time = 0;
+    HashMap<UndirectedEdgeId, DeletedEdge> deletedEdges; // deleted edge -> ( it, the edge in its place or invalid )
+    HashMap<UndirectedEdgeId, int> flippedEdges; // edge -> the time of its last flip
     HashMap<VertId, VertId> replacedVerts; // deleted vertex -> the vertex in its place
+    HashMap<FaceId, FaceId> faceSources; // the triangle after a flip -> the triangle before all changes, which it is a part of
     decimateMesh( mesh, {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxCollapsibleEdgeLen = 0,
+        .maxCollapsibleEdgeLen = maxLen, // it limits the deviation of flips as well
         .maxTriangleAspectRatio = FLT_MAX,
-        .preventNormalFlips = false, // no point moves
+        .criticalTriAspectRatio = 1e4f, // to flip the longest edges of needles
+        .preventNormalFlips = false, // too short edges to spoil a good triangle
         .optimizeVertexPos = false,
-        .edgesToCollapse = &zeroEdges,
+        .selectBetterEnd = false,
+        .notFlippable = &notFlippable,
+        .collapseNearNotFlippable = true,
+        .edgesToCollapse = &badEdges,
+        .maxAngleChange = PI_F / 3,
         .preCollapse = [&] ( EdgeId e, const Vector3f& )
         {
             replacedVerts[topology.dest( e )] = topology.org( e );
             return true;
         },
-        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; }
+        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { deletedEdges[del.undirected()] = { del, rem, ++time }; },
+        .preFlip = [&] ( EdgeId e )
+        {
+            if ( mesh.dblArea( topology.left( e ) ) > mesh.dblArea( topology.right( e ) ) )
+                e = e.sym();
+            // only if one triangle is a needle and (e) is its longest edge, both triangles after the flip are the parts of the other triangle;
+            // otherwise they can be the parts of different original triangles
+            if ( mesh.edgeLengthSq( longestEdge( e ) ) > mesh.edgeLengthSq( e ) || !isNeedle( e ) )
+                return false;
+            flippedEdges[e.undirected()] = ++time;
+            const auto needle = topology.left( e ), other = topology.right( e );
+            const auto it = faceSources.find( other );
+            const auto source = it != faceSources.end() ? it->second : other;
+            faceSources[needle] = source;
+            return true;
+        }
     } );
-    if ( replacedVerts.empty() )
+    if ( time == 0 )
         return;
 
+    // returns the edge in the place of given edge before all changes, or invalid edge if there is no such edge any more
     const auto mapEdge = [&] ( EdgeId x )
     {
-        while ( x )
+        for ( int t = 0; x; )
         {
-            const auto it = replacedEdges.find( x.undirected() );
-            if ( it == replacedEdges.end() )
+            if ( const auto it = flippedEdges.find( x.undirected() ); it != flippedEdges.end() && it->second > t )
+                return EdgeId{};
+            const auto it = deletedEdges.find( x.undirected() );
+            if ( it == deletedEdges.end() )
                 break;
-            const auto [del, rem] = it->second;
+            const auto [del, rem, delTime] = it->second;
             x = !rem ? EdgeId{} : x == del ? rem : rem.sym();
+            t = delTime;
         }
         return x;
     };
@@ -206,6 +291,31 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
     };
     if ( mapper )
     {
+        if ( !faceSources.empty() )
+        {
+            // the edges between the parts of two meshes are not flipped, so a triangle and its source are always from the same mesh
+            HashMap<FaceId, FaceId> sourceOrigins;
+            for ( const auto& [_, source] : faceSources )
+                sourceOrigins[source] = {};
+            for ( auto& m : mapper->maps )
+            {
+                for ( auto& [_, origin] : sourceOrigins )
+                    origin = {};
+                ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+                {
+                    if ( auto nf = m.cut2newFaces[f]; nf && f < m.cut2origin.size() )
+                        if ( auto it = sourceOrigins.find( nf ); it != sourceOrigins.end() )
+                            it->second = m.cut2origin[f]; // no races: cut2newFaces is 1-1
+                } );
+                ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+                {
+                    if ( auto nf = m.cut2newFaces[f]; nf && f < m.cut2origin.size() )
+                        if ( auto it = faceSources.find( nf ); it != faceSources.end() )
+                            if ( auto origin = sourceOrigins.find( it->second )->second )
+                                m.cut2origin[f] = origin;
+                } );
+            }
+        }
         for ( auto& m : mapper->maps )
         {
             ParallelFor( m.cut2newFaces, [&] ( FaceId f )
@@ -912,7 +1022,7 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
         if ( params.collapseZeroLengthEdges ) // with forceCut the cuts of two meshes are not stitched, and outCutEdges has only one of them
-            collapseZeroLengthEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
+            collapseShortEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
     }
     else
         result.errorString = res.error();

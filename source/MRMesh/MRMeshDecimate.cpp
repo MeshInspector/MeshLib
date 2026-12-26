@@ -102,7 +102,8 @@ private:
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good
-    /// and the error is zero (within any maxError), so the forms are not computed for the whole mesh and are considered zero
+    /// and the error is zero (within any maxError), or if the user accepts any end (selectBetterEnd = false) and any error;
+    /// then the forms are not computed for the whole mesh and are considered zero
     const bool useVertForms_;
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -146,6 +147,9 @@ private:
     void addInQueue_( UndirectedEdgeId ue, EdgeOp op );
 
     void flipEdge_( UndirectedEdgeId ue );
+    /// asks settings_.preFlip about the flip of given edge and its twin (if valid); if it is prohibited, remembers that and returns false
+    bool preFlip_( UndirectedEdgeId ue, UndirectedEdgeId twin );
+    UndirectedEdgeBitSet flipProhibited_; // by settings_.preFlip, empty if there are none
 
     enum class CollapseStatus
     {
@@ -302,7 +306,8 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
     , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
     , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse
-        || settings.strategy != DecimateStrategy::ShortestEdgeFirst || settings.maxCollapsibleEdgeLen != 0 )
+        || settings.strategy != DecimateStrategy::ShortestEdgeFirst
+        || ( settings.maxCollapsibleEdgeLen != 0 && ( settings.selectBetterEnd || settings.maxError < FLT_MAX ) ) )
     , initialEdges_( initialEdges )
     , minOutdatedPercent_( minOutdatedPercent )
     , parallelPart_( parallelPart )
@@ -672,6 +677,8 @@ bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
 {
     if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) )
         return false;
+    if ( !flipProhibited_.empty() && flipProhibited_.test( ue ) )
+        return false;
     if ( !parallelPart_ )
         return true;
     const EdgeId e = ue;
@@ -828,6 +835,17 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
         validInQueue_.set( ue );
         assert( !outdated_.uncheckedTest( ue ) );
     }
+}
+
+bool MeshDecimator::preFlip_( UndirectedEdgeId ue, UndirectedEdgeId twin )
+{
+    if ( !settings_.preFlip || ( settings_.preFlip( ue ) && ( !twin || settings_.preFlip( twin ) ) ) )
+        return true;
+    flipProhibited_.resize( mesh_.topology.undirectedEdgeSize() );
+    flipProhibited_.set( ue );
+    if ( twin )
+        flipProhibited_.set( twin );
+    return false;
 }
 
 void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
@@ -1390,10 +1408,15 @@ DecimateResult MeshDecimator::run()
 
         if ( qe->edgeOp() == EdgeOp::Flip )
         {
+            const auto twin = settings_.twinMap ? getAt( *settings_.twinMap, ue ) : UndirectedEdgeId{};
+            if ( !preFlip_( ue, twin ) )
+            {
+                addInQueueIfMissing_( ue ); // it still can be collapsed
+                continue;
+            }
             flipEdge_( ue );
-            if ( settings_.twinMap )
-                if ( auto twin = getAt( *settings_.twinMap, ue ) )
-                    flipEdge_( twin );
+            if ( twin )
+                flipEdge_( twin );
         }
         else
         {

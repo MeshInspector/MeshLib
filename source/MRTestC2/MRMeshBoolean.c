@@ -195,6 +195,7 @@ void testBooleanMapper( void )
     MR_BooleanResultMapper* mapper = MR_BooleanResultMapper_DefaultConstruct();
     MR_BooleanParameters* parameters = MR_BooleanParameters_DefaultConstruct();
     MR_BooleanParameters_Set_mapper( parameters, mapper );
+    MR_BooleanParameters_Set_collapseZeroLengthEdges( parameters, false ); // to have all the cut faces in the result
 
     MR_BooleanResult* result = MR_boolean( meshA, meshB, MR_BooleanOperation_Union, parameters );
     MR_BooleanParameters_Destroy( parameters );

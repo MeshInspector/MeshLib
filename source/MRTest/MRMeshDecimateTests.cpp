@@ -999,4 +999,65 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
     EXPECT_EQ( mesh, mesh3 );
 }
 
+// preFlip is called before every flip; and selectBetterEnd = false keeps the limits
+TEST( MRMesh, MeshDecimatePreFlip )
+{
+    auto mesh = makeUVSphere( 1, 32, 32 );
+    const auto topology0 = mesh.topology;
+    UndirectedEdgeBitSet flipped( topology0.undirectedEdgeSize() );
+    const float maxLen = 0.05f;
+    DecimateSettings settings
+    {
+        .strategy = DecimateStrategy::ShortestEdgeFirst,
+        .maxCollapsibleEdgeLen = maxLen,
+        .optimizeVertexPos = false,
+        .selectBetterEnd = false,
+        .maxAngleChange = PI_F / 3,
+        .preCollapse = [&] ( EdgeId e, const Vector3f& pos )
+        {
+            EXPECT_LE( mesh.edgeLength( e ), maxLen );
+            EXPECT_TRUE( pos == mesh.orgPnt( e ) ); // one of the ends remains
+            return true;
+        },
+        .preFlip = [&] ( EdgeId e )
+        {
+            EXPECT_TRUE( mesh.topology.left( e ).valid() );
+            EXPECT_TRUE( mesh.topology.right( e ).valid() );
+            flipped.set( e.undirected() );
+            return true;
+        }
+    };
+    const auto res = decimateMesh( mesh, settings );
+    EXPECT_GT( res.vertsDeleted, 0 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+    EXPECT_TRUE( flipped.any() );
+
+    // without collapses only the flipped edges change their ends
+    mesh = makeUVSphere( 1, 32, 32 );
+    flipped.reset();
+    settings.preCollapse = [] ( EdgeId, const Vector3f& ) { return false; };
+    decimateMesh( mesh, settings );
+    EXPECT_TRUE( flipped.any() );
+    for ( auto ue : undirectedEdges( topology0 ) )
+    {
+        if ( !flipped.test( ue ) )
+        {
+            EXPECT_EQ( topology0.org( ue ), mesh.topology.org( ue ) );
+            EXPECT_EQ( topology0.dest( ue ), mesh.topology.dest( ue ) );
+        }
+    }
+
+    // a prohibited flip is asked only once, and nothing changes if all flips and collapses are prohibited
+    mesh = makeUVSphere( 1, 32, 32 );
+    flipped.reset();
+    settings.preFlip = [&] ( EdgeId e )
+    {
+        EXPECT_FALSE( flipped.test_set( e.undirected() ) );
+        return false;
+    };
+    decimateMesh( mesh, settings );
+    EXPECT_TRUE( flipped.any() );
+    EXPECT_EQ( mesh.topology, topology0 );
+}
+
 } //namespace MR

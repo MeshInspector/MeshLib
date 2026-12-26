@@ -135,6 +135,7 @@ public final class TestMeshBoolean
         {
             BooleanParameters parameters = new BooleanParameters();
             parameters.setMapper(mapper);
+            parameters.setCollapseZeroLengthEdges(false); // to have all the cut faces in the result
             result = Functions.boolean_(meshA, meshB, BooleanOperation.Union, parameters);
         }
         check(result.valid(), "valid");

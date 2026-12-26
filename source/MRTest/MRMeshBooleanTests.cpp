@@ -26,6 +26,8 @@
 #include <MRMesh/MRUniteManyMeshes.h>
 #include <MRMesh/MRMovementBuildBody.h>
 #include <MRMesh/MRFixSelfIntersections.h>
+#include <MRMesh/MRClosestPointInTriangle.h>
+#include <MRMesh/MRLineSegm.h>
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -401,7 +403,8 @@ TEST( MRMesh, BooleanPreCutExactCut )
             if ( rigidB2A )
                 b.transform( rigidB2A->inverse() );
             BooleanResultMapper mapper;
-            const auto full = boolean( a, b, op, { .rigidB2A = rigidB2A, .mapper = &mapper } );
+            // no collapses and flips after the cut, since the latter change cut2origin
+            const auto full = boolean( a, b, op, { .rigidB2A = rigidB2A, .mapper = &mapper, .collapseZeroLengthEdges = false } );
             ASSERT_TRUE( full.valid() ) << full.errorString;
 
             for ( bool wantA : { true, false } )
@@ -1186,6 +1189,7 @@ TEST( MRMesh, BooleanResultMapper )
     BooleanResultMapper mapper;
     BooleanParameters params;
     params.mapper = &mapper;
+    params.collapseZeroLengthEdges = false; // to have all the cut faces in the result
 
     const auto result = boolean( meshA, meshB, BooleanOperation::Union, params );
     EXPECT_TRUE( result.valid() );
@@ -1554,6 +1558,94 @@ TEST( MRMesh, BooleanNoZeroLengthEdges )
         {
             EXPECT_TRUE( topology.hasEdge( loop[i] ) );
             EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
+        }
+    }
+}
+
+// a ball without rotation cuts a box many times, so the new cuts pass almost exactly via the vertices and edges of the old ones;
+// the short edges and needle triangles there must not make the next cuts fail, and the elements of the result must be on the elements they are mapped from
+TEST( MRMesh, BooleanChainMilling )
+{
+    struct Setup
+    {
+        int numBallVerts = 0;
+        float step = 0;
+        int numCuts = 0;
+    };
+    for ( const auto& [numBallVerts, step, numCuts] : { Setup{ 200, 0.3f, 60 }, Setup{ 500, 0.8f, 46 }, Setup{ 80, 0.8f, 64 } } )
+    {
+        const auto ball = makeSphere( { .radius = 1, .numMeshVertices = numBallVerts } );
+        const int nx = int( 12 / step + 1e-3f ) + 1;
+        auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+        for ( int i = 0; i < numCuts; ++i )
+        {
+            const int iy = i / nx;
+            const int ix = iy % 2 ? nx - 1 - i % nx : i % nx; // zigzag
+            const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * step, 2 + float( iy ) * step, 10.7f ) );
+            BooleanResultMapper mapper;
+            std::vector<EdgeLoop> cut;
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut } );
+            ASSERT_TRUE( res.valid() ) << numBallVerts << " vertices, cut " << i << ": " << res.errorString;
+            const auto& mesh = res.mesh;
+            const auto& topology = mesh.topology;
+            ASSERT_TRUE( topology.checkValidity() );
+            EXPECT_EQ( topology.findNumHoles(), 0 );
+
+            constexpr double eps = 1e-4;
+            FaceBitSet mappedFaces( topology.faceSize() );
+            for ( auto obj : { BooleanResultMapper::MapObject::A, BooleanResultMapper::MapObject::B } )
+            {
+                const bool isA = obj == BooleanResultMapper::MapObject::A;
+                const auto& old = isA ? stock : ball;
+                auto oldPnt = [&] ( VertId v ) { return Vector3d( isA ? old.points[v] : xf( old.points[v] ) ); };
+
+                const auto new2old = mapper.getNew2OldFaceMap( obj );
+                for ( auto f : topology.getValidFaces() )
+                {
+                    const auto of = f < new2old.size() ? new2old[f] : FaceId{};
+                    if ( !of )
+                        continue;
+                    EXPECT_FALSE( mappedFaces.test_set( f ) );
+                    const auto vs = old.topology.getTriVerts( of );
+                    const Vector3d center( mesh.triCenter( f ) );
+                    const auto a = oldPnt( vs[0] ), b = oldPnt( vs[1] ), c = oldPnt( vs[2] );
+                    EXPECT_LT( ( closestPointInTriangle( center, a, b, c ).first - center ).length(), eps );
+                }
+
+                const auto& maps = mapper.getMaps( obj );
+                for ( auto ue : undirectedEdges( old.topology ) )
+                {
+                    const auto e = ue < maps.old2newEdges.size() ? maps.old2newEdges[ue] : EdgeId{};
+                    if ( !e )
+                        continue;
+                    ASSERT_TRUE( topology.hasEdge( e ) );
+                    const LineSegm3d segm( oldPnt( old.topology.org( ue ) ), oldPnt( old.topology.dest( ue ) ) );
+                    for ( auto v : { topology.org( e ), topology.dest( e ) } )
+                    {
+                        const Vector3d p( mesh.points[v] );
+                        EXPECT_LT( ( closestPointOnLineSegm( p, segm ) - p ).length(), eps );
+                    }
+                }
+                for ( auto v : old.topology.getValidVerts() )
+                {
+                    const auto nv = v < maps.old2newVerts.size() ? maps.old2newVerts[v] : VertId{};
+                    if ( !nv )
+                        continue;
+                    ASSERT_TRUE( topology.hasVert( nv ) );
+                    EXPECT_LT( ( Vector3d( mesh.points[nv] ) - oldPnt( v ) ).length(), eps );
+                }
+            }
+            EXPECT_EQ( mappedFaces.count(), topology.numValidFaces() );
+
+            for ( const auto& loop : cut )
+            {
+                for ( size_t j = 0; j < loop.size(); ++j )
+                {
+                    ASSERT_TRUE( topology.hasEdge( loop[j] ) );
+                    EXPECT_EQ( topology.dest( loop[j] ), topology.org( loop[( j + 1 ) % loop.size()] ) );
+                }
+            }
+            stock = std::move( res.mesh );
         }
     }
 }

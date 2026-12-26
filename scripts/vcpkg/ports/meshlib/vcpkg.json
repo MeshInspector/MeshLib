@@ -1,0 +1,36 @@
+{
+  "name": "meshlib",
+  "version-date": "2026-12-25",
+  "description": "MeshLib 3D geometry processing library: MRMesh, its C++ core",
+  "homepage": "https://meshlib.io",
+  "license": null,
+  "supports": "windows & x64 & !mingw & !uwp & !static",
+  "dependencies": [
+    "boost-algorithm",
+    "boost-exception",
+    "boost-serialization",
+    "boost-signals2",
+    "boost-spirit",
+    "boost-stacktrace",
+    "eigen3",
+    "fmt",
+    "gtest",
+    "jsoncpp",
+    "libzip",
+    "mimalloc",
+    "parallel-hashmap",
+    "spdlog",
+    "tbb",
+    "tl-expected",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    },
+    "zlib",
+    "zlib-ng"
+  ]
+}

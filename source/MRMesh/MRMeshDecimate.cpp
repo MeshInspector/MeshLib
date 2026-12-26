@@ -72,9 +72,10 @@ static_assert( sizeof( QueueElement ) == 8 );
 
 } // anonymous namespace
 
-/// MeshDecimator keeps in its queue only the elements with the smallest costs: this share of all, but at least cMinQueueSize
-constexpr size_t cQueueShare = 32;
-constexpr size_t cMinQueueSize = 65536;
+/// MeshDecimator keeps in its queue only the elements with the smallest costs: 1/cQueueShare of all, but at least cMinQueueSize;
+/// a larger minimum is slower on small meshes, where the whole queue is never updated
+constexpr size_t cQueueShare = 16;
+constexpr size_t cMinQueueSize = 4096;
 
 class MeshDecimator
 {

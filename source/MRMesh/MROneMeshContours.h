@@ -18,7 +18,7 @@ struct SortIntersectionsData
     ConvertToIntVector converter;
     const AffineXf3f* rigidB2A{nullptr};
     /// added to the vertex ids of mesh B in the predicates; 0 for the self-intersections of one mesh: then no rigidB2A,
-    /// and the cut contours have the coordinates of getOneMeshSelfIntersectionContours
+    /// and the cut contours have the coordinates of getOneMeshSelfIntersectionContours, except at mesh vertices
     size_t meshAVertsNum;
     bool isOtherA{false};
 };

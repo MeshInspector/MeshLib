@@ -1674,9 +1674,13 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         const std::span<const FaceSegment> faceSegs{ segs.data() + i, j - i };
         if ( faceSegs.size() < 2 )
             return;
+        // not with more segments: their sweep also compares the points of segments with a common end, which the boxes do not test
         if ( byBoxes && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs
             && areSegmentsApart( buf, mesh.topology, contours, preRes, misplaced, faceSegs ) )
+        {
+            assert( !crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ) );
             return;
+        }
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers
         if ( tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); } ) )
             res.atomicTestSet( segs[i].f );

@@ -249,10 +249,14 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
         return res;
     }
 
-    const auto func = makeDistanceFunctionVolume( mp, params, subprogress( params.vol.cb, 0.0f, 0.2f ) );
+    float prepared = 0; // stays zero if the preparation has nothing to report
+    ProgressCallback prepareCb;
+    if ( params.vol.cb )
+        prepareCb = [&] ( float v ) { return params.vol.cb( prepared = 0.2f * v ); };
+    const auto func = makeDistanceFunctionVolume( mp, params, prepareCb );
     if ( !func )
         return unexpectedOperationCanceled();
-    return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, 0.2f, 1.0f ) );
+    return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, prepared, 1.0f ) );
 }
 
 FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )

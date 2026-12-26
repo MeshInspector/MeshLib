@@ -363,22 +363,60 @@ TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
     params.vol.voxelSize = Vector3f::diagonal( 0.035f );
     params.vol.dimensions = Vector3i( 63, 63, 40 );
     params.dist.signMode = SignDetectionMode::HoleWindingRule;
-    params.dist.windingNumberBeta = 0.25f;
     params.dist.nullOutsideMinMax = false;
     params.dist.minDist = -0.1f;
     params.dist.maxDist = 0.1f;
-    const auto vol = meshToDistanceVolume( mesh, params );
-    ASSERT_TRUE( vol.has_value() );
     const VolumeIndexer indexer( params.vol.dimensions );
-    int numDiff = 0;
-    for ( auto i = 0_vox; i < indexer.endId(); ++i )
+    // the winding numbers are too imprecise for 0.25 to find the sign of any block, but not for 1 and 1.5
+    for ( float beta : { 0.25f, 1.0f, 1.5f } )
     {
-        const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
-        const auto expected = signedDistanceToMesh( mesh, center, params.dist );
-        ASSERT_TRUE( expected.has_value() );
-        numDiff += *expected != vol->data[i];
+        params.dist.windingNumberBeta = beta;
+        const auto vol = meshToDistanceVolume( mesh, params );
+        ASSERT_TRUE( vol.has_value() );
+        int numDiff = 0;
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
+            const auto expected = signedDistanceToMesh( mesh, center, params.dist );
+            ASSERT_TRUE( expected.has_value() );
+            numDiff += *expected != vol->data[i];
+        }
+        EXPECT_EQ( numDiff, 0 ) << "beta = " << beta;
     }
-    EXPECT_EQ( numDiff, 0 );
+}
+
+// progress must not jump at the beginning, whether the blocks of voxels are processed or not
+TEST( MRMesh, MeshToDistanceVolumeProgress )
+{
+    const auto mesh = makeTorus( 1.0f, 0.4f, 32, 16 );
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.04f );
+    params.vol.dimensions = Vector3i::diagonal( 100 );
+    for ( auto signMode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist = {};
+        params.dist.signMode = signMode;
+        float first = -1, last = 0;
+        bool monotonic = true;
+        params.vol.cb = [&] ( float v )
+        {
+            if ( first < 0 )
+                first = v;
+            monotonic = monotonic && v >= last;
+            last = v;
+            return true;
+        };
+        // progress is reported only from the calling thread, so let it do all the work not to depend on the speed of other threads
+        tbb::task_arena( 1 ).execute( [&] { EXPECT_TRUE( meshToDistanceVolume( mesh, params ).has_value() ); } );
+        EXPECT_GE( first, 0.0f );
+        EXPECT_LT( first, 0.15f );
+        EXPECT_TRUE( monotonic );
+        EXPECT_NEAR( last, 1.0f, 1e-3f );
+
+        params.vol.cb = [] ( float ) { return false; };
+        EXPECT_FALSE( meshToDistanceVolume( mesh, params ).has_value() );
+    }
 }
 
 // ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface

@@ -23,7 +23,8 @@ struct MeshToDistanceVolumeParams
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings
 MRVOXELS_API Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
-/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings
+/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings;
+/// params.vol.cb is ignored: the preparation before return reports no progress and cannot be canceled
 MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
 struct CloseToMeshVolumeParams

@@ -187,7 +187,7 @@ settings.maxError = 0.05;
 using result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
 ```
 
-The `using` declarations require TypeScript 5.2 or newer, with `ESNext` (or `ESNext.Disposable`) in the `lib` compiler option. With `target` set to `ES2022` or lower, the compiler rewrites them for [older runtimes](\ref JsOlderRuntimes).
+The `using` declarations require TypeScript 5.2 or newer, with `ESNext` (or `ESNext.Disposable`) in the `lib` compiler option. With any `target` below `ESNext`, the compiler rewrites them for [older runtimes](\ref JsOlderRuntimes).
 
 ## Memory Management {#JsMemoryManagement}
 **Declare MeshLib objects with `using`, and you don't have to free them by hand:**
@@ -220,7 +220,7 @@ const mesh = ml.Mesh.fromTriangles(coords, tris);
 mesh.delete();
 ```
 
-Alternatively, keep `using` in your sources and let a compiler rewrite it, e.g. TypeScript with `target` set to `ES2022` or lower. The result still needs `Symbol.dispose`, and MeshLib adds its dispose methods only if that symbol exists when the package is loaded, so define it in a separate module imported before MeshLib:
+Alternatively, keep `using` in your sources and let a compiler rewrite it, e.g. TypeScript with any `target` below `ESNext`. The result still needs `Symbol.dispose`, and MeshLib adds its dispose methods only if that symbol exists when the package is loaded, so define it in a separate module imported before MeshLib:
 ```js
 // dispose-polyfill.js
 Symbol.dispose ??= Symbol('Symbol.dispose');

@@ -37,8 +37,11 @@ def run_code_sample(code_path: str, args: list):
                                            'output_files': ['deformed_mesh.stl']}, id="FreeFormDeformation.dox.py"),
                              pytest.param({'sample': "LaplacianExample.dox.py", 'input_files': ['mesh.stl'],
                                            'output_files': ['deformed_mesh.stl']}, id="LaplacianExample.dox.py"),
+                             # the reference has pairs of cut vertices at almost the same point, which boolean merges now
                              pytest.param({'sample': "MeshBoolean.dox.py", 'input_files': [],
-                                           'output_files': ['out_boolean.stl']}, id="MeshBoolean.dox.py"),
+                                           'output_files': ['out_boolean.stl'],
+                                           'compare_args': {'verts_thresh': 0.02, 'edges_thresh': 0.02}},
+                                          id="MeshBoolean.dox.py"),
                              pytest.param({'sample': "MeshDecimate.dox.py", 'input_files': ['mesh.stl'],
                                            'output_files': ['decimatedMesh.stl']}, id="MeshDecimate.dox.py"),
                              pytest.param({'sample': "MeshExtrude.dox.py", 'input_files': ['mesh.stl'],
@@ -132,7 +135,7 @@ def test_python_doc_samples(tmp_path, doc_case):
             with check:
                 mesh1 = mrmeshpy.loadMesh(tmp_path / out_mesh)
                 mesh2 = mrmeshpy.loadMesh(Path(test_files_path) / "doc_samples" / "python" / py_file / out_mesh)
-                compare_meshes_similarity(mesh1, mesh2)
+                compare_meshes_similarity(mesh1, mesh2, **doc_case.get('compare_args', {}))
 
 
 # Samples having the same name, inputs and arguments as in test_compiled_samples.EXAMPLES:

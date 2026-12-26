@@ -48,6 +48,22 @@ ELSE()
   target_compile_definitions(${PROJECT_NAME} PRIVATE MESHLIB_NO_VOXELS)
 ENDIF()
 
+IF(MESHLIB_BUILD_CAD)
+  target_link_libraries(${PROJECT_NAME} PRIVATE MRCad)
+  # the CAD tests build their shapes with OpenCASCADE
+  find_package(OpenCASCADE REQUIRED COMPONENTS FoundationClasses ModelingData ModelingAlgorithms)
+  target_include_directories(${PROJECT_NAME} BEFORE PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+  target_link_directories(${PROJECT_NAME} BEFORE PRIVATE ${OpenCASCADE_LIBRARY_DIR})
+  set(MRTEST_OCCT_LIBRARIES TKernel TKMath TKG3d TKBRep TKTopAlgo)
+  foreach(LIBRARY_NAME ${OpenCASCADE_LIBRARIES})
+    IF(${LIBRARY_NAME} IN_LIST MRTEST_OCCT_LIBRARIES)
+      target_link_libraries(${PROJECT_NAME} PRIVATE ${LIBRARY_NAME})
+    ENDIF()
+  endforeach()
+ELSE()
+  target_compile_definitions(${PROJECT_NAME} PRIVATE MESHLIB_NO_CAD)
+ENDIF()
+
 IF(MESHLIB_PYTHON_SUPPORT)
   target_link_libraries(${PROJECT_NAME} PRIVATE
     MREmbeddedPython

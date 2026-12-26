@@ -378,8 +378,9 @@ private:
     int layersPerBlock_ = 0;
     int nextZ_ = 0;
 
-    std::vector<BitSet> invalids_; ///< invalid voxels in each layer, empty bit set if there are none
-    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso in each layer, empty bit set if there are none
+    // a layer without set bits is stored as an empty bit set
+    std::vector<BitSet> invalids_; ///< invalid voxels in each layer
+    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
 
     SeparationPointStorage sepStorage_;
 };
@@ -788,12 +789,11 @@ void VolumeMesher::addIsoPartBlock_( const IsoVolumePart& part, const BlockInfo&
 namespace
 {
 
-// returns 64 bits starting from the given position, with zeros after the end of the bit set
-BitSet::block_type getWord( const BitSet& bs, size_t pos )
+BitSet::block_type get64Bits( const BitSet& bs, size_t firstBit )
 {
     const auto& words = bs.bits();
-    const auto i = pos / BitSet::bits_per_block;
-    const auto shift = pos % BitSet::bits_per_block;
+    const auto i = firstBit / BitSet::bits_per_block;
+    const auto shift = firstBit % BitSet::bits_per_block;
     const auto low = i < words.size() ? words[i] >> shift : 0;
     const auto high = i + 1 < words.size() ? words[i + 1] << 1 << ( BitSet::bits_per_block - 1 - shift ) : 0; // a single shift by 64 is undefined
     return low | high;
@@ -815,17 +815,17 @@ Expected<TriMesh> VolumeMesher::finalize()
         return unexpectedOperationCanceled();
 
     const size_t dimsX = indexer_.dims().x;
-    const auto layerSize = indexer_.sizeXY();
+    const size_t lastRowBegin = indexer_.sizeXY() - dimsX;
     const size_t cVoxelNeighborsIndexAdd[8] =
     {
         0,
         1,
         dimsX,
         dimsX + 1,
-        layerSize,
-        layerSize + 1,
-        layerSize + dimsX,
-        layerSize + dimsX + 1
+        indexer_.sizeXY(),
+        indexer_.sizeXY() + 1,
+        indexer_.sizeXY() + dimsX,
+        indexer_.sizeXY() + dimsX + 1
     };
 
     const bool hasInvalidVoxels =
@@ -861,31 +861,27 @@ Expected<TriMesh> VolumeMesher::finalize()
         unsigned char voxelConfiguration;
         for ( int z = layerBegin; z < layerEnd; ++z )
         {
-            // no cube starts in the last row, and there are no triangles between two empty layers
-            const size_t endXY = lowerIso_[z].empty() && lowerIso_[z + 1].empty() ? 0 : layerSize - dimsX;
+            const size_t endXY = lowerIso_[z].empty() && lowerIso_[z + 1].empty() ? 0 : lastRowBegin;
             for ( size_t wordXY = 0; wordXY < endXY; wordXY += BitSet::bits_per_block )
             {
                 if ( params_.cb && !keepGoing.load( std::memory_order_relaxed ) )
                     return;
 
-                // lower-than-iso bits of 64 consecutive cubes in each of their 8 corners
-                BitSet::block_type lower[8];
-                BitSet::block_type any = 0;
-                BitSet::block_type all = ~any;
+                BitSet::block_type cornerLower[8];
+                BitSet::block_type crossedCubes = 0;
                 for ( int i = 0; i < 8; ++i )
                 {
-                    lower[i] = getWord( lowerIso_[z + i / 4], wordXY + cVoxelNeighborsIndexAdd[i % 4] );
-                    any |= lower[i];
-                    all &= lower[i];
+                    cornerLower[i] = get64Bits( lowerIso_[z + i / 4], wordXY + cVoxelNeighborsIndexAdd[i % 4] );
+                    crossedCubes |= cornerLower[i] ^ cornerLower[0];
                 }
 
-                for ( auto cubes = any & ~all; cubes; cubes &= cubes - 1 ) // only cubes with corners both lower and not lower than iso
+                for ( ; crossedCubes; crossedCubes &= crossedCubes - 1 )
                 {
-                    const auto bit = std::countr_zero( cubes );
+                    const auto bit = std::countr_zero( crossedCubes );
                     const auto posXY = wordXY + bit;
-                    if ( posXY >= endXY || ( posXY + 1 ) % dimsX == 0 ) // no cube starts in the last column
+                    if ( posXY >= lastRowBegin || posXY % dimsX + 1 == dimsX )
                         continue;
-                    const VoxelId voxel( z * layerSize + posXY );
+                    const auto voxel = indexer_.toVoxelId( { 0, 0, z } ) + posXY;
 
                     bool voxelValid = true;
                     voxelConfiguration = 0;
@@ -893,7 +889,7 @@ Expected<TriMesh> VolumeMesher::finalize()
                     [[maybe_unused]] bool ivx[8] = {};
                     for ( int i = 0; i < 8; ++i )
                     {
-                        vx[i] = ( lower[i] >> bit ) & 1;
+                        vx[i] = ( cornerLower[i] >> bit ) & 1;
                         if ( hasInvalidVoxels )
                             ivx[i] = invalids_[z + i / 4].test( posXY + cVoxelNeighborsIndexAdd[i % 4] );
                     }

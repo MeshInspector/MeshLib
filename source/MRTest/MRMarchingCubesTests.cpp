@@ -58,28 +58,18 @@ TEST( MRMesh, MarchingCubes )
 // cubes are found by 64-bit words: check the ends of rows and words, and two layers without lower voxels
 TEST( MRMesh, MarchingCubesRowLength )
 {
-    std::mt19937 rng( 0 );
     for ( int dimX : { 1, 2, 63, 64, 65, 66, 130 } )
     {
         SimpleVolume vol{ .dims = { dimX, 5, 4 } };
-        const VolumeIndexer indexer( vol.dims );
-        vol.data.resize( indexer.size() );
-        for ( auto& v : vol.data )
-            v = rng() % 2 ? 1.f : -1.f;
-        std::fill_n( vol.data.begin(), 2 * indexer.sizeXY(), 1.f );
-
         Vector<VoxelId> expectedCubes;
-        for ( auto v = vol.data.beginId(); v < vol.data.endId(); ++v )
-        {
-            const auto pos = indexer.toPos( v );
-            if ( !indexer.isInDims( pos + Vector3i::diagonal( 1 ) ) )
-                continue;
-            int numLower = 0;
-            for ( int i = 0; i < 8; ++i )
-                numLower += vol.data[indexer.toVoxelId( pos + Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ) )] < 0;
-            if ( numLower > 0 && numLower < 8 )
-                expectedCubes.push_back( v );
-        }
+        for ( int z = 0; z < 4; ++z )
+            for ( int y = 0; y < 5; ++y )
+                for ( int x = 0; x < dimX; ++x )
+                {
+                    if ( x + 1 < dimX && y + 1 < 5 && z + 1 < 4 && z > 0 )
+                        expectedCubes.push_back( vol.data.endId() );
+                    vol.data.push_back( z > 1 && ( x + y + z ) % 2 ? -1.f : 1.f ); // two constant layers, then a checkerboard
+                }
 
         Vector<VoxelId, FaceId> cubePerFace;
         ASSERT_TRUE( marchingCubesAsTriMesh( vol, { .iso = 0, .outVoxelPerFaceMap = &cubePerFace } ).has_value() );

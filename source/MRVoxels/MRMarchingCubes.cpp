@@ -379,8 +379,8 @@ private:
     int nextZ_ = 0;
 
     // a layer without set bits is stored as an empty bit set
-    std::vector<BitSet> invalids_; ///< invalid voxels in each layer
-    std::vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
+    Vector<BitSet> invalids_; ///< invalid voxels in each layer
+    Vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
 
     SeparationPointStorage sepStorage_;
 };

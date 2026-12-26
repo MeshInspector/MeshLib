@@ -207,7 +207,7 @@ endif
 
 
 # Vcpkg installation directory. We try to auto-detect it.
-ifneq ($(IS_WINDOWS),)
+ifneq ($(HOST_IS_WINDOWS),)
 VCPKG_DIR :=
 ifeq ($(VCPKG_DIR),)
 override vcpkg_marker_path := $(LOCALAPPDATA)\vcpkg\vcpkg.path.txt
@@ -221,15 +221,16 @@ endif
 # Try to read the triplet from the `VCPKG_DEFAULT_TRIPLET` env variable if it's set.
 VCPKG_TRIPLET := $(if $(VCPKG_DEFAULT_TRIPLET),$(VCPKG_DEFAULT_TRIPLET),x64-windows-meshlib)
 $(info Using vcpkg triplet: $(VCPKG_TRIPLET))
+else
+VCPKG_DIR = $(error We're only using vcpkg on Windows)
+endif
 
+ifneq ($(IS_WINDOWS),)
 # Target architecture, from the triplet (`x64-windows-meshlib`, `arm64-windows-meshlib`).
 # MSVC spells it x64/arm64 in output paths, Clang wants x86_64/aarch64 in the triple.
 MSVC_ARCH := $(firstword $(subst -, ,$(VCPKG_TRIPLET)))
 MSVC_TARGET_ARCH := $(if $(filter arm64,$(MSVC_ARCH)),aarch64,x86_64)
 $(info Targeting $(MSVC_TARGET_ARCH)-pc-windows-msvc)
-
-else
-VCPKG_DIR = $(error We're only using vcpkg on Windows)
 endif
 # ] ----
 
@@ -275,14 +276,16 @@ MRBIND_GEN_JS_EXE = $(MRBIND_EXE)_gen_js
 
 
 # Look for MeshLib dependencies relative to this. On Linux and macOS: `MESHLIB_THIRDPARTY_ROOT_DIR` from the environment, else `./installed` from `build_cpm_thirdparty.sh` if it exists, else the project root with `./include` and `./lib`.
-ifneq ($(IS_EMSCRIPTEN),)
-DEPS_BASE_DIR :=
-DEPS_INCLUDE_DIR :=
-DEPS_LIB_DIR :=
-else ifneq ($(IS_WINDOWS),)
+ifneq ($(HOST_IS_WINDOWS),)
 DEPS_BASE_DIR := $(VCPKG_DIR)/installed/$(VCPKG_TRIPLET)
 DEPS_INCLUDE_DIR := $(DEPS_BASE_DIR)/include
 DEPS_LIB_DIR := $(DEPS_BASE_DIR)/$(if $(filter Debug,$(VS_MODE)),debug/)lib
+else ifneq ($(IS_EMSCRIPTEN),)
+DEPS_BASE_DIR :=
+DEPS_INCLUDE_DIR :=
+DEPS_LIB_DIR :=
+# Sets `SRC_<package>` to the source directory of each package.
+$(foreach x,$(call safe_shell,bash $(makefile_dir)../fetch_cpm_thirdparty.sh eigen expected jsoncpp onetbb openvdb parallel-hashmap spdlog),$(eval $x))
 else
 DEPS_BASE_DIR := $(or $(MESHLIB_THIRDPARTY_ROOT_DIR),$(if $(wildcard installed/.),installed,.))
 DEPS_INCLUDE_DIR := $(DEPS_BASE_DIR)/include
@@ -570,9 +573,8 @@ ifneq ($(IS_LINUX),)
 COMPILER_FLAGS += -isystem /usr/include/eigen3
 else ifneq ($(IS_MACOS),)
 COMPILER_FLAGS += -isystem $(HOMEBREW_DIR)/include/eigen3
-else
-# TODO: use system Eigen
-COMPILER_FLAGS += -isystem $(makefile_dir)../../thirdparty/eigen
+else ifeq ($(HOST_IS_WINDOWS),)
+COMPILER_FLAGS += -isystem $(SRC_eigen)
 endif
 COMPILER_FLAGS_LIBCLANG := $(call load_file,$(makefile_dir)parser_only_flags.txt)
 COMPILER := $(CXX_FOR_BINDINGS) $(subst $(lf), ,$(call load_file,$(makefile_dir)compiler_only_flags.txt)) -I$(makefile_dir)
@@ -617,22 +619,23 @@ COMPILER_FLAGS_LIBCLANG += -stdlib=libstdc++ $(default_include_paths)
 else
 COMPILER_FLAGS_LIBCLANG += --sysroot=$(call quote,$(EMSCRIPTEN_SYSROOT))
 COMPILER_FLAGS_LIBCLANG += -isystem $(call quote,$(EMSCRIPTEN_SYSROOT)/include/compat)# Mhm.
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/expected/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/spdlog/include
+ifeq ($(HOST_IS_WINDOWS),)
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_expected)/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_spdlog)/include
 
 #EMSCRIPTEN_THIRDPARTY_DIR := .
 #$(info EMSCRIPTEN_SYSROOT = `$(EMSCRIPTEN_THIRDPARTY_DIR)`)
 #COMPILER_FLAGS_LIBCLANG += -isystem $(call quote,$(EMSCRIPTEN_THIRDPARTY_DIR)/include)
 
 # Those would normally be in `./include`, but we try to avoid building third-party libraries...
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/parallel-hashmap
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/onetbb/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/jsoncpp/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/googletest/googletest/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)../../thirdparty/openvdb/v10/openvdb/openvdb
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_parallel_hashmap)
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_onetbb)/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_jsoncpp)/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_openvdb)/openvdb
 # OpenVDB generates a file called `openvdb/version.h` during build. To avoid having to generate it, we add our own copy of it to the include path.
 COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)emscripten_headers
 COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)emscripten_headers/openvdb
+endif
 endif
 
 endif # TARGETING_EMSCRIPTEN

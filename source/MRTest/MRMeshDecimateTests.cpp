@@ -79,7 +79,7 @@ TEST( MRMesh, MeshDecimateParallel )
     }
 }
 
-// the queue is updated in parallel if it has at least 2^22 elements: here it has more of them at the first update;
+// the elements waiting for the queue are updated in parallel if there are at least 2^22 of them, as here in the first updates;
 // without optimizeVertexPos all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
 // reveals an operation lost in the update; too slow for Debug
 #ifdef NDEBUG
@@ -101,15 +101,27 @@ TEST( MRMesh, MeshDecimateLargeQueue )
             ++numMoved;
     EXPECT_EQ( numMoved, 0 );
 }
+
+// the queue is filled in parallel if there are at least 2^21 elements, which the threads collect in arbitrary order
+TEST( MRMesh, MeshDecimateLargeQueueThreads )
+{
+    const auto sphere = makeSphere( { .numMeshVertices = 1000000 } );
+    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedVertices = 500000 };
+    auto mesh1 = sphere;
+    tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
+    auto mesh = sphere;
+    decimateMesh( mesh, settings );
+    EXPECT_TRUE( mesh == mesh1 );
+}
 #endif
 
-// each part is large enough to update its queue, when many elements there are outdated
-TEST( MRMesh, MeshDecimatePartsUpdateQueue )
+// each part has more elements than its queue takes at once
+TEST( MRMesh, MeshDecimatePartsRefillQueue )
 {
-    const auto torus = makeTorus( 1, 0.3f, 256, 128 );
-    for ( int parts : { 5, 16 } )
+    const auto torus = makeTorus( 1, 0.3f, 512, 512 );
+    for ( int parts : { 1, 5 } )
     {
-        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 50000, .subdivideParts = parts };
+        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 400000, .subdivideParts = parts };
         auto mesh1 = torus;
         DecimateResult res1;
         tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );

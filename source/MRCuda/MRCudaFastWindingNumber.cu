@@ -368,42 +368,15 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
     states[block] = state;
 }
 
-__global__ void fillVoxelBlocksKernel( GridPart part, const VoxelBlockState* __restrict__ states, float* resVec, float maxDist )
-{
-    const size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
-    const size_t sizeXY = size_t( part.dims.x ) * part.dims.y;
-    if ( index >= sizeXY * ( part.zEnd - part.zBegin ) )
-        return;
-
-    const int inLayer = int( index % sizeXY );
-    const int3 pos{ inLayer % part.dims.x / cVoxelBlockSize, inLayer / part.dims.x / cVoxelBlockSize,
-        ( int( index / sizeXY ) + part.zBegin ) / cVoxelBlockSize - part.zBegin / cVoxelBlockSize };
-    const auto blockDims = part.blockDims();
-    switch ( states[pos.x + size_t( blockDims.x ) * ( pos.y + size_t( blockDims.y ) * pos.z )] )
-    {
-    case VoxelBlockState::Skip:
-        resVec[index] = cQuietNan;
-        break;
-    case VoxelBlockState::FarOutside:
-        resVec[index] = maxDist;
-        break;
-    case VoxelBlockState::FarInside:
-        resVec[index] = -maxDist;
-        break;
-    default: // the voxels are written in signedDistanceKernel
-        break;
-    }
-}
-
 // the voxels of one block are computed by one group of threads: they are close to each other, so they visit almost the same nodes of the tree
 constexpr int cVoxelsInBlock = cVoxelBlockSize * cVoxelBlockSize * cVoxelBlockSize;
 
 __global__ void signedDistanceKernel( GridPart part,
     const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints,
-    const VoxelBlockState* __restrict__ states, const int* __restrict__ blocks,
+    const VoxelBlockState* __restrict__ states,
     float* resVec, DistanceToMeshOptions options, float minDistSq, float maxDistSq ) // pass options by value to avoid reference on CPU memory
 {
-    const int block = blocks[blockIdx.x];
+    const int block = blockIdx.x;
     const int t = threadIdx.x;
     int3 voxel = part.blockBegin( block );
     voxel.x += t % cVoxelBlockSize;
@@ -413,6 +386,22 @@ __global__ void signedDistanceKernel( GridPart part,
         return;
 
     const size_t index = voxel.x + size_t( part.dims.x ) * ( voxel.y + size_t( part.dims.y ) * ( voxel.z - part.zBegin ) );
+    const auto state = states[block];
+    switch ( state )
+    {
+    case VoxelBlockState::Skip:
+        resVec[index] = cQuietNan;
+        return;
+    case VoxelBlockState::FarOutside:
+        resVec[index] = std::sqrt( maxDistSq );
+        return;
+    case VoxelBlockState::FarInside:
+        resVec[index] = -std::sqrt( maxDistSq );
+        return;
+    default:
+        break;
+    }
+
     const float3 point{ float( voxel.x ), float( voxel.y ), float( voxel.z ) };
     const float3 transformedPoint = part.gridToMeshXf.isIdentity ? point : part.gridToMeshXf.transform( point );
 
@@ -423,8 +412,8 @@ __global__ void signedDistanceKernel( GridPart part,
         return;
     }
 
-    bool inside = states[block] == VoxelBlockState::Inside;
-    if ( states[block] == VoxelBlockState::Compute )
+    bool inside = state == VoxelBlockState::Inside;
+    if ( state == VoxelBlockState::Compute )
     {
         float fwn{ 0 };
         processPoint( transformedPoint, fwn, dipoles, tree, meshPoints, options.windingNumberBeta );
@@ -468,17 +457,10 @@ void findVoxelBlockStates( const GridPart& part, FastWindingNumberData data, Vox
         options, std::sqrt( options.minDistSq() ), std::sqrt( options.maxDistSq() ) );
 }
 
-void fillVoxelBlocks( const GridPart& part, const VoxelBlockState* states, float* resVec, const DistanceToMeshOptions& options )
-{
-    constexpr int cThreads = 256;
-    const size_t size = size_t( part.dims.x ) * part.dims.y * ( part.zEnd - part.zBegin );
-    fillVoxelBlocksKernel<<< int( ( size + cThreads - 1 ) / cThreads ), cThreads >>>( part, states, resVec, std::sqrt( options.maxDistSq() ) );
-}
-
-void signedDistance( const GridPart& part, FastWindingNumberData data, const VoxelBlockState* states, const int* blocks, size_t numBlocks,
+void signedDistance( const GridPart& part, FastWindingNumberData data, const VoxelBlockState* states,
     float* resVec, const DistanceToMeshOptions& options )
 {
-    signedDistanceKernel<<< int( numBlocks ), cVoxelsInBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states, blocks,
+    signedDistanceKernel<<< int( part.numBlocks() ), cVoxelsInBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states,
         resVec, options, options.minDistSq(), options.maxDistSq() );
 }
 

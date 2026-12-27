@@ -103,11 +103,8 @@ struct GridPart
 /// finds the state of each block in the part
 void findVoxelBlockStates( const GridPart& part, FastWindingNumberData data, VoxelBlockState* states, const DistanceToMeshOptions& options );
 
-/// writes the values of the voxels from the blocks with the states Skip, FarOutside, FarInside
-void fillVoxelBlocks( const GridPart& part, const VoxelBlockState* states, float* resVec, const DistanceToMeshOptions& options );
-
-/// computes signed distances in the voxels of given blocks, which states must be Compute, Outside or Inside
-void signedDistance( const GridPart& part, FastWindingNumberData data, const VoxelBlockState* states, const int* blocks, size_t numBlocks,
+/// computes signed distances in all voxels of the part given the states of its blocks
+void signedDistance( const GridPart& part, FastWindingNumberData data, const VoxelBlockState* states,
     float* resVec, const DistanceToMeshOptions& options );
 
 } // namespace Cuda

@@ -94,7 +94,7 @@ public:
     [[nodiscard]] bool areNeigbors( const Vector3i & pos0, const Vector3i & pos1 ) const { return ( pos0 - pos1 ).lengthSq() == 1; }
 
     /// given existing voxel at (pos), returns whether it has valid neighbor specified by the edge (toNei)
-    [[nodiscard]] MRMESH_API bool hasNeighbour( const Vector3i & pos, OutEdge toNei ) const;
+    [[nodiscard]] bool hasNeighbour( const Vector3i & pos, OutEdge toNei ) const;
 
     /// returns id of v's neighbor specified by the edge
     [[nodiscard]] VoxelId getNeighbor( VoxelId v, OutEdge toNei ) const { return getNeighbor( v, toPos( v ), toNei ); }
@@ -147,6 +147,16 @@ inline VoxelId VolumeIndexer::getExistingNeighbor( VoxelId v, OutEdge toNei ) co
 {
     assert( toNei > OutEdge::Invalid && toNei < OutEdge::Count );
     return v + neiInc_[(int)toNei];
+}
+
+inline bool VolumeIndexer::hasNeighbour( const Vector3i & pos, OutEdge toNei ) const
+{
+    if ( toNei == OutEdge::Invalid )
+        return false;
+    assert( toNei < OutEdge::Count );
+    const int axis = 2 - int( toNei ) / 2; // the edges are ordered as +Z, -Z, +Y, -Y, +X, -X
+    const bool minus = int( toNei ) % 2 != 0;
+    return minus ? pos[axis] > 0 : pos[axis] + 1 < dims_[axis];
 }
 
 inline VoxelLocation VolumeIndexer::getNeighbor( const VoxelLocation & loc, OutEdge toNei ) const

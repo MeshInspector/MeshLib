@@ -144,6 +144,29 @@ TEST( MRMesh, MeshDecimatePartsRefillQueue )
     }
 }
 
+// with many lone edges, the outdated edges are few compared with the blocks in the bit sets of all edges when the queue is refilled,
+// and with the lone edges in the middle they are also far from each other; the lone edges must not change the result
+TEST( MRMesh, MeshDecimateManyLoneEdges )
+{
+    const auto torus = makeTorus( 1, 0.3f, 96, 32 );
+    auto run = [&]( int numLoneInMiddle, int numLoneAtEnd )
+    {
+        auto mesh = torus;
+        (void)mesh.topology.makeEdges( numLoneInMiddle );
+        mesh.addMesh( torus );
+        (void)mesh.topology.makeEdges( numLoneAtEnd );
+        const auto points = mesh.points;
+        const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedFaces = 8000 } );
+        EXPECT_GE( res.facesDeleted, 8000 );
+        // a moved vertex reveals an operation lost in the refill
+        EXPECT_TRUE( mesh.points == points );
+        return mesh.topology.getTriangulation();
+    };
+    const auto tris = run( 0, 0 );
+    EXPECT_TRUE( run( 0, 1000000 ) == tris );
+    EXPECT_TRUE( run( 1000000, 0 ) == tris );
+}
+
 // several parts change the bits of their edges in the same blocks of notFlippable and edgesToCollapse
 TEST( MRMesh, MeshDecimatePartsSharedEdgeSets )
 {

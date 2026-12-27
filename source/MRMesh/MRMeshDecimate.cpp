@@ -666,6 +666,7 @@ void MeshDecimator::updateWaiting_()
             hi = std::max( hi, ue );
             outs.push_back( QueueElement( 0.0f, ue, qe.edgeOp() ) );
         }
+        assert( !few || outs.size() == numOutdated_ ); // no element is missing or duplicate
     }
 
     // if [lo, hi] is also too wide (it can be almost the whole not packed mesh), then sorting is faster than visiting its blocks

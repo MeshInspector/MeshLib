@@ -51,6 +51,10 @@ MRCUDA_API size_t getCudaAvailableMemory();
 /// Returns maximum safe amount of free GPU memory that will be used for dynamic-sized buffers
 MRCUDA_API size_t getCudaSafeMemoryLimit();
 
+/// Makes getCudaSafeMemoryLimit() return not more than given number of bytes, e.g. to test the processing of large data by parts;
+/// returns the previous value, which is the maximum of size_t (no limitation) by default
+MRCUDA_API MR_BIND_IGNORE size_t setCudaMemoryLimit( size_t bytes );
+
 /// Returns maximum buffer size in elements that can be allocated with given memory limit
 MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, size_t elementBytes );
 

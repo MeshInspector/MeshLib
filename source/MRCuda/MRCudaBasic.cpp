@@ -13,6 +13,9 @@
 #include <dlfcn.h>
 #endif
 
+#include <atomic>
+#include <limits>
+
 namespace MR
 {
 
@@ -230,10 +233,17 @@ size_t getCudaAvailableMemory()
     return memFree > cReserve ? memFree - cReserve : 0;
 }
 
+static std::atomic<size_t> sCudaMemoryLimit{ std::numeric_limits<size_t>::max() };
+
 size_t getCudaSafeMemoryLimit()
 {
     constexpr float cMaxGpuMemoryUsage = 0.80f;
-    return size_t( (float)getCudaAvailableMemory() * cMaxGpuMemoryUsage );
+    return std::min( size_t( (float)getCudaAvailableMemory() * cMaxGpuMemoryUsage ), sCudaMemoryLimit.load() );
+}
+
+size_t setCudaMemoryLimit( size_t bytes )
+{
+    return sCudaMemoryLimit.exchange( bytes );
 }
 
 size_t maxBufferSize( size_t availableBytes, size_t elementCount, size_t elementBytes )

@@ -1,9 +1,11 @@
 #include <MRCuda/config.h>
+#include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
 #include <MRMesh/MRFastWindingNumber.h>
+#include <MRMesh/MRFinally.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshProject.h>
@@ -168,6 +170,63 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
                 }
                 ASSERT_GT( numValid, 100 );
             }
+        }
+    }
+}
+
+// the parts of the grid may start and end inside the blocks of voxels, which must not change the distances
+TEST( MRCuda, SignedDistancesByPartsNotAlignedToBlocks )
+{
+    const auto torus = makeTorus( 1.0f, 0.7f, 32, 16 );
+    const Vector3i dims{ 61, 58, 31 };
+    const auto layerSize = size_t( dims.x ) * dims.y;
+    const auto voxelSize = Vector3f::diagonal( 0.06f );
+    const AffineXf3f xf( Matrix3f::scale( voxelSize ), -0.5f * mult( voxelSize, Vector3f( dims ) ) );
+    Cuda::FastWindingNumber gpu( torus );
+    for ( bool nullOutside : { false, true } )
+    {
+        DistanceToMeshOptions opts;
+        opts.minDist = -0.15f;
+        opts.maxDist = 0.1f;
+        opts.nullOutsideMinMax = nullOutside;
+        VoxelScalars whole;
+        auto r = gpu.calcFromGridWithDistances( whole, dims, xf, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+
+        const auto sameAsWhole = [&] ( const VoxelScalars& part, size_t offset )
+        {
+            for ( size_t i = 0; i < part.size(); ++i )
+            {
+                const auto a = part.vec[i], b = whole.vec[offset + i];
+                if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
+                    return false;
+            }
+            return true;
+        };
+
+        // about 7 layers fit in the memory
+        const auto oldLimit = Cuda::setCudaMemoryLimit( layerSize * sizeof( float ) * 15 / 2 );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+
+        VoxelScalars res;
+        r = gpu.calcFromGridWithDistances( res, dims, xf, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( res.size(), whole.size() );
+        EXPECT_TRUE( sameAsWhole( res, 0 ) );
+
+        for ( int overlap : { 0, 1, 2 } )
+        {
+            int numNotAligned = 0, zEnd = 0;
+            r = gpu.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& part, const Vector3i& partDims, int zOffset ) -> Expected<void>
+            {
+                numNotAligned += zOffset % 4 != 0;
+                zEnd = zOffset + partDims.z;
+                EXPECT_TRUE( sameAsWhole( part, layerSize * zOffset ) ) << "layer " << zOffset;
+                return {};
+            }, dims, xf, opts, overlap, {} );
+            ASSERT_TRUE( r ) << r.error();
+            EXPECT_EQ( zEnd, dims.z );
+            EXPECT_GT( numNotAligned, 1 );
         }
     }
 }

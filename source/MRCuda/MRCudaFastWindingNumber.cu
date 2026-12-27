@@ -327,12 +327,19 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
     const float3 center = part.gridToMeshXf.isIdentity ? gridCenter : part.gridToMeshXf.transform( gridCenter );
     const float radius = part.blockRadius;
 
-    float tooCloseSq = 0, tooFarSq = FLT_MAX;
+    const float farSq = fminf( ( maxDist + radius ) * ( maxDist + radius ), FLT_MAX );
+    float tooCloseSq = 0, tooFarSq = farSq;
     if ( options.nullOutsideMinMax )
     {
         const float tooClose = fmaxf( minDist - radius, 0.0f );
         tooCloseSq = tooClose * tooClose;
-        tooFarSq = fminf( ( maxDist + radius ) * ( maxDist + radius ), FLT_MAX );
+    }
+    else
+    {
+        // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere);
+        // but too small lower bound of the distance does not allow processBall to find the sign
+        constexpr float cMinSearchRadii = 4;
+        tooFarSq = fmaxf( farSq, cMinSearchRadii * cMinSearchRadii * radius * radius );
     }
     const float distSq = calcDistanceSq( center, tree, meshPoints, tooFarSq, tooCloseSq );
     // if tooCloseSq is reached, then the search stops before the closest point is found
@@ -343,7 +350,7 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
     }
 
     auto state = VoxelBlockState::Compute;
-    const float dist = sqrt( distSq );
+    const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
     if ( dist > 2 * radius ) // closer to the mesh the winding number usually changes too much
     {
         const auto w = processBall( center, radius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
@@ -352,7 +359,7 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
             const bool inside = w.center > options.windingNumberThreshold;
             if ( options.nullOutsideMinMax && ( inside ? options.minDist > 0 : options.maxDist < 0 ) )
                 state = VoxelBlockState::Skip; // all distances with this sign are out of range
-            else if ( !options.nullOutsideMinMax && dist >= maxDist + radius )
+            else if ( !options.nullOutsideMinMax && distSq >= farSq )
                 state = inside ? VoxelBlockState::FarInside : VoxelBlockState::FarOutside;
             else
                 state = inside ? VoxelBlockState::Inside : VoxelBlockState::Outside;

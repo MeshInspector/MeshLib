@@ -118,7 +118,7 @@ if ( !healed )
 params.signDetectionMode = MR::SignDetectionMode::ProjectionNormal; // healed mesh is closed
 return MR::generalOffsetMesh( *healed, offset, params ); // negative offset to shrink
 ```
-For example, for two spheres of radius 1 with the distance 1 between the centers, shrunk by 0.2, the volume must be 3.89. With voxel size 0.03 this code gives 3.88, `OpenVDB` alone gives 3.59, and `HoleWindingRule` alone gives 2.31. With voxel size 0.0125 `OpenVDB` alone gives 3.73.
+For example, for two spheres `makeUVSphere( 1, 64, 64 )` with the distance 1 between the centers, shrunk by 0.2, the volume must be about 3.90. With voxel size 0.03 this code gives 3.88, `OpenVDB` alone gives 3.59, and `HoleWindingRule` alone gives 2.31. With voxel size 0.0125 `OpenVDB` alone gives 3.73.
 
 ## Speed {#OffsetSignDetection_Speed}
 

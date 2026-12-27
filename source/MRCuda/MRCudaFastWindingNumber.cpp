@@ -12,6 +12,7 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRChunkIterator.h"
 #include "MRMesh/MRDipole.h"
+#include "MRMesh/MRDistanceToMeshOptions.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
@@ -42,6 +43,48 @@ struct FastWindingNumberDataBuffers
         };
     }
 };
+
+/// returns the maximum number of voxels in whole layers, which distances together with the states of blocks fit in the safe GPU memory limit
+static size_t maxSignedDistancesBufferSize( const Vector3i& dims )
+{
+    const auto layerSize = (size_t)dims.x * dims.y;
+    const auto blocksInLayer = size_t( ( dims.x + cVoxelBlockSize - 1 ) / cVoxelBlockSize ) * ( ( dims.y + cVoxelBlockSize - 1 ) / cVoxelBlockSize );
+    const auto blockLayerBytes = blocksInLayer * sizeof( VoxelBlockState );
+    // n layers of voxels intersect less than n / cVoxelBlockSize + 2 layers of blocks
+    const auto limit = getCudaSafeMemoryLimit();
+    const auto available = limit - std::min( limit, 2 * blockLayerBytes );
+    const auto bytesPerLayer = layerSize * sizeof( float ) + ( blockLayerBytes + cVoxelBlockSize - 1 ) / cVoxelBlockSize;
+    return std::min( available / bytesPerLayer, (size_t)dims.z ) * layerSize;
+}
+
+/// computes signed distances in the voxels of given chunk, which must consist of whole layers
+static Expected<void> computeSignedDistances( float* volume, const Vector3i& dims, const AffineXf3f& gridToMeshXf, Chunk chunk,
+    const FastWindingNumberData& data, const DistanceToMeshOptions& options, DynamicArray<VoxelBlockState>& states )
+{
+    const auto layerSize = (size_t)dims.x * dims.y;
+    assert( chunk.offset % layerSize == 0 && chunk.size % layerSize == 0 );
+
+    GridPart part;
+    part.dims = fromVec( dims );
+    part.zBegin = int( chunk.offset / layerSize );
+    part.zEnd = int( ( chunk.offset + chunk.size ) / layerSize );
+    part.gridToMeshXf = fromXf( gridToMeshXf );
+    float maxCoord = 0; // the distance from the origin to the farthest corner of the grid
+    for ( int i = 0; i < 8; ++i )
+    {
+        const Vector3f corner( float( i & 1 ), float( ( i >> 1 ) & 1 ), float( i >> 2 ) );
+        part.blockRadius = std::max( part.blockRadius, ( gridToMeshXf.A * ( ( corner - Vector3f::diagonal( 0.5f ) ) * float( cVoxelBlockSize - 1 ) ) ).length() );
+        maxCoord = std::max( maxCoord, gridToMeshXf( mult( corner, Vector3f( dims ) ) ).length() );
+    }
+    part.blockRadius = 1.001f * part.blockRadius + 1e-6f * maxCoord; // to compensate rounding errors in voxel centers and in distances
+
+    CUDA_LOGE_RETURN_UNEXPECTED( states.resize( part.numBlocks() ) );
+    findVoxelBlockStates( part, data, states.data(), options );
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+    signedDistance( part, data, states.data(), volume, options );
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+    return {};
+}
 
 FastWindingNumber::FastWindingNumber( const Mesh& mesh ) : mesh_( mesh )
 {
@@ -186,6 +229,8 @@ Expected<void> FastWindingNumber::calcFromGrid( std::vector<float>& res, const V
 
     const auto totalSize = (size_t)dims.x * dims.y * dims.z;
     const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );
+    if ( bufferSize == 0 && totalSize > 0 )
+        return unexpected( "Not enough GPU memory" );
 
     DynamicArrayF cudaResult;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.resize( bufferSize ) );
@@ -228,16 +273,17 @@ Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, 
     if ( auto maybe = prepareData_( subprogress( cb, 0.0, 0.5f ) ); !maybe )
         return unexpected( std::move( maybe.error() ) );
 
-    const auto cudaGridToMeshXf = fromXf( gridToMeshXf );
-
     const auto totalSize = (size_t)dims.x * dims.y * dims.z;
-    const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );
+    const auto bufferSize = maxSignedDistancesBufferSize( dims );
+    if ( bufferSize == 0 && totalSize > 0 )
+        return unexpected( "Not enough GPU memory" );
 
     DynamicArrayF cudaResult;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaResult.resize( bufferSize ) );
     if ( !reportProgress( cb, 0.6f ) )
         return unexpectedOperationCanceled();
 
+    DynamicArray<VoxelBlockState> blockStates;
     res.resize( totalSize );
     const auto cb1 = subprogress( cb, 0.60f, 1.00f );
     const auto iterCount = chunkCount( totalSize, bufferSize );
@@ -247,16 +293,8 @@ Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, 
     {
         const auto cb2 = subprogress( cb1, iterIndex++, iterCount );
 
-        signedDistance(
-            int3 { dims.x, dims.y, dims.z },
-            cudaGridToMeshXf,
-            data_->toData(),
-            cudaResult.data(),
-            size,
-            offset,
-            options
-        );
-        CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+        if ( auto maybe = computeSignedDistances( cudaResult.data(), dims, gridToMeshXf, { offset, size }, data_->toData(), options, blockStates ); !maybe )
+            return unexpected( std::move( maybe.error() ) );
         if ( !reportProgress( cb2, 0.25f ) )
             return unexpectedOperationCanceled();
 
@@ -270,14 +308,13 @@ Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, 
 
 /// \p kernel computes a part in GPU memory, \p toHost copies it from there, \p addPart processes it in parallel with the next part
 template <typename Part>
-static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3i& dims, int layerOverlap, const ProgressCallback& cb,
-    std::function<void ( float* volume, Chunk chunk )> kernel,
+static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3i& dims, size_t bufferSize, int layerOverlap, const ProgressCallback& cb,
+    std::function<Expected<void> ( float* volume, Chunk chunk )> kernel,
     std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
     std::function<Expected<void> ( Part&& part, const Vector3i& dims, int zOffset )> addPart )
 {
     const auto layerSize = (size_t)dims.x * dims.y;
     const auto totalSize = layerSize * dims.z;
-    const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );
     const auto iterCount = chunkCount( totalSize, bufferSize, layerSize * layerOverlap );
     // not spdlog::debug to see it in Release logs
     spdlog::info(
@@ -303,8 +340,7 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
         [&] ( Part& part, Chunk chunk ) -> Expected<void>
         {
             spdlog::info( "{}: chunk [{}, {}) starting", logPrefix, chunk.offset, chunk.offset + chunk.size );
-            kernel( cudaResult.data(), chunk );
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+            RETURN_UNEXPECTED( kernel( cudaResult.data(), chunk ) );
 
             RETURN_UNEXPECTED( toHost( part, cudaResult, { dims.x, dims.y, int( chunk.size / layerSize ) } ) );
             spdlog::info( "{}: chunk [{}, {}) computed", logPrefix, chunk.offset, chunk.offset + chunk.size );
@@ -341,8 +377,13 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
 {
     MR_TIMER;
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
-    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber", dims, layerOverlap, cb,
-        [&] ( float* volume, Chunk chunk ) { fastWindingNumberFromGrid( fromVec( dims ), fromXf( gridToMeshXf ), data_->toData(), volume, beta, chunk.size, chunk.offset ); },
+    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber", dims, maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) ), layerOverlap, cb,
+        [&] ( float* volume, Chunk chunk ) -> Expected<void>
+        {
+            fastWindingNumberFromGrid( fromVec( dims ), fromXf( gridToMeshXf ), data_->toData(), volume, beta, chunk.size, chunk.offset );
+            CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+            return {};
+        },
         copyToHost, std::move( resFunc ) );
 }
 
@@ -350,8 +391,9 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
 {
     MR_TIMER;
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
-    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber+dist", dims, layerOverlap, cb,
-        [&] ( float* volume, Chunk chunk ) { signedDistance( fromVec( dims ), fromXf( gridToMeshXf ), data_->toData(), volume, chunk.size, chunk.offset, options ); },
+    DynamicArray<VoxelBlockState> blockStates;
+    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), layerOverlap, cb,
+        [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
         copyToHost, std::move( resFunc ) );
 }
 
@@ -360,8 +402,9 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
     MR_TIMER;
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     VolumePacker packer;
-    return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, 1, cb,
-        [&] ( float* volume, Chunk chunk ) { signedDistance( fromVec( dims ), fromXf( gridToMeshXf ), data_->toData(), volume, chunk.size, chunk.offset, options ); },
+    DynamicArray<VoxelBlockState> blockStates;
+    return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), 1, cb,
+        [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
         [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims ) { return packer.pack( part, volume, partDims, voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); } );
 }

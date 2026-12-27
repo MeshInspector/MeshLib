@@ -114,16 +114,16 @@ For example, for two overlapping spheres of radius 1 shrunk by 0.2, the volume m
 
 ## Speed {#OffsetSignDetection_Speed}
 
-Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with the voxel size from `suggestVoxelSize( mesh, 5e6f )`, on AMD Ryzen 9 3900X and NVIDIA GTX TITAN X:
+Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with the voxel size from `suggestVoxelSize( mesh, 5e6f )`, median time on AMD Ryzen 9 3900X and NVIDIA GTX TITAN X:
 
 | Mode | Standard | Smooth |
 |---|---|---|
-| `Unsigned` | 0.27 s | 1.10 s |
-| `OpenVDB` | 0.84 s | 0.88 s |
+| `Unsigned` | 0.24 s | 0.81 s |
+| `OpenVDB` | 0.82 s | 0.86 s |
 | `ProjectionNormal` | 0.24 s | not supported |
-| `OddCrossings` | 0.17 s | not supported |
-| `HoleWindingRule` | 1.34 s | 1.81 s |
-| `HoleWindingRule` with CUDA | 0.24 s | 1.14 s |
+| `OddCrossings` | 0.19 s | not supported |
+| `HoleWindingRule` | 0.95 s | 1.60 s |
+| `HoleWindingRule` with CUDA | 0.15 s | 1.06 s |
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important.
 

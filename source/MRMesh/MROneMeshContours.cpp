@@ -521,22 +521,13 @@ void getOneMeshIntersectionContours( const Mesh& meshA, const Mesh& meshB, const
     // addSelfyTerminalVerts is supported only if both meshes are actually the same without any relative transformation
     assert( !addSelfyTerminalVerts || ( &meshA == &meshB && !rigidB2A ) );
 
-    std::function<Vector3f( const Vector3f& coord, bool meshA )> getCoord;
-
-    if ( !rigidB2A )
+    // the ids of the vertices as in the search for the intersections: those of B go after those of A, if it is not the same mesh
+    const int shiftB = &meshA == &meshB && !rigidB2A ? 0 : int( meshA.topology.vertSize() );
+    auto precise = [&] ( VertId v, bool ofA )
     {
-        getCoord = []( const Vector3f& coord, bool )
-        {
-            return coord;
-        };
-    }
-    else
-    {
-        getCoord = [xf = *rigidB2A]( const Vector3f& coord, bool meshA )
-        {
-            return meshA ? coord : xf( coord );
-        };
-    }
+        const auto& p = ( ofA ? meshA : meshB ).points[v];
+        return PreciseVertCoords{ ofA ? v : v + shiftB, converters.toInt( rigidB2A && !ofA ? ( *rigidB2A )( p ) : p ) };
+    };
     AffineXf3f inverseXf;
     if ( rigidB2A )
         inverseXf = rigidB2A->inverse();
@@ -591,33 +582,18 @@ void getOneMeshIntersectionContours( const Mesh& meshA, const Mesh& meshB, const
         const int shift = outOffsets[j] - inOffsets[j] + ( terminals.empty() ? 0 : int( terminals[j][0].valid() ) );
         for ( int k = k0; k < k1; ++k )
         {
-            Vector3f a, b, c, d, e;
             const auto& inIntersection = contours[j][k - inOffsets[j]];
+            const bool edgeA = inIntersection.isEdgeATriB();
             OneMeshIntersection pntA, pntB;
+            ( edgeA ? pntA : pntB ).setPrimitive( inIntersection.edge );
+            ( edgeA ? pntB : pntA ).setPrimitive( inIntersection.tri() );
 
-            if ( inIntersection.isEdgeATriB() )
-            {
-                pntA.setPrimitive( inIntersection.edge );
-                pntB.setPrimitive( inIntersection.tri() );
-                meshB.getTriPoints( inIntersection.tri(), a, b, c );
-                d = meshA.orgPnt( inIntersection.edge );
-                e = meshA.destPnt( inIntersection.edge );
-            }
-            else
-            {
-                pntB.setPrimitive( inIntersection.edge );
-                pntA.setPrimitive( inIntersection.tri() );
-                meshA.getTriPoints( inIntersection.tri(), a, b, c );
-                d = meshB.orgPnt( inIntersection.edge );
-                e = meshB.destPnt( inIntersection.edge );
-            }
+            const auto& edgeTopology = ( edgeA ? meshA : meshB ).topology;
+            const auto vs = ( edgeA ? meshB : meshA ).topology.getTriVerts( inIntersection.tri() );
             // always calculate in mesh A space
-            pntA.coordinate = findTriangleSegmentIntersectionPrecise(
-                getCoord( a, !inIntersection.isEdgeATriB() ),
-                getCoord( b, !inIntersection.isEdgeATriB() ),
-                getCoord( c, !inIntersection.isEdgeATriB() ),
-                getCoord( d, inIntersection.isEdgeATriB() ),
-                getCoord( e, inIntersection.isEdgeATriB() ), converters );
+            pntA.coordinate = converters.toFloat( findTriangleSegmentIntersectionPreciseInt( {
+                precise( vs[0], !edgeA ), precise( vs[1], !edgeA ), precise( vs[2], !edgeA ),
+                precise( edgeTopology.org( inIntersection.edge ), edgeA ), precise( edgeTopology.dest( inIntersection.edge ), edgeA ) } ) );
 
             const int o = k + shift;
             if ( outA )
@@ -725,6 +701,11 @@ OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const Cont
     res.offsets = std::move( offsets );
     res.intersections.resizeNoInit( res.offsets.back() );
 
+    auto precise = [&] ( VertId v )
+    {
+        const auto& p = mesh.points[v];
+        return PreciseVertCoords{ v, converters.toInt( rigidB2A ? ( *rigidB2A )( p ) : p ) };
+    };
     parallelForContourPieces( res.offsets, [&] ( int j, int k0, int k1 )
     {
         if ( j % 2 != 0 )
@@ -749,18 +730,11 @@ OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const Cont
                 outTwin.setPrimitive( inIntersection.edge.sym() );
             }
 
-            Vector3f a, b, c, d, e;
-            mesh.getTriPoints( inIntersection.tri(), a, b, c );
-            d = mesh.orgPnt( inIntersection.edge );
-            e = mesh.destPnt( inIntersection.edge );
-
+            const auto vs = mesh.topology.getTriVerts( inIntersection.tri() );
             // always calculate in mesh A space
-            outIntersection.coordinate = findTriangleSegmentIntersectionPrecise(
-                rigidB2A ? ( *rigidB2A )( a ) : a,
-                rigidB2A ? ( *rigidB2A )( b ) : b,
-                rigidB2A ? ( *rigidB2A )( c ) : c,
-                rigidB2A ? ( *rigidB2A )( d ) : d,
-                rigidB2A ? ( *rigidB2A )( e ) : e, converters );
+            outIntersection.coordinate = converters.toFloat( findTriangleSegmentIntersectionPreciseInt( {
+                precise( vs[0] ), precise( vs[1] ), precise( vs[2] ),
+                precise( mesh.topology.org( inIntersection.edge ) ), precise( mesh.topology.dest( inIntersection.edge ) ) } ) );
 
             if ( rigidB2A )
                 outIntersection.coordinate = inverseXf( outIntersection.coordinate );

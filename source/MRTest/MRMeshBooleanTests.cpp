@@ -1141,12 +1141,13 @@ TEST( MRMesh, SelfIntersectionContourPoints )
             {
                 const auto & x = contours[i][j];
                 const auto & y = res.intersection( i, j );
-                Vector3f a, b, c;
-                mesh.getTriPoints( x.tri(), a, b, c );
-                const auto d = mesh.orgPnt( x.edge );
-                const auto e = mesh.destPnt( x.edge );
+                const auto vs = mesh.topology.getTriVerts( x.tri() );
+                const auto vd = mesh.topology.org( x.edge );
+                const auto ve = mesh.topology.dest( x.edge );
+                const auto a = mesh.points[vs[0]], b = mesh.points[vs[1]], c = mesh.points[vs[2]], d = mesh.points[vd], e = mesh.points[ve];
                 numOnLine += cross( b - a, c - a ) == Vector3f() && cross( a - d, e - d ) == Vector3f() && cross( b - d, e - d ) == Vector3f();
-                const auto p = findTriangleSegmentIntersectionPrecise( toA( a ), toA( b ), toA( c ), toA( d ), toA( e ), conv );
+                const auto p = conv.toFloat( findTriangleSegmentIntersectionPreciseInt( { { { vs[0], conv.toInt( toA( a ) ) },
+                    { vs[1], conv.toInt( toA( b ) ) }, { vs[2], conv.toInt( toA( c ) ) }, { vd, conv.toInt( toA( d ) ) }, { ve, conv.toInt( toA( e ) ) } } } ) );
                 EXPECT_EQ( y.coordinate, rigidB2A ? rigidB2A->inverse()( p ) : p );
                 const bool onEdge = x.isEdgeATriB() == !rigidB2A;
                 EXPECT_EQ( y.edge(), onEdge ? x.edge : EdgeId{} );
@@ -1155,6 +1156,13 @@ TEST( MRMesh, SelfIntersectionContourPoints )
         }
         EXPECT_GT( numOnLine, 10 );
     }
+    // the same points if the mesh is given as two meshes
+    OneMeshContours twoMeshes;
+    getOneMeshIntersectionContours( mesh, mesh, contours, &twoMeshes, nullptr, conv );
+    const auto oneMesh = getOneMeshSelfIntersectionContours( mesh, contours, conv );
+    ASSERT_EQ( twoMeshes.intersections.size(), oneMesh.intersections.size() );
+    for ( size_t i = 0; i < oneMesh.intersections.size(); ++i )
+        EXPECT_EQ( twoMeshes.intersections[i].coordinate, oneMesh.intersections[i].coordinate );
 #ifdef NDEBUG
     // no contours are returned if any of them has no pair of the same length; Debug asserts there
     auto unpaired = contours;
@@ -1164,6 +1172,23 @@ TEST( MRMesh, SelfIntersectionContourPoints )
     unpaired.back().pop_back();
     EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
 #endif
+}
+
+// where an edge lies in the plane of the triangle it crosses, the contour has the point chosen by the precise predicates,
+// otherwise the cut faces overlap there
+TEST( MRMesh, SelfBooleanEdgeInTrianglePlane )
+{
+    const Triangulation t{
+        { 7_v, 5_v, 4_v }, { 4_v, 3_v, 7_v }, { 7_v, 0_v, 6_v }, { 6_v, 5_v, 7_v }, { 7_v, 3_v, 1_v }, { 1_v, 0_v, 7_v },
+        { 2_v, 6_v, 0_v }, { 0_v, 1_v, 2_v }, { 5_v, 6_v, 2_v }, { 2_v, 4_v, 5_v }, { 2_v, 1_v, 3_v }, { 3_v, 4_v, 2_v } };
+    const Mesh mesh = Mesh::fromTriangles( {
+        Vector3f{ 3, 0, 3 }, { 2, 1, 3 }, { 3, 0, 2 }, { 4, 1, 4 }, { 3, 0, 4 }, { 0, 3, 3 }, { 2, 1, 3 }, { 3, 0, 0 } }, t );
+    const auto res = selfBoolean( mesh );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_NEAR( res->area(), mesh.area(), 1e-5 );
+    const auto selfColliding = findSelfCollidingTriangles( *res );
+    ASSERT_TRUE( selfColliding.has_value() );
+    EXPECT_TRUE( selfColliding->empty() );
 }
 
 // a contour enters triangles 0_f and 2_f at both of their common intersections, which only a face that is not a triangle can give; Debug asserts there

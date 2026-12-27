@@ -1295,38 +1295,40 @@ TEST( MRMesh, findTwoSegmentsIntersection )
 
 TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
 {
+    auto find = []( const std::array<int, 5> & ids, const std::array<Vector3i, 5> & pts )
+    {
+        std::array<PreciseVertCoords, 5> vs;
+        for ( int i = 0; i < 5; ++i )
+            vs[i] = { VertId( ids[i] ), pts[i] };
+        EXPECT_TRUE( doTriangleSegmentIntersect( vs ) );
+        return findTriangleSegmentIntersectionPreciseInt( vs );
+    };
     const Vector3i a( -100, -100, 0 );
     const Vector3i b(  200, -100, 0 );
     const Vector3i c( -100,  200, 0 );
 
     // the segment crosses the plane of the triangle at one third of its length from D
-    auto v = findTriangleSegmentIntersectionPreciseInt( a, b, c, { 30, 60, -10 }, { 0, 0, 20 } );
-    EXPECT_TRUE( v.has_value() );
-    EXPECT_EQ( *v, Vector3i( 20, 40, 0 ) );
+    EXPECT_EQ( find( { 0, 1, 2, 3, 4 }, { a, b, c, { 30, 60, -10 }, { 0, 0, 20 } } ), Vector3i( 20, 40, 0 ) );
 
-    // the segment lies in the plane of the triangle and crosses its side AB
-    v = findTriangleSegmentIntersectionPreciseInt( a, b, c, { 0, -200, 0 }, { 0, 0, 0 } );
-    EXPECT_TRUE( v.has_value() );
-    EXPECT_EQ( *v, Vector3i( 0, -100, 0 ) );
+    // the segment lies in the plane of the triangle, and the vertex with the smallest id is perturbed most: if it is D or E, then the intersection
+    // is in the other one, and if it is a vertex of the triangle, then the intersection is on the line of the opposite side
+    const Vector3i d( 0, -200, 0 );
+    const Vector3i e( 0, 200, 0 );
+    const Vector3i o( 0, 0, 0 );
+    EXPECT_EQ( find( { 1, 2, 3, 0, 4 }, { a, b, c, d, o } ), o );
+    EXPECT_EQ( find( { 2, 3, 0, 1, 4 }, { a, b, c, d, o } ), Vector3i( 0, -100, 0 ) );
+    EXPECT_EQ( find( { 2, 3, 0, 1, 4 }, { a, b, c, d, e } ), Vector3i( 0, -100, 0 ) );
+    EXPECT_EQ( find( { 0, 2, 3, 1, 4 }, { a, b, c, d, e } ), Vector3i( 0, 100, 0 ) );
+    EXPECT_EQ( find( { 1, 2, 3, 0, 4 }, { a, b, c, o, { 10, 10, 0 } } ), Vector3i( 10, 10, 0 ) );
+    EXPECT_EQ( find( { 1, 2, 3, 4, 0 }, { a, b, c, o, { 10, 10, 0 } } ), o );
 
-    // the segment lies in the plane of the triangle without crossing its sides
-    v = findTriangleSegmentIntersectionPreciseInt( a, b, c, { 0, 0, 0 }, { 10, 10, 0 } );
-    EXPECT_FALSE( v.has_value() );
+    // a degenerate triangle AAC, and the segment crosses AC or goes along it
+    EXPECT_EQ( find( { 0, 2, 3, 1, 4 }, { a, a, c, { -200, 50, 0 }, { 100, 50, 0 } } ), Vector3i( -100, 50, 0 ) );
+    EXPECT_EQ( find( { 0, 2, 3, 1, 4 }, { a, a, c, c, a } ), a );
+    EXPECT_EQ( find( { 0, 2, 3, 4, 1 }, { a, a, c, c, a } ), c );
 
-    // a degenerate triangle ABA, and the segment ends at A
-    v = findTriangleSegmentIntersectionPreciseInt( a, b, a, { -100, 200, 0 }, a );
-    EXPECT_TRUE( v.has_value() );
-    EXPECT_EQ( *v, a );
-
-    // a degenerate triangle AAC, and the segment goes along AC: the point where it meets the side AA
-    v = findTriangleSegmentIntersectionPreciseInt( a, a, c, c, a );
-    EXPECT_TRUE( v.has_value() );
-    EXPECT_EQ( *v, a );
-
-    // a triangle and the segment on one line: the average of the middles of the sides' parts 2..10, 6..10 and 2..6, in both directions
-    const Vector3i p0, p10( 10, 0, 0 ), p6( 6, 0, 0 ), p2( 2, 0, 0 ), p20( 20, 0, 0 );
-    EXPECT_EQ( findTriangleSegmentIntersectionPreciseInt( p0, p10, p6, p2, p20 ), p6 );
-    EXPECT_EQ( findTriangleSegmentIntersectionPreciseInt( p0, p10, p6, p20, p2 ), p6 );
+    // a triangle and the segment on one line
+    EXPECT_EQ( find( { 2, 0, 3, 4, 1 }, { o, { 10, 0, 0 }, { 6, 0, 0 }, { 2, 0, 0 }, { 20, 0, 0 } } ), Vector3i( 2, 0, 0 ) );
 }
 
 TEST( MRMesh, orientParaboloid3d )

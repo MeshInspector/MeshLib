@@ -174,8 +174,8 @@ struct CoordinateConverters
 /// if DE lies in the plane of the triangle, then it is the point chosen by the simulation-of-simplicity of the predicates, which depends on the ids
 [[nodiscard]] MRMESH_API Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVertCoords, 5> & vs );
 
-/// the same for float points, with the ids of A, B, C, D, E in the increasing order;
-/// for a triangle and a segment from different meshes the result does not depend on the ids
+/// the same for float points of a triangle and a segment from different meshes, where the result does not depend on the ids;
+/// if they are from one mesh, use the function above, since here the result can be out of the triangle if DE lies in its plane
 [[nodiscard]] MRMESH_API Vector3f findTriangleSegmentIntersectionPrecise( 
     const Vector3f& a, const Vector3f& b, const Vector3f& c,
     const Vector3f& d, const Vector3f& e, 

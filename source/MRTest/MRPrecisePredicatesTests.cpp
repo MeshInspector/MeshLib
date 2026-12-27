@@ -2016,9 +2016,10 @@ TEST( MRMesh, segmentIntersectionOrder3PartialDegen )
 namespace
 {
 
-// a naive reference of simulation-of-simplicity for segmentIntersectionOrder and segmentIntersectionTriPlaneOrder, which shares
-// no code with them: coordinate c of a point gets + t^( w_c * 27^r ) with w = 9, 3, 1 for x, y, z and r the place of the point's id
-// among the different ids in ascending order (the perturbation that getPointDegrees defines), the volumes are expanded by cofactors
+// a naive reference of simulation-of-simplicity for segmentIntersectionOrder, segmentIntersectionTriPlaneOrder
+// and findTriangleSegmentIntersectionPreciseInt, which shares no code with them: coordinate c of a point gets
+// + t^( w_c * 27^r ) with w = 9, 3, 1 for x, y, z and r the place of the point's id among the different ids
+// in ascending order (the perturbation that getPointDegrees defines), the volumes are expanded by cofactors
 // as polynomials in t with big integer coefficients, and the sign of a polynomial for infinitesimal t > 0 is that of its lowest term
 namespace SosReference
 {
@@ -2051,24 +2052,17 @@ std::pair<std::int64_t, int> lowest( const Poly & p )
     return p.empty() ? std::pair<std::int64_t, int>{ 0, 0 } : std::pair{ p.begin()->first, p.begin()->second.sign() };
 }
 
-struct Order
-{
-    bool taFirst = false;        ///< the answer of both predicates: whether the line of s=01 meets the plane of ta=234 before the plane of tb=567
-    std::int64_t nomDegree = 0;  ///< the degree of the lowest term of the numerator of the difference of the two crossings along s
-    std::int64_t diffDegree = 0; ///< the degree of the lowest term of the difference of the volumes of tb with s[0] and with s[1]
-    bool crossesB = false;       ///< whether s crosses the plane of tb
-};
-
-Order order( const std::array<PreciseVertCoords, 8> & vs )
+/// the coordinates of the points perturbed as in orient3d
+std::vector<std::array<Poly, 3>> perturb( const PreciseVertCoords * vs, int n )
 {
     std::vector<VertId> ids;
-    for ( const auto & v : vs )
-        ids.push_back( v.id );
+    for ( int i = 0; i < n; ++i )
+        ids.push_back( vs[i].id );
     std::sort( ids.begin(), ids.end() );
     ids.erase( std::unique( ids.begin(), ids.end() ), ids.end() );
 
-    std::array<std::array<Poly, 3>, 8> p; // the perturbed coordinates
-    for ( int i = 0; i < 8; ++i )
+    std::vector<std::array<Poly, 3>> p( n );
+    for ( int i = 0; i < n; ++i )
     {
         std::int64_t place = 1;
         for ( auto it = ids.begin(); *it != vs[i].id; ++it )
@@ -2081,23 +2075,56 @@ Order order( const std::array<PreciseVertCoords, 8> & vs )
             p[i][c][w[c] * place] = VarBigInt( std::int64_t( 1 ) );
         }
     }
-    // the determinant of the rows a - d, b - d, c - d
-    auto volume = [&] ( int a, int b, int c, int d )
+    return p;
+}
+
+/// the determinant of the rows a - d, b - d, c - d
+Poly volume( const std::array<Poly, 3> & a, const std::array<Poly, 3> & b, const std::array<Poly, 3> & c, const std::array<Poly, 3> & d )
+{
+    std::array<Poly, 3> u, v, w;
+    for ( int k = 0; k < 3; ++k )
     {
-        std::array<Poly, 3> u, v, w;
-        for ( int k = 0; k < 3; ++k )
-        {
-            u[k] = add( p[a][k], p[d][k], -1 );
-            v[k] = add( p[b][k], p[d][k], -1 );
-            w[k] = add( p[c][k], p[d][k], -1 );
-        }
-        const Poly minor0 = add( mul( v[1], w[2] ), mul( v[2], w[1] ), -1 );
-        const Poly minor1 = add( mul( v[0], w[2] ), mul( v[2], w[0] ), -1 );
-        const Poly minor2 = add( mul( v[0], w[1] ), mul( v[1], w[0] ), -1 );
-        return add( add( mul( u[0], minor0 ), mul( u[1], minor1 ), -1 ), mul( u[2], minor2 ), 1 );
-    };
-    const Poly taOrg = volume( 2, 3, 4, 0 ), taDest = volume( 2, 3, 4, 1 );
-    const Poly tbOrg = volume( 5, 6, 7, 0 ), tbDest = volume( 5, 6, 7, 1 );
+        u[k] = add( a[k], d[k], -1 );
+        v[k] = add( b[k], d[k], -1 );
+        w[k] = add( c[k], d[k], -1 );
+    }
+    const Poly minor0 = add( mul( v[1], w[2] ), mul( v[2], w[1] ), -1 );
+    const Poly minor1 = add( mul( v[0], w[2] ), mul( v[2], w[0] ), -1 );
+    const Poly minor2 = add( mul( v[0], w[1] ), mul( v[1], w[0] ), -1 );
+    return add( add( mul( u[0], minor0 ), mul( u[1], minor1 ), -1 ), mul( u[2], minor2 ), 1 );
+}
+
+/// whether x is the limit of the intersection of perturbed triangle abc=012 and segment de=34 rounded to the nearest integers
+bool isIntersectionPoint( const std::array<PreciseVertCoords, 5> & vs, const Vector3i & x )
+{
+    const auto p = perturb( vs.data(), 5 );
+    const Poly abcd = volume( p[0], p[1], p[2], p[3] ), abce = volume( p[0], p[1], p[2], p[4] );
+    // the intersection is ( abcd * e - abce * d ) / den, and the limit is the ratio of the coefficients at the lowest term of den
+    const Poly den = add( abcd, abce, -1 );
+    const auto [degree, denCoeff] = *den.begin();
+    for ( int c = 0; c < 3; ++c )
+    {
+        Poly err = add( mul( abcd, p[4][c] ), mul( abce, p[3][c] ), -1 );
+        const VarBigInt twiceErr = ( err[degree] - denCoeff * VarBigInt( std::int64_t( x[c] ) ) ) * VarBigInt( std::int64_t( 2 ) );
+        if ( ( twiceErr - denCoeff ).sign() * ( twiceErr + denCoeff ).sign() > 0 )
+            return false; // the error is more than a half
+    }
+    return true;
+}
+
+struct Order
+{
+    bool taFirst = false;        ///< the answer of both predicates: whether the line of s=01 meets the plane of ta=234 before the plane of tb=567
+    std::int64_t nomDegree = 0;  ///< the degree of the lowest term of the numerator of the difference of the two crossings along s
+    std::int64_t diffDegree = 0; ///< the degree of the lowest term of the difference of the volumes of tb with s[0] and with s[1]
+    bool crossesB = false;       ///< whether s crosses the plane of tb
+};
+
+Order order( const std::array<PreciseVertCoords, 8> & vs )
+{
+    const auto p = perturb( vs.data(), 8 );
+    const Poly taOrg = volume( p[2], p[3], p[4], p[0] ), taDest = volume( p[2], p[3], p[4], p[1] );
+    const Poly tbOrg = volume( p[5], p[6], p[7], p[0] ), tbDest = volume( p[5], p[6], p[7], p[1] );
 
     // the line of s meets the planes at the parameters taOrg / ( taOrg - taDest ) and tbOrg / ( tbOrg - tbDest ) from s[0] to s[1],
     // and the second minus the first is nom / ( ( taOrg - taDest ) * ( tbOrg - tbDest ) )
@@ -2119,6 +2146,37 @@ Order order( const std::array<PreciseVertCoords, 8> & vs )
 } // namespace SosReference
 
 } // anonymous namespace
+
+// the point agrees with the naive reference above for random triangles and segments in one plane or on one line, with their ids in a random order
+TEST( MRMesh, findTriangleSegmentIntersectionReference )
+{
+    std::mt19937 gen( 5 );
+    auto rnd = [&] ( int r ) { return int( gen() % ( 2 * r + 1 ) ) - r; };
+    int numCrossings = 0, numMismatches = 0;
+    for ( int trial = 0; trial < 4000; ++trial )
+    {
+        Vector3i u, w; // the directions in the plane, which are parallel or zero sometimes
+        for ( int c = 0; c < 3; ++c )
+        {
+            u[c] = rnd( 1 );
+            w[c] = rnd( 1 );
+        }
+        std::array<PreciseVertCoords, 5> vs;
+        for ( int i = 0; i < 5; ++i )
+        {
+            const int a = rnd( 3 );
+            const int b = rnd( 3 );
+            vs[i] = { VertId( i ), 1000 * ( a * u + b * w ) };
+            std::swap( vs[i].id, vs[gen() % ( i + 1 )].id );
+        }
+        if ( !doTriangleSegmentIntersect( vs ) )
+            continue;
+        ++numCrossings;
+        numMismatches += !SosReference::isIntersectionPoint( vs, findTriangleSegmentIntersectionPreciseInt( vs ) );
+    }
+    EXPECT_EQ( numMismatches, 0 );
+    EXPECT_GT( numCrossings, 200 );
+}
 
 // both predicates agree with the naive reference above on random inputs: in general position, degenerate ones, and degenerate ones
 // that the terms of degrees up to the limit cMaxPolyDTriPlane leave undecided; the terms up to cMaxPolyDTriTri decide all of them

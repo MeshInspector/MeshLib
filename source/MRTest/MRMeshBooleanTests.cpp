@@ -1126,9 +1126,13 @@ TEST( MRMesh, SelfIntersectionContourPoints )
             x = std::round( ( x + shift( gen ) ) * 4 ) / 4;
     const auto xf = AffineXf3f::translation( Vector3f( 0.125f, 0.f, 0.f ) );
     const auto conv = getVectorConverters( mesh, mesh, &xf );
-    const auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, conv.toInt ) );
+    auto findContours = [&]( const AffineXf3f * rigidB2A )
+    {
+        return orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, conv.toInt, false, rigidB2A ) );
+    };
     for ( const AffineXf3f * rigidB2A : { (const AffineXf3f *)nullptr, &xf } )
     {
+        const auto contours = findContours( rigidB2A );
         auto toA = [&]( const Vector3f & p ) { return rigidB2A ? ( *rigidB2A )( p ) : p; };
         const auto res = getOneMeshSelfIntersectionContours( mesh, contours, conv, rigidB2A );
         ASSERT_EQ( res.size(), contours.size() );
@@ -1157,6 +1161,7 @@ TEST( MRMesh, SelfIntersectionContourPoints )
         EXPECT_GT( numOnLine, 10 );
     }
     // the same points if the mesh is given as two meshes
+    const auto contours = findContours( nullptr );
     OneMeshContours twoMeshes;
     getOneMeshIntersectionContours( mesh, mesh, contours, &twoMeshes, nullptr, conv );
     const auto oneMesh = getOneMeshSelfIntersectionContours( mesh, contours, conv );

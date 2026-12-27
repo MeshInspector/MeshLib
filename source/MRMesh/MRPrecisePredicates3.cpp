@@ -1021,6 +1021,7 @@ Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVert
         idRanks( vs, rank );
         const auto termD = lowestVolumeTerm( vs, cAbcd, rank );
         const auto termE = lowestVolumeTerm( vs, cAbce, rank );
+        assert( ( termD.coeff > 0 ) != ( termE.coeff > 0 ) ); // otherwise the perturbed segment is on one side of the triangle
         if ( termD.deg <= termE.deg )
             abcd = termD.coeff;
         if ( termE.deg <= termD.deg )

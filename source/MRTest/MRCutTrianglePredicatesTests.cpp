@@ -263,6 +263,15 @@ int orientFractions( const Fraction<T>& a, const Fraction<T>& b, const Fraction<
     return det < zero ? -1 : ( zero < det ? 1 : 0 );
 }
 
+// checks that less and ccwFromBehind agree with the expansion of the perturbation of all vertices for points a and b
+void checkByPerturbation( const CutTrianglePredicates& preds, VertId a, VertId b )
+{
+    const auto dir = preds.directionByPerturbation( a, b );
+    ASSERT_TRUE( dir.has_value() );
+    EXPECT_EQ( preds.less( a, b ), dir->x != 0 ? dir->x > 0 : dir->y > 0 );
+    EXPECT_EQ( preds.ccwFromBehind( b, a ), dir->y != 0 ? dir->y < 0 : dir->x > 0 );
+}
+
 // the cases that checkOrder met
 struct OrderStats
 {
@@ -2107,14 +2116,8 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     EXPECT_FALSE( preds.failed() );
     for ( int a = 3; a < 6; ++a )
         for ( int b = 3; b < 6; ++b )
-        {
-            if ( a == b )
-                continue;
-            const auto dir = preds.directionByPerturbation( VertId( a ), VertId( b ) );
-            ASSERT_TRUE( dir.has_value() );
-            EXPECT_EQ( preds.less( VertId( a ), VertId( b ) ), dir->x != 0 ? dir->x > 0 : dir->y > 0 );
-            EXPECT_EQ( preds.ccwFromBehind( VertId( b ), VertId( a ) ), dir->y != 0 ? dir->y < 0 : dir->x > 0 );
-        }
+            if ( a != b )
+                checkByPerturbation( preds, VertId( a ), VertId( b ) );
     // the three crossings make a triangle by the perturbation, whose orientation the sides of the planes decide: two of them are on a cut
     const bool c = preds.ccw( 3_v, 4_v, 5_v );
     EXPECT_EQ( preds.ccwByLines( 3_v, 4_v, 5_v ), c );
@@ -3165,6 +3168,38 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsFolds )
     }
     EXPECT_EQ( numWrong, 0 );
     EXPECT_GE( numAtVertex, 4 );
+}
+
+// Triangles with corners of their own at the position of f[0], as where several parts of a mesh touch at a vertex: the crossings of their cuts
+// and of their edges with f coincide there, and only the vertices at that position move them apart, with their ids anywhere among the others,
+// so skipping the stages before them must not change the answers
+TEST( MRMesh, CutTrianglePredicatesCommonCorner )
+{
+    CutTrianglePredicates preds;
+    int numCrossings = 0; // of two cuts
+    constexpr int cOthers = 5;
+    RandomVerts rv( 9, 2, 3 + 2 * cOthers );
+    for ( int trial = 0; trial < 100 / cTrialDivisor; ++trial )
+    {
+        rv.newTrial();
+        const Tri f = rv.tri();
+        std::array<PreciseVertCoords, cOthers> ring;
+        for ( auto& v : ring )
+            v = rv.vert();
+        std::vector<Tri> others;
+        for ( int i = 0; i < cOthers; ++i )
+            others.push_back( { PreciseVertCoords{ rv.vert().id, f[0].pt }, ring[i], ring[( i + 1 ) % cOthers] } );
+        auto pts = cutPoints( f, others );
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        const auto crossings = addCrossings( preds, f, others, pts, pos );
+        for ( const auto& c : crossings )
+            preds.addPoint( VertId( c.x ), pts.defs[c.x] );
+        numCrossings += int( crossings.size() );
+        for ( int b = 0; b < int( pts.defs.size() ); ++b )
+            for ( int a = 0; a < b; ++a )
+                checkByPerturbation( preds, VertId( a ), VertId( b ) );
+    }
+    EXPECT_GE( numCrossings, atLeast( 40, 8 ) );
 }
 
 // Three crossings of two cuts on one line of a flat face: a face f of mesh A of a boolean cut by three triangles p[k] of mesh B and by three

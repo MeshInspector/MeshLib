@@ -500,7 +500,7 @@ std::array<LeadTerm, 3> sosLeadTerms( const SosStages & ps, int mask, const F & 
 /// all the points on one plane Pi while they stay on Pi (see planeGuards), or those that keep them in place (see moverGuards)
 struct SosGuards
 {
-    std::array<VertId, 18> ids;
+    std::array<VertId, 18> ids; // up to 9 vertices of each of two crossings of two cuts
     int num = 0;
     /// the weight (see PointDegree) of the lowest coordinate in which the normal of Pi is not zero: 1 for z, 3 for y, 9 for x;
     /// a guard moving in the other coordinates stays on Pi; 1 for the guards that keep the points in place
@@ -654,9 +654,9 @@ bool addCommonCorner( SosGuards & g, std::initializer_list<std::span<const Preci
 /// the guards of points p and q of the cut triangle tri that coincide before the perturbation: the vertices that may move one of them,
 /// while the others keep both in place however they move together (see sosFirstStage): a vertex point moves with its vertex, and the crossing X
 /// of segment ab with the plane of triangle t stays at a if a is on the plane, as the line of ab turns around a, and stays on the plane
-/// if X is on the line of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; a crossing of two cuts,
-/// or of a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal), is moved only by the vertices
-/// at a common corner of its segment and triangles (see addCommonCorner), and there are no guards if it has none
+/// if X is on the line of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; for a crossing of two cuts,
+/// or of a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal), see addCommonCorner;
+/// no guards if such a crossing has no common corner
 SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri )
 {
     SosGuards res;

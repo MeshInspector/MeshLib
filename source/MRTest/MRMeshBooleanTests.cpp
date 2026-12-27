@@ -827,12 +827,14 @@ TEST( MRMesh, SelfBooleanConesWithCommonApex )
     const Mesh mesh = Mesh::fromTriangles( { { 4, 4, 3 }, { 4, 4, 1 }, { 2, 1, 4 }, { 0, 4, 1 }, { 0, 3, 0 }, { 2, 1, 2 }, { 1, 0, 1 }, { 3, 3, 2 }, { 3, 1, 0 }, { 3, 1, 0 } },
         { { 8_v, 3_v, 1_v }, { 8_v, 0_v, 3_v }, { 8_v, 6_v, 0_v }, { 8_v, 1_v, 6_v }, { 1_v, 3_v, 0_v }, { 1_v, 0_v, 6_v },
           { 9_v, 7_v, 5_v }, { 9_v, 2_v, 7_v }, { 9_v, 4_v, 2_v }, { 9_v, 5_v, 4_v }, { 5_v, 7_v, 2_v }, { 5_v, 2_v, 4_v } } );
-    const auto res = selfBoolean( mesh );
+    FaceMap new2Old;
+    const auto res = selfBoolean( mesh, &new2Old );
     ASSERT_TRUE( res.has_value() ) << res.error();
     EXPECT_TRUE( res->topology.checkValidity() );
     EXPECT_EQ( res->topology.findNumHoles(), 0 );
     EXPECT_GT( res->topology.numValidFaces(), mesh.topology.numValidFaces() );
     EXPECT_NEAR( res->volume(), mesh.volume(), 1e-5 ); // the parts are only reconnected
+    expectSelfBooleanFaceMap( mesh, *res, new2Old );
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:

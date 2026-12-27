@@ -845,6 +845,11 @@ Expected<TriMesh> VolumeMesher::finalize()
     static_assert( sizeof(S) == hardware_destructive_interference_size );
 
     const int layerCount = indexer_.dims().z;
+    // a layer is freed after the cubes on both its sides are processed, the first and the last layers have the cubes only on one side
+    std::vector<std::atomic<bool>> oneSideProcessed( layerCount );
+    oneSideProcessed.front() = true;
+    oneSideProcessed.back() = true;
+
     auto currentSubprogress = subprogress( params_.cb, 0.5f, 0.85f );
     ParallelFor( 0, blockCount_, [&] ( int blockIndex )
     {
@@ -1013,15 +1018,13 @@ Expected<TriMesh> VolumeMesher::finalize()
                 }
             }
             // free memory containing unused data
-            if ( z > layerBegin || z == 0 ) // processed layer, not the first in the block (or the first in the first block)
+            for ( int layer : { z, z + 1 } )
             {
-                invalids_[z] = {};
-                lowerIso_[z] = {};
-            }
-            if ( z + 2 == layerCount ) // the very last layer after this one
-            {
-                invalids_[z + 1] = {};
-                lowerIso_[z + 1] = {};
+                if ( oneSideProcessed[layer].exchange( true ) )
+                {
+                    invalids_[layer] = {};
+                    lowerIso_[layer] = {};
+                }
             }
 
             const auto numProcessedLayers = 1 + cacheLineStorage.numProcessedLayers.fetch_add( 1, std::memory_order_relaxed );
@@ -1035,10 +1038,6 @@ Expected<TriMesh> VolumeMesher::finalize()
 
     if ( params_.cb && !keepGoing )
         return unexpectedOperationCanceled();
-
-    // no longer needed, reduce peak memory consumption
-    invalids_ = {};
-    lowerIso_ = {};
 
     // create result triangulation
     TriMesh result;
@@ -1153,7 +1152,8 @@ struct MarchingCubesByParts::Impl
 };
 
 MarchingCubesByParts::MarchingCubesByParts( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock )
-    : impl_( new Impl{ VolumeMesher( dims, params, layersPerBlock ) } )
+    // a part has few layers, so the smallest blocks are necessary to load all threads evenly
+    : impl_( new Impl{ VolumeMesher( dims, params, layersPerBlock > 0 ? layersPerBlock : 1 ) } )
 {
 }
 

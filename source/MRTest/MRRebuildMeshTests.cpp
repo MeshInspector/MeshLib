@@ -30,6 +30,7 @@ TEST( MRMesh, RebuildMeshFwnFactory )
 
     // mesh with a hole: the factory receives the subdivided mesh
     mesh.topology.deleteFace( 0_f );
+    mesh.invalidateCaches(); // the tree was built for the closed mesh
     res = rebuildMesh( mesh, settings );
     ASSERT_TRUE( res.has_value() );
     EXPECT_EQ( numCalls, 1 );

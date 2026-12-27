@@ -34,6 +34,13 @@ struct TestMesh
 class TestMeshBuilder
 {
 public:
+    // xf is the transformation to be applied both to the mesh and to the queries
+    explicit TestMeshBuilder( const AffineXf3f* xf )
+    {
+        if ( xf )
+            normalXf_ = ( xf->A.transposed() * xf->A ).inverse();
+    }
+
     std::mt19937 gen{ 1 };
     float rnd() { return float( gen() >> 8 ) / ( 1 << 24 ); } // in [0,1)
     Vector3f rndVec() // in [-0.5,0.5)^3
@@ -54,7 +61,7 @@ public:
         return Vector3f( i % cGridSize + 0.5f, i / cGridSize % cGridSize + 0.5f, i / ( cGridSize * cGridSize ) + 0.5f );
     }
 
-    // foot is the point near the triangle, and normal is the unit direction from it to the far query
+    // foot is the point near the triangle, and normal is the direction from it to the far query (before correction for xf)
     void add( const Vector3f& a, const Vector3f& b, const Vector3f& c, float len, const Vector3f& foot, const Vector3f& normal )
     {
         Vector3f tri[3] = { a, b, c };
@@ -68,8 +75,10 @@ public:
 
         const Vector3f offset = len * rndVec();
         const Vector3f center = ( a + b + c ) / 3.f;
+        // the direction becomes perpendicular to the triangle after xf
+        const Vector3f farDir = ( normalXf_ * normal ).normalized();
         // 128 lengths, but not closer to the triangles in the other cells
-        const Vector3f farQuery = foot + std::min( 128 * len, 0.25f ) * normal;
+        const Vector3f farQuery = foot + std::min( 128 * len, 0.25f ) * farDir;
         for ( const Vector3f& q : { center, center + offset / 1024.f, center + offset, farQuery } )
             res_.queries.push_back( q );
     }
@@ -81,15 +90,16 @@ public:
     }
 
 private:
+    Matrix3f normalXf_;
     VertCoords points_;
     Triangulation t_;
     TestMesh res_;
 };
 
 // all vertices of each triangle are on one line or a few float steps from it, or two vertices coincide
-TestMesh makeNeedles()
+TestMesh makeNeedles( const AffineXf3f* xf )
 {
-    TestMeshBuilder builder;
+    TestMeshBuilder builder( xf );
     for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
     {
         const Vector3f a = builder.cellCenter( i );
@@ -114,9 +124,9 @@ TestMesh makeNeedles()
 }
 
 // ordinary triangles, and long ones on both sides of the limit where a triangle is considered a needle
-TestMesh makeTriangles()
+TestMesh makeTriangles( const AffineXf3f* xf )
 {
-    TestMeshBuilder builder;
+    TestMeshBuilder builder( xf );
     for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
     {
         const Vector3f a = builder.cellCenter( i );
@@ -184,27 +194,27 @@ const AffineXf3f cNonRigidXf( Matrix3f( { 1.25f, 0.25f, 0.f }, { 0.f, 0.75f, 0.1
 
 TEST( MRCuda, MeshProjectorNeedleTriangles )
 {
-    testProjections( makeNeedles(), nullptr );
+    testProjections( makeNeedles( nullptr ), nullptr );
 }
 
 TEST( MRCuda, MeshProjectorNeedleTrianglesNonRigidXf )
 {
-    testProjections( makeNeedles(), &cNonRigidXf );
+    testProjections( makeNeedles( &cNonRigidXf ), &cNonRigidXf );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTriangles )
 {
-    testProjections( makeTriangles(), nullptr );
+    testProjections( makeTriangles( nullptr ), nullptr );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTrianglesNonRigidXf )
 {
-    testProjections( makeTriangles(), &cNonRigidXf );
+    testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf );
 }
 
 TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )
 {
-    const auto needles = makeNeedles();
+    const auto needles = makeNeedles( nullptr );
     FastWindingNumber cpu( needles.mesh );
     Cuda::FastWindingNumber gpu( needles.mesh );
 

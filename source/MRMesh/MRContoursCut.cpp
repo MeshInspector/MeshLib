@@ -8,7 +8,6 @@
 #include "MR2DContoursTriangulation.h"
 #include "MRCutTrianglePredicates.h"
 #include "MRPrecisePredicates2.h"
-#include "MRInt64Mul128.h"
 #include "MRRingIterator.h"
 #include "MRMeshFillHole.h"
 #include "MRTimer.h"
@@ -1538,41 +1537,17 @@ struct FaceCrossingsBuffers
     }
 };
 
-// finds the intersections whose float point is not the rounded exact one: mesh vertices, and edges in the plane of the triangle,
-// where the perturbation of the predicates chooses the exact point
-BitSet findMisplacedIntersections( const OneMeshContours& contours, const SortIntersectionsData& sortData )
-{
-    MR_TIMER;
-    assert( !sortData.rigidB2A || contours.intersections.empty() );
-    BitSet res( contours.intersections.size() );
-    const auto& topology = sortData.otherMesh.topology;
-    // preciseOtherVert would be slower here
-    auto pointOf = [&] ( VertId v ) { return Vector3i64( sortData.converter( sortData.otherMesh.points[v] ) ); };
-    forContourPieces( contours.offsets, [&] ( int c, int k0, int k1 )
-    {
-        for ( int k = k0; k < k1; ++k )
-        {
-            const auto& et = sortData.contours[c][k - contours.offsets[c]];
-            const auto vs = topology.getTriVerts( et.tri() );
-            const auto normal = dirDblArea( pointOf( vs[0] ), pointOf( vs[1] ), pointOf( vs[2] ) );
-            const auto edgeVec = pointOf( topology.dest( et.edge ) ) - pointOf( topology.org( et.edge ) );
-            if ( contours.intersections[k].isVert() || dot( Vector3i64mul( normal ), Vector3i64mul( edgeVec ) ) == 0 )
-                res.atomicTestSet( k );
-        }
-    } );
-    return res;
-}
-
-// whether the boxes prove that the segments of one face do not cross: rounding keeps the order of the exact points along every axis, so segments
-// with boxes apart are apart exactly, and the predicates do not fail on them, as on valid contours they fail only on points that coincide
+// whether the boxes prove that the segments of one face do not cross: the contour points, except at mesh vertices, are the exact ones rounded, which
+// keeps their order along every axis, so segments with boxes apart are apart exactly, and the predicates do not fail on them, as on valid contours
+// they fail only on points that coincide
 bool areSegmentsApart( FaceCrossingsBuffers& buf, const MeshTopology& topology, const OneMeshContours& contours, const PreCutResult& preRes,
-    const BitSet& misplaced, std::span<const FaceSegment> segs )
+    std::span<const FaceSegment> segs )
 {
     buf.boxes.clear();
     for ( const auto& s : segs )
     {
         const int k = contours.offsets[s.c] + s.i;
-        if ( misplaced.test( k ) || misplaced.test( k + 1 ) )
+        if ( contours.intersections[k].isVert() || contours.intersections[k + 1].isVert() )
             return false;
         const auto e = preRes.paths[s.c][s.i];
         const TwoVertIds ends{ topology.org( e ), topology.dest( e ) };
@@ -1663,7 +1638,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
     // in a cut of a mesh along its self-intersections, the boxes clear most faces much faster than the exact predicates
     const bool byBoxes = sortData && sortData->meshAVertsNum == 0;
-    const auto misplaced = byBoxes ? findMisplacedIntersections( contours, *sortData ) : BitSet{};
+    assert( !byBoxes || !sortData->rigidB2A || segs.empty() );
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1676,7 +1651,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
             return;
         // not with more segments: their sweep also compares the points of segments with a common end, which the boxes do not test
         if ( byBoxes && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs
-            && areSegmentsApart( buf, mesh.topology, contours, preRes, misplaced, faceSegs ) )
+            && areSegmentsApart( buf, mesh.topology, contours, preRes, faceSegs ) )
         {
             assert( !crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ) );
             return;

@@ -635,12 +635,9 @@ void VolumeMesher::addPartBlock_( const V& part, const BlockInfo& blockInfo )
 
                     for ( int n = int( NeighborDir::X ); n < int( NeighborDir::Count ); ++n )
                     {
-                        // same as partIndexer.getNeighbor(), but without a function call for every voxel
-                        if ( loc.pos[n] + 1 >= part.dims[n] )
+                        auto nextLoc = partIndexer.getNeighbor( loc, cPlusOutEdges[n] );
+                        if ( !nextLoc )
                             continue;
-                        auto nextLoc = loc;
-                        ++nextLoc.pos[n];
-                        nextLoc.id = partIndexer.getExistingNeighbor( loc.id, cPlusOutEdges[n] );
                         const float nextValue = cache ? cache->get( nextLoc ) : acc.get( nextLoc );
                         if ( lower )
                         {

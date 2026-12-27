@@ -518,15 +518,14 @@ void getOneMeshIntersectionContours( const Mesh& meshA, const Mesh& meshB, const
 {
     MR_TIMER;
     assert( outA || outB || outPtsA );
-    const bool sameMesh = &meshA == &meshB && !rigidB2A;
-    assert( !addSelfyTerminalVerts || sameMesh );
+    // addSelfyTerminalVerts is supported only if both meshes are actually the same without any relative transformation
+    assert( !addSelfyTerminalVerts || ( &meshA == &meshB && !rigidB2A ) );
 
-    // self-intersections are searched with the ids of the mesh, intersections of two meshes with the ids of B after those of A
-    const int shiftB = sameMesh ? 0 : int( meshA.topology.vertSize() );
+    // the ids matter only for self-intersections, because an edge in the plane of a triangle of another mesh does not cross it;
+    // so the ids of B are not shifted here, unlike in the search for the intersections of two meshes
     auto preciseVert = [&] ( VertId v, bool isA )
     {
-        return isA ? PreciseVertCoords{ v, converters.toInt( meshA.points[v] ) }
-            : PreciseVertCoords{ v + shiftB, converters.toInt( meshB.points[v].transformed( rigidB2A ) ) };
+        return PreciseVertCoords{ v, converters.toInt( isA ? meshA.points[v] : meshB.points[v].transformed( rigidB2A ) ) };
     };
     AffineXf3f inverseXf;
     if ( rigidB2A )

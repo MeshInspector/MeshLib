@@ -174,7 +174,8 @@ struct CoordinateConverters
 /// doTriangleSegmentIntersect( vs ) must be true: if DE lies in the plane of the triangle, the same ids decide here where on DE the point is
 [[nodiscard]] MRMESH_API Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVertCoords, 5> & vs );
 
-/// the same for float points of a triangle and a segment from two different meshes; for one mesh use the function above, which takes the ids
+/// the same for float points without ids, so DE must not lie in the plane of ABC, and ABC must not have zero area;
+/// this holds for all crossings of two different meshes, but not for self-intersections, which need the function above
 [[nodiscard]] MRMESH_API Vector3f findTriangleSegmentIntersectionPrecise( 
     const Vector3f& a, const Vector3f& b, const Vector3f& c,
     const Vector3f& d, const Vector3f& e, 

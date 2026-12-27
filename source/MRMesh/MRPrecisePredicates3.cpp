@@ -416,10 +416,10 @@ constexpr auto cReplacements = []
 template <size_t M>
 void idRanks( const std::array<PreciseVertCoords, M> & vs, int * rank )
 {
-    for ( int i = 0; i < M; ++i )
+    for ( size_t i = 0; i < M; ++i )
     {
         int r = 0;
-        for ( int j = 0; j < M; ++j )
+        for ( size_t j = 0; j < M; ++j )
             r += vs[j].id < vs[i].id;
         rank[i] = r;
     }

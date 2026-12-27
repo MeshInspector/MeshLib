@@ -41,14 +41,15 @@ struct RebuildMeshSettings
     /// determines the precision of fast approximation: the more the better, minimum value is 1
     float windingNumberBeta = 2;
 
-    /// defines particular implementation of IFastWindingNumber interface that will compute windings (if required).
-    /// If it is not specified, then default FastWindingNumber is used in OffsetMode::Smooth,
-    /// and in other modes the windings are computed on CPU, for whole blocks of voxels where possible
+    /// the implementation of IFastWindingNumber interface, which was constructed for the input mesh and therefore gets no benefit from \ref preSubdivide;
+    /// it has priority over \ref fwnFactory
+    [[deprecated( "use fwnFactory, which receives the mesh subdivided by preSubdivide" )]]
     std::shared_ptr<IFastWindingNumber> fwn;
 
-    /// if set and \ref fwn is not, then this function makes the implementation of IFastWindingNumber for the mesh actually converted in voxels,
+    /// makes the implementation of IFastWindingNumber interface that will compute windings for the mesh actually converted in voxels,
     /// which is the subdivided copy of the input mesh if \ref preSubdivide is on; it is called only if the windings are required.
-    /// Prefer it to \ref fwn, which was constructed for the input mesh and therefore gets no benefit from \ref preSubdivide
+    /// If it is not specified, then default FastWindingNumber is used in OffsetMode::Smooth,
+    /// and in other modes the windings are computed on CPU, for whole blocks of voxels where possible
     std::function<std::shared_ptr<IFastWindingNumber>( const Mesh& )> fwnFactory;
 
     /// the number of iterations to minimize summed deviation of triangle-triangle angles from plane;

@@ -8,6 +8,7 @@
 #include "MRMesh/MRTimer.h"
 #include "MRMesh/MRMeshSubdivide.h"
 #include "MRMesh/MRMeshTotalAngle.h"
+#include "MRPch/MRSuppressWarning.h"
 
 namespace MR
 {
@@ -74,7 +75,10 @@ Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& setti
     genOffsetParams.mode = settings.offsetMode;
     genOffsetParams.windingNumberThreshold = settings.windingNumberThreshold;
     genOffsetParams.windingNumberBeta = settings.windingNumberBeta;
+    MR_SUPPRESS_WARNING_PUSH
+    MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 ) // deprecated, but still supported
     genOffsetParams.fwn = settings.fwn;
+    MR_SUPPRESS_WARNING_POP
     if ( !genOffsetParams.fwn && settings.fwnFactory && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
         genOffsetParams.fwn = settings.fwnFactory( subMesh ? *subMesh : mp.mesh );
     genOffsetParams.callBack = offsetProgress;

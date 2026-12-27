@@ -632,57 +632,47 @@ std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCu
     }, guards );
 }
 
-/// adds to g the vertices at a position V where each of the given parts of the definition of a point (its segment and triangles) has a vertex:
-/// while they stay, the line and the planes of the parts pass through V however the other vertices move, so n = d * V for the point n / d
-/// (see sosPoint), which is at V or undefined with n = d = 0; false if there is no such position
-bool addCommonCorner( SosGuards & g, std::initializer_list<std::span<const PreciseVertCoords>> parts )
+/// adds to guards the vertices at a position V where every part of the definition of a point (its segment and triangles) has one, or returns false;
+/// while they stay, the line and the planes of the parts pass through V, so the point n / d is at V or undefined: n = d * V (see sosPoint)
+bool addCommonCorner( SosGuards & guards, std::initializer_list<std::span<const PreciseVertCoords>> parts )
 {
     for ( const auto & v : *parts.begin() )
     {
         const auto atV = [&v] ( const PreciseVertCoords & u ) { return u.pt == v.pt; };
-        if ( !std::all_of( parts.begin(), parts.end(), [&] ( const auto & part ) { return std::any_of( part.begin(), part.end(), atV ); } ) )
+        const auto hasCornerAtV = [&] ( const auto & part ) { return std::any_of( part.begin(), part.end(), atV ); };
+        if ( !std::all_of( parts.begin(), parts.end(), hasCornerAtV ) )
             continue;
         for ( const auto & part : parts )
             for ( const auto & u : part )
                 if ( atV( u ) )
-                    g.ids[g.num++] = u.id;
+                    guards.ids[guards.num++] = u.id;
         return true;
     }
     return false;
 }
 
-/// the guards of points p and q of the cut triangle tri that coincide before the perturbation: the vertices that may move one of them,
-/// while the others keep both in place however they move together (see sosFirstStage): a vertex point moves with its vertex, and the crossing X
-/// of segment ab with the plane of triangle t stays at a if a is on the plane, as the line of ab turns around a, and stays on the plane
-/// if X is on the line of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; for a crossing of two cuts,
-/// or of a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal), see addCommonCorner;
-/// no guards if such a crossing has no common corner
+/// the guards of points p and q of the cut triangle tri that coincide before the perturbation: the vertices that may move one of them, while
+/// the others keep both in place however they move together (see sosFirstStage); none if those of p or q are not known
 SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri )
 {
     SosGuards res;
-    for ( const auto * x : { &p, &q } )
+    const auto addGuardsOf = [&] ( const PreciseCutPoint & x )
     {
-        if ( x->isCrossing() )
-        {
-            if ( !addCommonCorner( res, { tri, x->tri, x->tri2 } ) )
-                return {};
-            continue;
-        }
-        const auto & [a, b] = x->seg;
-        if ( x->isVertex() )
+        if ( x.isCrossing() )
+            return addCommonCorner( res, { tri, x.tri, x.tri2 } );
+        const auto & [a, b] = x.seg;
+        if ( x.isVertex() )
         {
             res.ids[res.num++] = a.id;
-            continue;
+            return true;
         }
-        const auto & t = x->tri;
+        const auto & t = x.tri;
         const auto oa = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, a.pt );
         const auto ob = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, b.pt );
-        if ( oa == ob )
-        {
-            if ( !addCommonCorner( res, { x->seg, t } ) )
-                return {};
-            continue;
-        }
+        if ( oa == ob ) // ab is in the plane of t or parallel to it, or t has a zero normal
+            return addCommonCorner( res, { x.seg, t } );
+        // the crossing stays at an end of ab in the plane of t as the other end moves, and it stays in place as t[i] moves
+        // if it is on the line of t[i+1] and t[i+2], which is then in one plane with ab
         if ( ob != 0 )
             res.ids[res.num++] = a.id;
         if ( oa != 0 )
@@ -690,8 +680,11 @@ SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, con
         for ( int i = 0; i < 3; ++i )
             if ( orient3dVolume( t[( i + 1 ) % 3].pt, t[( i + 2 ) % 3].pt, a.pt, b.pt ) != 0 )
                 res.ids[res.num++] = t[i].id;
-    }
-    return res;
+        return true;
+    };
+    if ( addGuardsOf( p ) && addGuardsOf( q ) )
+        return res;
+    return {};
 }
 
 /// the guards of three points of the cut triangle t with a crossing of two cuts among them, if all of them are on one plane Pi by their definitions
@@ -716,18 +709,14 @@ SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, con
 SosGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
 {
     // the vertices of a triangle or a segment of the definition of a point that keep it on their plane, or of the vertex point itself
-    struct Carrier
-    {
-        const PreciseVertCoords * v = nullptr;
-        int num = 0;
-    };
+    using Carrier = std::span<const PreciseVertCoords>;
     auto carriers = [] ( const PreciseCutPoint & p ) -> std::array<Carrier, 2>
     {
         if ( p.isCrossing() )
-            return { Carrier{ p.tri.data(), 3 }, Carrier{ p.tri2.data(), 3 } };
+            return { p.tri, p.tri2 };
         if ( p.isVertex() )
-            return { Carrier{ p.seg.data(), 1 }, Carrier{} };
-        return { Carrier{ p.tri.data(), 3 }, Carrier{ p.seg.data(), 2 } };
+            return { Carrier( p.seg ).first( 1 ), Carrier() };
+        return { p.tri, p.seg };
     };
     for ( const auto * x : pts )
     {
@@ -741,10 +730,10 @@ SosGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
             const auto & [a, b, c] = *plane;
             auto inPlane = [&] ( const Carrier & k )
             {
-                for ( int i = 0; i < k.num; ++i )
-                    if ( orient3dVolume( a.pt, b.pt, c.pt, k.v[i].pt ) != 0 )
+                for ( const auto & v : k )
+                    if ( orient3dVolume( a.pt, b.pt, c.pt, v.pt ) != 0 )
                         return false;
-                return k.num > 0;
+                return !k.empty();
             };
             SosGuards res;
             res.weight = n.z != 0 ? 1 : ( n.y != 0 ? 3 : 9 );
@@ -755,8 +744,8 @@ SosGuards planeGuards( const std::array<const PreciseCutPoint *, 3> & pts )
                 const auto it = std::find_if( ks.begin(), ks.end(), inPlane );
                 all = it != ks.end();
                 if ( all )
-                    for ( int j = 0; j < it->num; ++j )
-                        res.ids[res.num++] = it->v[j].id;
+                    for ( const auto & v : *it )
+                        res.ids[res.num++] = v.id;
             }
             if ( all )
                 return res;

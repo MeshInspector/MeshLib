@@ -820,8 +820,8 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
-// two crossing cones with their apexes 8_v and 9_v in one position: the cuts of their faces cross there, and only the perturbation of the apexes
-// tells these crossings apart; expanding it for all other vertices first takes 20 seconds in Debug instead of milliseconds
+// two crossing cones with apexes 8_v and 9_v at one position, where the cuts of their faces cross: only the perturbation of the apexes tells
+// these crossings apart; expanding that of the other vertices first gives the same mesh, but in 20 seconds in Debug instead of milliseconds
 TEST( MRMesh, SelfBooleanConesWithCommonApex )
 {
     const Mesh mesh = Mesh::fromTriangles( { { 4, 4, 3 }, { 4, 4, 1 }, { 2, 1, 4 }, { 0, 4, 1 }, { 0, 3, 0 }, { 2, 1, 2 }, { 1, 0, 1 }, { 3, 3, 2 }, { 3, 1, 0 }, { 3, 1, 0 } },

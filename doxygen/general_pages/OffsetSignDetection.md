@@ -87,7 +87,7 @@ A voxel is inside if a ray from it crosses the surface an odd number of times.
 ### HoleWindingRule {#OffsetSignDetection_HoleWindingRule}
 The sign is found from the generalized winding number, which takes into account all triangles of the mesh. It changes smoothly near holes, and is not confused by self-intersections.
  - It is the most robust mode and the slowest one on CPU.
- - The orientation must be correct in most of the mesh: an inside-out part is considered outside. A positive offset then makes a shell around that part, and a zero or negative one removes it. If the whole mesh is inside-out, the result of a zero or negative offset is empty.
+ - The orientation must be correct in most of the mesh: with the default `windingNumberThreshold`, an inside-out part is considered outside. A positive offset then makes a shell around that part, and a zero or negative one removes it. If the whole mesh is inside-out, then with the default threshold the result of a zero or negative offset is empty.
  - The surface that closes a hole is not moved by the offset, because there are no triangles in the hole to measure the distance to. If the holes are large, [heal the mesh first](\ref OffsetSignDetection_Shrink).
  - Mesh regions are not supported: pass a whole mesh, not a part of it.
 

@@ -10,8 +10,10 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
+#include <span>
 
 namespace MR
 {
@@ -498,7 +500,7 @@ std::array<LeadTerm, 3> sosLeadTerms( const SosStages & ps, int mask, const F & 
 /// all the points on one plane Pi while they stay on Pi (see planeGuards), or those that keep them in place (see moverGuards)
 struct SosGuards
 {
-    std::array<VertId, 10> ids;
+    std::array<VertId, 18> ids;
     int num = 0;
     /// the weight (see PointDegree) of the lowest coordinate in which the normal of Pi is not zero: 1 for z, 3 for y, 9 for x;
     /// a guard moving in the other coordinates stays on Pi; 1 for the guards that keep the points in place
@@ -630,18 +632,42 @@ std::optional<Vector2i> sosDirection( const PreciseCutPoint & p, const PreciseCu
     }, guards );
 }
 
-/// the guards of points p and q that coincide before the perturbation: the vertices that may move one of them, while the others keep both
-/// in place however they move together (see sosFirstStage): a vertex point moves with its vertex, and the crossing X of segment ab with
-/// the plane of triangle t stays at a if a is on the plane, as the line of ab turns around a, and stays on the plane if X is on the line
-/// of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; none for a crossing of two cuts,
-/// or a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal)
-SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q )
+/// adds to g the vertices at a position V where each of the given parts of the definition of a point (its segment and triangles) has a vertex:
+/// while they stay, the line and the planes of the parts pass through V however the other vertices move, so n = d * V for the point n / d
+/// (see sosPoint), which is at V or undefined with n = d = 0; false if there is no such position
+bool addCommonCorner( SosGuards & g, std::initializer_list<std::span<const PreciseVertCoords>> parts )
+{
+    for ( const auto & v : *parts.begin() )
+    {
+        const auto atV = [&v] ( const PreciseVertCoords & u ) { return u.pt == v.pt; };
+        if ( !std::all_of( parts.begin(), parts.end(), [&] ( const auto & part ) { return std::any_of( part.begin(), part.end(), atV ); } ) )
+            continue;
+        for ( const auto & part : parts )
+            for ( const auto & u : part )
+                if ( atV( u ) )
+                    g.ids[g.num++] = u.id;
+        return true;
+    }
+    return false;
+}
+
+/// the guards of points p and q of the cut triangle tri that coincide before the perturbation: the vertices that may move one of them,
+/// while the others keep both in place however they move together (see sosFirstStage): a vertex point moves with its vertex, and the crossing X
+/// of segment ab with the plane of triangle t stays at a if a is on the plane, as the line of ab turns around a, and stays on the plane
+/// if X is on the line of t[i+1] and t[i+2] (which is then in one plane with ab), as the plane turns around that line; a crossing of two cuts,
+/// or of a segment in the plane of its triangle or parallel to it (also for a triangle with a zero normal), is moved only by the vertices
+/// at a common corner of its segment and triangles (see addCommonCorner), and there are no guards if it has none
+SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri )
 {
     SosGuards res;
     for ( const auto * x : { &p, &q } )
     {
         if ( x->isCrossing() )
-            return {};
+        {
+            if ( !addCommonCorner( res, { tri, x->tri, x->tri2 } ) )
+                return {};
+            continue;
+        }
         const auto & [a, b] = x->seg;
         if ( x->isVertex() )
         {
@@ -652,7 +678,11 @@ SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q )
         const auto oa = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, a.pt );
         const auto ob = orient3dVolume( t[0].pt, t[1].pt, t[2].pt, b.pt );
         if ( oa == ob )
-            return {};
+        {
+            if ( !addCommonCorner( res, { x->seg, t } ) )
+                return {};
+            continue;
+        }
         if ( ob != 0 )
             res.ids[res.num++] = a.id;
         if ( oa != 0 )
@@ -1857,7 +1887,7 @@ std::optional<Vector2i> CutTrianglePredicates::perturbedDirection_( VertId p, Ve
                 // the points coincide before the perturbation, so the stages before the first one that can move them are zero
                 const auto & from = impl_->points[swapped ? q : p].def;
                 const auto & to = impl_->points[swapped ? p : q].def;
-                res = sosDirection( from, to, tri_, kx_, ky_, moverGuards( from, to ) );
+                res = sosDirection( from, to, tri_, kx_, ky_, moverGuards( from, to, tri_ ) );
             }
         }
         dir = res.value_or( Vector2i() );

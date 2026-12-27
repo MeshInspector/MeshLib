@@ -820,6 +820,21 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
+// two crossing cones with their apexes 8_v and 9_v in one position: the cuts of their faces cross there, and only the perturbation of the apexes
+// tells these crossings apart; expanding it for all other vertices first takes 20 seconds in Debug instead of milliseconds
+TEST( MRMesh, SelfBooleanConesWithCommonApex )
+{
+    const Mesh mesh = Mesh::fromTriangles( { { 4, 4, 3 }, { 4, 4, 1 }, { 2, 1, 4 }, { 0, 4, 1 }, { 0, 3, 0 }, { 2, 1, 2 }, { 1, 0, 1 }, { 3, 3, 2 }, { 3, 1, 0 }, { 3, 1, 0 } },
+        { { 8_v, 3_v, 1_v }, { 8_v, 0_v, 3_v }, { 8_v, 6_v, 0_v }, { 8_v, 1_v, 6_v }, { 1_v, 3_v, 0_v }, { 1_v, 0_v, 6_v },
+          { 9_v, 7_v, 5_v }, { 9_v, 2_v, 7_v }, { 9_v, 4_v, 2_v }, { 9_v, 5_v, 4_v }, { 5_v, 7_v, 2_v }, { 5_v, 2_v, 4_v } } );
+    const auto res = selfBoolean( mesh );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    EXPECT_GT( res->topology.numValidFaces(), mesh.topology.numValidFaces() );
+    EXPECT_NEAR( res->volume(), mesh.volume(), 1e-5 ); // the parts are only reconnected
+}
+
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
 // edges 0_v-1_v and 0_v-2_v, which both triangles share, cross it at two points, on a closed lone contour of two points; it has zero area
 // and the boolean drops it, while selfBoolean eliminates the two triangles first, so both give valid closed meshes; selfBoolean of the lens

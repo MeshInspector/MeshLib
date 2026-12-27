@@ -846,7 +846,7 @@ Expected<TriMesh> VolumeMesher::finalize()
 
     const int layerCount = indexer_.dims().z;
     // a layer is freed after the cubes on both its sides are processed, the first and the last layers have the cubes only on one side
-    std::vector<std::atomic<bool>> oneSideProcessed( layerCount );
+    Vector<std::atomic<bool>> oneSideProcessed( layerCount );
     oneSideProcessed.front() = true;
     oneSideProcessed.back() = true;
 

@@ -245,32 +245,35 @@ struct ClosestPointRes
     float3 proj;
 };
 
-// GPU analog of CPU closestPointOnTriangleEdges
-__device__ inline ClosestPointRes closestPointOnTriangleEdges( const float3& p, const float3& a, const float3& b, const float3& c )
+// whether x is closer to p than y; more accurate for far p than the comparison of two squared distances
+__device__ inline bool closer( const float3& x, const float3& y, const float3& p )
 {
-    // the position in [0,1] on segment xy closest to p
-    auto param = [&p]( const float3& x, const float3& y )
+    return dot( x - y, ( x - p ) + ( y - p ) ) < 0;
+}
+
+// GPU analog of CPU closestPointOnTriangleEdges, but in coordinates relative to vertex a (including the returned point):
+// the rounding errors of a + ab * t would be too large for comparison of the points on the edges if p is far;
+// abNum = dot( ab, ap ), acNum = dot( ac, ap ), bcNum = dot( ac - ab, bp )
+__device__ inline ClosestPointRes closestPointOnTriangleEdges( const float3& ap, const float3& ab, const float3& ac,
+    float abNum, float acNum, float bcNum, float abSq, float acSq )
+{
+    // the position in [0,1] on the edge closest to p
+    auto param = []( float num, float den )
     {
-        const float num = dot( y - x, p - x );
-        const float den = lengthSq( y - x );
         return num <= 0 ? 0.f : num >= den ? 1.f : num / den;
     };
-    const float ab = param( a, b );
-    const float ac = param( a, c );
-    const float bc = param( b, c );
+    const float3 bc = ac - ab;
+    const float tab = param( abNum, abSq );
+    const float tac = param( acNum, acSq );
+    const float tbc = param( bcNum, lengthSq( bc ) );
 
-    ClosestPointRes res{ { ab, 0 }, a + ( b - a ) * ab };
-    float resSq = lengthSq( res.proj - p );
-    const float3 onAc = a + ( c - a ) * ac;
-    const float acSq = lengthSq( onAc - p );
-    if ( acSq < resSq )
-    {
-        res = { { 0, ac }, onAc };
-        resSq = acSq;
-    }
-    const float3 onBc = b + ( c - b ) * bc;
-    if ( lengthSq( onBc - p ) < resSq )
-        res = { { 1 - bc, bc }, onBc };
+    ClosestPointRes res{ { tab, 0 }, ab * tab };
+    const float3 onAc = ac * tac;
+    if ( closer( onAc, res.proj, ap ) )
+        res = { { 0, tac }, onAc };
+    const float3 onBc = ab + bc * tbc;
+    if ( closer( onBc, res.proj, ap ) )
+        res = { { 1 - tbc, tbc }, onBc };
     return res;
 }
 
@@ -304,19 +307,22 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
     const float sum = va + vb + vc; // the squared doubled area of the triangle
 
     // in a needle triangle the signs of va, vb, vc can be wrong because of rounding errors, but the edges are close to all points of the triangle
-    const float edgesSq = ( d1 - d3 ) + ( d2 - d6 ); // ab^2 + ac^2
+    const float abSq = lengthSq( ab );
+    const float acSq = lengthSq( ac );
+    const float edgesSq = abSq + acSq;
     if ( sum <= 1e-4f * edgesSq * edgesSq )
     {
-        const ClosestPointRes onEdges = closestPointOnTriangleEdges( p, a, b, c );
+        ClosestPointRes res = closestPointOnTriangleEdges( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
         if ( va > 0 && vb > 0 && vc > 0 )
         {
             const float v = vb / sum;
             const float w = vc / sum;
-            const float3 inside = a + ab * v + ac * w;
-            if ( lengthSq( inside - p ) < lengthSq( onEdges.proj - p ) )
-                return { { v, w }, inside };
+            const float3 inside = ab * v + ac * w;
+            if ( closer( inside, res.proj, ap ) )
+                res = { { v, w }, inside };
         }
-        return onEdges;
+        res.proj = a + res.proj;
+        return res;
     }
 
     if ( vc <= 0 && d1 >= 0 && d3 <= 0 )
@@ -344,7 +350,11 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
     }
 
     if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors
-        return closestPointOnTriangleEdges( p, a, b, c );
+    {
+        ClosestPointRes res = closestPointOnTriangleEdges( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
+        res.proj = a + res.proj;
+        return res;
+    }
 
     const float denom = 1 / sum;
     const float v = vb * denom;

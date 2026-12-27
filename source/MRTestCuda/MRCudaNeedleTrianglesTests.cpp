@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <random>
@@ -20,71 +21,130 @@ namespace
 {
 
 constexpr int cGridSize = 16;
+constexpr int cQueriesPerTriangle = 4;
 
-struct Needles
+struct TestMesh
 {
     // one triangle in each cell of the grid, so the other triangles do not hide a wrong projection
     Mesh mesh;
     std::vector<float> lengths; // of each triangle
-    VertCoords queries; // three points near each triangle
+    VertCoords queries; // cQueriesPerTriangle points for each triangle, the last of them is far
+};
+
+class TestMeshBuilder
+{
+public:
+    std::mt19937 gen{ 1 };
+    float rnd() { return float( gen() >> 8 ) / ( 1 << 24 ); } // in [0,1)
+    Vector3f rndVec() // in [-0.5,0.5)^3
+    {
+        Vector3f res;
+        for ( int j = 0; j < 3; ++j )
+            res[j] = rnd() - 0.5f;
+        return res;
+    }
+    float rndLength() // in [1/2048, 1/4)
+    {
+        const int power = gen() % 9;
+        return ( 1 + rnd() ) * float( 1 << power ) / 2048;
+    }
+
+    static Vector3f cellCenter( int i )
+    {
+        return Vector3f( i % cGridSize + 0.5f, i / cGridSize % cGridSize + 0.5f, i / ( cGridSize * cGridSize ) + 0.5f );
+    }
+
+    // foot is the point near the triangle, and normal is the unit direction from it to the far query
+    void add( const Vector3f& a, const Vector3f& b, const Vector3f& c, float len, const Vector3f& foot, const Vector3f& normal )
+    {
+        Vector3f tri[3] = { a, b, c };
+        std::swap( tri[0], tri[gen() % 3] );
+        std::swap( tri[1], tri[1 + gen() % 2] );
+        const VertId v0( (int)points_.size() );
+        for ( const auto& p : tri )
+            points_.push_back( p );
+        t_.push_back( { v0, v0 + 1, v0 + 2 } );
+        res_.lengths.push_back( len );
+
+        const Vector3f offset = len * rndVec();
+        const Vector3f center = ( a + b + c ) / 3.f;
+        // 128 lengths, but not closer to the triangles in the other cells
+        const Vector3f farQuery = foot + std::min( 128 * len, 0.25f ) * normal;
+        for ( const Vector3f& q : { center, center + offset / 1024.f, center + offset, farQuery } )
+            res_.queries.push_back( q );
+    }
+
+    TestMesh finish()
+    {
+        res_.mesh = Mesh::fromTriangles( std::move( points_ ), t_ );
+        return std::move( res_ );
+    }
+
+private:
+    VertCoords points_;
+    Triangulation t_;
+    TestMesh res_;
 };
 
 // all vertices of each triangle are on one line or a few float steps from it, or two vertices coincide
-Needles makeNeedles()
+TestMesh makeNeedles()
 {
-    std::mt19937 gen( 1 );
-    auto rnd = [&gen] { return float( gen() >> 8 ) / ( 1 << 24 ); }; // in [0,1)
-
-    Needles res;
-    VertCoords triPoints;
-    Triangulation t;
+    TestMeshBuilder builder;
     for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
     {
-        const Vector3f a( i % cGridSize + 0.5f, i / cGridSize % cGridSize + 0.5f, i / ( cGridSize * cGridSize ) + 0.5f );
-        const int power = gen() % 9;
-        const float len = ( 1 + rnd() ) * float( 1 << power ) / 2048; // in [1/2048, 1/4)
+        const Vector3f a = builder.cellCenter( i );
+        const float len = builder.rndLength();
         const bool collinear = i % 3 == 0; // along x
         Vector3f dir( 1, 0, 0 );
         if ( !collinear )
-            dir.y = rnd();
+            dir.y = builder.rnd();
         const Vector3f b = a + len * dir;
-        Vector3f c = a + ( i % 4 == 0 ? 1e-5f : rnd() ) * ( b - a );
-        const int numSteps = gen() % 10;
+        Vector3f c = a + ( i % 4 == 0 ? 1e-5f : builder.rnd() ) * ( b - a );
+        const int numSteps = builder.gen() % 10;
         if ( i % 10 == 0 )
             c = i % 20 == 0 ? a : b;
         else if ( !collinear )
             c.y += 1e-6f * numSteps;
 
-        Vector3f tri[3] = { a, b, c };
-        std::swap( tri[0], tri[gen() % 3] );
-        std::swap( tri[1], tri[1 + gen() % 2] );
-        const VertId v0( (int)triPoints.size() );
-        for ( const auto& p : tri )
-            triPoints.push_back( p );
-        t.push_back( { v0, v0 + 1, v0 + 2 } );
-        res.lengths.push_back( len );
-
-        Vector3f offset;
-        for ( int j = 0; j < 3; ++j )
-            offset[j] = len * ( rnd() - 0.5f );
-        const Vector3f center = ( a + b + c ) / 3.f;
-        for ( const Vector3f& q : { center, center + offset / 1024.f, center + offset } )
-            res.queries.push_back( q );
+        const Vector3f foot = a + builder.rnd() * ( b - a );
+        const Vector3f normal = cross( dir, builder.rndVec() ).normalized();
+        builder.add( a, b, c, len, foot, normal );
     }
-    res.mesh = Mesh::fromTriangles( std::move( triPoints ), t );
-    return res;
+    return builder.finish();
+}
+
+// ordinary triangles, and long ones on both sides of the limit where a triangle is considered a needle
+TestMesh makeTriangles()
+{
+    TestMeshBuilder builder;
+    for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
+    {
+        const Vector3f a = builder.cellCenter( i );
+        const float len = builder.rndLength();
+        const Vector3f dir = builder.rndVec().normalized();
+        const Vector3f normal = cross( dir, builder.rndVec() ).normalized();
+        const float r = builder.rnd();
+        const float height = len * ( i % 2 == 0 ? 0.2f + 0.8f * r : 1 / ( 30 + 270 * r ) );
+        const Vector3f b = a + len * dir;
+        const Vector3f c = a + builder.rnd() * ( b - a ) + height * cross( normal, dir );
+
+        const float s = builder.rnd();
+        const float t = builder.rnd();
+        const Vector3f foot = a + s * ( b - a ) + t * ( c - a );
+        builder.add( a, b, c, len, foot, normal );
+    }
+    return builder.finish();
 }
 
 // the second term is for rounding errors of coordinates
 float tolerance( float len ) { return 2e-3f * len + 64 * FLT_EPSILON; }
 
 // xf is applied both to the points and to the mesh
-void testProjections( const AffineXf3f* xf )
+void testProjections( const TestMesh& test, const AffineXf3f* xf )
 {
-    const auto needles = makeNeedles();
-    const auto& mesh = needles.mesh;
-    const auto& queries = needles.queries;
-    ASSERT_EQ( mesh.topology.numValidFaces(), (int)needles.lengths.size() );
+    const auto& mesh = test.mesh;
+    const auto& queries = test.queries;
+    ASSERT_EQ( mesh.topology.numValidFaces(), (int)test.lengths.size() );
 
     std::vector<MeshProjectionResult> cpuResults, cudaResults;
     PointsToMeshProjector cpuProjector;
@@ -104,8 +164,9 @@ void testProjections( const AffineXf3f* xf )
         ASSERT_GE( res.tp.b, 0 ) << i;
         ASSERT_LE( res.tp.a + res.tp.b, 1 + 4 * FLT_EPSILON ) << i;
 
-        const float tol = tolerance( needles.lengths[i / 3] );
+        const float tol = tolerance( test.lengths[i / cQueriesPerTriangle] );
         ASSERT_NEAR( std::sqrt( res.distSq ), std::sqrt( cpuResults[i].distSq ), tol ) << i;
+        ASSERT_LE( distance( res.proj.point, cpuResults[i].proj.point ), tol ) << i;
 
         const auto [v0, v1, v2] = mesh.topology.getTriVerts( res.proj.face );
         const auto tpPoint = res.tp.interpolate( mesh.points[v0], mesh.points[v1], mesh.points[v2] );
@@ -117,17 +178,28 @@ void testProjections( const AffineXf3f* xf )
     }
 }
 
+const AffineXf3f cNonRigidXf( Matrix3f( { 1.25f, 0.25f, 0.f }, { 0.f, 0.75f, 0.125f }, { 0.25f, 0.f, 1.f } ), Vector3f( 1.f, -2.f, 3.f ) );
+
 } // namespace
 
 TEST( MRCuda, MeshProjectorNeedleTriangles )
 {
-    testProjections( nullptr );
+    testProjections( makeNeedles(), nullptr );
 }
 
 TEST( MRCuda, MeshProjectorNeedleTrianglesNonRigidXf )
 {
-    const AffineXf3f xf( Matrix3f( { 1.25f, 0.25f, 0.f }, { 0.f, 0.75f, 0.125f }, { 0.25f, 0.f, 1.f } ), Vector3f( 1.f, -2.f, 3.f ) );
-    testProjections( &xf );
+    testProjections( makeNeedles(), &cNonRigidXf );
+}
+
+TEST( MRCuda, MeshProjectorOrdinaryTriangles )
+{
+    testProjections( makeTriangles(), nullptr );
+}
+
+TEST( MRCuda, MeshProjectorOrdinaryTrianglesNonRigidXf )
+{
+    testProjections( makeTriangles(), &cNonRigidXf );
 }
 
 TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )

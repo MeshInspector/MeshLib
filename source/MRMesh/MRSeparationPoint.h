@@ -28,11 +28,11 @@ public:
     {
         SeparationPointMap smap;
         std::vector<Vector3f> coords;
-        /// after makeUniqueVids(), it is the unique id of first point in coords
-        VertId shift;
+        /// the id of first point in coords, updated in makeUniqueVids()
+        VertId shift{ 0 };
 
         /// during filling, it is the id of next valid point;
-        VertId nextVid() const { return VertId( coords.size() ); }
+        VertId nextVid() const { return shift + coords.size(); }
 
         Triangulation tris;
         Vector<VoxelId, FaceId> faceMap;
@@ -45,6 +45,7 @@ public:
     Block & getBlock( size_t blockIndex ) { return blocks_[blockIndex]; }
 
     /// shifts vertex ids in each block (after they are filled) to make them unique;
+    /// can be called again after more points are added;
     /// returns the total number of valid points in the storage
     MRMESH_API int makeUniqueVids();
 

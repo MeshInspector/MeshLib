@@ -62,6 +62,10 @@ struct MarchingCubesParams
     /// this optional function is called when volume is no longer needed to deallocate it and reduce peak memory consumption
     std::function<void()> freeVolume;
 
+    /// only for MarchingCubesByParts: triangulate every part when it is added, and not the whole volume in finalize();
+    /// it needs less memory, and it is faster if next part is computed on another device at the same time
+    bool triangulateParts = false;
+
     // To allow passing Python lambdas into `positioner`.
     MR_BIND_PREFER_UNLOCK_GIL_WHEN_USED_AS_PARAM
 };

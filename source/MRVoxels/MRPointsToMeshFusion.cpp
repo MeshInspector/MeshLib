@@ -76,6 +76,7 @@ Expected<Mesh> pointsToMeshFusion( const PointCloud & cloud, const PointsToMeshP
     {
         p2vParams.cb = {};
         vmParams.cb = subprogress( triCb, 0.00f, 0.90f );
+        vmParams.triangulateParts = true;
 
         MarchingCubesByParts mesher( p2vParams.dimensions, vmParams );
         const auto partsAdded = byIsoParts

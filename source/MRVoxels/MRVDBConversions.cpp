@@ -488,8 +488,8 @@ Expected<void> makeSignedByWindingNumber( FloatGrid& grid, const Vector3f& voxel
     // make dense topology tree to copy its nodes topology to original grid
     std::unique_ptr<openvdb::TopologyTree> topologyTree = std::make_unique<openvdb::TopologyTree>();
     // make it dense
-    topologyTree->denseFill( activeBox, {} );
-    grid->tree().topologyUnion( *topologyTree ); // after this all voxels should be active and trivial parallelism is ok
+    topologyTree->denseFill( activeBox, true ); // the value of a mask tree is the active state, so false would leave voxels of border leaves inactive
+    grid->tree().topologyUnion( *topologyTree ); // after this all voxels in activeBox are active, so parallel modifyValue does not change the activity bits shared by threads
     // free topology tree
     topologyTree.reset();
 

@@ -510,6 +510,25 @@ TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
     }
 }
 
+// if some voxels are left inactive, then parallel sign flipping loses the activation of random voxels, and the offset mesh gets holes there
+TEST( MRMesh, MakeSignedByWindingNumberActivatesAllVoxels )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    FaceBitSet top( mesh.topology.faceSize() );
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).z > 0 )
+            top.set( f );
+    mesh.topology.deleteFaces( top );
+
+    const auto voxelSize = Vector3f::diagonal( 0.05f );
+    auto grid = meshToDistanceField( mesh, {}, voxelSize, 2 );
+    const auto activeBox = grid->evalActiveVoxelBoundingBox();
+    EXPECT_LT( grid->activeVoxelCount(), activeBox.volume() );
+    ASSERT_TRUE( makeSignedByWindingNumber( grid, voxelSize, mesh, {} ).has_value() );
+    EXPECT_EQ( grid->evalActiveVoxelBoundingBox(), activeBox );
+    EXPECT_EQ( grid->activeVoxelCount(), activeBox.volume() );
+}
+
 // links only if MRVoxels exports all three overloads
 TEST( MRMesh, PutSimpleVolumeInDenseGrid )
 {

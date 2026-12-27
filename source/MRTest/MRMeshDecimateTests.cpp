@@ -104,6 +104,7 @@ TEST( MRMesh, MeshDecimateLargeQueue )
 
 // the threads collect the initial elements in arbitrary order, and the result must not depend on it;
 // at least 2^22 elements wait for the queue, as in the test above
+#if !defined( __EMSCRIPTEN__ ) || defined( __EMSCRIPTEN_PTHREADS__ ) // one thread and not enough memory (2 GB) otherwise
 TEST( MRMesh, MeshDecimateLargeQueueThreads )
 {
     const auto sphere = makeSphere( { .numMeshVertices = 2000000 } );
@@ -114,6 +115,7 @@ TEST( MRMesh, MeshDecimateLargeQueueThreads )
     decimateMesh( mesh, settings );
     EXPECT_TRUE( mesh == mesh1 );
 }
+#endif
 #endif
 
 // each part has more elements than its queue takes at once

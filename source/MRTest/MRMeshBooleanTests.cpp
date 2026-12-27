@@ -624,7 +624,7 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
 }
 
-// crossing segments of the contours whose float ends are at mesh vertices, not at the exact points rounded, so that they look apart
+// segments of the contours that cross with their boxes apart: they end at mesh vertices, where the contour points are not the exact ones rounded
 TEST( MRMesh, SelfBooleanCrossingAtVertices )
 {
     const Triangulation t{ { 6_v, 3_v, 5_v }, { 5_v, 7_v, 6_v }, { 6_v, 2_v, 0_v }, { 0_v, 3_v, 6_v }, { 6_v, 7_v, 1_v }, { 1_v, 2_v, 6_v },

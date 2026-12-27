@@ -1524,7 +1524,7 @@ struct FaceCrossingsBuffers
     Vector<TwoVertIds> ends; // the points of every segment
     Vector<Vector2i, VertId> pts; // the integer points without sortData
     std::optional<CutTrianglePredicates> preds; // made on the first face with sortData
-    Vector<std::pair<TwoVertIds, Box3f>> boxes; // the ends of every segment and its box
+    Vector<Box3f> boxes; // of the segments
     std::unique_ptr<PlanarTriangulation::ISweepLineCache> cache; // made on the first face that needs it
 
     // the cache of the sweep, which only a face of more segments than are tested in pairs needs, or one without sortData,
@@ -1537,27 +1537,22 @@ struct FaceCrossingsBuffers
     }
 };
 
-// whether the boxes prove that the segments of one face do not cross: the contour points, except at mesh vertices, are the exact ones rounded, which
-// keeps their order along every axis, so segments with boxes apart are apart exactly, and the predicates do not fail on them, as on valid contours
-// they fail only on points that coincide
-bool areSegmentsApart( FaceCrossingsBuffers& buf, const MeshTopology& topology, const OneMeshContours& contours, const PreCutResult& preRes,
-    std::span<const FaceSegment> segs )
+// whether the boxes of the segments of one face are apart, except for consecutive segments of a contour, which touch at their common end
+bool areBoxesApart( Vector<Box3f>& boxes, const OneMeshContours& contours, std::span<const FaceSegment> segs )
 {
-    buf.boxes.clear();
+    boxes.clear();
     for ( const auto& s : segs )
     {
-        const int k = contours.offsets[s.c] + s.i;
-        if ( contours.intersections[k].isVert() || contours.intersections[k + 1].isVert() )
-            return false;
-        const auto e = preRes.paths[s.c][s.i];
-        const TwoVertIds ends{ topology.org( e ), topology.dest( e ) };
         Box3f box;
-        box.include( contours.intersections[k].coordinate );
-        box.include( contours.intersections[k + 1].coordinate );
-        for ( const auto& [ends1, box1] : buf.boxes )
-            if ( box.intersects( box1 ) && ends[0] != ends1[0] && ends[0] != ends1[1] && ends[1] != ends1[0] && ends[1] != ends1[1] )
+        box.include( contours.intersection( s.c, s.i ).coordinate );
+        box.include( contours.intersection( s.c, s.i + 1 ).coordinate );
+        for ( size_t t = 0; t < boxes.size(); ++t )
+        {
+            const bool consecutive = segs[t].c == s.c && segs[t].i + 1 == s.i;
+            if ( !consecutive && box.intersects( boxes[t] ) )
                 return false;
-        buf.boxes.emplace_back( ends, box );
+        }
+        boxes.push_back( box );
     }
     return true;
 }
@@ -1636,9 +1631,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
-    // in a cut of a mesh along its self-intersections, the boxes clear most faces much faster than the exact predicates
-    const bool byBoxes = sortData && sortData->meshAVertsNum == 0;
-    assert( !byBoxes || !sortData->rigidB2A || segs.empty() );
+    const bool selfCut = sortData && sortData->meshAVertsNum == 0; // along the self-intersections of the mesh
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1649,15 +1642,14 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         const std::span<const FaceSegment> faceSegs{ segs.data() + i, j - i };
         if ( faceSegs.size() < 2 )
             return;
-        // not with more segments: their sweep also compares the points of segments with a common end, which the boxes do not test
-        if ( byBoxes && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs
-            && areSegmentsApart( buf, mesh.topology, contours, preRes, faceSegs ) )
-        {
-            assert( !crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ) );
-            return;
-        }
+        auto crosses = [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); };
+        // the boxes clear most faces of a self-cut without the slow exact predicates: the contour points, except at mesh vertices, are the exact
+        // ones rounded, which keeps their order along every axis; not with more segments, whose sweep also compares the points of consecutive ones
+        const bool apart = selfCut && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs && !preRes.vertFaces.contains( segs[i].f )
+            && areBoxesApart( buf.boxes, contours, faceSegs );
+        assert( !apart || !crosses() );
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers
-        if ( tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); } ) )
+        if ( !apart && tbb::this_task_arena::isolate( crosses ) )
             res.atomicTestSet( segs[i].f );
     } );
     return res;

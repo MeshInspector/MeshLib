@@ -9,6 +9,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 | Input mesh | Standard or Sharpening offset | Smooth offset |
 |---|---|---|
 | Closed, consistently oriented, without self-intersections | `ProjectionNormal` | `OpenVDB` |
+| Closed, with internal cavities to keep | `ProjectionNormal` | `HoleWindingRule` |
 | Closed, some parts are inside-out, without self-intersections | `OddCrossings` | `OpenVDB` |
 | Closed, with self-intersections or overlapping parts | `HoleWindingRule` | `HoleWindingRule` |
 | With holes, but still representing a solid | `HoleWindingRule` | `HoleWindingRule` |
@@ -16,7 +17,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 | Unknown | `HoleWindingRule` | `HoleWindingRule` |
 
  - The default mode is `OpenVDB`. It is suitable for closed meshes only.
- - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), [heal it first](\ref OffsetSignDetection_Shrink).
+ - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), or to offset a mesh with large holes in any direction, [heal it first](\ref OffsetSignDetection_Shrink).
  - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes.
 
 The same choice in C++:
@@ -36,7 +37,7 @@ MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetM
         return MR::SignDetectionMode::HoleWindingRule;
 
     return mode == MR::OffsetMode::Smooth
-        ? MR::SignDetectionMode::OpenVDB // ProjectionNormal is not supported in the smooth mode
+        ? MR::SignDetectionMode::OpenVDB // fills internal cavities, use HoleWindingRule to keep them
         : MR::SignDetectionMode::ProjectionNormal;
 }
 ```
@@ -53,11 +54,15 @@ MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetM
 | Smooth offset | yes | yes | no | no | yes |
 | CUDA | no | no | no | no | yes |
 
+If `ProjectionNormal` or `OddCrossings` is selected for Smooth offset, no error is reported in Release builds and in Python: `OpenVDB` is silently used instead.
+
 ### Unsigned {#OffsetSignDetection_Unsigned}
 All distances are positive, so the result is a shell around the surface: for a closed mesh it consists of an outer and an inner surface.
  - Use it for open surfaces, such as a scan of one side of an object, where "inside" has no meaning.
- - The offset must not be zero. Pass a positive value: a negative one gives an empty mesh in Standard and Sharpening offsets.
- - To keep only one side of the shell, call \ref MR::offsetOneDirection; to make a thick wall from an open surface, call \ref MR::thickenMesh. Both accept negative offsets in this mode.
+ - The offset must be at least one voxel: with a smaller one the shell can get gaps or fall apart into many pieces.
+ - Pass a positive value: a negative one gives an empty mesh in Standard and Sharpening offsets.
+ - For an open surface the result is a closed wall, which extends to both sides of the surface.
+ - To keep only one side of the shell, call \ref MR::offsetOneDirection. \ref MR::thickenMesh returns that side together with the original surface, but does not connect them along the border of an open surface. Both functions accept negative offsets in this mode.
 
 ### OpenVDB {#OffsetSignDetection_OpenVDB}
 Everything that cannot be reached from the outside through the voxels is considered inside.
@@ -82,23 +87,26 @@ A voxel is inside if a ray from it crosses the surface an odd number of times.
 ### HoleWindingRule {#OffsetSignDetection_HoleWindingRule}
 The sign is found from the generalized winding number, which takes into account all triangles of the mesh. It changes smoothly near holes, and is not confused by self-intersections.
  - It is the most robust mode and the slowest one on CPU.
- - The orientation must be correct in most of the mesh: an inside-out part is considered outside.
+ - The orientation must be correct in most of the mesh: an inside-out part is considered outside. A positive offset then makes a shell around that part, and a zero or negative one removes it. If the whole mesh is inside-out, the result of a zero or negative offset is empty.
+ - The surface that closes a hole is not moved by the offset, because there are no triangles in the hole to measure the distance to. If the holes are large, [heal the mesh first](\ref OffsetSignDetection_Shrink).
  - Mesh regions are not supported: pass a whole mesh, not a part of it.
 
 These fields of \ref MR::OffsetParameters are used only in this mode:
 
 | Field | Default | When to change |
 |---|---|---|
-| `closeHolesInHoleWindingNumber` | `true` | Set `false` to leave the holes of the input open in the result; it is also faster. Ignored in Smooth offset, where the result is always closed. |
-| `windingNumberThreshold` | `0.5` | Set `0` for almost flat open surfaces, such as a terrain: one side of the surface is then considered inside, and the result is open. |
+| `closeHolesInHoleWindingNumber` | `true` | Set `false` to leave the holes of the input open in the result; it is also faster. Ignored in Smooth offset, where the holes are always closed. |
+| `windingNumberThreshold` | `0.5` | Set `0` for almost flat open surfaces, such as a terrain: one side of the surface is then considered inside. The result is open in Standard and Sharpening offsets; in Smooth offset it gets an extra surface along the border of the processed voxels, which closes it except for possible small gaps. |
 | `windingNumberBeta` | `2` | Larger values are more precise and slower. The minimum is 1. |
 | `fwn` | not set | Set it to compute [on GPU](\ref OffsetSignDetection_Cuda). |
 
-## Shrinking Meshes with Self-Intersections {#OffsetSignDetection_Shrink}
+## Healing Before Offset: Self-Intersections and Large Holes {#OffsetSignDetection_Shrink}
 
-The modes above decide where the inside is, but the distance is still measured to **all** triangles, including those hidden inside the solid. They do not affect a positive offset, but with a negative one the result is cut around the hidden triangles, in any mode.
+The modes above decide where the inside is, but the distance is still measured to the triangles of the input mesh:
+ - In every mode except `OpenVDB` it is measured to **all** triangles, including those hidden inside the solid. They do not affect a positive offset, but with a negative one the result is cut around them. `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
+ - There are no triangles in a hole, so the surface that closes it stays in place both for positive and for negative offsets. For example, if a cube without the top face is offset by `HoleWindingRule`, the middle of the new top stays at the height of the hole.
 
-Remove the hidden triangles first by a zero offset, and then shrink the result:
+In both cases, remove the hidden triangles and close the holes by a zero offset first, and then offset the result:
 ```cpp
 MR::GeneralOffsetParameters params;
 params.voxelSize = voxelSize;
@@ -108,9 +116,9 @@ if ( !healed )
     return MR::unexpected( healed.error() );
 
 params.signDetectionMode = MR::SignDetectionMode::ProjectionNormal; // healed mesh is closed
-return MR::generalOffsetMesh( *healed, -distance, params );
+return MR::generalOffsetMesh( *healed, offset, params ); // negative offset to shrink
 ```
-For example, for two overlapping spheres of radius 1 shrunk by 0.2, the volume must be 3.90. This code gives 3.89, `OpenVDB` alone gives 3.58, and `HoleWindingRule` alone gives 2.32.
+For example, for two spheres of radius 1 with the distance 1 between the centers, shrunk by 0.2, the volume must be 3.89. With voxel size 0.03 this code gives 3.88, `OpenVDB` alone gives 3.59, and `HoleWindingRule` alone gives 2.31. With voxel size 0.0125 `OpenVDB` alone gives 3.73.
 
 ## Speed {#OffsetSignDetection_Speed}
 
@@ -140,6 +148,8 @@ params.signDetectionMode = MR::SignDetectionMode::HoleWindingRule;
 if ( auto device = MR::Cuda::getDeviceInfo(); device && device->fitForComputations() )
     params.fwn = std::make_shared<MR::Cuda::FastWindingNumber>( mesh );
 ```
+The object belongs to one mesh: it keeps a reference to the mesh and caches its data on first use. Create it for the same mesh that you offset, keep that mesh alive, and create a new object if the mesh changes. Otherwise the result is wrong, and no error is reported. In particular, after [healing](\ref OffsetSignDetection_Shrink) do not use the object of the original mesh for the healed one.
+
 See also the \ref ExampleCudaOffset "example in Python".
 
 ## Functions with Their Own Rules {#OffsetSignDetection_Special}

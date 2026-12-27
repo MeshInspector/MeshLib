@@ -160,7 +160,8 @@ TEST( MRMesh, volumeToMeshByParts )
     EXPECT_NEAR( expectedVolume, mesh.volume(), 0.001f );
 }
 
-// a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part
+// a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part;
+// the mesh must not depend on the split on parts and blocks
 TEST( MRMesh, MarchingCubesIsoParts )
 {
     constexpr float iso = 0.2f;
@@ -200,35 +201,61 @@ TEST( MRMesh, MarchingCubesIsoParts )
 
     // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
     const Vector3i dims{ 35, 30, 25 };
-    constexpr int partLayers = 9;
-    constexpr int layersPerBlock = 5; // the second and the third part start inside a block
-    AffineXf3f gridToMeshXf, isoGridToMeshXf;
-    const Vector3f origin( 1, 2, 3 );
-    MarchingCubesByParts mesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &gridToMeshXf }, layersPerBlock );
-    MarchingCubesByParts isoMesher( dims, { .origin = origin, .iso = iso, .outGridToMeshXf = &isoGridToMeshXf }, layersPerBlock );
-    while ( mesher.nextZ() + 1 < dims.z )
+    struct Result
     {
+        TriMesh mesh;
+        Vector<VoxelId, FaceId> voxelPerFace;
+        AffineXf3f gridToMeshXf;
+    };
+    const auto run = [&] ( int partLayers, int layersPerBlock, bool reduced )
+    {
+        Result res;
+        MarchingCubesByParts mesher( dims, {
+            .origin = Vector3f( 1, 2, 3 ),
+            .iso = iso,
+            .outVoxelPerFaceMap = &res.voxelPerFace,
+            .outGridToMeshXf = &res.gridToMeshXf
+        }, layersPerBlock );
         SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
         const VolumeIndexer indexer( part.dims );
         part.data.resize( indexer.size() );
-        for ( auto v = 0_vox; v < part.data.size(); ++v )
+        while ( mesher.nextZ() + 1 < dims.z )
         {
-            const auto p = Vector3f( indexer.toPos( v ) + Vector3i( 0, 0, mesher.nextZ() ) );
-            part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
+            for ( auto v = 0_vox; v < part.data.size(); ++v )
+            {
+                const auto p = Vector3f( indexer.toPos( v ) + Vector3i( 0, 0, mesher.nextZ() ) );
+                part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
+            }
+            const auto added = reduced ? mesher.addIsoPart( reduce( part ) ) : mesher.addPart( part );
+            EXPECT_TRUE( added.has_value() );
+            if ( !added )
+                return res;
         }
-        ASSERT_TRUE( mesher.addPart( part ).has_value() );
-        ASSERT_TRUE( isoMesher.addIsoPart( reduce( part ) ).has_value() );
-    }
+        auto mesh = mesher.finalize();
+        EXPECT_TRUE( mesh.has_value() );
+        if ( mesh )
+            res.mesh = std::move( *mesh );
+        return res;
+    };
 
-    const auto mesh = mesher.finalize();
-    const auto isoMesh = isoMesher.finalize();
-    ASSERT_TRUE( mesh.has_value() && isoMesh.has_value() );
-    EXPECT_EQ( gridToMeshXf, isoGridToMeshXf );
-    EXPECT_GT( mesh->tris.size(), 0 );
-    EXPECT_EQ( mesh->tris, isoMesh->tris );
-    ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
-    for ( auto v = 0_v; v < mesh->points.size(); ++v )
-        EXPECT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
+    const auto original = run( dims.z, dims.z, false ); // one part, one block
+    EXPECT_GT( original.mesh.tris.size(), 0 );
+    for ( int partLayers : { 2, 9, dims.z } )
+    {
+        for ( int layersPerBlock : { 0, 5 } ) // several parts in one block, and parts starting inside a block
+        {
+            for ( bool reduced : { false, true } )
+            {
+                const auto res = run( partLayers, layersPerBlock, reduced );
+                EXPECT_EQ( original.gridToMeshXf, res.gridToMeshXf );
+                EXPECT_EQ( original.mesh.tris, res.mesh.tris );
+                EXPECT_EQ( original.voxelPerFace, res.voxelPerFace );
+                ASSERT_EQ( original.mesh.points.size(), res.mesh.points.size() );
+                for ( auto v = 0_v; v < original.mesh.points.size(); ++v )
+                    EXPECT_NEAR( distance( original.mesh.points[v], res.mesh.points[v] ), 0.f, 1e-5f );
+            }
+        }
+    }
 }
 
 } //namespace MR

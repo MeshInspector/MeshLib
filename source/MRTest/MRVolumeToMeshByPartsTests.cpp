@@ -238,7 +238,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
         return res;
     };
 
-    const auto original = run( dims.z, 5, false );
+    const auto original = run( dims.z, dims.z, false ); // one part, one block
     EXPECT_GT( original.mesh.tris.size(), 0 );
     for ( int partLayers : { 2, 9, dims.z } )
     {

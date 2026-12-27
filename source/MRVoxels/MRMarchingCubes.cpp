@@ -386,6 +386,7 @@ private:
     // a layer without set bits is stored as an empty bit set
     Vector<BitSet> invalids_; ///< invalid voxels in each layer
     Vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
+    Vector<std::atomic<bool>> oneSideTriangulated_; ///< the cubes on one side of each layer are triangulated, so the layer is freed after the other side
 
     SeparationPointStorage sepStorage_;
 };
@@ -408,7 +409,7 @@ Expected<TriMesh> VolumeMesher::run( const V& volume, const MarchingCubesParams&
     } );
 }
 
-VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock ) : indexer_( dims ), params_( params )
+VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock ) : indexer_( dims ), params_( params ), oneSideTriangulated_( dims.z )
 {
     int threadCount = (int)tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism );
     if ( threadCount == 0 )
@@ -1015,15 +1016,13 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
                 }
             }
             // free memory containing unused data
-            if ( z > layerBegin || z == 0 ) // processed layer, not the first in the block (or the first in the first block)
+            for ( int layer : { z, z + 1 } )
             {
-                invalids_[z] = {};
-                lowerIso_[z] = {};
-            }
-            if ( z + 2 == layerCount ) // the very last layer after this one
-            {
-                invalids_[z + 1] = {};
-                lowerIso_[z + 1] = {};
+                if ( layer == 0 || layer + 1 == layerCount || oneSideTriangulated_[layer].exchange( true ) )
+                {
+                    invalids_[layer] = {};
+                    lowerIso_[layer] = {};
+                }
             }
 
             const auto numProcessedLayers = 1 + cacheLineStorage.numProcessedLayers.fetch_add( 1, std::memory_order_relaxed );
@@ -1033,13 +1032,6 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
                 return;
             }
         }
-    } );
-
-    // free the first layers of the blocks as well
-    ParallelFor( triangulatedZ_, endZ, [&] ( int z )
-    {
-        invalids_[z] = {};
-        lowerIso_[z] = {};
     } );
 
     triangulatedZ_ = endZ;
@@ -1061,10 +1053,6 @@ Expected<TriMesh> VolumeMesher::finalize()
 
     if ( !triangulateLayers_( nextZ_, subprogress( params_.cb, 0.5f, 0.85f ) ) )
         return unexpectedOperationCanceled();
-
-    // no longer needed, reduce peak memory consumption
-    invalids_ = {};
-    lowerIso_ = {};
 
     // create result triangulation
     TriMesh result;

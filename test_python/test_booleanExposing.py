@@ -36,7 +36,7 @@ def test_boolean_exposing():
         pos3,
     )
 
-    assert bResMesh.topology.getValidVerts().count() == 14
+    assert bResMesh.topology.getValidVerts().count() == 8
     assert bResMesh.topology.findHoleRepresentiveEdges().size() == 0
 
     brmmAA = bResMapper.map(meshA.topology.getValidVerts(), mrmesh.BooleanResMapObj.A)

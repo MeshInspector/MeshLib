@@ -161,7 +161,7 @@ TEST( MRMesh, volumeToMeshByParts )
 }
 
 // a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part;
-// triangulation of every part when it is added must not change the mesh
+// the mesh must not depend on the split on parts and blocks
 TEST( MRMesh, MarchingCubesIsoParts )
 {
     constexpr float iso = 0.2f;
@@ -201,22 +201,20 @@ TEST( MRMesh, MarchingCubesIsoParts )
 
     // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
     const Vector3i dims{ 35, 30, 25 };
-    constexpr int layersPerBlock = 5;
     struct Result
     {
         TriMesh mesh;
         Vector<VoxelId, FaceId> voxelPerFace;
         AffineXf3f gridToMeshXf;
     };
-    const auto run = [&] ( int partLayers, bool reduced, bool triangulateParts )
+    const auto run = [&] ( int partLayers, int layersPerBlock, bool reduced )
     {
         Result res;
         MarchingCubesByParts mesher( dims, {
             .origin = Vector3f( 1, 2, 3 ),
             .iso = iso,
             .outVoxelPerFaceMap = &res.voxelPerFace,
-            .outGridToMeshXf = &res.gridToMeshXf,
-            .triangulateParts = triangulateParts
+            .outGridToMeshXf = &res.gridToMeshXf
         }, layersPerBlock );
         SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
         const VolumeIndexer indexer( part.dims );
@@ -240,25 +238,22 @@ TEST( MRMesh, MarchingCubesIsoParts )
         return res;
     };
 
-    for ( int partLayers : { 2, 9 } ) // several parts in one block, and parts starting inside a block
+    const auto original = run( dims.z, 5, false );
+    EXPECT_GT( original.mesh.tris.size(), 0 );
+    for ( int partLayers : { 2, 9, dims.z } )
     {
-        const auto original = run( partLayers, false, false );
-        EXPECT_GT( original.mesh.tris.size(), 0 );
-        for ( bool reduced : { false, true } )
+        for ( int layersPerBlock : { 0, 5 } ) // several parts in one block, and parts starting inside a block
         {
-            const auto finalized = run( partLayers, reduced, false );
-            EXPECT_EQ( original.gridToMeshXf, finalized.gridToMeshXf );
-            EXPECT_EQ( original.mesh.tris, finalized.mesh.tris );
-            EXPECT_EQ( original.voxelPerFace, finalized.voxelPerFace );
-            ASSERT_EQ( original.mesh.points.size(), finalized.mesh.points.size() );
-            for ( auto v = 0_v; v < original.mesh.points.size(); ++v )
-                EXPECT_NEAR( distance( original.mesh.points[v], finalized.mesh.points[v] ), 0.f, 1e-5f );
-
-            const auto byParts = run( partLayers, reduced, true );
-            EXPECT_EQ( finalized.gridToMeshXf, byParts.gridToMeshXf );
-            EXPECT_EQ( finalized.mesh.tris, byParts.mesh.tris );
-            EXPECT_EQ( finalized.mesh.points, byParts.mesh.points );
-            EXPECT_EQ( finalized.voxelPerFace, byParts.voxelPerFace );
+            for ( bool reduced : { false, true } )
+            {
+                const auto res = run( partLayers, layersPerBlock, reduced );
+                EXPECT_EQ( original.gridToMeshXf, res.gridToMeshXf );
+                EXPECT_EQ( original.mesh.tris, res.mesh.tris );
+                EXPECT_EQ( original.voxelPerFace, res.voxelPerFace );
+                ASSERT_EQ( original.mesh.points.size(), res.mesh.points.size() );
+                for ( auto v = 0_v; v < original.mesh.points.size(); ++v )
+                    EXPECT_NEAR( distance( original.mesh.points[v], res.mesh.points[v] ), 0.f, 1e-5f );
+            }
         }
     }
 }

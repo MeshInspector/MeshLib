@@ -555,7 +555,7 @@ Expected<void> VolumeMesher::addPart( const V& part )
     if ( currentSubprogress && !keepGoing )
         return unexpectedOperationCanceled();
 
-    if ( params_.triangulateParts && !lastPart )
+    if ( !lastPart )
     {
         sepStorage_.makeUniqueVids();
         if ( !triangulateLayers_( lastLayer, subprogress( currentSubprogress, 1.0f, 1.0f ) ) )
@@ -1035,6 +1035,13 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
         }
     } );
 
+    // free the first layers of the blocks as well
+    ParallelFor( triangulatedZ_, endZ, [&] ( int z )
+    {
+        invalids_[z] = {};
+        lowerIso_[z] = {};
+    } );
+
     triangulatedZ_ = endZ;
     return keepGoing;
 }
@@ -1172,7 +1179,8 @@ struct MarchingCubesByParts::Impl
 };
 
 MarchingCubesByParts::MarchingCubesByParts( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock )
-    : impl_( new Impl{ VolumeMesher( dims, params, layersPerBlock ) } )
+    // a part has few layers, so the smallest blocks are necessary to load all threads evenly
+    : impl_( new Impl{ VolumeMesher( dims, params, layersPerBlock > 0 ? layersPerBlock : 1 ) } )
 {
 }
 

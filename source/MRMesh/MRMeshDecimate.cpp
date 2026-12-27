@@ -601,21 +601,27 @@ void MeshDecimator::updateWaiting_()
     Timer t( "partition" );
     constexpr size_t B = BitSet::bits_per_block;
     assert( ( outdated_ & validInQueue_ ).count() == numOutdated_ ); // every outdated edge is in waiting_
-    // the ids of all outdated edges are in [lo, hi]
-    const auto lo = outdated_.find_first();
-    assert( lo );
-    const auto hi = outdated_.find_last();
-    // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
-    BitSet ops( 2 * size_t( hi - lo + 1 ), false );
-    // the number of outdated elements dropped from the queue, counted only for the assert below
-    [[maybe_unused]] std::atomic<size_t> numDropped{ 0 };
-
-    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements in ops
-    size_t keep = 0;
     // the tests of validInQueue_ and outdated_ are at random places; in a large queue they pay off in parallel,
     // but in a small one (e.g. of a part, when parts are decimated in parallel) the overhead dominates
     constexpr size_t cMinParallelSize = 1 << 22;
-    if ( vec.size() >= cMinParallelSize )
+    const bool parallel = vec.size() >= cMinParallelSize;
+    // a small part of a large mesh has fewer outdated edges than the blocks in outdated_, then do not visit all the blocks
+    const bool few = !parallel && outdated_.size() / B > numOutdated_;
+    // the ids of all outdated edges are in [lo, hi]
+    UndirectedEdgeId lo, hi;
+    // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
+    BitSet ops;
+    if ( !few )
+    {
+        lo = outdated_.find_first();
+        hi = outdated_.find_last();
+        ops.resize( 2 * size_t( hi - lo + 1 ) );
+    }
+    Vector<QueueElement> outs; // outdated elements, only if few
+
+    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements
+    size_t keep = 0;
+    if ( parallel )
     {
         BitSet kept( vec.size(), false );
         BitSetParallelForAll( kept, [&]( size_t i )
@@ -629,7 +635,6 @@ void MeshDecimator::updateWaiting_()
                 kept.set( i );
                 return;
             }
-            assert( ++numDropped );
             if ( const auto bits = (unsigned)qe.edgeOp() )
                 (void)ops.atomicTestSetBits( 2 * size_t( ue - lo ), bits );
         } );
@@ -637,6 +642,8 @@ void MeshDecimator::updateWaiting_()
     }
     else
     {
+        if ( few )
+            outs.reserve( numOutdated_ );
         for ( size_t i = 0; i < vec.size(); ++i )
         {
             const auto qe = vec[i];
@@ -648,15 +655,42 @@ void MeshDecimator::updateWaiting_()
                 vec[keep++] = qe;
                 continue;
             }
-            assert( ++numDropped );
-            ops.setBits( 2 * size_t( ue - lo ), (unsigned)qe.edgeOp() );
+            if ( !few )
+            {
+                ops.setBits( 2 * size_t( ue - lo ), (unsigned)qe.edgeOp() );
+                continue;
+            }
+            if ( outs.empty() )
+                lo = hi = ue;
+            lo = std::min( lo, ue );
+            hi = std::max( hi, ue );
+            outs.push_back( QueueElement( 0.0f, ue, qe.edgeOp() ) );
         }
+    }
+
+    // if [lo, hi] is also too wide (it can be almost the whole not packed mesh), then sorting is faster than visiting its blocks
+    const bool sort = few && size_t( hi - lo ) / B > outs.size();
+    if ( few && !sort )
+    {
+        ops.resize( 2 * size_t( hi - lo + 1 ) );
+        for ( const auto & qe : outs )
+            ops.setBits( 2 * size_t( qe.uedgeId() - lo ), (unsigned)qe.edgeOp() );
     }
 
     t.restart( "collect" );
     // put outdated edges after the kept ones in the order of their ids: neighboring edges are close in memory, unlike in waiting_;
     // each valid edge has exactly one element in the queue, so they take exactly the place of the dropped outdated elements
     size_t end = keep;
+    if ( sort )
+    {
+        std::sort( outs.begin(), outs.end() );
+        for ( const auto & qe : outs )
+        {
+            vec[end++] = qe;
+            outdated_.reset( qe.uedgeId() );
+        }
+    }
+    else
     {
         const auto & outBlocks = outdated_.bits();
         const auto & validBlocks = validInQueue_.bits();
@@ -672,8 +706,9 @@ void MeshDecimator::updateWaiting_()
                 vec[end++] = QueueElement( 0.0f, ue, op );
             }
         }
+        outdated_.reset( lo, size_t( hi - lo + 1 ) );
     }
-    assert( end - keep == numDropped );
+    assert( end - keep == numOutdated_ );
 
     t.restart( "compute" );
     BitSet del( end - keep, false );
@@ -702,7 +737,6 @@ void MeshDecimator::updateWaiting_()
         else
             del.set( i );
     } );
-    outdated_.reset( lo, size_t( hi - lo + 1 ) );
     numOutdated_ = 0;
 
     t.restart( "remove deleted" );

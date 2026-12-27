@@ -102,11 +102,12 @@ TEST( MRMesh, MeshDecimateLargeQueue )
     EXPECT_EQ( numMoved, 0 );
 }
 
-// the threads collect the initial elements in arbitrary order, and the result must not depend on it
+// the threads collect the initial elements in arbitrary order, and the result must not depend on it;
+// at least 2^22 elements wait for the queue, as in the test above
 TEST( MRMesh, MeshDecimateLargeQueueThreads )
 {
-    const auto sphere = makeSphere( { .numMeshVertices = 1000000 } );
-    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedVertices = 500000 };
+    const auto sphere = makeSphere( { .numMeshVertices = 2000000 } );
+    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedVertices = 600000 };
     auto mesh1 = sphere;
     tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
     auto mesh = sphere;
@@ -118,23 +119,26 @@ TEST( MRMesh, MeshDecimateLargeQueueThreads )
 // each part has more elements than its queue takes at once
 TEST( MRMesh, MeshDecimatePartsRefillQueue )
 {
-    const auto torus = makeTorus( 1, 0.3f, 256, 256 );
-    for ( int parts : { 1, 5 } )
+    const auto torus = makeTorus( 1, 0.3f, 192, 192 );
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
     {
-        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 100000, .subdivideParts = parts };
-        auto mesh1 = torus;
-        DecimateResult res1;
-        tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
-        auto mesh = torus;
-        const auto res = decimateMesh( mesh, settings );
+        for ( int parts : { 1, 5 } )
+        {
+            const DecimateSettings settings{ .strategy = strategy, .maxError = 1000000, .maxDeletedFaces = 56000, .subdivideParts = parts };
+            auto mesh1 = torus;
+            DecimateResult res1;
+            tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
+            auto mesh = torus;
+            const auto res = decimateMesh( mesh, settings );
 
-        EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
-        EXPECT_TRUE( mesh.topology.checkValidity() );
-        // the result does not depend on the number of threads
-        EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
-        EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
-        EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
-        EXPECT_TRUE( mesh == mesh1 );
+            EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
+            EXPECT_TRUE( mesh.topology.checkValidity() );
+            // the result does not depend on the number of threads
+            EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
+            EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
+            EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
+            EXPECT_TRUE( mesh == mesh1 );
+        }
     }
 }
 

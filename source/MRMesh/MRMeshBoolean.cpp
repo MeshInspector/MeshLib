@@ -891,9 +891,10 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
     result.meshBVerts.resize( meshB.topology.lastValidVert() + 1 );
 
     const auto converters = getVectorConverters( meshA, meshB, rigidB2A );
-    const auto intersections = findCollidingEdgeTrisPrecise( meshA, meshB, converters.toInt, rigidB2A );
+    ContinuousContours intersections( 1 );
+    intersections[0] = findCollidingEdgeTrisPrecise( meshA, meshB, converters.toInt, rigidB2A );
     Contours3f points;
-    getOneMeshIntersectionContours( meshA, meshB, { intersections }, nullptr, nullptr, converters, rigidB2A, &points );
+    getOneMeshIntersectionContours( meshA, meshB, intersections, nullptr, nullptr, converters, rigidB2A, &points );
     result.intersectionPoints = std::move( points.front() );
 
     FaceBitSet collFacesA, collFacesB;
@@ -904,7 +905,7 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
     orgVertsB.resize( meshB.topology.lastValidVert() + 1 );
     destVertsA.resize( meshA.topology.lastValidVert() + 1 );
     destVertsB.resize( meshB.topology.lastValidVert() + 1 );
-    for ( const auto& et : intersections )
+    for ( const auto& et : intersections[0] )
     {
         if ( et.isEdgeATriB() )
         {

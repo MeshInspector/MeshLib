@@ -46,6 +46,11 @@ struct RebuildMeshSettings
     /// and in other modes the windings are computed on CPU, for whole blocks of voxels where possible
     std::shared_ptr<IFastWindingNumber> fwn;
 
+    /// if set and \ref fwn is not, then this function makes the implementation of IFastWindingNumber for the mesh actually converted in voxels,
+    /// which is the subdivided copy of the input mesh if \ref preSubdivide is on; it is called only if the windings are required.
+    /// Prefer it to \ref fwn, which was constructed for the input mesh and therefore gets no benefit from \ref preSubdivide
+    std::function<std::shared_ptr<IFastWindingNumber>( const Mesh& )> fwnFactory;
+
     /// the number of iterations to minimize summed deviation of triangle-triangle angles from plane;
     /// this mode highlights sharp edges;
     /// if decimation is on, this mode is performed before and after decimation and further reduces the number of triangles

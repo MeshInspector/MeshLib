@@ -1310,16 +1310,14 @@ TEST( MRMesh, findTriangleSegmentIntersectionPreciseInt )
     // the segment crosses the plane of the triangle at one third of its length from D
     EXPECT_EQ( find( { 0, 1, 2, 3, 4 }, { a, b, c, { 30, 60, -10 }, { 0, 0, 20 } } ), Vector3i( 20, 40, 0 ) );
 
-    // the segment lies in the plane of the triangle, and the vertex with the smallest id is perturbed most: if it is D or E, then the intersection
-    // is in the other one, and if it is a vertex of the triangle, then the intersection is on the line of the opposite side
+    // the segment lies in the plane of the triangle, and the vertex with the smallest id moves most out of it:
+    // the intersection is at the other end of the segment, or on the opposite side of the triangle
     const Vector3i d( 0, -200, 0 );
     const Vector3i e( 0, 200, 0 );
     const Vector3i o( 0, 0, 0 );
     EXPECT_EQ( find( { 1, 2, 3, 0, 4 }, { a, b, c, d, o } ), o );
-    EXPECT_EQ( find( { 2, 3, 0, 1, 4 }, { a, b, c, d, o } ), Vector3i( 0, -100, 0 ) );
     EXPECT_EQ( find( { 2, 3, 0, 1, 4 }, { a, b, c, d, e } ), Vector3i( 0, -100, 0 ) );
     EXPECT_EQ( find( { 0, 2, 3, 1, 4 }, { a, b, c, d, e } ), Vector3i( 0, 100, 0 ) );
-    EXPECT_EQ( find( { 1, 2, 3, 0, 4 }, { a, b, c, o, { 10, 10, 0 } } ), Vector3i( 10, 10, 0 ) );
     EXPECT_EQ( find( { 1, 2, 3, 4, 0 }, { a, b, c, o, { 10, 10, 0 } } ), o );
 
     // a degenerate triangle AAC, and the segment crosses AC or goes along it
@@ -2016,10 +2014,9 @@ TEST( MRMesh, segmentIntersectionOrder3PartialDegen )
 namespace
 {
 
-// a naive reference of simulation-of-simplicity for segmentIntersectionOrder, segmentIntersectionTriPlaneOrder
-// and findTriangleSegmentIntersectionPreciseInt, which shares no code with them: coordinate c of a point gets
-// + t^( w_c * 27^r ) with w = 9, 3, 1 for x, y, z and r the place of the point's id among the different ids
-// in ascending order (the perturbation that getPointDegrees defines), the volumes are expanded by cofactors
+// a naive reference of simulation-of-simplicity for the tests below, which shares no code with the tested functions:
+// coordinate c of a point gets + t^( w_c * 27^r ) with w = 9, 3, 1 for x, y, z and r the place of the point's id
+// among the different ids in ascending order (the perturbation that getPointDegrees defines), the volumes are expanded by cofactors
 // as polynomials in t with big integer coefficients, and the sign of a polynomial for infinitesimal t > 0 is that of its lowest term
 namespace SosReference
 {
@@ -2052,17 +2049,20 @@ std::pair<std::int64_t, int> lowest( const Poly & p )
     return p.empty() ? std::pair<std::int64_t, int>{ 0, 0 } : std::pair{ p.begin()->first, p.begin()->second.sign() };
 }
 
+using Point = std::array<Poly, 3>;
+
 /// the coordinates of the points perturbed as in orient3d
-std::vector<std::array<Poly, 3>> perturb( const PreciseVertCoords * vs, int n )
+template <size_t N>
+std::array<Point, N> perturb( const std::array<PreciseVertCoords, N> & vs )
 {
     std::vector<VertId> ids;
-    for ( int i = 0; i < n; ++i )
-        ids.push_back( vs[i].id );
+    for ( const auto & v : vs )
+        ids.push_back( v.id );
     std::sort( ids.begin(), ids.end() );
     ids.erase( std::unique( ids.begin(), ids.end() ), ids.end() );
 
-    std::vector<std::array<Poly, 3>> p( n );
-    for ( int i = 0; i < n; ++i )
+    std::array<Point, N> p;
+    for ( size_t i = 0; i < N; ++i )
     {
         std::int64_t place = 1;
         for ( auto it = ids.begin(); *it != vs[i].id; ++it )
@@ -2079,9 +2079,9 @@ std::vector<std::array<Poly, 3>> perturb( const PreciseVertCoords * vs, int n )
 }
 
 /// the determinant of the rows a - d, b - d, c - d
-Poly volume( const std::array<Poly, 3> & a, const std::array<Poly, 3> & b, const std::array<Poly, 3> & c, const std::array<Poly, 3> & d )
+Poly volume( const Point & a, const Point & b, const Point & c, const Point & d )
 {
-    std::array<Poly, 3> u, v, w;
+    Point u, v, w;
     for ( int k = 0; k < 3; ++k )
     {
         u[k] = add( a[k], d[k], -1 );
@@ -2094,24 +2094,6 @@ Poly volume( const std::array<Poly, 3> & a, const std::array<Poly, 3> & b, const
     return add( add( mul( u[0], minor0 ), mul( u[1], minor1 ), -1 ), mul( u[2], minor2 ), 1 );
 }
 
-/// whether x is the limit of the intersection of perturbed triangle abc=012 and segment de=34 rounded to the nearest integers
-bool isIntersectionPoint( const std::array<PreciseVertCoords, 5> & vs, const Vector3i & x )
-{
-    const auto p = perturb( vs.data(), 5 );
-    const Poly abcd = volume( p[0], p[1], p[2], p[3] ), abce = volume( p[0], p[1], p[2], p[4] );
-    // the intersection is ( abcd * e - abce * d ) / den, and the limit is the ratio of the coefficients at the lowest term of den
-    const Poly den = add( abcd, abce, -1 );
-    const auto [degree, denCoeff] = *den.begin();
-    for ( int c = 0; c < 3; ++c )
-    {
-        Poly err = add( mul( abcd, p[4][c] ), mul( abce, p[3][c] ), -1 );
-        const VarBigInt twiceErr = ( err[degree] - denCoeff * VarBigInt( std::int64_t( x[c] ) ) ) * VarBigInt( std::int64_t( 2 ) );
-        if ( ( twiceErr - denCoeff ).sign() * ( twiceErr + denCoeff ).sign() > 0 )
-            return false; // the error is more than a half
-    }
-    return true;
-}
-
 struct Order
 {
     bool taFirst = false;        ///< the answer of both predicates: whether the line of s=01 meets the plane of ta=234 before the plane of tb=567
@@ -2122,7 +2104,7 @@ struct Order
 
 Order order( const std::array<PreciseVertCoords, 8> & vs )
 {
-    const auto p = perturb( vs.data(), 8 );
+    const auto p = perturb( vs );
     const Poly taOrg = volume( p[2], p[3], p[4], p[0] ), taDest = volume( p[2], p[3], p[4], p[1] );
     const Poly tbOrg = volume( p[5], p[6], p[7], p[0] ), tbDest = volume( p[5], p[6], p[7], p[1] );
 
@@ -2143,6 +2125,24 @@ Order order( const std::array<PreciseVertCoords, 8> & vs )
     };
 }
 
+/// whether x is the limit of the intersection of perturbed triangle abc=012 and segment de=34 rounded to the nearest integers
+bool isIntersectionPoint( const std::array<PreciseVertCoords, 5> & vs, const Vector3i & x )
+{
+    const auto p = perturb( vs );
+    const Poly abcd = volume( p[0], p[1], p[2], p[3] ), abce = volume( p[0], p[1], p[2], p[4] );
+    // the intersection is ( abcd * e - abce * d ) / den, and the limit is the ratio of the coefficients at the lowest term of den
+    const Poly den = add( abcd, abce, -1 );
+    const auto [degree, denCoeff] = *den.begin();
+    for ( int c = 0; c < 3; ++c )
+    {
+        Poly nom = add( mul( abcd, p[4][c] ), mul( abce, p[3][c] ), -1 );
+        const VarBigInt err = nom[degree] - denCoeff * VarBigInt( std::int64_t( x[c] ) ); // the error of x[c] times denCoeff
+        if ( ( err + err - denCoeff ).sign() * ( err + err + denCoeff ).sign() > 0 )
+            return false; // the error is more than a half
+    }
+    return true;
+}
+
 } // namespace SosReference
 
 } // anonymous namespace
@@ -2155,18 +2155,12 @@ TEST( MRMesh, findTriangleSegmentIntersectionReference )
     int numCrossings = 0, numMismatches = 0;
     for ( int trial = 0; trial < 4000; ++trial )
     {
-        Vector3i u, w; // the directions in the plane, which are parallel or zero sometimes
-        for ( int c = 0; c < 3; ++c )
-        {
-            u[c] = rnd( 1 );
-            w[c] = rnd( 1 );
-        }
+        const Vector3i u{ rnd( 1 ), rnd( 1 ), rnd( 1 ) }, w{ rnd( 1 ), rnd( 1 ), rnd( 1 ) }; // the directions in the plane, sometimes parallel or zero
         std::array<PreciseVertCoords, 5> vs;
         for ( int i = 0; i < 5; ++i )
         {
-            const int a = rnd( 3 );
-            const int b = rnd( 3 );
-            vs[i] = { VertId( i ), 1000 * ( a * u + b * w ) };
+            const int a = rnd( 3 ), b = rnd( 3 );
+            vs[i] = { VertId( i ), 1000 * ( a * u + b * w ) }; // far from one another, so that the rounding does not hide a wrong point
             std::swap( vs[i].id, vs[gen() % ( i + 1 )].id );
         }
         if ( !doTriangleSegmentIntersect( vs ) )

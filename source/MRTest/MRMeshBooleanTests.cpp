@@ -1133,7 +1133,7 @@ TEST( MRMesh, SelfIntersectionContourPoints )
     for ( const AffineXf3f * rigidB2A : { (const AffineXf3f *)nullptr, &xf } )
     {
         const auto contours = findContours( rigidB2A );
-        auto toA = [&]( const Vector3f & p ) { return rigidB2A ? ( *rigidB2A )( p ) : p; };
+        auto preciseVert = [&]( VertId v ) { return PreciseVertCoords{ v, conv.toInt( mesh.points[v].transformed( rigidB2A ) ) }; };
         const auto res = getOneMeshSelfIntersectionContours( mesh, contours, conv, rigidB2A );
         ASSERT_EQ( res.size(), contours.size() );
         int numOnLine = 0;
@@ -1150,8 +1150,8 @@ TEST( MRMesh, SelfIntersectionContourPoints )
                 const auto ve = mesh.topology.dest( x.edge );
                 const auto a = mesh.points[vs[0]], b = mesh.points[vs[1]], c = mesh.points[vs[2]], d = mesh.points[vd], e = mesh.points[ve];
                 numOnLine += cross( b - a, c - a ) == Vector3f() && cross( a - d, e - d ) == Vector3f() && cross( b - d, e - d ) == Vector3f();
-                const auto p = conv.toFloat( findTriangleSegmentIntersectionPreciseInt( { { { vs[0], conv.toInt( toA( a ) ) },
-                    { vs[1], conv.toInt( toA( b ) ) }, { vs[2], conv.toInt( toA( c ) ) }, { vd, conv.toInt( toA( d ) ) }, { ve, conv.toInt( toA( e ) ) } } } ) );
+                const auto p = conv.toFloat( findTriangleSegmentIntersectionPreciseInt(
+                    { preciseVert( vs[0] ), preciseVert( vs[1] ), preciseVert( vs[2] ), preciseVert( vd ), preciseVert( ve ) } ) );
                 EXPECT_EQ( y.coordinate, rigidB2A ? rigidB2A->inverse()( p ) : p );
                 const bool onEdge = x.isEdgeATriB() == !rigidB2A;
                 EXPECT_EQ( y.edge(), onEdge ? x.edge : EdgeId{} );
@@ -1162,12 +1162,9 @@ TEST( MRMesh, SelfIntersectionContourPoints )
     }
     // the same points if the mesh is given as two meshes
     const auto contours = findContours( nullptr );
-    OneMeshContours twoMeshes;
-    getOneMeshIntersectionContours( mesh, mesh, contours, &twoMeshes, nullptr, conv );
-    const auto oneMesh = getOneMeshSelfIntersectionContours( mesh, contours, conv );
-    ASSERT_EQ( twoMeshes.intersections.size(), oneMesh.intersections.size() );
-    for ( size_t i = 0; i < oneMesh.intersections.size(); ++i )
-        EXPECT_EQ( twoMeshes.intersections[i].coordinate, oneMesh.intersections[i].coordinate );
+    Contours3f twoMeshes;
+    getOneMeshIntersectionContours( mesh, mesh, contours, nullptr, nullptr, conv, nullptr, &twoMeshes );
+    EXPECT_EQ( twoMeshes, extractMeshContours( getOneMeshSelfIntersectionContours( mesh, contours, conv ) ) );
 #ifdef NDEBUG
     // no contours are returned if any of them has no pair of the same length; Debug asserts there
     auto unpaired = contours;

@@ -170,12 +170,11 @@ struct CoordinateConverters
 /// the middle of the common part for collinear overlapping segments, and A itself for AB of zero length
 [[nodiscard]] MRMESH_API std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const Vector3i& bi, const Vector3i& ci, const Vector3i& di );
 
-/// finds the intersection point of triangle ABC (vertices 0,1,2) and segment DE (vertices 3,4), for which doTriangleSegmentIntersect returns true;
-/// if DE lies in the plane of the triangle, then it is the point chosen by the simulation-of-simplicity of the predicates, which depends on the ids
+/// finds the point where segment DE (vertices 3,4) crosses triangle ABC (vertices 0,1,2), rounded to integer coordinates;
+/// doTriangleSegmentIntersect( vs ) must be true: if DE lies in the plane of the triangle, the same ids decide here where on DE the point is
 [[nodiscard]] MRMESH_API Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVertCoords, 5> & vs );
 
-/// the same for float points of a triangle and a segment from different meshes, where the result does not depend on the ids;
-/// if they are from one mesh, use the function above, since here the result can be out of the triangle if DE lies in its plane
+/// the same for float points of a triangle and a segment from two different meshes; for one mesh use the function above, which takes the ids
 [[nodiscard]] MRMESH_API Vector3f findTriangleSegmentIntersectionPrecise( 
     const Vector3f& a, const Vector3f& b, const Vector3f& c,
     const Vector3f& d, const Vector3f& e, 

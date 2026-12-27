@@ -79,7 +79,7 @@ TEST( MRMesh, MeshDecimateParallel )
     }
 }
 
-// the queue is updated in parallel if it has at least 2^22 elements: here it has more of them at the first update;
+// the elements waiting for the queue are updated in parallel if there are at least 2^22 of them, as here in the first updates;
 // without optimizeVertexPos all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
 // reveals an operation lost in the update; too slow for Debug
 #ifdef NDEBUG
@@ -101,29 +101,70 @@ TEST( MRMesh, MeshDecimateLargeQueue )
             ++numMoved;
     EXPECT_EQ( numMoved, 0 );
 }
+
+// the threads collect the initial elements in arbitrary order, and the result must not depend on it;
+// at least 2^22 elements wait for the queue, as in the test above
+#if !defined( __EMSCRIPTEN__ ) || defined( __EMSCRIPTEN_PTHREADS__ ) // one thread and not enough memory (2 GB) otherwise
+TEST( MRMesh, MeshDecimateLargeQueueThreads )
+{
+    const auto sphere = makeSphere( { .numMeshVertices = 2000000 } );
+    const DecimateSettings settings{ .maxError = 1000000, .maxDeletedVertices = 600000 };
+    auto mesh1 = sphere;
+    tbb::task_arena( 1 ).execute( [&] { decimateMesh( mesh1, settings ); } );
+    auto mesh = sphere;
+    decimateMesh( mesh, settings );
+    EXPECT_TRUE( mesh == mesh1 );
+}
+#endif
 #endif
 
-// each part is large enough to update its queue, when many elements there are outdated
-TEST( MRMesh, MeshDecimatePartsUpdateQueue )
+// each part has more elements than its queue takes at once
+TEST( MRMesh, MeshDecimatePartsRefillQueue )
 {
-    const auto torus = makeTorus( 1, 0.3f, 256, 128 );
-    for ( int parts : { 5, 16 } )
+    const auto torus = makeTorus( 1, 0.3f, 192, 192 );
+    for ( auto strategy : { DecimateStrategy::MinimizeError, DecimateStrategy::ShortestEdgeFirst } )
     {
-        const DecimateSettings settings{ .maxError = 1000000, .maxDeletedFaces = 50000, .subdivideParts = parts };
-        auto mesh1 = torus;
-        DecimateResult res1;
-        tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
-        auto mesh = torus;
-        const auto res = decimateMesh( mesh, settings );
+        for ( int parts : { 1, 5 } )
+        {
+            const DecimateSettings settings{ .strategy = strategy, .maxError = 1000000, .maxDeletedFaces = 56000, .subdivideParts = parts };
+            auto mesh1 = torus;
+            DecimateResult res1;
+            tbb::task_arena( 1 ).execute( [&] { res1 = decimateMesh( mesh1, settings ); } );
+            auto mesh = torus;
+            const auto res = decimateMesh( mesh, settings );
 
-        EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
-        EXPECT_TRUE( mesh.topology.checkValidity() );
-        // the result does not depend on the number of threads
-        EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
-        EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
-        EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
-        EXPECT_TRUE( mesh == mesh1 );
+            EXPECT_GE( res.facesDeleted, settings.maxDeletedFaces );
+            EXPECT_TRUE( mesh.topology.checkValidity() );
+            // the result does not depend on the number of threads
+            EXPECT_EQ( res.vertsDeleted, res1.vertsDeleted );
+            EXPECT_EQ( res.facesDeleted, res1.facesDeleted );
+            EXPECT_EQ( res.errorIntroduced, res1.errorIntroduced );
+            EXPECT_TRUE( mesh == mesh1 );
+        }
     }
+}
+
+// with many lone edges, the outdated edges are few compared with the blocks in the bit sets of all edges when the queue is refilled,
+// and with the lone edges in the middle they are also far from each other; the lone edges must not change the result
+TEST( MRMesh, MeshDecimateManyLoneEdges )
+{
+    const auto torus = makeTorus( 1, 0.3f, 96, 32 );
+    auto run = [&]( int numLoneInMiddle, int numLoneAtEnd )
+    {
+        auto mesh = torus;
+        (void)mesh.topology.makeEdges( numLoneInMiddle );
+        mesh.addMesh( torus );
+        (void)mesh.topology.makeEdges( numLoneAtEnd );
+        const auto points = mesh.points;
+        const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedFaces = 8000 } );
+        EXPECT_GE( res.facesDeleted, 8000 );
+        // a moved vertex reveals an operation lost in the refill
+        EXPECT_TRUE( mesh.points == points );
+        return mesh.topology.getTriangulation();
+    };
+    const auto tris = run( 0, 0 );
+    EXPECT_TRUE( run( 0, 1000000 ) == tris );
+    EXPECT_TRUE( run( 1000000, 0 ) == tris );
 }
 
 // several parts change the bits of their edges in the same blocks of notFlippable and edgesToCollapse

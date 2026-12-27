@@ -24,6 +24,7 @@
 #include "MRAABBTree.h"
 #include "MRPrefetch.h"
 #include "MRBitCast.h"
+#include "MRSelectByKey.hpp"
 
 #include <atomic>
 #include <bit>
@@ -70,27 +71,17 @@ static_assert( sizeof( QueueElement ) == 8 );
 
 } // anonymous namespace
 
-/// MeshDecimator updates its queue when the percentage of outdated elements there exceeds this value
-constexpr int cMinOutdatedPercent = 20;
-
-/// the largest value of that percentage in deep nodes of the partition tree; above it the updates almost stop,
-/// since the share of outdated elements rarely grows to 50%
-constexpr int cMinOutdatedPercentLimit = 45;
-
-/// the same percentage for a node at given level of the partition tree (0 for the root);
-/// outdated elements are recomputed in parallel, and the more nodes are decimated simultaneously,
-/// the fewer threads are free for that, so deeper nodes update their queues less often
-static int minOutdatedPercentAtLevel( int level )
-{
-    return std::clamp( 10 + 5 * level, cMinOutdatedPercent, cMinOutdatedPercentLimit );
-}
+/// MeshDecimator keeps in its queue only the elements with the smallest costs: 1/cQueueShare of all, but at least cMinQueueSize;
+/// a larger minimum is slower on small meshes, where the whole queue is never updated
+constexpr size_t cQueueShare = 16;
+constexpr size_t cMinQueueSize = 4096;
 
 class MeshDecimator
 {
 public:
     /// if initialEdges is given, then only these edges are put in the queue initially, and other region edges only after nearby changes;
     /// parallelPart means that other threads can change the mesh around the vertices from settings.bdVerts at the same time
-    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent, bool parallelPart = false );
+    MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool parallelPart = false );
     DecimateResult run();
 
 private:
@@ -110,12 +101,16 @@ private:
     VertBitSet myBdVerts_;
     const VertBitSet * pBdVerts_ = nullptr;
     const UndirectedEdgeBitSet * initialEdges_ = nullptr;
-    const int minOutdatedPercent_ = cMinOutdatedPercent; // see cMinOutdatedPercent
     const bool parallelPart_ = false;
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel_;
 
+    /// the elements with key >= minQueueKey_; small, so it is fast, and its elements are not recomputed before they reach the top
     CacheLinePriorityQueue<QueueElement> queue_;
-    UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in queue_ and not lone
+    /// not ordered elements with key < minQueueKey_, they are updated and the best of them move in queue_ only when it becomes empty
+    Vector<QueueElement> waiting_;
+    std::uint64_t minQueueKey_ = 0;
+    // below, "in the queue" means in queue_ or in waiting_
+    UndirectedEdgeBitSet validInQueue_; // bit set if the edge is both present in the queue and not lone
     UndirectedEdgeBitSet outdated_; // true if edge's error in the queue may be outdated (too optimistic) due to nearby collapse
     size_t numOutdated_ = 0; // total number of not lone outdated edges in the queue
     size_t maxRemainingFlips_ = 0; // the number of flip-edge operations that can be performed before stop adding them in the queue
@@ -127,7 +122,14 @@ private:
     bool initialize_();
     void initializeQueue_();
     Vector<QueueElement> makeQueueElements_();
-    void updateQueue_();
+    /// moves the elements with the smallest costs from waiting_ in empty queue_
+    void fillQueue_();
+    /// removes the elements of deleted edges from waiting_ and recomputes outdated ones, queue_ must be empty
+    void updateWaiting_();
+    /// puts the element in queue_ or in waiting_ depending on its key
+    void push_( QueueElement qe );
+    /// the same as queue_.pop( path ) and push_( qe ), but faster
+    void replaceTop_( QueueElement qe, const CacheLinePriorityQueue<QueueElement>::TopPath & path );
     /// the current quadratic form of given vertex
     QuadraticForm3f vertForm_( VertId v ) const { return useVertForms_ ? (*pVertForms_)[v] : QuadraticForm3f{}; }
     /// returns false if the edge is not flippable, or if in a parallel part its flip would connect a vertex from bdVerts, which can be shared with another part;
@@ -290,7 +292,7 @@ void MeshDecimator::prefetchRings_( EdgeId e ) const
     }
 }
 
-MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, int minOutdatedPercent, bool parallelPart )
+MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges, bool parallelPart )
     : mesh_( mesh )
     , settings_( settings )
     , deloneSettings_{
@@ -304,7 +306,6 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse
         || settings.strategy != DecimateStrategy::ShortestEdgeFirst || settings.maxCollapsibleEdgeLen != 0 )
     , initialEdges_( initialEdges )
-    , minOutdatedPercent_( minOutdatedPercent )
     , parallelPart_( parallelPart )
 {
     onEdgeDel_ =
@@ -529,39 +530,98 @@ void MeshDecimator::initializeQueue_()
 {
     MR_TIMER;
 
-    // free space occupied by existing queue
-    queue_ = {};
-
-    queue_ = CacheLinePriorityQueue<QueueElement>{ std::less<QueueElement>(), makeQueueElements_() };
+    waiting_ = makeQueueElements_();
+    fillQueue_();
 
     outdated_.clear();
     outdated_.resize( mesh_.topology.undirectedEdgeSize(), false );
     numOutdated_ = 0;
 }
 
-void MeshDecimator::updateQueue_()
+void MeshDecimator::fillQueue_()
 {
     MR_TIMER;
+    assert( queue_.empty() );
+    using Queue = CacheLinePriorityQueue<QueueElement>;
+    const size_t size = waiting_.size();
+    const size_t queueSize = std::max( cMinQueueSize, size / cQueueShare );
+
+    Vector<QueueElement> top;
+    if ( size <= queueSize + queueSize / 4 )
+    {
+        minQueueKey_ = 0;
+        waiting_.reserve( size + Queue::cPad ); // the queue takes the elements without reallocation
+        top = std::move( waiting_ );
+        waiting_ = {};
+    }
+    else
+    {
+        // the selected elements do not depend on the order in waiting_, since all keys are different
+        const auto first = waiting_.data();
+        const auto nth = first + ( size - queueSize );
+        selectByKey( first, nth, first + size, []( const QueueElement & qe ) { return qe.key; } );
+        minQueueKey_ = nth->key;
+        top.reserve( queueSize + Queue::cPad );
+        top.insert( top.end(), nth, first + size );
+        waiting_.resize( size - queueSize );
+    }
+    queue_ = Queue{ std::less<QueueElement>(), std::move( top ) };
+}
+
+void MeshDecimator::push_( QueueElement qe )
+{
+    if ( qe.key >= minQueueKey_ )
+        queue_.push( qe );
+    else
+        waiting_.push_back( qe );
+}
+
+void MeshDecimator::replaceTop_( QueueElement qe, const CacheLinePriorityQueue<QueueElement>::TopPath & path )
+{
+    if ( qe.key >= minQueueKey_ )
+    {
+        queue_.replaceTop( qe, path );
+        return;
+    }
+    queue_.pop( path );
+    waiting_.push_back( qe );
+}
+
+void MeshDecimator::updateWaiting_()
+{
+    MR_TIMER;
+    assert( queue_.empty() );
+    auto & vec = waiting_;
+    if ( numOutdated_ == 0 )
+    {
+        erase_if( vec, [&]( const QueueElement & qe ) { return !validInQueue_.uncheckedTest( qe.uedgeId() ); } );
+        return;
+    }
 
     Timer t( "partition" );
-    const auto vec = queue_.elements();
     constexpr size_t B = BitSet::bits_per_block;
-    assert( ( outdated_ & validInQueue_ ).count() == numOutdated_ ); // every outdated edge is in the queue
-    // the ids of all outdated edges are in [lo, hi]
-    const auto lo = outdated_.find_first();
-    assert( lo ); // this function is called only if there are many outdated edges
-    const auto hi = outdated_.find_last();
-    // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
-    BitSet ops( 2 * size_t( hi - lo + 1 ), false );
-    // the number of outdated elements dropped from the queue, counted only for the assert below
-    [[maybe_unused]] std::atomic<size_t> numDropped{ 0 };
-
-    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements in ops
-    size_t keep = 0;
+    assert( ( outdated_ & validInQueue_ ).count() == numOutdated_ ); // every outdated edge is in waiting_
     // the tests of validInQueue_ and outdated_ are at random places; in a large queue they pay off in parallel,
     // but in a small one (e.g. of a part, when parts are decimated in parallel) the overhead dominates
     constexpr size_t cMinParallelSize = 1 << 22;
-    if ( vec.size() >= cMinParallelSize )
+    const bool parallel = vec.size() >= cMinParallelSize;
+    // a small part of a large mesh has fewer outdated edges than the blocks in outdated_, then do not visit all the blocks
+    const bool few = !parallel && outdated_.size() / B > numOutdated_;
+    // the ids of all outdated edges are in [lo, hi]
+    UndirectedEdgeId lo, hi;
+    // bits 2*(ue-lo) and 2*(ue-lo)+1 are EdgeOp of outdated edge ue (both in one block)
+    BitSet ops;
+    if ( !few )
+    {
+        lo = outdated_.find_first();
+        hi = outdated_.find_last();
+        ops.resize( 2 * size_t( hi - lo + 1 ) );
+    }
+    Vector<QueueElement> outs; // outdated elements, only if few
+
+    // keep valid not-outdated elements, drop the rest; remember the operations of outdated elements
+    size_t keep = 0;
+    if ( parallel )
     {
         BitSet kept( vec.size(), false );
         BitSetParallelForAll( kept, [&]( size_t i )
@@ -575,7 +635,6 @@ void MeshDecimator::updateQueue_()
                 kept.set( i );
                 return;
             }
-            assert( ++numDropped );
             if ( const auto bits = (unsigned)qe.edgeOp() )
                 (void)ops.atomicTestSetBits( 2 * size_t( ue - lo ), bits );
         } );
@@ -583,6 +642,8 @@ void MeshDecimator::updateQueue_()
     }
     else
     {
+        if ( few )
+            outs.reserve( numOutdated_ );
         for ( size_t i = 0; i < vec.size(); ++i )
         {
             const auto qe = vec[i];
@@ -594,15 +655,43 @@ void MeshDecimator::updateQueue_()
                 vec[keep++] = qe;
                 continue;
             }
-            assert( ++numDropped );
-            ops.setBits( 2 * size_t( ue - lo ), (unsigned)qe.edgeOp() );
+            if ( !few )
+            {
+                ops.setBits( 2 * size_t( ue - lo ), (unsigned)qe.edgeOp() );
+                continue;
+            }
+            if ( outs.empty() )
+                lo = hi = ue;
+            lo = std::min( lo, ue );
+            hi = std::max( hi, ue );
+            outs.push_back( QueueElement( 0.0f, ue, qe.edgeOp() ) );
         }
+        assert( !few || outs.size() == numOutdated_ ); // no element is missing or duplicate
+    }
+
+    // if [lo, hi] is also too wide (it can be almost the whole not packed mesh), then sorting is faster than visiting its blocks
+    const bool sort = few && size_t( hi - lo ) / B > outs.size();
+    if ( few && !sort )
+    {
+        ops.resize( 2 * size_t( hi - lo + 1 ) );
+        for ( const auto & qe : outs )
+            ops.setBits( 2 * size_t( qe.uedgeId() - lo ), (unsigned)qe.edgeOp() );
     }
 
     t.restart( "collect" );
-    // put outdated edges after the kept ones in the order of their ids: neighboring edges are close in memory, unlike in heap order;
+    // put outdated edges after the kept ones in the order of their ids: neighboring edges are close in memory, unlike in waiting_;
     // each valid edge has exactly one element in the queue, so they take exactly the place of the dropped outdated elements
     size_t end = keep;
+    if ( sort )
+    {
+        std::sort( outs.begin(), outs.end() );
+        for ( const auto & qe : outs )
+        {
+            vec[end++] = qe;
+            outdated_.reset( qe.uedgeId() );
+        }
+    }
+    else
     {
         const auto & outBlocks = outdated_.bits();
         const auto & validBlocks = validInQueue_.bits();
@@ -618,8 +707,9 @@ void MeshDecimator::updateQueue_()
                 vec[end++] = QueueElement( 0.0f, ue, op );
             }
         }
+        outdated_.reset( lo, size_t( hi - lo + 1 ) );
     }
-    assert( end - keep == numDropped );
+    assert( end - keep == numOutdated_ );
 
     t.restart( "compute" );
     BitSet del( end - keep, false );
@@ -648,11 +738,10 @@ void MeshDecimator::updateQueue_()
         else
             del.set( i );
     } );
-    outdated_.reset( lo, size_t( hi - lo + 1 ) );
     numOutdated_ = 0;
 
     t.restart( "remove deleted" );
-    // remove the edges with failed computeQueueElement_ from the queue together with their valid flags
+    // remove the edges with failed computeQueueElement_ together with their valid flags
     size_t w = keep;
     for ( size_t i = keep; i < end; ++i )
     {
@@ -661,11 +750,7 @@ void MeshDecimator::updateQueue_()
         else
             vec[w++] = vec[i];
     }
-    queue_.keepFirst( w );
-
-    t.restart( "restore heap" );
-    // sort elements to restore heap property
-    queue_.restoreHeap();
+    vec.resize( w );
 }
 
 bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
@@ -824,7 +909,7 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
     assert ( !validInQueue_.uncheckedTest( ue ) );
     if ( auto qe = computeQueueElement_( ue, op ) )
     {
-        queue_.push( *qe );
+        push_( *qe );
         validInQueue_.set( ue );
         assert( !outdated_.uncheckedTest( ue ) );
     }
@@ -1314,14 +1399,15 @@ DecimateResult MeshDecimator::run()
     int lastProgressFacesDeleted = 0;
     const int maxFacesDeleted = std::min(
         settings_.region ? (int)settings_.region->count() : mesh_.topology.numValidFaces(), settings_.maxDeletedFaces );
-    while ( !queue_.empty() )
+    for ( ;; )
     {
-        // update queue elements if there is significant portion of outdated edges there
-        if ( queue_.size() >= 1024 && queue_.size() * minOutdatedPercent_ < 100 * numOutdated_ )
+        if ( queue_.empty() )
         {
-            updateQueue_();
-            if ( queue_.empty() )
-                break; // if old queue was filled only with invalid elements
+            if ( waiting_.empty() )
+                break;
+            updateWaiting_();
+            fillQueue_();
+            continue;
         }
         const auto topQE = queue_.top();
         auto ue = topQE.uedgeId();
@@ -1365,7 +1451,7 @@ DecimateResult MeshDecimator::run()
                 validInQueue_.reset( ue );
                 continue;
             }
-            queue_.replaceTop( *qe, path );
+            replaceTop_( *qe, path );
             continue;
         }
 
@@ -1381,7 +1467,7 @@ DecimateResult MeshDecimator::run()
 
         if ( ( topQE.edgeOp() == EdgeOp::Flip || settings_.adjustCollapse ) && qe->c() > topQE.c() )
         {
-            queue_.replaceTop( *qe, path );
+            replaceTop_( *qe, path );
             continue;
         }
 
@@ -1472,7 +1558,7 @@ DecimateResult MeshDecimator::run()
     return res_;
 }
 
-static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, int minOutdatedPercent = cMinOutdatedPercent, bool parallelPart = false )
+static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & settings, const UndirectedEdgeBitSet * initialEdges = nullptr, bool parallelPart = false )
 {
     MR_TIMER;
     if ( settings.maxDeletedFaces <= 0 || settings.maxDeletedVertices <= 0 )
@@ -1481,7 +1567,7 @@ static DecimateResult decimateMeshSerial( Mesh & mesh, const DecimateSettings & 
         res.cancelled = false;
         return res;
     }
-    MeshDecimator md( mesh, settings, initialEdges, minOutdatedPercent, parallelPart );
+    MeshDecimator md( mesh, settings, initialEdges, parallelPart );
     return md.run();
 }
 
@@ -1954,7 +2040,7 @@ static DecimateResult decimateMeshParallelInplace( MR::Mesh & mesh, const Decima
                 subSeqSettings.progressCallback = [&cancelled]( float ) { return !cancelled.load( std::memory_order_relaxed ); };
             // a part puts in its initial queue all its region edges, found by visiting only the set bits (and not by testing every edge of the mesh);
             // a united node only the edges near the former border between its children
-            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, minOutdatedPercentAtLevel( node.level ), true );
+            node.decimRes = decimateMeshSerial( mesh, subSeqSettings, node.left >= 0 ? &seamEdges : &node.regionEdges, true );
             node.subtreeVertsDeleted += node.decimRes.vertsDeleted;
             node.subtreeFacesDeleted += node.decimRes.facesDeleted;
 

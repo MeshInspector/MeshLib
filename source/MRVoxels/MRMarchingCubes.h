@@ -88,7 +88,7 @@ MRVOXELS_API Expected<TriMesh> marchingCubesAsTriMesh( const SimpleBinaryVolume&
 
 /// converts volume split on parts by planes z=const into mesh,
 /// last z-layer of previous part must be repeated as first z-layer of next part;
-/// all parts except the last one are triangulated already in addPart, so the next part can be computed on another device at the same time
+/// each part is triangulated in addPart, except the cubes near its last z-layer, which wait for the next part
 /// usage:
 /// MarchingCubesByParts x( dims, params);
 /// x.addPart( part1 );

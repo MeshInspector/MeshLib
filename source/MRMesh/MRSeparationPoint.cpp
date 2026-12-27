@@ -14,7 +14,7 @@ void SeparationPointStorage::resize( size_t blockCount, size_t blockSize )
 int SeparationPointStorage::makeUniqueVids()
 {
     MR_TIMER;
-    std::vector<int> shiftChanges;
+    Vector<int> shiftChanges;
     shiftChanges.reserve( blocks_.size() );
     VertId lastShift{ 0 };
     for ( auto & b : blocks_ )

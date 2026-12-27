@@ -45,7 +45,7 @@ public:
     Block & getBlock( size_t blockIndex ) { return blocks_[blockIndex]; }
 
     /// shifts vertex ids in each block (after they are filled) to make them unique;
-    /// can be called again after more points are added;
+    /// can be called again after more points are added to the last filled block or to the next ones;
     /// returns the total number of valid points in the storage
     MRMESH_API int makeUniqueVids();
 

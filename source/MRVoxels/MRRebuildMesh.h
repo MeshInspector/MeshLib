@@ -42,7 +42,7 @@ struct RebuildMeshSettings
     float windingNumberBeta = 2;
 
     /// the implementation of IFastWindingNumber interface, which was constructed for the input mesh and therefore gets no benefit from \ref preSubdivide;
-    /// it has priority over \ref fwnFactory
+    /// at most one of \ref fwn and \ref fwnFactory can be set
     /// \deprecated use \ref fwnFactory; no [[deprecated]] attribute here, because GCC then warns on every aggregate initialization of this struct
     std::shared_ptr<IFastWindingNumber> fwn;
 

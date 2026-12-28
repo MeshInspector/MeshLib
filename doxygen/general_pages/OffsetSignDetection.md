@@ -18,7 +18,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 
  - The default mode is `OpenVDB`. It is suitable for closed meshes only.
  - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), or to offset a mesh with large holes in any direction, [heal it first](\ref OffsetSignDetection_Shrink).
- - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes in Standard and Sharpening offsets.
+ - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes.
 
 The same choice in C++:
 ```cpp
@@ -130,7 +130,7 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 | `ProjectionNormal` | 0.28 s | not supported |
 | `OddCrossings` | 0.20 s | not supported |
 | `HoleWindingRule` | 0.20 s | 0.18 s |
-| `HoleWindingRule` with CUDA | 0.15 s | 1.05 s |
+| `HoleWindingRule` with CUDA | 0.15 s | 0.20 s |
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important. The offsets smaller than a few voxels take more time in `HoleWindingRule` mode: with zero Smooth offset it is about as fast as `OpenVDB` for this mesh, and up to 2.5 times slower for simple meshes with few triangles.
 
@@ -138,7 +138,7 @@ If the triangles are much larger than a voxel, subdividing the mesh first can sp
 
 ### CUDA {#OffsetSignDetection_Cuda}
 
-Only `HoleWindingRule` is accelerated, and only in Standard and Sharpening offsets: Smooth offset is faster on CPU, without `fwn`. Assign an object from the `MRCuda` library to `fwn`:
+Only `HoleWindingRule` is accelerated. In Smooth offset, CUDA helps mostly with the offsets smaller than a few voxels; the larger ones can be as fast on CPU, without `fwn`. Assign an object from the `MRCuda` library to `fwn`:
 ```cpp
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>

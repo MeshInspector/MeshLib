@@ -12,6 +12,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
+#include "MRMesh/MRIsNaN.h"
 #include "MRVDBProgressInterrupter.h"
 #include "MRVoxelsVolumeAccess.h"
 
@@ -447,6 +448,113 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Functi
         // the tiles must be active, because OpenVDB finds the iso-surface between two tiles only if at least one of them is active
         for ( const auto& [org, value] : blocks.tiles )
             grid->tree().addTile( 1, org, value, true );
+    }
+    return MakeFloatGrid( std::move( grid ) );
+}
+
+FloatGrid isoVolumeToSparseGrid( const IsoVolumePart& volume, const IsoVolumeToSparseGridParams& params )
+{
+    MR_TIMER;
+    const auto minCoord = params.minCoord;
+    const auto& dims = volume.dims;
+    using Leaf = openvdb::FloatTree::LeafNodeType;
+    constexpr int cLeafSize = Leaf::DIM;
+    assert( minCoord.x % cLeafSize == 0 && minCoord.y % cLeafSize == 0 && minCoord.z % cLeafSize == 0 );
+    assert( std::all_of( volume.invalids.begin(), volume.invalids.end(), [] ( auto word ) { return word == 0; } ) );
+    auto grid = std::make_shared<openvdb::FloatGrid>( params.upper );
+    if ( dims.x <= 0 || dims.y <= 0 || dims.z <= 0 )
+        return MakeFloatGrid( std::move( grid ) );
+
+    const VolumeIndexer indexer( dims );
+    const auto layerWords = ( indexer.sizeXY() + BitSet::bits_per_block - 1 ) / BitSet::bits_per_block;
+    assert( volume.lowerIso.size() == layerWords * dims.z );
+    // returns the bits of at most cLeafSize voxels starting from given one and located in the same row
+    const auto getLowerIso = [&] ( int x, int y, int z )
+    {
+        const auto pos = size_t( y ) * dims.x + x;
+        const auto word = pos / BitSet::bits_per_block;
+        const auto shift = pos % BitSet::bits_per_block;
+        const auto* layer = volume.lowerIso.data() + layerWords * z;
+        auto bits = layer[word] >> shift;
+        if ( shift > BitSet::bits_per_block - cLeafSize && word + 1 < layerWords )
+            bits |= layer[word + 1] << ( BitSet::bits_per_block - shift );
+        return unsigned( bits ) & ( ( 1u << std::min( cLeafSize, dims.x - x ) ) - 1 );
+    };
+
+    const Vector3i leafDims = ( dims + Vector3i::diagonal( cLeafSize - 1 ) ) / cLeafSize;
+    struct LeafLayer
+    {
+        std::vector<std::unique_ptr<Leaf>> leaves;
+        std::vector<openvdb::Coord> lowerTiles; // the blocks with all voxels lower than the iso-value
+    };
+    std::vector<LeafLayer> leafLayers( leafDims.z );
+    if ( !ParallelFor( leafLayers, [&] ( size_t layer )
+    {
+        auto& [resLeaves, lowerTiles] = leafLayers[layer];
+        const int zBegin = cLeafSize * int( layer );
+        const int zEnd = std::min( zBegin + cLeafSize, dims.z );
+        const auto getOrigin = [&] ( int leafX, int leafY )
+        {
+            return openvdb::Coord( minCoord.x + cLeafSize * leafX, minCoord.y + cLeafSize * leafY, minCoord.z + zBegin );
+        };
+
+        // only the leaves with the values near the iso-surface are created
+        std::vector<std::unique_ptr<Leaf>> leaves( size_t( leafDims.x ) * leafDims.y );
+        const auto setValue = [&] ( const Vector3i& pos, float value )
+        {
+            const int leafX = pos.x / cLeafSize, leafY = pos.y / cLeafSize;
+            auto& leaf = leaves[leafX + size_t( leafDims.x ) * leafY];
+            if ( !leaf )
+            {
+                leaf = std::make_unique<Leaf>( getOrigin( leafX, leafY ), params.upper, true );
+                const int xBegin = cLeafSize * leafX, yBegin = cLeafSize * leafY;
+                for ( int z = zBegin; z < zEnd; ++z )
+                    for ( int y = yBegin; y < std::min( yBegin + cLeafSize, dims.y ); ++y )
+                    {
+                        int x = xBegin;
+                        for ( auto bits = getLowerIso( xBegin, y, z ); bits; bits >>= 1, ++x )
+                            if ( bits & 1 )
+                                leaf->setValueOnly( openvdb::Coord( x, y, z ), params.lower );
+                    }
+            }
+            leaf->setValueOnly( openvdb::Coord( pos.x, pos.y, pos.z ), params.scale * value );
+        };
+
+        // the previous z-layer contains the values of its next neighbors
+        const VoxelId first( indexer.sizeXY() * std::max( zBegin - 1, 0 ) ), last( indexer.sizeXY() * zEnd );
+        auto it = std::partition_point( volume.crossings.begin(), volume.crossings.end(), [first] ( const VoxelCrossing& c ) { return c.voxel < first; } );
+        for ( ; it != volume.crossings.end() && it->voxel < last; ++it )
+        {
+            const auto pos = indexer.toPos( it->voxel );
+            if ( pos.z >= zBegin )
+            {
+                setValue( pos, it->value );
+                if ( !isNanFast( it->next.x ) )
+                    setValue( pos + Vector3i( 1, 0, 0 ), it->next.x );
+                if ( !isNanFast( it->next.y ) )
+                    setValue( pos + Vector3i( 0, 1, 0 ), it->next.y );
+            }
+            if ( pos.z + 1 < zEnd && !isNanFast( it->next.z ) )
+                setValue( pos + Vector3i( 0, 0, 1 ), it->next.z );
+        }
+
+        for ( int leafY = 0; leafY < leafDims.y; ++leafY )
+            for ( int leafX = 0; leafX < leafDims.x; ++leafX )
+            {
+                if ( auto& leaf = leaves[leafX + size_t( leafDims.x ) * leafY] )
+                    resLeaves.push_back( std::move( leaf ) );
+                else if ( getLowerIso( cLeafSize * leafX, cLeafSize * leafY, zBegin ) & 1 ) // all its voxels are on the same side
+                    lowerTiles.push_back( getOrigin( leafX, leafY ) );
+            }
+    }, params.cb, 1 ) )
+        return {};
+
+    for ( auto& [leaves, lowerTiles] : leafLayers )
+    {
+        for ( auto& leaf : leaves )
+            grid->tree().addLeaf( leaf.release() ); // only the grid owns the leaf now
+        for ( const auto& org : lowerTiles )
+            grid->tree().addTile( 1, org, params.lower, true );
     }
     return MakeFloatGrid( std::move( grid ) );
 }

@@ -13,6 +13,8 @@
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
 #include "MRMesh/MRDipole.h"
+#include "MRMesh/MRMeshComponents.h"
+#include "MRMesh/MRUVSphere.h"
 #include "MRMesh/MRAABBTree.h"
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
@@ -511,6 +513,44 @@ TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
 }
 
 // if some voxels are left inactive, then parallel sign flipping loses the activation of random voxels, and the offset mesh gets holes there
+// positive offsets larger than 2 voxels compute only the signs with OpenVDB
+TEST( MRMesh, OffsetOpenVDB )
+{
+    const auto volumeOf = [] ( float radius ) { return 4 * PI_F / 3 * radius * radius * radius; };
+    auto sphere = makeUVSphere( 1, 100, 100 );
+    auto cavity = makeUVSphere( 0.5f, 50, 50 );
+    cavity.topology.flipOrientation();
+    auto hollow = sphere;
+    hollow.addMesh( cavity );
+
+    OffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::OpenVDB;
+    params.voxelSize = 0.05f;
+    for ( const Mesh* mesh : { &sphere, &hollow } )
+    for ( float offset : { 0.05f, 0.099f, 0.101f, 0.3f } )
+    {
+        float progress = 0;
+        bool monotonic = true;
+        params.callBack = [&] ( float v )
+        {
+            monotonic = monotonic && v >= progress && v <= 1;
+            progress = v;
+            return true;
+        };
+        Vector3i dims;
+        const auto res = mcOffsetMesh( *mesh, offset, params, { .dims = &dims } );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_TRUE( monotonic );
+        EXPECT_GT( dims.x, 2 * ( 1 + offset ) / params.voxelSize );
+        EXPECT_TRUE( res->topology.isClosed() );
+        EXPECT_EQ( MeshComponents::getNumComponents( *res ), 1 ); // the cavity is filled
+        EXPECT_NEAR( res->volume(), volumeOf( 1 + offset ), 0.01f * volumeOf( 1 + offset ) );
+
+        params.callBack = [] ( float v ) { return v < 0.1f; };
+        EXPECT_FALSE( mcOffsetMesh( *mesh, offset, params ).has_value() );
+    }
+}
+
 TEST( MRMesh, MakeSignedByWindingNumberActivatesAllVoxels )
 {
     auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );

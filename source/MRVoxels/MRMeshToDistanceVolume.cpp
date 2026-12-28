@@ -92,6 +92,30 @@ bool findVoxelsInside( const MeshPart& mp, const DistanceVolumeParams& params, I
     }, params.cb );
 }
 
+/// sets the bits of the voxels, which centers are inside the mesh according to OpenVDB:
+/// separated from infinity by the surface, ignoring triangle orientation
+bool findVoxelsInsideVdb( const MeshPart& mp, const DistanceVolumeParams& params, VoxelBitSet& res )
+{
+    MR_TIMER;
+    // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
+    const auto grid = meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ),
+        params.voxelSize, 0.5f, subprogress( params.cb, 0.0f, 0.8f ) );
+    if ( !grid )
+        return false;
+
+    VolumeIndexer indexer( params.dimensions );
+    res.clear();
+    res.resize( indexer.size(), false );
+
+    tbb::enumerable_thread_specific accessorPerThread( grid->getConstAccessor() );
+    return BitSetParallelForAll( res, [&] ( VoxelId i )
+    {
+        const auto pos = indexer.toPos( i );
+        if ( accessorPerThread.local().getValue( openvdb::Coord( pos.x, pos.y, pos.z ) ) < 0 )
+            res.set( i );
+    }, subprogress( params.cb, 0.8f, 1.0f ) );
+}
+
 /// the volume is divided on cubic blocks with this number of voxels along each side
 constexpr int cBlockSize = 4;
 
@@ -257,8 +281,6 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
 Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
 {
     MR_TIMER;
-    assert( params.dist.signMode != SignDetectionMode::OpenVDB );
-
     // prepare all trees before returned function will be called from parallel threads
     mp.mesh.getAABBTree();
     if ( params.dist.signMode == SignDetectionMode::HoleWindingRule )
@@ -267,18 +289,28 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
         mp.mesh.getDipoles();
     }
 
-    // in OddCrossings mode, the signs of all voxels are found first by one ray per row of voxels, and then only unsigned distances are computed
+    const float blocksProgress = params.dist.signMode == SignDetectionMode::OpenVDB ? 0.9f : 0.0f; // when the signs of voxels are found
+    // in OddCrossings mode (by one ray per row of voxels) and in OpenVDB mode, the signs of all voxels are found first, and then only unsigned distances are computed
     std::shared_ptr<VoxelBitSet> insideVoxels;
     auto distOp = params.dist;
     if ( distOp.signMode == SignDetectionMode::Unsigned )
         distOp.minDist = std::max( distOp.minDist, 0.0f ); // as in signedDistanceToMesh
     const bool limitedRange = distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX );
-    if ( distOp.signMode == SignDetectionMode::OddCrossings )
+    if ( distOp.signMode == SignDetectionMode::OddCrossings || distOp.signMode == SignDetectionMode::OpenVDB )
     {
         insideVoxels = std::make_shared<VoxelBitSet>();
         auto volParams = params.vol;
-        volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
-        findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
+        if ( distOp.signMode == SignDetectionMode::OddCrossings )
+        {
+            volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
+            findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
+        }
+        else
+        {
+            volParams.cb = subprogress( prepareCb, 0.0f, blocksProgress );
+            if ( !findVoxelsInsideVdb( mp, volParams, *insideVoxels ) )
+                return unexpectedOperationCanceled();
+        }
         distOp.signMode = SignDetectionMode::Unsigned;
         distOp.minDist = std::sqrt( params.dist.minDistSq() );
         distOp.maxDist = std::sqrt( params.dist.maxDistSq() );
@@ -289,7 +321,7 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
     if ( limitedRange || distOp.signMode == SignDetectionMode::HoleWindingRule )
     {
         auto volParams = params.vol;
-        volParams.cb = prepareCb;
+        volParams.cb = subprogress( prepareCb, blocksProgress, 1.0f );
         auto states = findBlockStates( mp, volParams, distOp );
         if ( !states )
             return unexpectedOperationCanceled();
@@ -381,25 +413,10 @@ Expected<SimpleBinaryVolume> makeInsideMeshVolumeVdb( const MeshPart& mp, const 
     if ( !mp.mesh.topology.isClosed( mp.region ) )
         return unexpected( "Only closed mesh can be converted to inside volume" );
 
-    // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
-    const auto grid = meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ),
-        params.voxelSize, 0.5f, subprogress( params.cb, 0.0f, 0.8f ) );
-    if ( !grid )
-        return unexpectedOperationCanceled();
-
     SimpleBinaryVolume res;
     res.voxelSize = params.voxelSize;
     res.dims = params.dimensions;
-    VolumeIndexer indexer( res.dims );
-    res.data.resize( indexer.size(), false );
-
-    tbb::enumerable_thread_specific accessorPerThread( grid->getConstAccessor() );
-    if ( !BitSetParallelForAll( res.data, [&] ( VoxelId i )
-    {
-        const auto pos = indexer.toPos( i );
-        if ( accessorPerThread.local().getValue( openvdb::Coord( pos.x, pos.y, pos.z ) ) < 0 )
-            res.data.set( i );
-    }, subprogress( params.cb, 0.8f, 1.0f ) ) )
+    if ( !findVoxelsInsideVdb( mp, params, res.data ) )
         return unexpectedOperationCanceled();
 
     return res;

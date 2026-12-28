@@ -125,7 +125,8 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
         return unexpected( "invalid voxelSize value" );
     }
 
-    if ( params.signDetectionMode == SignDetectionMode::OpenVDB )
+    const bool isOpenVDB = params.signDetectionMode == SignDetectionMode::OpenVDB;
+    if ( isOpenVDB && offset <= 2 * params.voxelSize )
     {
         auto offsetInVoxels = offset / params.voxelSize;
         auto voxelRes = meshToLevelSet(
@@ -158,11 +159,18 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     }
 
     const auto isHoleWindingRule = params.signDetectionMode == SignDetectionMode::HoleWindingRule;
-    const auto isFuncVolume = params.memoryEfficient && !( isHoleWindingRule && params.fwn );
+    const auto isFuncVolume = isOpenVDB || ( params.memoryEfficient && !( isHoleWindingRule && params.fwn ) );
 
     const auto absOffset = std::abs( offset );
     const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( absOffset ) );
-    const auto [origin, dimensions] = calcOriginAndDimensions( box, params.voxelSize );
+    auto [origin, dimensions] = calcOriginAndDimensions( box, params.voxelSize );
+    if ( isOpenVDB )
+    {
+        // the centers of the voxels must be in the same points as for the other offsets, where OpenVDB makes the whole volume
+        for ( int i = 0; i < 3; ++i )
+            origin[i] = params.voxelSize * ( std::floor( origin[i] / params.voxelSize ) - 0.5f );
+        dimensions += Vector3i::diagonal( 1 );
+    }
     if ( outputs.dims )
         *outputs.dims = dimensions;
 
@@ -234,7 +242,7 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     {
         msParams.vol.cb = {};
         float prepared = 0; // stays zero if the preparation has nothing to report
-        const auto prepareCb = subprogress( params.callBack, [&prepared] ( float v ) { return prepared = 0.1f * v; } );
+        const auto prepareCb = subprogress( params.callBack, [&prepared, scale = isOpenVDB ? 0.5f : 0.1f] ( float v ) { return prepared = scale * v; } );
         return meshToDistanceFunctionVolumeWithProgress( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
         {
             vmParams.cb = subprogress( params.callBack, prepared, 1.0f );

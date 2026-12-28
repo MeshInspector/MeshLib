@@ -54,4 +54,38 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
     return {};
 }
 
+static std::shared_ptr<void> pin( BitSet::Blocks& blocks )
+{
+    if ( cudaHostRegister( blocks.data(), blocks.size() * sizeof( blocks[0] ), cudaHostRegisterDefault ) != cudaSuccess )
+    {
+        (void)cudaGetLastError(); // not to take it for an error of the next kernel
+        return {};
+    }
+    return { blocks.data(), [] ( void* data ) { CUDA_LOGE( cudaHostUnregister( data ) ); } };
+}
+
+void PinnedIsoVolumePart::pinBits( const Vector3i& dims )
+{
+    const auto wordCount = VolumePartData{ nullptr, fromVec( dims ), 0 }.wordCount();
+    if ( !invalidsPin )
+    {
+        part.invalids.resize( wordCount );
+        invalidsPin = pin( part.invalids );
+    }
+    if ( !lowerIsoPin )
+    {
+        part.lowerIso.resize( wordCount );
+        lowerIsoPin = pin( part.lowerIso );
+    }
+    // pinned memory must not be reallocated
+    assert( part.invalids.capacity() >= wordCount && part.lowerIso.capacity() >= wordCount );
+}
+
+bool isPinningFaster( size_t partSize, size_t totalSize )
+{
+    // measured: pinning takes as much time as it saves on 6 parts of any size, and 1 GB more saves about 0.05 s
+    constexpr size_t cVoxelsPerByte = 4; // two bits per voxel
+    return partSize >= cVoxelsPerByte << 25 && totalSize >= 6 * partSize + ( cVoxelsPerByte << 30 );
+}
+
 } // namespace MR::Cuda

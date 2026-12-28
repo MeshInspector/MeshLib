@@ -1524,6 +1524,7 @@ struct FaceCrossingsBuffers
     Vector<TwoVertIds> ends; // the points of every segment
     Vector<Vector2i, VertId> pts; // the integer points without sortData
     std::optional<CutTrianglePredicates> preds; // made on the first face with sortData
+    Vector<Box3f> boxes; // of the segments
     std::unique_ptr<PlanarTriangulation::ISweepLineCache> cache; // made on the first face that needs it
 
     // the cache of the sweep, which only a face of more segments than are tested in pairs needs, or one without sortData,
@@ -1535,6 +1536,26 @@ struct FaceCrossingsBuffers
         return cache.get();
     }
 };
+
+// whether the boxes of the segments of one face are apart, except for consecutive segments of a contour, which touch at their common end
+bool areBoxesApart( Vector<Box3f>& boxes, const OneMeshContours& contours, std::span<const FaceSegment> segs )
+{
+    boxes.clear();
+    for ( const auto& s : segs )
+    {
+        Box3f box;
+        box.include( contours.intersection( s.c, s.i ).coordinate );
+        box.include( contours.intersection( s.c, s.i + 1 ).coordinate );
+        for ( size_t t = 0; t < boxes.size(); ++t )
+        {
+            const bool consecutive = segs[t].c == s.c && segs[t].i + 1 == s.i;
+            if ( !consecutive && box.intersects( boxes[t] ) )
+                return false;
+        }
+        boxes.push_back( box );
+    }
+    return true;
+}
 
 // whether two segments of one face cross: with sortData, by the exact predicates consistent with the boolean, a failure of which makes
 // the face bad too (they fail only on the points they compare, so a degenerate face may be bad with many segments for the sweep and not
@@ -1610,6 +1631,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
+    const bool selfCut = sortData && sortData->meshAVertsNum == 0 && !sortData->rigidB2A; // along the self-intersections of the mesh
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1617,8 +1639,17 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         size_t j = i + 1;
         while ( j < segs.size() && segs[j].f == segs[i].f )
             ++j;
+        const std::span<const FaceSegment> faceSegs{ segs.data() + i, j - i };
+        if ( faceSegs.size() < 2 )
+            return;
+        auto crosses = [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); };
+        // the boxes clear most faces of a self-cut without the slow exact predicates: the contour points, except at mesh vertices, are the exact
+        // ones rounded, which keeps their order along every axis; not with more segments, whose sweep also compares the points of consecutive ones
+        const bool apart = selfCut && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs && !preRes.vertFaces.contains( segs[i].f )
+            && areBoxesApart( buf.boxes, contours, faceSegs );
+        assert( !apart || !crosses() );
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers
-        if ( j > i + 1 && tbb::this_task_arena::isolate( [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, { segs.data() + i, j - i } ); } ) )
+        if ( !apart && tbb::this_task_arena::isolate( crosses ) )
             res.atomicTestSet( segs[i].f );
     } );
     return res;

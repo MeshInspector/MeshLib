@@ -57,7 +57,8 @@ Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFun
         else if ( std::next( begin ) != end )
         {
             // CPU has nothing else to do during the first part
-            ( allocate( buffers[CPU].*arrays ), ... );
+            [[maybe_unused]] auto& buffer = buffers[CPU]; // VS 2019 crashes on buffers[CPU].*arrays below
+            ( allocate( buffer.*arrays ), ... );
         }
 
         gpuTask.wait();

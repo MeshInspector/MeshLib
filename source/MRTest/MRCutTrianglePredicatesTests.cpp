@@ -2112,7 +2112,9 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     for ( int a = 3; a < 6; ++a )
         for ( int b = 3; b < 6; ++b )
             if ( a != b )
+            {
                 ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) ) );
+            }
     // the three crossings make a triangle by the perturbation, whose orientation the sides of the planes decide: two of them are on a cut
     const bool c = preds.ccw( 3_v, 4_v, 5_v );
     EXPECT_EQ( preds.ccwByLines( 3_v, 4_v, 5_v ), c );

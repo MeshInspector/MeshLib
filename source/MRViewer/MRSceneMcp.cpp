@@ -342,7 +342,7 @@ static Expected<nlohmann::json> mcpSceneSetObjectState( const nlohmann::json& ar
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    (void)waitFramesAfterInput();
+    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
     return nlohmann::json::object();
 }
 
@@ -357,7 +357,7 @@ static Expected<nlohmann::json> mcpSceneRemoveObject( const nlohmann::json& args
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    (void)waitFramesAfterInput();
+    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
     return nlohmann::json::object();
 }
 
@@ -492,7 +492,7 @@ static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
         return ids;
     } );
     MR_RETURN_IF_UNEXPECTED( addedIds )
-    (void)waitFramesAfterInput();
+    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
     return nlohmann::json::object( { { "ids", std::move( *addedIds ) } } );
 }
 

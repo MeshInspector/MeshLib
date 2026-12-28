@@ -412,11 +412,11 @@ static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& a
             v.emplaceEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
     };
     // the events are queued in order even if the main thread gets busy, then only waiting for it stops
-    std::string busy;
+    Expected<std::string> busy;
     auto waitFrames = [&busy]
     {
-        if ( busy.empty() )
-            busy = *waitFramesAfterInput(); // fails only if the function passed to it does
+        if ( busy && busy->empty() )
+            busy = waitFramesAfterInput();
     };
     auto postMove = [&v] ( Vector2i p )
     {

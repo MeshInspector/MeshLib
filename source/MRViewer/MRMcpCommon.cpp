@@ -56,14 +56,9 @@ std::string busyError( std::string_view what )
 
 Expected<void> runOnMainThread( const std::function<void()>& func )
 {
-    try
-    {
-        CommandLoop::runCommandFromGUIThread( func, cMainThreadTimeout );
-    }
-    catch ( const CommandLoop::StartTimeout& e )
-    {
-        return unexpected( busyError( e.what() ) );
-    }
+    MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( func, cMainThreadTimeout ) );
+    if ( !started )
+        return unexpected( busyError( fmt::format( "The main thread is busy: it did not start the command within {} seconds", cMainThreadTimeout.count() ) ) );
     return {};
 }
 
@@ -73,23 +68,20 @@ Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()
     auto run = [&] ( const std::function<void()>& func )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
-        CommandLoop::runCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
+        return CommandLoop::tryRunCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
     };
+    Expected<bool> started = true;
+    for ( int i = 0; started && *started && i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
+        started = run( [] {} );
     Expected<void> afterRes;
-    try
-    {
-        for ( int i = 0; i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
-            run( [] {} );
-        if ( after )
-            run( [&] { afterRes = after(); } );
-    }
-    catch ( const CommandLoop::StartTimeout& )
-    {
+    if ( after && started && *started )
+        started = run( [&] { afterRes = after(); } );
+    MR_RETURN_IF_UNEXPECTED( started )
+    if ( !*started )
         return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
             "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
             "before the next call.",
             cMainThreadTimeout.count() );
-    }
     MR_RETURN_IF_UNEXPECTED( afterRes )
     return {};
 }

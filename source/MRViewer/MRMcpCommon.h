@@ -42,7 +42,7 @@ inline constexpr std::chrono::seconds cMainThreadTimeout{ 20 };
 // The error message for a main thread that did not respond within `cMainThreadTimeout`
 MRVIEWER_API std::string busyError( std::string_view what );
 
-// `CommandLoop::runCommandFromGUIThread`, but returns `busyError` if the main thread does not start `func` in time
+// Runs `func` on the main thread and waits for it; returns `busyError` if the main thread does not start `func` in time, or an error if it never will
 [[nodiscard]] MRVIEWER_API Expected<void> runOnMainThread( const std::function<void()>& func );
 
 // Same for a function returning `Expected<T>`: returns its result
@@ -56,8 +56,8 @@ template <typename F>
 }
 
 // `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;
-// returns the error of `after`, or a message for the agent if the main thread is still busy, likely with the action the input started
-// (then `after` did not run); a tool whose input cannot start a long action may ignore it, the next call reports it
+// returns the error of `after` or of a closed command loop, or a message for the agent if the main thread is still busy, likely with the action the input started
+// (then `after` did not run); a tool whose input cannot start a long action may ignore this message, the next call reports it
 [[nodiscard]] Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after = {} );
 
 // The result of a tool that sends an input: `{}`, or `{busy: <message>}` from `waitFramesAfterInput`

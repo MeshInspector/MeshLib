@@ -180,7 +180,7 @@ static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    (void)waitFramesAfterInput();
+    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
     return nlohmann::json::object();
 }
 

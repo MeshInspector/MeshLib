@@ -174,15 +174,9 @@ static Expected<nlohmann::json> mcpToolProgressStatus( const nlohmann::json& arg
     {
         // a probe of at least 2 s: an action that runs in a frame without the progress bar blocks the main thread;
         // longer than the 1 s after which CommandLoop re-posts a lost wake-up event on Linux, not to report an idle thread as busy
-        bool busy = false;
-        try
-        {
-            CommandLoop::runCommandFromGUIThread( [] {}, std::max<milliseconds>( seconds( 2 ), ceil<milliseconds>( deadline - steady_clock::now() ) ) );
-        }
-        catch ( const CommandLoop::StartTimeout& )
-        {
-            busy = true;
-        }
+        MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( [] {},
+            std::max<milliseconds>( seconds( 2 ), ceil<milliseconds>( deadline - steady_clock::now() ) ) ) );
+        const bool busy = !started;
         // not `isFinished()`: the progress popup blocks `ui_*` until the post-processing, and operations ordered meanwhile follow it
         const bool active = MR::ProgressBar::isOrdered();
         if ( !busy && active && steady_clock::now() < deadline )

@@ -1,6 +1,8 @@
 #ifndef __EMSCRIPTEN__ // needs threads
 #include <MRViewer/MRCommandLoop.h>
 #include <gtest/gtest.h>
+#include <chrono>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -46,6 +48,41 @@ TEST( MRViewer, CommandLoopCloseReason )
     lateError.clear();
     std::thread( call, std::ref( lateError ) ).join();
     EXPECT_EQ( lateError, "Viewer command loop is stopped, cannot run the command" );
+
+    CommandLoop::removeCommands( false );
+    CommandLoop::setMainThreadId( mainThreadId );
+}
+
+TEST( MRViewer, CommandLoopTryRun )
+{
+    // become the thread that the callers below wait for
+    const auto mainThreadId = CommandLoop::getMainThreadId();
+    CommandLoop::setMainThreadId( std::this_thread::get_id() );
+
+    bool executed = false;
+    Expected<bool> res;
+    auto call = [&] ( std::optional<std::chrono::milliseconds> startTimeout )
+    {
+        res = CommandLoop::tryRunCommandFromGUIThread( [&] { executed = true; }, startTimeout );
+    };
+
+    // this thread does not process commands in time
+    std::thread( call, std::chrono::milliseconds( 10 ) ).join();
+    ASSERT_TRUE( res ) << res.error();
+    EXPECT_FALSE( *res );
+    EXPECT_FALSE( executed );
+
+    // the loop is closed while the caller waits, and before it calls
+    std::thread waiting( call, std::nullopt );
+    while ( CommandLoop::empty() )
+        std::this_thread::yield();
+    CommandLoop::removeCommands( true );
+    waiting.join();
+    EXPECT_FALSE( res );
+    res = true;
+    std::thread( call, std::nullopt ).join();
+    EXPECT_FALSE( res );
+    EXPECT_FALSE( executed );
 
     CommandLoop::removeCommands( false );
     CommandLoop::setMainThreadId( mainThreadId );

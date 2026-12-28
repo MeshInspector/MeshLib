@@ -8,7 +8,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 
 | Input mesh | Standard or Sharpening offset | Smooth offset |
 |---|---|---|
-| Closed, consistently oriented, without self-intersections | `ProjectionNormal` | `OpenVDB` |
+| Closed, consistently oriented, without self-intersections | `ProjectionNormal` | `HoleWindingRule` |
 | Closed, with internal cavities to keep, without self-intersections | `ProjectionNormal` | `HoleWindingRule` |
 | Closed, some parts are inside-out, without self-intersections | `OddCrossings` | `OpenVDB` |
 | Closed, with self-intersections or overlapping parts | `HoleWindingRule` | `HoleWindingRule` |
@@ -28,20 +28,19 @@ The same choice in C++:
 
 MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetMode mode )
 {
-    if ( !mesh.topology.isClosed() )
-        return MR::SignDetectionMode::HoleWindingRule; // or Unsigned to get a shell around an open surface
+    // or Unsigned to get a shell around an open surface
+    if ( mode == MR::OffsetMode::Smooth || !mesh.topology.isClosed() )
+        return MR::SignDetectionMode::HoleWindingRule;
 
     // passing nullptr stops the search at the first found collision
     const auto selfIntersecting = MR::findSelfCollidingTriangles( mesh, nullptr );
     if ( !selfIntersecting || *selfIntersecting )
         return MR::SignDetectionMode::HoleWindingRule;
 
-    return mode == MR::OffsetMode::Smooth
-        ? MR::SignDetectionMode::OpenVDB // fills internal cavities, use HoleWindingRule to keep them
-        : MR::SignDetectionMode::ProjectionNormal;
+    return MR::SignDetectionMode::ProjectionNormal;
 }
 ```
-\ref MR::rebuildMesh makes the same choice by itself if `signMode` is `SignDetectionModeShort::Auto`. This check does not detect inside-out parts, or parts lying completely inside other parts.
+\ref MR::rebuildMesh makes a similar choice by itself if `signMode` is `SignDetectionModeShort::Auto`, but for Smooth offset of a closed mesh without self-intersections it selects `OpenVDB`, which fills internal cavities. This check does not detect inside-out parts, or parts lying completely inside other parts.
 
 ## How the Modes Differ {#OffsetSignDetection_Compare}
 
@@ -86,7 +85,7 @@ A voxel is inside if a ray from it crosses the surface an odd number of times.
 
 ### HoleWindingRule {#OffsetSignDetection_HoleWindingRule}
 The sign is found from the generalized winding number, which takes into account all triangles of the mesh. It changes smoothly near holes, and is not confused by self-intersections.
- - It is the most robust mode, but on CPU it is slower than `Unsigned`, `ProjectionNormal` and `OddCrossings`.
+ - It is the most robust mode. For closed meshes it is [about as fast](\ref OffsetSignDetection_Speed) as the simpler modes, and for meshes with holes it is slower.
  - The orientation must be correct in most of the mesh: with the default `windingNumberThreshold`, an inside-out part is considered outside. A positive offset then makes a shell around that part, and a zero or negative one removes it. If the whole mesh is inside-out, then with the default threshold the result of a zero or negative offset is empty.
  - The surface that closes a hole is not moved by the offset, because there are no triangles in the hole to measure the distance to. If the holes are large, [heal the mesh first](\ref OffsetSignDetection_Shrink).
  - Mesh regions are not supported: pass a whole mesh, not a part of it.
@@ -126,14 +125,14 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 | Mode | Standard | Smooth |
 |---|---|---|
-| `Unsigned` | 0.21 s | 0.19 s |
-| `OpenVDB` | 0.81 s | 0.76 s |
-| `ProjectionNormal` | 0.21 s | not supported |
-| `OddCrossings` | 0.15 s | not supported |
-| `HoleWindingRule` | 0.33 s | 0.27 s |
-| `HoleWindingRule` with CUDA | 0.16 s | 1.02 s |
+| `Unsigned` | 0.28 s | 0.23 s |
+| `OpenVDB` | 0.86 s | 0.83 s |
+| `ProjectionNormal` | 0.28 s | not supported |
+| `OddCrossings` | 0.20 s | not supported |
+| `HoleWindingRule` | 0.20 s | 0.18 s |
+| `HoleWindingRule` with CUDA | 0.15 s | 1.05 s |
 
-The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important.
+The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important. The offsets smaller than a few voxels take more time in `HoleWindingRule` mode: with zero Smooth offset it is about as fast as `OpenVDB` for this mesh, and up to 2.5 times slower for simple meshes with few triangles.
 
 If the triangles are much larger than a voxel, subdividing the mesh first can speed up all modes except `OpenVDB`. \ref MR::rebuildMesh does it by default.
 

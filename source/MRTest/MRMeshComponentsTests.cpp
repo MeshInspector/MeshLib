@@ -3,6 +3,8 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshBuilder.h>
 #include <MRMesh/MRCube.h>
+#include <MRMesh/MRMakeSphereMesh.h>
+#include <MRPch/MRTBB.h>
 
 namespace MR
 {
@@ -85,6 +87,29 @@ TEST(MRMesh, getAllComponentsFaces)
     comps = MeshComponents::getAllComponentsFaces( mesh );
     ASSERT_EQ( comps.offsets.size(), 2 );
     EXPECT_EQ( comps.faces.size(), 12 );
+}
+
+// a mesh large enough for parallel processing gives the same as in one thread
+TEST(MRMesh, getAllComponentsFacesParallel)
+{
+    const Mesh sphere = makeUVSphere( 1, 160, 160 );
+    Mesh mesh = sphere;
+    mesh.addMesh( sphere );
+    // from two components to thousands of them
+    for ( int step : { 1000000, 5, 3, 2 } )
+    {
+        FaceBitSet region = mesh.topology.getValidFaces();
+        for ( FaceId f( step ); f < region.size(); f += step )
+            region.reset( f );
+        const auto map = MeshComponents::getAllComponentsMap( { mesh, &region } );
+        const auto comps = MeshComponents::getAllComponentsFaces( { mesh, &region } );
+
+        tbb::global_control oneThread( tbb::global_control::max_allowed_parallelism, 1 );
+        EXPECT_EQ( map, MeshComponents::getAllComponentsMap( { mesh, &region } ) );
+        const auto expected = MeshComponents::getAllComponentsFaces( { mesh, &region } );
+        EXPECT_EQ( comps.faces, expected.faces );
+        EXPECT_EQ( comps.offsets, expected.offsets );
+    }
 }
 
 TEST(MRMesh, getAllComponentsMapBySharpEdges)

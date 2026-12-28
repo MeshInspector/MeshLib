@@ -195,7 +195,6 @@ static void glfw_error_callback( int /*error*/, const char* description )
         size_t numSkipped = 0;
     };
     constexpr auto cMinInterval = std::chrono::minutes( 1 );
-    constexpr size_t cMaxRecords = 64; // some descriptions include variable parts
 
     static std::mutex mutex; // GLFW calls this function in the thread where the error occurred
     static std::unordered_map<std::string, Record> records;
@@ -204,8 +203,6 @@ static void glfw_error_callback( int /*error*/, const char* description )
     size_t numSkipped = 0;
     {
         std::lock_guard lock( mutex );
-        if ( records.size() >= cMaxRecords && !records.contains( description ) )
-            records.clear();
         auto [it, inserted] = records.try_emplace( description );
         auto& record = it->second;
         if ( !inserted && now - record.lastLogged < cMinInterval )

@@ -364,9 +364,11 @@ VdbVolume functionVolumeToVdbVolume( const FunctionVolume& functoinVolume, Progr
     return res;
 }
 
-FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector3i& minCoord, float scale, float background, const ProgressCallback& cb )
+FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const FunctionVolumeToSparseGridParams& params )
 {
     MR_TIMER;
+    const auto minCoord = params.minCoord;
+    const auto background = params.background;
     using Leaf = openvdb::FloatTree::LeafNodeType;
     constexpr int cLeafSize = Leaf::DIM;
     assert( minCoord.x % cLeafSize == 0 && minCoord.y % cLeafSize == 0 && minCoord.z % cLeafSize == 0 );
@@ -380,10 +382,10 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
         bool same = true;
         float value = 0;
     };
-    std::vector<Block> blocks( leafIndexer.size() );
-    if ( !ParallelFor( blocks, [&] ( size_t i )
+    Vector<Block, VoxelId> blocks( leafIndexer.size() );
+    if ( !ParallelFor( blocks, [&] ( VoxelId i )
     {
-        const auto begin = cLeafSize * leafIndexer.toPos( VoxelId( i ) );
+        const auto begin = cLeafSize * leafIndexer.toPos( i );
         std::array<float, Leaf::SIZE> values;
         bool same = true;
         for ( openvdb::Index n = 0; n < Leaf::SIZE; ++n )
@@ -391,7 +393,7 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
             const auto local = Leaf::offsetToLocalCoord( n );
             const Vector3i pos = begin + Vector3i( local.x(), local.y(), local.z() );
             const bool in = pos.x < volume.dims.x && pos.y < volume.dims.y && pos.z < volume.dims.z;
-            values[n] = in ? scale * volume.data( pos ) : background;
+            values[n] = in ? params.scale * volume.data( pos ) : background;
             same = same && values[n] == values[0];
         }
         blocks[i].value = values[0];
@@ -402,13 +404,13 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
         auto leaf = std::make_unique<Leaf>( openvdb::Coord( org.x, org.y, org.z ), background, true );
         std::copy( values.begin(), values.end(), leaf->buffer().data() );
         blocks[i].leaf = std::move( leaf );
-    }, cb ) )
+    }, params.cb ) )
         return {};
 
     // if two adjacent blocks (or a block and the outside) have different constant values, then the iso-surface can pass between them, and it is found only near active voxels
-    const auto needLeaf = [&] ( size_t i )
+    const auto needLeaf = [&] ( VoxelId i )
     {
-        const auto pos = leafIndexer.toPos( VoxelId( i ) );
+        const auto pos = leafIndexer.toPos( i );
         for ( int axis = 0; axis < 3; ++axis )
             for ( int delta : { -1, 1 } )
             {
@@ -427,10 +429,10 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
         return false;
     };
 
-    for ( size_t i = 0; i < blocks.size(); ++i )
+    for ( auto i = blocks.beginId(); i < blocks.endId(); ++i )
     {
         auto& b = blocks[i];
-        const auto org = cLeafSize * leafIndexer.toPos( VoxelId( i ) ) + minCoord;
+        const auto org = cLeafSize * leafIndexer.toPos( i ) + minCoord;
         const openvdb::Coord coord( org.x, org.y, org.z );
         if ( b.leaf )
             grid->tree().addLeaf( b.leaf.release() ); // only the grid owns the leaf now

@@ -39,10 +39,7 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
 {
     MR_TIMER;
     const auto voxelSize = params.voxelSize;
-    auto box = mp.mesh.computeBoundingBox( mp.region );
-    if ( !box.valid() )
-        return functionVolumeToSparseGrid( FunctionVolume{}, Vector3i{}, 1.0f, 1.0f ); // empty grid
-    box = box.expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
+    const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
     Vector3i minCoord, maxCoord;
     for ( int i = 0; i < 3; ++i )
     {
@@ -67,8 +64,13 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     if ( !volume )
         return unexpected( volume.error() );
     const auto scale = 1 / voxelSize;
-    const auto background = scale * std::sqrt( volParams.dist.maxDistSq() ); // exactly equal to the values far outside
-    auto grid = functionVolumeToSparseGrid( *volume, minCoord, scale, background, subprogress( cb, 0.2f, 1.0f ) );
+    auto grid = functionVolumeToSparseGrid( *volume,
+    {
+        .minCoord = minCoord,
+        .scale = scale,
+        .background = scale * std::sqrt( volParams.dist.maxDistSq() ), // exactly equal to the values far outside
+        .cb = subprogress( cb, 0.2f, 1.0f )
+    } );
     if ( !grid )
         return unexpectedOperationCanceled();
     return grid;
@@ -88,6 +90,9 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
         assert( false );
         return unexpected( "invalid voxelSize value" );
     }
+
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+        return Mesh{}; // no triangles, and OpenVDB does not support that in all its functions
 
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;

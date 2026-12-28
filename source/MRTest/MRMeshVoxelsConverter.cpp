@@ -493,7 +493,8 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     // different constants meet at x = 16 exactly between two blocks, and one block has different values
     volume.data = [] ( const Vector3i& p ) { return p == Vector3i( 3, 12, 5 ) ? 0.5f : p.x < 16 ? -1.0f : 1.0f; };
     const Vector3i minCoord( -8, 16, 0 );
-    const auto grid = functionVolumeToSparseGrid( volume, minCoord, 2.0f, 2.0f );
+    const FunctionVolumeToSparseGridParams params{ .minCoord = minCoord, .scale = 2, .background = 2 };
+    const auto grid = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( grid );
     const auto accessor = grid->getConstAccessor();
     int numWrong = 0, numInactiveNearChange = 0, numInactiveNearOutside = 0;
@@ -516,7 +517,7 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     EXPECT_FALSE( accessor.isValueOn( openvdb::Coord( minCoord.x + 28, minCoord.y, minCoord.z ) ) );
 
     volume.dims = Vector3i( 30, 0, 24 );
-    const auto emptyGrid = functionVolumeToSparseGrid( volume, minCoord, 2.0f, 2.0f );
+    const auto emptyGrid = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( emptyGrid );
     EXPECT_TRUE( emptyGrid->empty() );
 }
@@ -528,7 +529,7 @@ TEST( MRMesh, SmoothOffsetEmptyMesh )
     const Mesh empty;
     OffsetParameters params;
     params.voxelSize = 0.1f;
-    for ( auto mode : { SignDetectionMode::Unsigned, SignDetectionMode::HoleWindingRule } )
+    for ( auto mode : { SignDetectionMode::Unsigned, SignDetectionMode::OpenVDB, SignDetectionMode::HoleWindingRule } )
     {
         params.signDetectionMode = mode;
         for ( const auto& mp : { MeshPart( empty ), MeshPart( sphere, &noFaces ) } )

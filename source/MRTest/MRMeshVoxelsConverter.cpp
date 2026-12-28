@@ -352,6 +352,66 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
     }
 }
 
+// with onlyIsoSurface, all voxels must be on the right side of the iso-surface, and the values near it must be exact
+TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
+{
+    auto closed = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto open = closed;
+    FaceBitSet upper;
+    for ( auto f : open.topology.getValidFaces() )
+        if ( open.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    open.deleteFaces( upper );
+    auto overlapping = closed;
+    auto shifted = closed;
+    shifted.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.1f } ) );
+    overlapping.addMesh( shifted );
+
+    constexpr float cVoxelSize = 0.05f;
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.7f, -1.7f, -1.7f );
+    params.vol.voxelSize = Vector3f::diagonal( cVoxelSize );
+    params.vol.dimensions = Vector3i( 78, 74, 71 );
+    params.dist.signMode = SignDetectionMode::HoleWindingRule;
+    params.dist.nullOutsideMinMax = false;
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( const Mesh* mesh : { &closed, &open, &overlapping } )
+    for ( float iso : { -0.4f, -0.12f, -0.03f, 0.0f, 0.03f, 0.12f, 0.4f } )
+    {
+        params.dist.minDist = iso - 1.001f * cVoxelSize;
+        params.dist.maxDist = iso + 1.001f * cVoxelSize;
+        params.onlyIsoSurface = false;
+        const auto expected = meshToDistanceVolume( *mesh, params );
+        params.onlyIsoSurface = true;
+        const auto vol = meshToDistanceVolume( *mesh, params );
+        ASSERT_TRUE( expected.has_value() && vol.has_value() );
+
+        int numWrongSide = 0, numWrongValue = 0, numCrossings = 0, numSkipped = 0;
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            numWrongSide += ( expected->data[i] < iso ) != ( vol->data[i] < iso );
+            numSkipped += expected->data[i] != vol->data[i];
+            const auto pos = indexer.toPos( i );
+            for ( int axis = 0; axis < 3; ++axis )
+            {
+                auto nextPos = pos;
+                ++nextPos[axis];
+                if ( !indexer.isInDims( nextPos ) )
+                    continue;
+                const auto j = indexer.toVoxelId( nextPos );
+                if ( ( expected->data[i] < iso ) == ( expected->data[j] < iso ) )
+                    continue;
+                ++numCrossings;
+                numWrongValue += expected->data[i] != vol->data[i] || expected->data[j] != vol->data[j];
+            }
+        }
+        EXPECT_EQ( numWrongSide, 0 );
+        EXPECT_EQ( numWrongValue, 0 );
+        EXPECT_GT( numCrossings, 0 );
+        EXPECT_EQ( numSkipped > 0, std::abs( iso ) > cVoxelSize );
+    }
+}
+
 // small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels
 TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
 {

@@ -53,9 +53,9 @@ struct OffsetParameters : BaseShellParameters
     /// use FunctionVolume for voxel grid representation:
     ///  - memory consumption for voxel storage is approx. (dims.z / (2 * thread_count)) lesser
     ///  - computations are about 15% slower (because some z-layers are computed twice)
-    /// this setting is ignored (as if memoryEfficient == false) if
-    ///  a) signDetectionMode = SignDetectionMode::OpenVDB, or
-    ///  b) \ref fwn is provided (CUDA computations require full memory storage)
+    /// this setting is ignored if
+    ///  a) signDetectionMode = SignDetectionMode::OpenVDB (FunctionVolume is always used for the offsets larger than 2 voxels, and never for the others), or
+    ///  b) \ref fwn is provided, then as if memoryEfficient == false (CUDA computations require full memory storage)
     /// used only by \ref mcOffsetMesh and \ref sharpOffsetMesh methods
     bool memoryEfficient = true;
 };

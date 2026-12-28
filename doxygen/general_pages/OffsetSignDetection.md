@@ -103,7 +103,7 @@ These fields of \ref MR::OffsetParameters are used only in this mode:
 ## Healing Before Offset: Self-Intersections and Large Holes {#OffsetSignDetection_Shrink}
 
 The modes above decide where the inside is, but the distance is still measured to the triangles of the input mesh:
- - In every mode except `OpenVDB` it is measured to **all** triangles, including those hidden inside the solid. With `HoleWindingRule` they do not affect a positive offset, but with a negative one the result is cut around them. `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
+ - It is measured to **all** triangles, including those hidden inside the solid. With `HoleWindingRule` and `OpenVDB` they do not affect a positive offset, but with `HoleWindingRule` and a negative offset the result is cut around them. In negative offsets, `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
  - There are no triangles in a hole, so the surface that closes it stays in place both for positive and for negative offsets. For example, if a cube without the top face is offset by `HoleWindingRule`, the middle of the new top stays at the height of the hole.
 
 In both cases, remove the hidden triangles and close the holes by a zero offset first, and then offset the result:
@@ -127,7 +127,7 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 | Mode | Standard | Smooth |
 |---|---|---|
 | `Unsigned` | 0.24 s | 0.81 s |
-| `OpenVDB` | 0.82 s | 0.86 s |
+| `OpenVDB` | 0.48 s | 0.86 s |
 | `ProjectionNormal` | 0.24 s | not supported |
 | `OddCrossings` | 0.19 s | not supported |
 | `HoleWindingRule` | 0.95 s | 1.60 s |
@@ -135,7 +135,7 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important.
 
-If the triangles are much larger than a voxel, subdividing the mesh first can speed up all modes except `OpenVDB`. \ref MR::rebuildMesh does it by default.
+If the triangles are much larger than a voxel, subdividing the mesh first can speed up the offset. \ref MR::rebuildMesh does it by default.
 
 ### CUDA {#OffsetSignDetection_Cuda}
 

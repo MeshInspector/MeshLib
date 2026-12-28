@@ -171,15 +171,13 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
     float iso, AddIsoPartFunc addPart ) const
 {
     VolumePacker packer;
-    const auto totalSize = size_t( params.dimensions.x ) * params.dimensions.y * params.dimensions.z;
     return computeVolumeByParts<PinnedIsoVolumePart>( cloud, params, 1,
-        [&] ( PinnedIsoVolumePart& buffer, const DynamicArrayF& volume, const Vector3i& dims )
+        [&] ( PinnedIsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims )
         {
-            if ( isPinningFaster( volume.size(), totalSize ) )
-                buffer.pinBits( dims );
-            return packer.pack( buffer.part, volume, dims, params.voxelSize, iso );
+            pinBits( part, volume.size(), params.dimensions );
+            return packer.pack( part, volume, dims, params.voxelSize, iso );
         },
-        [&] ( const PinnedIsoVolumePart& buffer, int ) { return addPart( buffer.part ); } );
+        [&] ( const IsoVolumePart& part, int ) { return addPart( part ); } );
 }
 
 } //namespace Cuda

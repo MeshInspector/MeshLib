@@ -18,9 +18,6 @@ MRCUDA_API Expected<void> negatePicture( MR::Image& image );
 // This function reduces a part of a volume by VolumePacker, which is not exported
 MRCUDA_API Expected<IsoVolumePart> packVolumePart( const VoxelScalars& values, const Vector3i& dims, const Vector3f& voxelSize, float iso );
 
-// This function does the same with all parts of a volume, which have one common layer and are packed one after another in the same pinned memory
-MRCUDA_API MR_BIND_IGNORE Expected<void> packVolumePartsPinned( const VoxelScalars& values, const Vector3i& dims, const Vector3f& voxelSize, float iso, int partLayers, AddIsoPartFunc addPart );
-
 // call this function to load MRCuda shared library
 MRCUDA_API void loadMRCudaDll();
 

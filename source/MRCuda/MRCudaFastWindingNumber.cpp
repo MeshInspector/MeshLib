@@ -403,16 +403,14 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     VolumePacker packer;
     DynamicArray<VoxelBlockState> blockStates;
-    const auto totalSize = size_t( dims.x ) * dims.y * dims.z;
     return computeVolumeByParts<PinnedIsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), 1, cb,
         [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
-        [&] ( PinnedIsoVolumePart& buffer, const DynamicArrayF& volume, const Vector3i& partDims )
+        [&] ( PinnedIsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims )
         {
-            if ( isPinningFaster( volume.size(), totalSize ) )
-                buffer.pinBits( partDims );
-            return packer.pack( buffer.part, volume, partDims, voxelSize, iso );
+            pinBits( part, volume.size(), dims );
+            return packer.pack( part, volume, partDims, voxelSize, iso );
         },
-        [&] ( const PinnedIsoVolumePart& buffer, const Vector3i&, int ) { return addPart( buffer.part ); } );
+        [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); } );
 }
 
 } //namespace Cuda

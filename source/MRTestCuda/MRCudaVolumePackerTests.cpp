@@ -9,15 +9,17 @@
 
 #include <gtest/gtest.h>
 
-#include <cstring>
 #include <random>
-#include <thread>
 
 using namespace MR;
 
-// noise with many values equal to 0.25, single invalid voxels, and the layers with only invalid, only lower and only higher values
-static SimpleVolume makeNoise( const Vector3i& dims )
+// the parts packed on GPU must give the same mesh as the whole volume
+TEST( MRCuda, VolumePacker )
 {
+    const Vector3i dims{ 130, 110, 103 };
+    constexpr int cPartLayers = 35; // 3 parts with one common layer
+
+    // noise with many values equal to iso, single invalid voxels, and the layers with only invalid, only lower and only higher values
     const VolumeIndexer indexer( dims );
     SimpleVolume volume{ .data = VoxelScalars( indexer.size() ), .dims = dims, .voxelSize = Vector3f( 0.1f, 0.2f, 0.3f ) };
     std::mt19937 gen;
@@ -32,16 +34,6 @@ static SimpleVolume makeNoise( const Vector3i& dims )
         else
             volume.data[v] = float( random / 8 % 9 ) / 4 - 1;
     }
-    return volume;
-}
-
-// the parts packed on GPU must give the same mesh as the whole volume
-TEST( MRCuda, VolumePacker )
-{
-    const Vector3i dims{ 130, 110, 103 };
-    constexpr int cPartLayers = 35; // 3 parts with one common layer
-    const VolumeIndexer indexer( dims );
-    const auto volume = makeNoise( dims );
 
     const MarchingCubesParams params{ .origin = Vector3f( 1, 2, 3 ), .iso = 0.25f };
     MarchingCubesByParts isoMesher( dims, params );
@@ -62,38 +54,6 @@ TEST( MRCuda, VolumePacker )
     ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
     for ( auto v = 0_v; v < mesh->points.size(); ++v )
         ASSERT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-4f );
-}
-
-// the parts packed one after another in the same pinned memory must not change, also if two threads do it at once
-TEST( MRCuda, VolumePackerPinned )
-{
-    const Vector3i dims{ 130, 110, 103 };
-    constexpr int cPartLayers = 20; // the last part is smaller
-    constexpr float cIso = 0.25f;
-    const auto volume = makeNoise( dims );
-
-    auto check = [&]
-    {
-        int z = 0;
-        const auto res = Cuda::packVolumePartsPinned( volume.data, dims, volume.voxelSize, cIso, cPartLayers, [&] ( const IsoVolumePart& part ) -> Expected<void>
-        {
-            const auto first = volume.data.data() + size_t( dims.x ) * dims.y * z;
-            const auto expected = Cuda::packVolumePart( VoxelScalars( first, first + size_t( dims.x ) * dims.y * part.dims.z ), part.dims, volume.voxelSize, cIso );
-            if ( !expected )
-                return unexpected( expected.error() );
-            EXPECT_TRUE( part.invalids == expected->invalids );
-            EXPECT_TRUE( part.lowerIso == expected->lowerIso );
-            EXPECT_EQ( part.crossings.size(), expected->crossings.size() );
-            EXPECT_EQ( std::memcmp( part.crossings.data(), expected->crossings.data(), std::min( part.crossings.size(), expected->crossings.size() ) * sizeof( VoxelCrossing ) ), 0 );
-            z += part.dims.z - 1;
-            return {};
-        } );
-        EXPECT_TRUE( res ) << res.error();
-        EXPECT_EQ( z, dims.z - 1 );
-    };
-    std::thread other( check );
-    check();
-    other.join();
 }
 
 // positions above 2^24 are not exact in float

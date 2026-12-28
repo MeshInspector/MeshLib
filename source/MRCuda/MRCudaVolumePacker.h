@@ -26,19 +26,14 @@ private:
     DynamicArray<VoxelCrossing> crossings_;
 };
 
-/// a buffer for the parts of a volume, which can have its bits in pinned memory: they are copied there from GPU faster
-struct PinnedIsoVolumePart
+/// a part with the bits in pinned memory, where they are copied from GPU faster
+struct PinnedIsoVolumePart : IsoVolumePart
 {
-    IsoVolumePart part;
-    std::shared_ptr<void> invalidsPin, lowerIsoPin; ///< end the pinning before the part frees its memory
-
-    /// allocates and pins the memory for the bits, if it is not done yet; the first part must be the largest one;
-    /// if the memory cannot be pinned, then it is used as is
-    void pinBits( const Vector3i& dims );
+    std::shared_ptr<void> pins[2]; ///< released before the memory of the bits
 };
 
-/// returns true if two buffers for the parts of given size (in voxels) are worth pinning
-[[nodiscard]] bool isPinningFaster( size_t partSize, size_t totalSize );
+/// pins the bits of \p res before its first use, if it pays off for a volume of given dimensions computed by parts of given size
+void pinBits( PinnedIsoVolumePart& res, size_t partSize, const Vector3i& volumeDims );
 
 } // namespace MR::Cuda
 

@@ -54,38 +54,29 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
     return {};
 }
 
-static std::shared_ptr<void> pin( BitSet::Blocks& blocks )
+/// measured: pinning takes as much time as it saves on two parts, and small parts are copied fast anyway
+static bool isPinningFaster( size_t partSize, size_t volumeSize )
 {
-    if ( cudaHostRegister( blocks.data(), blocks.size() * sizeof( blocks[0] ), cudaHostRegisterDefault ) != cudaSuccess )
-    {
-        (void)cudaGetLastError(); // not to take it for an error of the next kernel
-        return {};
-    }
-    return { blocks.data(), [] ( void* data ) { CUDA_LOGE( cudaHostUnregister( data ) ); } };
+    constexpr size_t cMinPartSize = 1 << 27; // 32 MB of bits
+    return partSize >= cMinPartSize && volumeSize > 2 * partSize;
 }
 
-void PinnedIsoVolumePart::pinBits( const Vector3i& dims )
+void pinBits( PinnedIsoVolumePart& res, size_t partSize, const Vector3i& volumeDims )
 {
-    const auto wordCount = VolumePartData{ nullptr, fromVec( dims ), 0 }.wordCount();
-    if ( !invalidsPin )
-    {
-        part.invalids.resize( wordCount );
-        invalidsPin = pin( part.invalids );
-    }
-    if ( !lowerIsoPin )
-    {
-        part.lowerIso.resize( wordCount );
-        lowerIsoPin = pin( part.lowerIso );
-    }
-    // pinned memory must not be reallocated
-    assert( part.invalids.capacity() >= wordCount && part.lowerIso.capacity() >= wordCount );
-}
+    const auto layerSize = size_t( volumeDims.x ) * volumeDims.y;
+    if ( res.pins[0] || !isPinningFaster( partSize, layerSize * volumeDims.z ) )
+        return;
 
-bool isPinningFaster( size_t partSize, size_t totalSize )
-{
-    // measured in whole runs: pinning takes as much time as it saves on two parts of any size
-    constexpr size_t cMinPartSize = 1 << 27; // 32 MB, less data are copied fast anyway
-    return partSize >= cMinPartSize && totalSize > 2 * partSize;
+    const VolumePartData part{ nullptr, { volumeDims.x, volumeDims.y, int( partSize / layerSize ) }, 0 };
+    for ( int i = 0; i < 2; ++i )
+    {
+        auto& bits = i == 0 ? res.invalids : res.lowerIso;
+        bits.resize( part.wordCount() );
+        if ( cudaHostRegister( bits.data(), bits.size() * sizeof( bits[0] ), cudaHostRegisterDefault ) == cudaSuccess )
+            res.pins[i] = { bits.data(), [] ( void* data ) { CUDA_LOGE( cudaHostUnregister( data ) ); } };
+        else
+            (void)cudaGetLastError(); // the memory is used as is, and the next kernel must not report this error
+    }
 }
 
 } // namespace MR::Cuda

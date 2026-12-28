@@ -5,7 +5,9 @@
 #include "MRVoxels/MRVoxelsVolume.h"
 #include "MRVoxels/MRMarchingCubes.h"
 #include <gtest/gtest.h>
+#include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
@@ -156,6 +158,139 @@ TEST( MRMesh, volumeToMeshByParts )
     }
     Mesh mesh = Mesh::fromTriMesh( *mc.finalize() );
     EXPECT_NEAR( expectedVolume, mesh.volume(), 0.001f );
+}
+
+// a part reduced to the data necessary for Marching Cubes must give the same mesh as the original part;
+// the mesh must not depend on the split on parts and blocks
+TEST( MRMesh, MarchingCubesIsoParts )
+{
+    constexpr float iso = 0.2f;
+    const auto reduce = [&] ( const SimpleVolume& part )
+    {
+        IsoVolumePart res{ .dims = part.dims, .voxelSize = part.voxelSize };
+        const VolumeIndexer indexer( part.dims );
+        for ( auto v = 0_vox; v < indexer.endId(); )
+        {
+            BitSet invalids( indexer.sizeXY() ), lowerIso( indexer.sizeXY() );
+            for ( size_t i = 0; i < indexer.sizeXY(); ++i, ++v )
+            {
+                const float value = part.data[v];
+                invalids.set( i, isNanFast( value ) );
+                lowerIso.set( i, value < iso );
+                VoxelCrossing crossing;
+                crossing.voxel = v;
+                crossing.value = value;
+                bool found = false;
+                for ( int n = 0; n < 3; ++n )
+                {
+                    auto nextPos = indexer.toPos( v );
+                    ++nextPos[n];
+                    const float next = indexer.isInDims( nextPos ) ? part.data[indexer.toVoxelId( nextPos )] : cQuietNan;
+                    const bool crossed = ( value < iso && next >= iso ) || ( value >= iso && next < iso );
+                    crossing.next[n] = crossed ? next : cQuietNan;
+                    found = found || crossed;
+                }
+                if ( found )
+                    res.crossings.push_back( crossing );
+            }
+            res.invalids.insert( res.invalids.end(), invalids.bits().begin(), invalids.bits().end() );
+            res.lowerIso.insert( res.lowerIso.end(), lowerIso.bits().begin(), lowerIso.bits().end() );
+        }
+        return res;
+    };
+
+    // wavy surface crossing the layers common for two parts, with a hole of invalid voxels
+    const Vector3i dims{ 35, 30, 25 };
+    struct Result
+    {
+        TriMesh mesh;
+        Vector<VoxelId, FaceId> voxelPerFace;
+        AffineXf3f gridToMeshXf;
+    };
+    const auto run = [&] ( int partLayers, int layersPerBlock, bool reduced )
+    {
+        Result res;
+        MarchingCubesByParts mesher( dims, {
+            .origin = Vector3f( 1, 2, 3 ),
+            .iso = iso,
+            .outVoxelPerFaceMap = &res.voxelPerFace,
+            .outGridToMeshXf = &res.gridToMeshXf
+        }, layersPerBlock );
+        SimpleVolume part{ .dims = { dims.x, dims.y, partLayers }, .voxelSize = Vector3f::diagonal( 0.5f ) };
+        const VolumeIndexer indexer( part.dims );
+        part.data.resize( indexer.size() );
+        while ( mesher.nextZ() + 1 < dims.z )
+        {
+            for ( auto v = 0_vox; v < part.data.size(); ++v )
+            {
+                const auto p = Vector3f( indexer.toPos( v ) + Vector3i( 0, 0, mesher.nextZ() ) );
+                part.data[v] = ( p - Vector3f( 10, 10, 10 ) ).length() < 5 ? cQuietNan : std::sin( 0.5f * p.x ) + std::sin( 0.4f * p.y ) + std::sin( 0.3f * p.z );
+            }
+            const auto added = reduced ? mesher.addIsoPart( reduce( part ) ) : mesher.addPart( part );
+            EXPECT_TRUE( added.has_value() );
+            if ( !added )
+                return res;
+        }
+        auto mesh = mesher.finalize();
+        EXPECT_TRUE( mesh.has_value() );
+        if ( mesh )
+            res.mesh = std::move( *mesh );
+        return res;
+    };
+
+    const auto original = run( dims.z, dims.z, false ); // one part, one block
+    EXPECT_GT( original.mesh.tris.size(), 0 );
+    for ( int partLayers : { 2, 9, dims.z } )
+    {
+        for ( int layersPerBlock : { 0, 5 } ) // several parts in one block, and parts starting inside a block
+        {
+            for ( bool reduced : { false, true } )
+            {
+                const auto res = run( partLayers, layersPerBlock, reduced );
+                EXPECT_EQ( original.gridToMeshXf, res.gridToMeshXf );
+                EXPECT_EQ( original.mesh.tris, res.mesh.tris );
+                EXPECT_EQ( original.voxelPerFace, res.voxelPerFace );
+                ASSERT_EQ( original.mesh.points.size(), res.mesh.points.size() );
+                for ( auto v = 0_v; v < original.mesh.points.size(); ++v )
+                    EXPECT_NEAR( distance( original.mesh.points[v], res.mesh.points[v] ), 0.f, 1e-5f );
+            }
+        }
+    }
+}
+
+// the progress always moves forward, and canceling at any moment returns an error
+TEST( MRMesh, MarchingCubesByPartsCallback )
+{
+    SimpleVolume part{ .dims = { 20, 20, 9 }, .voxelSize = Vector3f::diagonal( 1.f ) };
+    const VolumeIndexer indexer( part.dims );
+    part.data.resize( indexer.size() );
+    for ( auto v = 0_vox; v < part.data.size(); ++v )
+    {
+        const auto pos = indexer.toPos( v );
+        part.data[v] = std::sin( 0.5f * pos.x ) + std::sin( 0.4f * pos.y ); // the same in all layers, so the parts match
+    }
+
+    for ( int partLayers : { 9, 2 } )
+    {
+        part.dims.z = partLayers;
+        bool finished = false;
+        for ( int cancelCall = 1; !finished; ++cancelCall )
+        {
+            int calls = 0;
+            float lastProgress = 0;
+            MarchingCubesByParts mesher( { 20, 20, 25 }, { .cb = [&] ( float progress )
+            {
+                EXPECT_GT( progress, lastProgress );
+                lastProgress = progress;
+                return ++calls != cancelCall;
+            } } );
+            Expected<void> added;
+            while ( added && mesher.nextZ() < 24 )
+                added = mesher.addPart( part );
+            finished = added && mesher.finalize().has_value();
+            ASSERT_EQ( finished, calls < cancelCall );
+        }
+    }
 }
 
 } //namespace MR

@@ -16,7 +16,7 @@ struct FaceFace
     FaceId bFace;
     FaceFace( FaceId a, FaceId b ) : aFace( a ), bFace( b ) {}
     FaceFace() {};
-    auto operator<=>( const FaceFace& rhs ) const = default;
+    friend auto operator<=>( const FaceFace& a, const FaceFace& b ) = default;
 };
 
 /// a pair of undirected edges
@@ -26,9 +26,18 @@ struct UndirectedEdgeUndirectedEdge
     UndirectedEdgeId bUndirEdge;
     UndirectedEdgeUndirectedEdge( UndirectedEdgeId a, UndirectedEdgeId b ) : aUndirEdge( a ), bUndirEdge( b ) {}
     UndirectedEdgeUndirectedEdge() {};
-    auto operator<=>( const UndirectedEdgeUndirectedEdge& rhs ) const = default;
+    friend auto operator<=>( const UndirectedEdgeUndirectedEdge& a, const UndirectedEdgeUndirectedEdge& b ) = default;
 };
 
 /// \}
 
 } // namespace MR
+
+template <>
+struct std::hash<MR::FaceFace>
+{
+    size_t operator()( const MR::FaceFace& ff ) const noexcept
+    {
+        return 17 * size_t( ff.aFace ) + 23 * size_t( ff.bFace );
+    }
+};

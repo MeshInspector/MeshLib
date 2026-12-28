@@ -45,6 +45,9 @@ public:
     }
     UndirectedEdgeId operator *( ) const { return edge_; }
 
+    friend bool operator ==( const PolylineUndirectedEdgeIterator & a, const PolylineUndirectedEdgeIterator & b ) { return *a == *b; }
+    friend bool operator !=( const PolylineUndirectedEdgeIterator & a, const PolylineUndirectedEdgeIterator & b ) { return *a != *b; }
+
 private:
     const PolylineTopology * topology_ = nullptr;
     UndirectedEdgeId edge_;
@@ -52,12 +55,6 @@ private:
 
 /// \related PolylineUndirectedEdgeIterator
 /// \{
-
-inline bool operator ==( const PolylineUndirectedEdgeIterator & a, const PolylineUndirectedEdgeIterator & b )
-    { return *a == *b; }
-
-inline bool operator !=( const PolylineUndirectedEdgeIterator & a, const PolylineUndirectedEdgeIterator & b )
-    { return *a != *b; }
 
 inline IteratorRange<PolylineUndirectedEdgeIterator> undirectedEdges( const PolylineTopology & topology )
     { return { PolylineUndirectedEdgeIterator( topology ), PolylineUndirectedEdgeIterator() }; }

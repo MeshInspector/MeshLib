@@ -185,8 +185,8 @@ public:
     MRMESH_API bool read( std::istream & s );
 
     /// comparison via edges (all other members are considered as not important caches)
-    [[nodiscard]] bool operator ==( const PolylineTopology & b ) const { return edges_ == b.edges_; }
-    [[nodiscard]] bool operator !=( const PolylineTopology & b ) const { return edges_ != b.edges_; }
+    [[nodiscard]] friend bool operator ==( const PolylineTopology & a, const PolylineTopology & b ) { return a.edges_ == b.edges_; }
+    [[nodiscard]] friend bool operator !=( const PolylineTopology & a, const PolylineTopology & b ) { return a.edges_ != b.edges_; }
 
     /// returns true if for each edge e: e == e.next() || e.odd() == next( e ).sym().odd()
     [[nodiscard]] MRMESH_API bool isConsistentlyOriented() const;
@@ -213,9 +213,9 @@ private:
         EdgeId next; ///< next counter clock wise half-edge in the origin ring
         VertId org;  ///< vertex at the origin of the edge
 
-        bool operator ==( const HalfEdgeRecord& b ) const
+        friend bool operator ==( const HalfEdgeRecord& a, const HalfEdgeRecord& b )
         {
-            return next == b.next && org == b.org;
+            return a.next == b.next && a.org == b.org;
         }
         HalfEdgeRecord() noexcept = default;
         explicit HalfEdgeRecord( NoInit ) noexcept : next( noInit ), org( noInit ) {}

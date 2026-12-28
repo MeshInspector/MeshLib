@@ -73,7 +73,7 @@ struct MeshTriPointT
     [[nodiscard]] MRMESH_API T interpolate( const MeshTopology & topology, const VertScalars & field ) const;
 
     /// returns true if two points are equal including equal not-unique representation
-    [[nodiscard]] bool operator==( const MeshTriPointT& rhs ) const = default;
+    [[nodiscard]] friend bool operator==( const MeshTriPointT& a, const MeshTriPointT& b ) = default;
 };
 
 /// \related MeshTriPoint

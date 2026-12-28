@@ -38,13 +38,14 @@
 #include "MRMesh/MRSystem.h"
 #include "MRMesh/MRICP.h"
 #include "MRMesh/MRGlobalRegistration.h"
+#include "MRMesh/MRVector.h"
 #include "MRPch/MRSpdlog.h"
 #include <imgui_internal.h>
 
 #include <algorithm>
-#include <deque>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <mutex>
 
 namespace MR
@@ -256,8 +257,8 @@ private:
     std::string configKey_() const { return toLower( backend_->name() ); }
 
     // ---- preview / live ----
-    std::deque<ImGuiImage> images_; // only grows: a texture must outlive the frame that draws it
-    size_t numImages_ = 0;          // the current image set is the first numImages_ of images_
+    Vector<std::unique_ptr<ImGuiImage>> images_; // never null, only grows: a texture must outlive the frame that draws it
+    size_t numImages_ = 0; // the current image set is the first numImages_ of images_
     bool imagesDirty_{};
     bool isWindowOpen_ = false;
     bool wasLive_ = false;
@@ -393,8 +394,8 @@ void ScannerPlugin::closeBackend_()
     backend_->saveSettings(); // all of them, to open with them next time
     backend_->unloadRuntime(); // stops the stream first, so clearStream_ drops its last frame
     backend_->setLiveFrameCallback( {} ); // the backend may outlive this plugin
-    for ( ImGuiImage& image : images_ )
-        image.update( {} );
+    for ( const auto& image : images_ )
+        image->update( {} );
     clearStream_();
     isWindowOpen_ = false;
 }
@@ -657,8 +658,8 @@ void ScannerPlugin::clearStream_()
 void ScannerPlugin::setImage_( size_t i, Image img )
 {
     while ( images_.size() <= i )
-        images_.emplace_back();
-    images_[i].update( { std::move( img ) } );
+        images_.push_back( std::make_unique<ImGuiImage>() );
+    images_[i]->update( { std::move( img ) } );
     numImages_ = std::max( numImages_, i + 1 );
 }
 
@@ -674,14 +675,14 @@ void ScannerPlugin::refreshPreview_()
 bool ScannerPlugin::hasImage_() const
 {
     return std::any_of( images_.begin(), images_.begin() + std::ptrdiff_t( numImages_ ),
-        []( const ImGuiImage& image ) { return image.getImageWidth() > 0; } );
+        []( const auto& image ) { return image->getImageWidth() > 0; } );
 }
 
 ImVec2 ScannerPlugin::imageSize_( float rowWidth ) const
 {
     const float n = float( numImages_ );
     const float w = floor( ( rowWidth - ImGui::GetStyle().ItemSpacing.x * ( n - 1 ) ) / n );
-    const ImGuiImage& first = images_.front(); // sets the aspect of all
+    const ImGuiImage& first = *images_.front(); // sets the aspect of all
     return { w, first.getImageWidth() > 0 ? floor( w * first.getImageHeight() / first.getImageWidth() ) : w };
 }
 
@@ -691,7 +692,7 @@ void ScannerPlugin::drawImages_( ImVec2 size )
     {
         if ( i > 0 )
             ImGui::SameLine();
-        ImGui::Image( images_[i], size );
+        ImGui::Image( *images_[i], size );
     }
 }
 

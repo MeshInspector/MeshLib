@@ -402,7 +402,7 @@ Server& Server::operator=( Server&& ) = default;
 Server::~Server() = default;
 
 bool Server::addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
-    bool readOnly )
+    ToolEffect effect )
 {
     if ( !state_ )
     {
@@ -443,8 +443,12 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
         }
     };
     fastmcpp::tools::Tool tool( id, std::move( schemaJson ), std::move( outputSchema ).asJson(), std::move( wrapped ), name, desc, {} );
-    if ( readOnly )
-        tool.set_annotations( { { "readOnlyHint", true } } );
+    nlohmann::json annotations = { { "title", name } };
+    if ( effect == ToolEffect::ReadOnly )
+        annotations["readOnlyHint"] = true;
+    else
+        annotations["destructiveHint"] = effect == ToolEffect::Destructive;
+    tool.set_annotations( std::move( annotations ) );
     state_->toolManager.register_tool( std::move( tool ) );
     return true;
 }

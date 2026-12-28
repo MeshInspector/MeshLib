@@ -67,6 +67,107 @@ __device__ void processPoint( const float3& q, float& res, const Dipole* dipoles
     res *= INV_4PI;
 }
 
+/// the gradient of \ref triangleSolidAngle relative to p, as the sum of the integrals over triangle's edges
+__device__ float3 triangleSolidAngleGradient( const float3& p, const float3 ( &tri )[3] )
+{
+    float3 res{ 0, 0, 0 };
+    #pragma unroll
+    for ( int i = 0; i < 3; ++i )
+    {
+        const auto a = tri[i] - p;
+        const auto b = tri[( i + 1 ) % 3] - p;
+        const auto la = length( a );
+        const auto lb = length( b );
+        const auto den = la * lb * ( la * lb + dot( a, b ) );
+        if ( den > 0 )
+            res = res + cross( a, b ) * ( ( la + lb ) / den );
+    }
+    return res;
+}
+
+// GPU analog of CPU WindingNumberInBall struct
+struct WindingNumberInBall
+{
+    float center = 0;
+    float maxDiff = 0;
+    float approxError = 0;
+
+    __device__ bool isSameSide( float threshold ) const { return fabsf( center - threshold ) > maxDiff + approxError; }
+};
+
+// GPU analog of CPU function calcFastWindingNumberInBall, see the explanations there
+__device__ WindingNumberInBall processBall( const float3& q, float radius, float distToMesh, const Dipole* dipoles,
+    const MeshTree3 tree, const float3* __restrict__ meshPoints, float beta )
+{
+    const auto remainder = [radius] ( float r )
+    {
+        return 1 / ( ( r - radius ) * ( r - radius ) ) - 1 / ( r * r ) - 2 * radius / ( r * r * r );
+    };
+    const float x = radius / distToMesh;
+    const float maxTriRemainder = 2 * PI_F * ( x / ( 1 - x ) - logf( 1 - x ) - 2 * x );
+
+    const float betaSq = beta * beta;
+    float sum = 0;                // of solid angles
+    float3 sumGrad{ 0, 0, 0 };    // of their gradients
+    float sumRem = 0;             // of their remainders
+
+    InplaceStack<int, 64> subtasks;
+    subtasks.push( tree.rootRef );
+    while ( !subtasks.empty() )
+    {
+        const int ref = subtasks.top();
+        subtasks.pop();
+        const Dipole d = dipoles[tree.nodeId( ref )]; // to registers
+        const auto dp = d.pos - q;
+        const auto dd = lengthSq( dp );
+        const bool goodApprox = dd > betaSq * d.rr;
+        if ( ref >= 0 && !goodApprox )
+        {
+            const SimdNode3 node = tree.nodes[ref]; // to registers
+            #pragma unroll
+            for ( int c = 3; c >= 0; --c )
+                if ( node.child[c] )
+                    subtasks.push( node.child[c] );
+            continue;
+        }
+
+        const float dist = sqrtf( dd );
+        const float r = sqrtf( d.rr );
+        const float minR = fmaxf( distToMesh, dist - r );
+        const float maxR = fmaxf( minR, dist + r );
+        const float farPart = maxR > minR ? fmaxf( dist - minR, 0.0f ) / ( maxR - minR ) : 0.0f;
+        float rem = d.area * ( ( 1 - farPart ) * remainder( minR ) + farPart * remainder( maxR ) );
+        if ( goodApprox )
+        {
+            const float rd3 = 1 / ( dist * dd );
+            const float dpa = dot( dp, d.dirArea );
+            sum += dpa * rd3;
+            sumGrad = sumGrad + ( dp * ( 3 * dpa / dd ) - d.dirArea ) * rd3;
+        }
+        else
+        {
+            const auto* lts = tree.leafSlots( ref );
+            int numTris = 0;
+            for ( ; numTris < cMaxLeafTris && lts[numTris].face >= 0; ++numTris )
+            {
+                const auto& lt = lts[numTris];
+                const float3 tri[3] = { meshPoints[lt.verts[0]], meshPoints[lt.verts[1]], meshPoints[lt.verts[2]] };
+                sum += triangleSolidAngle( q, tri[0], tri[1], tri[2] );
+                sumGrad = sumGrad + triangleSolidAngleGradient( q, tri );
+            }
+            rem = fminf( rem, numTris * maxTriRemainder );
+        }
+        sumRem += rem;
+    }
+
+    constexpr float INV_4PI = 1.0f / ( 4 * PI_F );
+    WindingNumberInBall res;
+    res.center = INV_4PI * sum;
+    res.maxDiff = INV_4PI * ( length( sumGrad ) * radius + sumRem );
+    res.approxError = 0.1f * fmaxf( 1.0f, 4 / betaSq );
+    return res;
+}
+
 __device__ float calcDistanceSq( const float3& pt,
     const MeshTree3 tree, const float3* __restrict__ meshPoints,
     float maxDistSq, float minDistSq )
@@ -192,7 +293,7 @@ __global__ void fastWindingNumberFromGridKernel( int3 dims, Matrix4 gridToMeshXf
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= chunkSize )
         return;
 
@@ -212,43 +313,117 @@ __global__ void fastWindingNumberFromGridKernel( int3 dims, Matrix4 gridToMeshXf
 
 static constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
-__global__ void signedDistanceKernel( int3 dims, Matrix4 gridToMeshXf,
-    const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints, const FaceToThreeVerts* __restrict__ faces,
-    float* resVec, DistanceToMeshOptions options, size_t chunkSize, size_t chunkOffset ) // pass options by value to avoid reference on CPU memory
+__global__ void findVoxelBlockStatesKernel( GridPart part,
+    const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints,
+    VoxelBlockState* states, DistanceToMeshOptions options, float minDist, float maxDist ) // pass options by value to avoid reference on CPU memory
 {
-    if ( chunkSize == 0 )
+    const size_t block = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
+    if ( block >= part.numBlocks() )
+        return;
+
+    const auto begin = part.blockBegin( block );
+    constexpr float cHalf = 0.5f * ( cVoxelBlockSize - 1 );
+    const float3 gridCenter{ begin.x + cHalf, begin.y + cHalf, begin.z + cHalf };
+    const float3 center = part.gridToMeshXf.isIdentity ? gridCenter : part.gridToMeshXf.transform( gridCenter );
+    const float radius = part.blockRadius;
+
+    const float farSq = fminf( ( maxDist + radius ) * ( maxDist + radius ), FLT_MAX );
+    float tooCloseSq = 0, tooFarSq = farSq;
+    if ( options.nullOutsideMinMax )
     {
-        assert( false );
+        const float tooClose = fmaxf( minDist - radius, 0.0f );
+        tooCloseSq = tooClose * tooClose;
+    }
+    else
+    {
+        // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere);
+        // but too small lower bound of the distance does not allow processBall to find the sign
+        constexpr float cMinSearchRadii = 4;
+        tooFarSq = fmaxf( farSq, cMinSearchRadii * cMinSearchRadii * radius * radius );
+    }
+    const float distSq = calcDistanceSq( center, tree, meshPoints, tooFarSq, tooCloseSq );
+    // if tooCloseSq is reached, then the search stops before the closest point is found
+    if ( options.nullOutsideMinMax && ( ( tooCloseSq > 0 && distSq <= tooCloseSq ) || distSq >= tooFarSq ) )
+    {
+        states[block] = VoxelBlockState::Skip;
         return;
     }
 
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
-    if ( index >= chunkSize )
+    auto state = VoxelBlockState::Compute;
+    const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
+    if ( dist > 2 * radius ) // closer to the mesh the winding number usually changes too much
+    {
+        const auto w = processBall( center, radius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
+        if ( w.isSameSide( options.windingNumberThreshold ) )
+        {
+            const bool inside = w.center > options.windingNumberThreshold;
+            if ( options.nullOutsideMinMax && ( inside ? options.minDist > 0 : options.maxDist < 0 ) )
+                state = VoxelBlockState::Skip; // all distances with this sign are out of range
+            else if ( !options.nullOutsideMinMax && distSq >= farSq )
+                state = inside ? VoxelBlockState::FarInside : VoxelBlockState::FarOutside;
+            else
+                state = inside ? VoxelBlockState::Inside : VoxelBlockState::Outside;
+        }
+    }
+    states[block] = state;
+}
+
+// the voxels of one block are computed by one group of threads: they are close to each other, so they visit almost the same nodes of the tree
+constexpr int cVoxelsInBlock = cVoxelBlockSize * cVoxelBlockSize * cVoxelBlockSize;
+
+__global__ void signedDistanceKernel( GridPart part,
+    const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints,
+    const VoxelBlockState* __restrict__ states,
+    float* resVec, DistanceToMeshOptions options, float minDistSq, float maxDistSq ) // pass options by value to avoid reference on CPU memory
+{
+    const int block = blockIdx.x;
+    const int t = threadIdx.x;
+    int3 voxel = part.blockBegin( block );
+    voxel.x += t % cVoxelBlockSize;
+    voxel.y += t / cVoxelBlockSize % cVoxelBlockSize;
+    voxel.z += t / ( cVoxelBlockSize * cVoxelBlockSize );
+    if ( voxel.x >= part.dims.x || voxel.y >= part.dims.y || voxel.z < part.zBegin || voxel.z >= part.zEnd )
         return;
 
-    const size_t gridIndex = index + chunkOffset;
-    const size_t gridSize = size_t( dims.x ) * dims.y * dims.z;
-    if ( gridIndex >= gridSize )
+    const size_t index = voxel.x + size_t( part.dims.x ) * ( voxel.y + size_t( part.dims.y ) * ( voxel.z - part.zBegin ) );
+    const auto state = states[block];
+    switch ( state )
+    {
+    case VoxelBlockState::Skip:
+        resVec[index] = cQuietNan;
         return;
+    case VoxelBlockState::FarOutside:
+        resVec[index] = std::sqrt( maxDistSq );
+        return;
+    case VoxelBlockState::FarInside:
+        resVec[index] = -std::sqrt( maxDistSq );
+        return;
+    default:
+        break;
+    }
 
-    const int sizeXY = dims.x * dims.y;
-    const int sumZ = int( gridIndex % sizeXY );
-    const int3 voxel{ sumZ % dims.x, sumZ / dims.x, int( gridIndex / sizeXY ) };
     const float3 point{ float( voxel.x ), float( voxel.y ), float( voxel.z ) };
-    const float3 transformedPoint = gridToMeshXf.isIdentity ? point : gridToMeshXf.transform( point );
+    const float3 transformedPoint = part.gridToMeshXf.isIdentity ? point : part.gridToMeshXf.transform( point );
 
-    float resSq = calcDistanceSq( transformedPoint, tree, meshPoints, options.maxDistSq, options.minDistSq );
-    if ( options.nullOutsideMinMax && ( resSq < options.minDistSq || resSq >= options.maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
+    float resSq = calcDistanceSq( transformedPoint, tree, meshPoints, maxDistSq, minDistSq );
+    if ( options.nullOutsideMinMax && ( resSq < minDistSq || resSq >= maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
     {
         resVec[index] = cQuietNan;
         return;
     }
 
-    float fwn{ 0 };
-    processPoint( transformedPoint, fwn, dipoles, tree, meshPoints, options.windingNumberBeta );
+    bool inside = state == VoxelBlockState::Inside;
+    if ( state == VoxelBlockState::Compute )
+    {
+        float fwn{ 0 };
+        processPoint( transformedPoint, fwn, dipoles, tree, meshPoints, options.windingNumberBeta );
+        inside = fwn > options.windingNumberThreshold;
+    }
     float res = sqrt( resSq );
-    if ( fwn > options.windingNumberThreshold )
+    if ( inside )
         res = -res;
+    if ( options.nullOutsideMinMax && ( res < options.minDist || res > options.maxDist ) )
+        res = cQuietNan; // the distance has the other sign
     resVec[index] = res;
 }
 
@@ -275,12 +450,18 @@ void fastWindingNumberFromGrid( int3 dims, Matrix4 gridToMeshXf,
     fastWindingNumberFromGridKernel<<< numBlocks, maxThreadsPerBlock >>>( dims, gridToMeshXf, data.dipoles, data.tree, data.meshPoints, data.faces, resVec, beta, chunkSize, chunkOffset );
 }
 
-void signedDistance( int3 dims, Matrix4 gridToMeshXf,
-                     FastWindingNumberData data,
-                     float* resVec, size_t chunkSize, size_t chunkOffset, const DistanceToMeshOptions& options )
+void findVoxelBlockStates( const GridPart& part, FastWindingNumberData data, VoxelBlockState* states, const DistanceToMeshOptions& options )
 {
-    int numBlocks = int( ( chunkSize + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    signedDistanceKernel<<< numBlocks, maxThreadsPerBlock >>>( dims, gridToMeshXf, data.dipoles, data.tree, data.meshPoints, data.faces, resVec, options, chunkSize, chunkOffset );
+    const int numGroups = int( ( part.numBlocks() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
+    findVoxelBlockStatesKernel<<< numGroups, maxThreadsPerBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states,
+        options, std::sqrt( options.minDistSq() ), std::sqrt( options.maxDistSq() ) );
+}
+
+void signedDistance( const GridPart& part, FastWindingNumberData data, const VoxelBlockState* states,
+    float* resVec, const DistanceToMeshOptions& options )
+{
+    signedDistanceKernel<<< int( part.numBlocks() ), cVoxelsInBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states,
+        resVec, options, options.minDistSq(), options.maxDistSq() );
 }
 
 } //namespace Cuda

@@ -30,7 +30,7 @@ public:
     void reset() { set( std::shared_ptr<ObjectMesh>{} ); }
     const std::shared_ptr<VisualObject>& operator->() const { return visualObject_; }
     const std::shared_ptr<VisualObject>& get() const { return visualObject_; }
-    bool operator==( std::shared_ptr<VisualObject> other ) const { return visualObject_ == other; }
+    friend bool operator==( const MeshOrPointsObject& a, std::shared_ptr<VisualObject> b ) { return a.visualObject_ == b; }
 
     /// get class that hold either mesh part or point cloud
     MRMESH_API MeshOrPoints meshOrPoints() const;

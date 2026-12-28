@@ -11,6 +11,11 @@
 
 struct GLFWwindow;
 
+// GLFW callbacks with access to private members of MR::Viewer
+void glfw_mouse_press( GLFWwindow* window, int button, int action, int modifier );
+void glfw_window_focus( GLFWwindow* window, int focused );
+void glfw_window_create( GLFWwindow* window );
+
 /// helper macros to add an `MR::Viewer` method call to the event queue
 #define ENQUEUE_VIEWER_METHOD( NAME, METHOD ) MR::getViewerInstance().emplaceEvent( NAME, [] { \
     MR::getViewerInstance() . METHOD (); \
@@ -647,6 +652,12 @@ private:
 
     bool glInitialized_{ false };
 
+    // (Linux only) bit mask of the mouse buttons still held by the user, for which GLFW is about to report a release because of the focus loss
+    unsigned falseMouseReleases_{ 0 };
+
+    // ImGui has created an OS window for a secondary viewport since the last focus event of the main window
+    bool windowCreated_{ false };
+
     bool isInDraw_{ false };
     bool dirtyScene_{ false };
 
@@ -670,6 +681,9 @@ private:
     std::unique_ptr<ViewerSignals> signals_;
 
     friend MRVIEWER_API Viewer& getViewerInstance();
+    friend void ::glfw_mouse_press( GLFWwindow* window, int button, int action, int modifier );
+    friend void ::glfw_window_focus( GLFWwindow* window, int focused );
+    friend void ::glfw_window_create( GLFWwindow* window );
 };
 
 // runs one phase of a launch: in Release an exception is logged with a stacktrace and becomes EXIT_FAILURE

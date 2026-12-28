@@ -84,12 +84,15 @@ Expected<SimpleVolume> polylineToSimpleVolume( const Polyline3& polyline, const 
 
 Expected<FunctionVolume> polylineToFunctionVolume( const Polyline3& polyline, const PolylineToVolumeParams& params )
 {
-    const Mesh mesh = polylineToDegenerateMesh( polyline );
+    const auto mesh = std::make_shared<const Mesh>( polylineToDegenerateMesh( polyline ) );
     MeshToDistanceVolumeParams meshParams;
     meshParams.vol = params.vol;
     meshParams.dist = { params.dist };
     meshParams.dist.signMode = SignDetectionMode::Unsigned;
-    return meshToDistanceFunctionVolume( mesh, meshParams );
+    auto res = meshToDistanceFunctionVolume( *mesh, meshParams );
+    // the function refers to the mesh, so keep the mesh alive together with it
+    res.data = [mesh, data = std::move( res.data )] ( const Vector3i& pos ) { (void)mesh; return data( pos ); };
+    return res;
 }
 
 }

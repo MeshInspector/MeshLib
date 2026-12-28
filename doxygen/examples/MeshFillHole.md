@@ -1,4 +1,4 @@
-# Filling Holes {#ExampleMeshFillHole}
+# Mesh Fill Hole {#ExampleMeshFillHole}
 
 Example of filling holes
 

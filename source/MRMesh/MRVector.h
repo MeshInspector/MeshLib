@@ -57,8 +57,8 @@ public:
 
     void assign( std::initializer_list<T> init ) { vec.assign( init ); }
 
-    [[nodiscard]] bool operator == ( const Vector & b ) const MR_REQUIRES_IF_SUPPORTED( sizeof(T)>0 && std::equality_comparable<T> ) { return vec == b.vec; }
-    [[nodiscard]] bool operator != ( const Vector & b ) const MR_REQUIRES_IF_SUPPORTED( sizeof(T)>0 && std::equality_comparable<T> ) { return vec != b.vec; }
+    [[nodiscard]] friend bool operator == ( const Vector & a, const Vector & b ) MR_REQUIRES_IF_SUPPORTED( sizeof(T)>0 && std::equality_comparable<T> ) { return a.vec == b.vec; }
+    [[nodiscard]] friend bool operator != ( const Vector & a, const Vector & b ) MR_REQUIRES_IF_SUPPORTED( sizeof(T)>0 && std::equality_comparable<T> ) { return a.vec != b.vec; }
 
     void clear() { vec.clear(); }
 

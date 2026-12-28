@@ -15,7 +15,6 @@ it.path_to_sources = os.path.join(it.base_path,'source')
 it.path_to_copyright_header = os.path.join(os.path.dirname(os.path.abspath(__file__)),'copyright_header.txt')
 
 path_to_imgui = os.path.join(os.path.join(it.base_path,'thirdparty'),'imgui')
-path_to_phmap = os.path.join(os.path.join(it.base_path,'thirdparty'),'parallel-hashmap')
 
 not_app_extentions = ['.lib','.obj','.pdb','.obj','.exp','.iobj','.ipdb','.spdx.json']
 
@@ -56,7 +55,6 @@ def prepare_includes_list():
 	it.append_includes_list(it.path_to_sources, skipped_dir_regexes = [re.compile(target_arch() + '(/.*)?'), re.compile('TempOutput(/.*)?'), re.compile('MeshLibC2(/.*)?'), re.compile('MeshLibC2Cuda(/.*)?'), re.compile('MeshLibC2PythonViewer(/.*)?'), re.compile('MRPythonViewer(/.*)?')])
 	it.append_includes_list(os.path.join(it.path_to_sources, "MeshLibC2/include"))
 	it.append_includes_list(os.path.join(it.path_to_sources, "MeshLibC2Cuda/include"))
-	it.append_includes_list(path_to_phmap, True,'parallel_hashmap')
 	it.append_includes_list(path_to_imgui, True)
 
 def write_config_dist():

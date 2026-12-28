@@ -129,15 +129,6 @@ struct FoldedSearchString
     std::vector<std::u32string> words; // split by spaces, for word-by-word fuzzy matching
 };
 
-// converts a UTF-8 string to case-folded UTF-32 codepoints (self-contained, identical on every platform)
-std::u32string foldToUtf32( const std::string& str )
-{
-    auto res = utf8ToUtf32( str );
-    for ( auto& cp : res )
-        cp = caseFold( cp );
-    return res;
-}
-
 FoldedSearchString foldForSearch( const std::string& str )
 {
     FoldedSearchString res;

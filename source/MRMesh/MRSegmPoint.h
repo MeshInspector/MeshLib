@@ -41,8 +41,8 @@ struct SegmPoint
     /// represents the same point relative to oppositely directed segment
     [[nodiscard]] SegmPoint sym() const { return { 1 - a }; }
     /// returns true if two points have equal (a) representation
-    [[nodiscard]] bool operator==( const SegmPoint& rhs ) const = default;
-    [[nodiscard]] bool operator==( T rhs ) const { return a == rhs; }
+    [[nodiscard]] friend bool operator==( const SegmPoint& a, const SegmPoint& b ) = default;
+    [[nodiscard]] friend bool operator==( const SegmPoint& a, T b ) { return a.a == b; }
 };
 
 } // namespace MR

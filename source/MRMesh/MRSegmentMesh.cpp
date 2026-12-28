@@ -52,10 +52,7 @@ Expected<FaceBitSet> findLargestSegmentByNarrowLoops( const Mesh& mesh, const Ed
         return unexpected( "no metric given" );
     const auto& topology = mesh.topology;
 
-    auto maybeTree = findMinimalSpanningTree( mesh, true, metric, subprogress( progress, 0.0f, 0.4f ) );
-    if ( !maybeTree )
-        return unexpected( std::move( maybeTree.error() ) );
-    const auto& tree = *maybeTree;
+    MR_TRY_ASSIGN( tree, findMinimalSpanningTree( mesh, true, metric, subprogress( progress, 0.0f, 0.4f ) ) );
 
     const auto leftArea = computeTreeLoopLeftAreas( mesh, tree );
     if ( !reportProgress( progress, 0.6f ) )

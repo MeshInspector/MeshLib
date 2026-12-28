@@ -148,6 +148,12 @@ struct CoordinateConverters
 [[nodiscard]] MRMESH_API ConvertToIntVector getToIntConverter( const Box3d& box );
 /// creates converter from Vector3i to Vector3f in Box range (int diapason is mapped to box range)
 [[nodiscard]] MRMESH_API ConvertToFloatVector getToFloatConverter( const Box3d& box );
+/// creates both converters of getToIntConverter and getToFloatConverter for the box
+[[nodiscard]] MRMESH_API CoordinateConverters getCoordinateConverters( const Box3d& box );
+
+/// returns true if the converter maps all points of the box within the integer range of getToIntConverter,
+/// where the differences of any two integer points do not overflow
+[[nodiscard]] MRMESH_API bool isInIntRange( const ConvertToIntVector& conv, const Box3d& box );
 
 /// converts given points into integer coordinates in parallel
 /// \param valid if given then only valid points are converted, and the content of other elements in the returned vector is undefined
@@ -164,18 +170,16 @@ struct CoordinateConverters
 /// the middle of the common part for collinear overlapping segments, and A itself for AB of zero length
 [[nodiscard]] MRMESH_API std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const Vector3i& bi, const Vector3i& ci, const Vector3i& di );
 
-/// finds intersection precise, using high precision int inside
-/// this function input should have intersection
+/// finds the point where segment DE (vertices 3,4) crosses triangle ABC (vertices 0,1,2), rounded to integer coordinates;
+/// doTriangleSegmentIntersect( vs ) must be true: if DE lies in the plane of the triangle, the same ids decide here where on DE the point is
+[[nodiscard]] MRMESH_API Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVertCoords, 5> & vs );
+
+/// the same for float points without ids, so DE must not lie in the plane of ABC, and ABC must not have zero area;
+/// this holds for all crossings of two different meshes, but not for self-intersections, which need the function above
 [[nodiscard]] MRMESH_API Vector3f findTriangleSegmentIntersectionPrecise( 
     const Vector3f& a, const Vector3f& b, const Vector3f& c,
     const Vector3f& d, const Vector3f& e, 
     CoordinateConverters converters );
-
-/// the same as findTriangleSegmentIntersectionPrecise, but takes and returns integer coordinates;
-/// returns std::nullopt in the rare case when segment DE lies in the plane of triangle ABC without crossing its sides
-[[nodiscard]] MRMESH_API std::optional<Vector3i> findTriangleSegmentIntersectionPreciseInt(
-    const Vector3i& ai, const Vector3i& bi, const Vector3i& ci,
-    const Vector3i& di, const Vector3i& ei );
 
 /// \}
 

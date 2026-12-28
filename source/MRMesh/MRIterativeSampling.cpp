@@ -20,7 +20,7 @@ struct PointInfo
     float sumDistSq;
 
     // points with minimal sum of distances are first removed from samples
-    bool operator <( const PointInfo & b ) const { return sumDistSq > b.sumDistSq; }
+    friend bool operator <( const PointInfo & a, const PointInfo & b ) { return a.sumDistSq > b.sumDistSq; }
 
     explicit PointInfo( NoInit ) noexcept {}
 

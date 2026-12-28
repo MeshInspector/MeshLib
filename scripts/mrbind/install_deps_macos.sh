@@ -5,7 +5,8 @@
 #   especially because of the conflicts that happen if several users install it.
 
 # No `brew update`: it migrates preinstalled azure-cli to a cask, building openssl@4 from source on Intel (~10 min)
-HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet make grep
+# No upgrade of an outdated installed one either: on Intel (Tier 3) it would build from source
+HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet make grep
 
 # Nothing LLVM is installed from brew: the compiler and the linker both come from the
 # llvm-pgo keg of https://github.com/MeshInspector/toolchains. Homebrew has no `lld`

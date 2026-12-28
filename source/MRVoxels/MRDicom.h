@@ -36,8 +36,8 @@ struct DicomStatus
     explicit operator bool() const
     { return status == DicomStatusEnum::Ok; }
 
-    bool operator==( DicomStatusEnum s ) const
-    { return status == s; }
+    friend bool operator==( const DicomStatus& a, DicomStatusEnum b )
+    { return a.status == b; }
 
     DicomStatusEnum status = DicomStatusEnum::Invalid;
     std::string reason;     // if status is Unsupported, specify reason why

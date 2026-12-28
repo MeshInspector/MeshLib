@@ -276,7 +276,9 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
     if ( viewportPoints.empty() )
         return {};
     std::vector<Vector2i> picks( viewportPoints.size() );
-    ViewportGL::PickParameters params{ renderVector, overrideRenderParams ? *overrideRenderParams : getBaseRenderParams(), params_.clippingPlane };
+    const auto params = overrideRenderParams
+        ? ViewportGL::PickParameters{ renderVector, *overrideRenderParams, params_.clippingPlane }
+        : ViewportGL::PickParameters{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     for ( int i = 0; i < viewportPoints.size(); ++i )
         picks[i] = Vector2i( viewportPoints[i] );
@@ -304,8 +306,7 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
         auto voxObj = renderVector[pickRes.geomId]->asType<ObjectVoxels>();
         if ( voxObj && voxObj->isVolumeRenderingEnabled() )
         {
-            res.point = renderVector[pickRes.geomId]->worldXf( id ).inverse()(
-                unprojectFromViewportSpace( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ) ) );
+            res.point = unprojectToObjectSpace_( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ), renderVector[pickRes.geomId]->worldXf( id ) );
             // TODO: support VoxelId
         }
         else
@@ -323,12 +324,12 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
             }
             else
             {
-                res.point = renderVector[pickRes.geomId]->worldXf( id ).inverse()( unprojectFromViewportSpace( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ) ) );
+                res.point = unprojectToObjectSpace_( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ), renderVector[pickRes.geomId]->worldXf( id ) );
             }
         }
         else if ( auto linesObj = renderVector[pickRes.geomId]->asType<ObjectLinesHolder>() )
         {
-            res.point = renderVector[pickRes.geomId]->worldXf( id ).inverse()( unprojectFromViewportSpace( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ) ) );
+            res.point = unprojectToObjectSpace_( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ), renderVector[pickRes.geomId]->worldXf( id ) );
             UndirectedEdgeId ue{ int( pickRes.primId ) };
             if ( auto pl = linesObj->polylinePtr() )
                 res.point = closestPointOnLineSegm( res.point, pl->edgeSegment( ue ) );
@@ -344,18 +345,19 @@ std::vector<ObjAndPick> Viewport::multiPickObjects( std::span<VisualObject* cons
                     continue;
                 }
 
-                res.point = renderVector[pickRes.geomId]->worldXf( id ).inverse()( unprojectFromViewportSpace( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ) ) );
+                res.point = unprojectToObjectSpace_( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ), renderVector[pickRes.geomId]->worldXf( id ) );
                 if ( mesh )
                 {
                     Vector3f a, b, c;
                     mesh->getTriPoints( res.face, a, b, c );
-                    res.point = closestPointInTriangle( res.point, a, b, c ).first;
+                    // in double-precision, because float is not enough for thin triangles
+                    res.point = Vector3f( closestPointInTriangle( Vector3d( res.point ), Vector3d( a ), Vector3d( b ), Vector3d( c ) ).first );
                 }
             }
         }
         else
         {
-            res.point = renderVector[pickRes.geomId]->worldXf( id ).inverse()( unprojectFromViewportSpace( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ) ) );
+            res.point = unprojectToObjectSpace_( Vector3f( viewportPoints[i].x, viewportPoints[i].y, pickRes.zBuffer ), renderVector[pickRes.geomId]->worldXf( id ) );
         }
         result[i] = { std::dynamic_pointer_cast<VisualObject>( renderVector[pickRes.geomId]->getSharedPtr() ),res };
     }
@@ -370,7 +372,7 @@ std::vector<std::shared_ptr<MR::VisualObject>> Viewport::findObjectsInRect( cons
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
 
-    ViewportGL::PickParameters params{ renderVector, getBaseRenderParams(), params_.clippingPlane };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     auto viewportRect = Box2i( Vector2i( 0, 0 ), Vector2i( int( width( viewportRect_ ) ), int( height( viewportRect_ ) ) ) );
     auto pickResult = viewportGL_->findUniqueObjectsInRect( params, rect.intersection( viewportRect ), maxRenderResolutionSide );
@@ -392,7 +394,7 @@ std::optional<Vector3f> Viewport::findVisiblePointClosestToMouse_() const
 
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
-    ViewportGL::PickParameters params{ renderVector, getBaseRenderParams(), params_.clippingPlane };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     auto& viewer = getViewerInstance();
     bool needBindSceneTexture = viewer.isSceneTextureBound();
@@ -432,7 +434,7 @@ std::unordered_map<std::shared_ptr<MR::ObjectMesh>, MR::FaceBitSet> Viewport::fi
     VisualObjectTreeDataVector renderVector;
     getPickerDataVector( SceneRoot::get(), id, renderVector );
 
-    ViewportGL::PickParameters params{ renderVector, getBaseRenderParams(), params_.clippingPlane };
+    ViewportGL::PickParameters params{ renderVector, getLocalBaseRenderParams_( projM_ ), getLocalClippingPlane(), localOrigin_ };
 
     int width = int( MR::width( viewportRect_ ) );
     int height = int( MR::height( viewportRect_ ) );
@@ -542,6 +544,8 @@ void Viewport::setupView()
 {
     updateCameraAnimation_();
     setupViewMatrix_();
+    if ( rotationDepth_ > 0 )
+        rotateView_();
     setupProjMatrix_();
     setupAxesViewProjMatrix_();
 }

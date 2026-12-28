@@ -449,14 +449,12 @@ Expected<Mesh> gridToMesh( const FloatGrid& grid, const GridToMeshSettings & set
 
     auto s = settings;
     s.cb = subprogress( settings.cb, 0.0f, 0.2f );
-    auto expTriMesh = gridToTriMesh( *grid, s );
-    if ( !expTriMesh )
-        return unexpected( std::move( expTriMesh.error() ) );
+    MR_TRY_ASSIGN( triMesh, gridToTriMesh( *grid, s ) );
 
     if ( !reportProgress( settings.cb, 0.2f ) )
         return unexpectedOperationCanceled();
 
-    Mesh res = Mesh::fromTriMesh( std::move( *expTriMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
+    Mesh res = Mesh::fromTriMesh( std::move( triMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
     if ( !reportProgress( settings.cb, 1.0f ) )
         return unexpectedOperationCanceled();
     return res;
@@ -470,15 +468,13 @@ Expected<Mesh> gridToMesh( FloatGrid&& grid, const GridToMeshSettings & settings
 
     auto s = settings;
     s.cb = subprogress( settings.cb, 0.0f, 0.2f );
-    auto expTriMesh = gridToTriMesh( *grid, s );
-    if ( !expTriMesh )
-        return unexpected( std::move( expTriMesh.error() ) );
+    MR_TRY_ASSIGN( triMesh, gridToTriMesh( *grid, s ) );
     grid.reset(); // free grid's memory
 
     if ( !reportProgress( settings.cb, 0.2f ) )
         return unexpectedOperationCanceled();
 
-    Mesh res = Mesh::fromTriMesh( std::move( *expTriMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
+    Mesh res = Mesh::fromTriMesh( std::move( triMesh ), {}, subprogress( settings.cb, 0.2f, 1.0f ) );
     if ( !reportProgress( settings.cb, 1.0f ) )
         return unexpectedOperationCanceled();
     return res;
@@ -492,8 +488,8 @@ Expected<void> makeSignedByWindingNumber( FloatGrid& grid, const Vector3f& voxel
     // make dense topology tree to copy its nodes topology to original grid
     std::unique_ptr<openvdb::TopologyTree> topologyTree = std::make_unique<openvdb::TopologyTree>();
     // make it dense
-    topologyTree->denseFill( activeBox, {} );
-    grid->tree().topologyUnion( *topologyTree ); // after this all voxels should be active and trivial parallelism is ok
+    topologyTree->denseFill( activeBox, true ); // the value of a mask tree is the active state, so false would leave voxels of border leaves inactive
+    grid->tree().topologyUnion( *topologyTree ); // after this all voxels in activeBox are active, so parallel modifyValue does not change the activity bits shared by threads
     // free topology tree
     topologyTree.reset();
 

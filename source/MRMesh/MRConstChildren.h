@@ -50,7 +50,7 @@ public:
         [[nodiscard]] value_type operator *() const { return *it_; }
         Iterator & operator ++() { ++it_; return *this; }
         Iterator operator ++( int ) { auto res = *this; ++it_; return res; }
-        [[nodiscard]] bool operator ==( const Iterator & ) const = default;
+        [[nodiscard]] friend bool operator ==( const Iterator &, const Iterator & ) = default;
 
     private:
         Storage::const_iterator it_{};

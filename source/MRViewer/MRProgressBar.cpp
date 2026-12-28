@@ -17,6 +17,7 @@
 #include "imgui_internal.h"
 #include "MRI18n.h"
 #include "MRMesh/MRProtectedRun.h"
+#include "MRMesh/MRQueue.h"
 #include "MRMesh/MRSystem.h"
 #include "MRMesh/MRTimeRecord.h"
 #include "MRPch/MRSpdlog.h"
@@ -25,7 +26,6 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <thread>
 
 #if defined( __EMSCRIPTEN__ )
@@ -102,7 +102,7 @@ public:
 
     // operations ordered while another one was, each started after the post-processing of the one before it;
     // not guarded, so `order*` must be called in the main thread
-    std::deque<std::function<void()>> pendingOrders_;
+    Queue<std::function<void()>> pendingOrders_;
 
     // this is needed to show full progress before closing
     bool closeDialogNextFrame_{ false };
@@ -289,7 +289,7 @@ void setup()
     if ( !instance.isOrdered_ && !instance.pendingOrders_.empty() )
     {
         auto nextOrder = std::move( instance.pendingOrders_.front() );
-        instance.pendingOrders_.pop_front();
+        instance.pendingOrders_.pop();
         nextOrder();
     }
 }
@@ -333,7 +333,7 @@ void orderWithMainThreadPostProcessing( const char* name, TaskWithMainThreadPost
     // another operation is ordered: `setup` starts this one after its post-processing
     if ( instance.isOrdered_ )
     {
-        instance.pendingOrders_.push_back( [name = std::string( name ), task = std::move( task ), taskCount]
+        instance.pendingOrders_.push( [name = std::string( name ), task = std::move( task ), taskCount]
         {
             orderWithMainThreadPostProcessing( name.c_str(), task, taskCount );
         } );
@@ -427,7 +427,7 @@ void orderWithManualFinish( const char* name, std::function<void ()> task, int t
     // another operation is ordered: `setup` starts this one after its post-processing
     if ( instance.isOrdered_ )
     {
-        instance.pendingOrders_.push_back( [name = std::string( name ), task = std::move( task ), taskCount]
+        instance.pendingOrders_.push( [name = std::string( name ), task = std::move( task ), taskCount]
         {
             orderWithManualFinish( name.c_str(), task, taskCount );
         } );

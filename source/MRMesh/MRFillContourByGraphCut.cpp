@@ -6,10 +6,10 @@
 #include "MRBitSet.h"
 #include "MRBitSetParallelFor.h"
 #include "MRParallelFor.h"
+#include "MRQueue.h"
 #include "MRTimer.h"
 #include <algorithm>
 #include <cfloat>
-#include <deque>
 
 namespace MR
 {
@@ -79,7 +79,7 @@ private:
     // upper bits: 1 + local index of the slot pointing to the parent, 0 for root faces
     Vector<std::uint8_t, FaceId> state_;
     Vector<CachePath, FaceId> cachePath_;
-    std::deque<FaceId, Allocator<FaceId>> active_[2];
+    Queue<FaceId> active_[2];
     Vector<FaceId> orphans_;
     Vector<SlotId> contourSlots_;
     size_t work_ = 0; // the number of orphans and path steps processed
@@ -234,20 +234,20 @@ void GraphCut::addContour( const EdgePath & contour )
         if ( l && !( state_[l] & 1 ) )
         {
             state_[l] |= 1;
-            active_[Left].push_back( l );
+            active_[Left].push( l );
         }
         if ( r && !( state_[r] & 2 ) )
         {
             state_[r] |= 2;
-            active_[Right].push_back( r );
+            active_[Right].push( r );
         }
     }
 
     // faces on both sides belong to none
     for ( int side : { Left, Right } )
-        for ( auto f : active_[side] )
-            if ( state_[f] == 3 )
-                state_[f] = 0;
+        for ( size_t i = 0; i < active_[side].size(); ++i )
+            if ( auto & s = state_[active_[side][i]]; s == 3 )
+                s = 0;
 }
 
 void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
@@ -265,7 +265,7 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
         if ( isFree_( f ) )
         {
             state_[f] = Left + 1;
-            active_[Left].push_back( f );
+            active_[Left].push( f );
         }
     }
     for ( auto f : sink )
@@ -273,7 +273,7 @@ void GraphCut::addFaces( FaceBitSet source, FaceBitSet sink )
         if ( isFree_( f ) )
         {
             state_[f] = Right + 1;
-            active_[Right].push_back( f );
+            active_[Right].push( f );
         }
     }
 }
@@ -295,13 +295,13 @@ FaceBitSet GraphCut::fillLeft( const ProgressCallback& progress )
             return pushRelabel_( progress, numCycles );
 
         auto lf = active_[Left].front();
-        active_[Left].pop_front();
+        active_[Left].pop();
         processActive_( lf, Left );
 
         if ( !active_[Right].empty() )
         {
             auto rf = active_[Right].front();
-            active_[Right].pop_front();
+            active_[Right].pop();
             processActive_( rf, Right );
         }
 
@@ -350,7 +350,7 @@ void GraphCut::processActive_( FaceId f, int side )
             state_[r] = std::uint8_t( side + 1 );
             setParent_( r, slot.back, side );
             assert( checkNotSaturatedPath_( r, side ) );
-            active_[side].push_back( r );
+            active_[side].push( r );
         }
     }
 }
@@ -491,7 +491,7 @@ void GraphCut::adapt_( int side )
             // r is a child of f, the capacities of the edge between them in slots_ are outdated
             hasChildren = true;
             if ( slot.cap + slots_[slot.back].cap - cachePath_[r].capacityToParent > 0 )
-                active_[side].push_front( r );
+                active_[side].pushFront( r );
         }
         for ( auto s = firstSlot_[f]; s < firstSlot_[f + 1]; ++s )
         {
@@ -503,7 +503,7 @@ void GraphCut::adapt_( int side )
             {
                 // without children, f cannot be a grandparent of anyone
                 if ( hasChildren && isGrandparent_( r, f ) )
-                    active_[side].push_front( r );
+                    active_[side].pushFront( r );
                 else
                 {
                     setParent_( f, s, side );
@@ -537,7 +537,7 @@ void GraphCut::adapt_( int side )
                 state_[f] = std::uint8_t( 2 - side );
                 setParent_( f, otherSideParent, 1 - side );
                 assert( checkNotSaturatedPath_( f, 1 - side ) );
-                active_[1 - side].push_front( f );
+                active_[1 - side].pushFront( f );
             }
         }
     }

@@ -66,7 +66,7 @@ struct [[nodiscard]] Mesh
     [[nodiscard]] MRMESH_API static Mesh fromPointTriples( const std::vector<Triangle3f> & posTriples, bool duplicateNonManifoldVertices );
 
     /// compare that two meshes are exactly the same
-    [[nodiscard]] MRMESH_API bool operator ==( const Mesh & b ) const;
+    MRMESH_API friend bool operator ==( const Mesh & a, const Mesh & b );
 
     /// returns coordinates of the edge origin
     [[nodiscard]] Vector3f orgPnt( EdgeId e ) const { return MR::orgPnt( topology, points, e ); }

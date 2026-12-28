@@ -189,7 +189,7 @@ public:
             LinearDecreasing
         } alphaType{ AlphaType::Constant };
         uint8_t alphaLimit{ 10 };
-        bool operator==( const VolumeRenderingParams& )const = default;
+        friend bool operator==( const VolumeRenderingParams&, const VolumeRenderingParams& ) = default;
     };
     const VolumeRenderingParams& getVolumeRenderingParams() const { return volumeRenderingParams_; }
     MRVOXELS_API void setVolumeRenderingParams( const VolumeRenderingParams& params );

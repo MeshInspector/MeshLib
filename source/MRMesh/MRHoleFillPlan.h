@@ -1,4 +1,5 @@
 #pragma once
+#include "MRId.h"
 #include <cassert>
 #include <vector>
 
@@ -47,5 +48,17 @@ struct HoleFillPlan
     /// e.g. it splits a hole in several holes
     int numTris = 0;
 };
+
+/// returns an edge of the hole with the same origin as the edge given by (code) in the plan
+[[nodiscard]] inline EdgeId holeEdgeWithSameOrg( const HoleFillPlan& plan, int code )
+{
+    // the edge of an item runs from the origin of its first code to the origin of its second code
+    while ( code < 0 )
+    {
+        const auto [item, sym] = FillHoleItemEdge::decode( code );
+        code = sym ? plan.items[item].edgeCode2 : plan.items[item].edgeCode1;
+    }
+    return EdgeId( code );
+}
 
 }

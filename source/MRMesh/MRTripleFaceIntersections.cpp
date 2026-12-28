@@ -8,19 +8,6 @@
 namespace MR
 {
 
-namespace
-{
-
-struct FaceFaceHash
-{
-    size_t operator()( const FaceFace& ff ) const
-    {
-        return 17 * size_t( ff.aFace ) + 23 * size_t( ff.bFace );
-    }
-};
-
-} //anonymous namespace
-
 std::vector<FaceFaceFace> findTripleFaceIntersections( const MeshTopology& topology, const ContinuousContours& selfContours )
 {
     MR_TIMER;
@@ -31,7 +18,7 @@ std::vector<FaceFaceFace> findTripleFaceIntersections( const MeshTopology& topol
         return res;
 
     // both in HashSet and in vector: aFace.id < bFace.id
-    HashSet<FaceFace, FaceFaceHash> ffHashSet;
+    HashSet<FaceFace> ffHashSet;
     std::vector<FaceFace> ffVec;
     auto add = [&]( FaceFace ff )
     {

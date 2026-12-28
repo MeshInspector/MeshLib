@@ -111,7 +111,8 @@ MRMESH_API Expected<void> fixMeshDataDegeneracies( ObjectMeshData& data, const F
 /// then eliminates left( e ), right( e ), e, e.sym(), next( e ), dest( e ), and returns prev( e );
 /// if the degree of org( e ) is 2 as well (a pillow: two triangles glued along all three edges, a closed part without volume),
 /// then eliminates both triangles with all their edges and vertices only if both triangles are present and \p eliminatePillows,
-/// and returns e (a lone edge now);
+/// and returns e (a lone edge now); with \p eliminatePillows the same happens if no faces are beyond both prev( e ) and next( e ),
+/// since merged they would make an edge without faces;
 /// if region is provided then eliminated faces are excluded from it;
 /// otherwise returns invalid edge
 MRMESH_API EdgeId eliminateDoubleTris( MeshTopology& topology, EdgeId e, FaceBitSet * region = nullptr, bool eliminatePillows = false );

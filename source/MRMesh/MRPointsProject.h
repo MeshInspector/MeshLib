@@ -18,7 +18,7 @@ struct PointsProjectionResult
     /// the closest vertex in point cloud
     VertId vId;
 
-    auto operator <=>(const PointsProjectionResult &) const = default;
+    friend auto operator <=>( const PointsProjectionResult &, const PointsProjectionResult & ) = default;
 };
 
 

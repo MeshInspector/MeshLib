@@ -11,6 +11,7 @@ Copy the handler shape from a current tool in `MRSceneMcp.cpp` or `MRToolsMcp.cp
 - Tool ids are `<area>_<lowerCamelCase>`: `scene_addObject`, `tools_action`, `viewer_shutdown`.
 - Namespace `MR::Mcp` (not bare `MR`). Pulls in `Schema` / `Server` unqualified.
 - Run the handler body through `runOnMainThread` (`MRViewer/MRMcpCommon.h`); do not call `CommandLoop::runCommandFromGUIThread` directly.
+- Pass `ToolEffect::ReadOnly` or `ToolEffect::NonDestructive` to `addTool` if that holds for all arguments of the tool. The default is `Destructive`: clients may ask the user before each call.
 - Errors are thrown as `std::runtime_error` — that's how MCP reports failure (per `MRMcp.h`). Don't return `Expected<json>`.
 - A tool that sends input returns `inputResult( waitFramesAfterInput() )`, or passes the state it reads afterwards as `waitFramesAfterInput( after )`. A scene mutation that cannot start a long action discards the result: `(void)waitFramesAfterInput()`. Do not call `skipFramesAfterInput` directly.
 - Domain-object IDs = raw `Object*` cast to `uint64_t`. Same integer appears as the `##<id>` suffix in ImGui labels, so it works across `scene_*` and `ui_*`. Resolve and print them with `resolveId` and `idOf` from `MRMcpCommon.h`; do not write a file-local copy.

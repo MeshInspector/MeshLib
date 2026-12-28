@@ -1,4 +1,4 @@
-# Viewer Example Volume Rendering {#ExampleViewerVolumeRender}
+# Volume Rendering {#ExampleViewerVolumeRender}
 
 Example of using Viewer for Volume Rendering
 

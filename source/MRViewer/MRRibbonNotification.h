@@ -56,7 +56,7 @@ struct RibbonNotification
     NotificationTagMask tags = NotificationTags::All;
     // if notifications are equal to last one added, it just increment counter
     // note that if there is present `onButtonClick` this function always returns false
-    bool operator==( const RibbonNotification& other ) const;
+    friend bool operator==( const RibbonNotification& a, const RibbonNotification& b );
 };
 
 // class to hold and operate with notifications

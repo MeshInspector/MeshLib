@@ -691,8 +691,6 @@ LINKER_FLAGS += --target=$(MSVC_TARGET_ARCH)-pc-windows-msvc
 LINKER_FLAGS += -rtlib=platform
 # Don't generate .lib files.
 LINKER_FLAGS += -Wl,-noimplib
-# Library paths:
-COMPILER_FLAGS += -isystem $(makefile_dir)../../thirdparty/parallel-hashmap
 COMPILER_FLAGS += -D_DLL -D_MT
 # Only seems to matter on VS2022 and not on VS2019, for some reason.
 COMPILER_FLAGS += -DNOMINMAX
@@ -1025,8 +1023,13 @@ endif
 CSHARP_STATIC_DLLIMPORT := 0
 override CSHARP_STATIC_DLLIMPORT := $(filter-out 0,$(CSHARP_STATIC_DLLIMPORT))
 
+# Set to 1 if this C# assembly is intended to be consumed by .NET built for Wasm (`browser-wasm`), pass the description of the Wasm C bindings in `CSHARP_INPUT_JSON` too.
+# Unlike the above, it imports the functions by the library names: .NET finds them by the names of the linked files, and does not support "__Internal" there.
+CSHARP_WASM := 0
+override CSHARP_WASM := $(filter-out 0,$(CSHARP_WASM))
+
 # Where to output C# code.
-CSHARP_CODE_OUTPUT_DIR := $(makefile_dir)../../source/MRDotNet2$(if $(CSHARP_STATIC_DLLIMPORT),Static)
+CSHARP_CODE_OUTPUT_DIR := $(makefile_dir)../../source/MRDotNet2$(if $(CSHARP_STATIC_DLLIMPORT),Static)$(if $(CSHARP_WASM),Wasm)
 
 CSHARP_INPUT_JSON := $(TEMP_OUTPUT_DIR)/interop_desc.json
 

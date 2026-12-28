@@ -22,9 +22,9 @@ public:
     bool valid() const { return id_ > 0; }
     explicit operator bool() const { return id_ > 0; }
 
-    bool operator == ( ViewportId b ) const { return id_ == b.id_; }
-    bool operator != ( ViewportId b ) const { return id_ != b.id_; }
-    bool operator <  ( ViewportId b ) const { return id_ <  b.id_; }
+    friend bool operator == ( ViewportId a, ViewportId b ) { return a.id_ == b.id_; }
+    friend bool operator != ( ViewportId a, ViewportId b ) { return a.id_ != b.id_; }
+    friend bool operator <  ( ViewportId a, ViewportId b ) { return a.id_ <  b.id_; }
 
     ViewportId next() const { return ViewportId{ id_ << 1 }; }
     ViewportId prev() const { return ViewportId{ id_ >> 1 }; }
@@ -53,9 +53,9 @@ public:
     constexpr bool empty() const { return mask_ == 0; }
     bool contains( ViewportId id ) const { assert( id.valid() ); return ( mask_ & id.value() ) != 0; }
 
-    bool operator == ( ViewportMask b ) const { return mask_ == b.mask_; }
-    bool operator != ( ViewportMask b ) const { return mask_ != b.mask_; }
-    bool operator <  ( ViewportMask b ) const { return mask_ <  b.mask_; }
+    friend bool operator == ( ViewportMask a, ViewportMask b ) { return a.mask_ == b.mask_; }
+    friend bool operator != ( ViewportMask a, ViewportMask b ) { return a.mask_ != b.mask_; }
+    friend bool operator <  ( ViewportMask a, ViewportMask b ) { return a.mask_ <  b.mask_; }
 
     ViewportMask operator~() const { ViewportMask res; res.mask_ = ~mask_; return res; }
 
@@ -100,6 +100,8 @@ public:
     ViewportMask mask() const { return mask_; }
     ViewportId operator *() const { return id_; }
 
+    friend bool operator ==( const ViewportIterator & a, const ViewportIterator & b ) { return *a == *b; }
+
 private:
     void findFirst_()
     {
@@ -115,9 +117,6 @@ private:
     ViewportId id_{0};
     ViewportMask mask_{0};
 };
-
-inline bool operator ==( const ViewportIterator & a, const ViewportIterator & b )
-    { return *a == *b; }
 
 inline auto begin( ViewportMask mask )
     { return ViewportIterator( mask ); }

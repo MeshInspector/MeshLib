@@ -49,6 +49,9 @@ struct Plane3
     /// finds the closest point on plane
     [[nodiscard]] Vector3<T> project( const Vector3<T> & p ) const { return p - distance( p ) / n.lengthSq() * n; }
 
+    [[nodiscard]] friend bool operator == ( const Plane3 & a, const Plane3 & b ) { return a.n == b.n && a.d == b.d; }
+    [[nodiscard]] friend bool operator != ( const Plane3 & a, const Plane3 & b ) { return !( a == b ); }
+
     friend std::ostream& operator<<( std::ostream& s, const Plane3& pl )
     {
         return s << pl.n << '\n' << pl.d;
@@ -80,18 +83,6 @@ MR_REQUIRES_IF_SUPPORTED( VectorTraits<T>::size == 1 ) // Fixes ambiguity in the
 [[nodiscard]] inline Plane3<T> transformed( const Plane3<T> & plane, const AffineXf3<T> & xf )
 {
     return invTransformed( plane, xf.inverse() );
-}
-
-template <typename T>
-[[nodiscard]] inline bool operator == ( const Plane3<T> & a, const Plane3<T> & b )
-{
-    return a.n == b.n && a.d == b.d;
-}
-
-template <typename T>
-[[nodiscard]] inline bool operator != ( const Plane3<T> & a, const Plane3<T> & b )
-{
-    return !( a == b );
 }
 
 /// \}

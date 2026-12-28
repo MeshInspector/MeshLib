@@ -1,0 +1,16 @@
+Lets Boost.Locale 1.83 compile against the Boost 1.75 headers of the Emscripten 3.1.38 port, which lack BOOST_DEPRECATED.
+
+diff -rup a/libs/locale/include/boost/locale/config.hpp b/libs/locale/include/boost/locale/config.hpp
+--- a/libs/locale/include/boost/locale/config.hpp
++++ b/libs/locale/include/boost/locale/config.hpp
+@@ -9,6 +9,10 @@
+ 
+ #include <boost/config.hpp>
+ 
++#ifndef BOOST_DEPRECATED
++#    define BOOST_DEPRECATED(msg)
++#endif
++
+ #if defined(BOOST_ALL_DYN_LINK) || defined(BOOST_LOCALE_DYN_LINK)
+ #    ifdef BOOST_LOCALE_SOURCE
+ #        define BOOST_LOCALE_DECL BOOST_SYMBOL_EXPORT

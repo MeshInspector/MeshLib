@@ -2,7 +2,7 @@
 
 # Warms emcc's cache so that no build generates system libraries or downloads
 # the -sUSE_* ports inside cmake's first try_compile. Run right after
-# scripts/build_thirdparty.sh, whose configuration it reuses.
+# scripts/build_cpm_thirdparty.sh, whose configuration it reuses.
 
 set -eo pipefail
 

@@ -2,6 +2,8 @@
 
 #include "MRVoxels/MRBoolean.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
+#include "MRVoxels/MROffset.h"
+#include "MRVoxels/MRPolylineToVoxels.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
 #include "MRVoxels/MRVoxelsVolume.h"
@@ -10,14 +12,23 @@
 #include "MRMesh/MRMakeSphereMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRMesh/MRDipole.h"
+#include "MRMesh/MRAABBTree.h"
+#include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRPolyline.h"
 #include <gtest/gtest.h>
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
 #include <openvdb/version.h>
 
+#include <algorithm>
+#include <cfloat>
+#include <climits>
+#include <cmath>
 #include <sstream>
+#include <vector>
 
 namespace MR
 {
@@ -120,6 +131,23 @@ TEST( MRMesh, MakeInsideMeshVolumeRules )
     }
 }
 
+// the returned function must stay valid after polylineToFunctionVolume has returned
+TEST( MRMesh, PolylineToFunctionVolume )
+{
+    const Polyline3 polyline( Contour3f{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0.5f } } );
+    PolylineToVolumeParams params;
+    params.vol.origin = Vector3f::diagonal( -0.5f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.2f );
+    params.vol.dimensions = Vector3i::diagonal( 10 );
+    const auto simple = polylineToSimpleVolume( polyline, params );
+    ASSERT_TRUE( simple.has_value() );
+    const auto func = polylineToFunctionVolume( polyline, params );
+    ASSERT_TRUE( func.has_value() );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        EXPECT_EQ( func->data( indexer.toPos( i ) ), simple->data[i] );
+}
+
 TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
 {
     const auto torus = makeTorus( 1.0f, 0.4f, 64, 32 );
@@ -159,6 +187,346 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
     }
     EXPECT_GT( numInside, 5000 );
     EXPECT_GT( numChecked, 60000 );
+}
+
+// limiting signed distances must reject exactly the distances out of the range
+TEST( MRMesh, SignedDistanceLimits )
+{
+    const auto torus = makeTorus( 1.0f, 0.4f, 64, 32 );
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.6f, -0.6f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.1f );
+    params.vol.dimensions = Vector3i( 32, 32, 12 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist = {};
+        params.dist.signMode = signMode;
+        const auto all = meshToDistanceVolume( torus, params );
+        ASSERT_TRUE( all.has_value() );
+        const auto allFunc = functionVolumeToSimpleVolume( meshToDistanceFunctionVolume( torus, params ) );
+        ASSERT_TRUE( allFunc.has_value() );
+        for ( auto [minDist, maxDist] : { std::pair( 0.1f, 0.2f ), std::pair( -0.2f, -0.1f ), std::pair( -0.05f, 0.15f ), std::pair( -0.15f, 0.05f ),
+            std::pair( -FLT_MAX, 0.1f ), std::pair( -0.1f, FLT_MAX ), std::pair( -FLT_MAX, -0.1f ), std::pair( 0.1f, FLT_MAX ) } )
+        {
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
+            const auto vol = meshToDistanceVolume( torus, params );
+            ASSERT_TRUE( vol.has_value() );
+            const auto func = meshToDistanceFunctionVolume( torus, params );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                // the volume and the function can round voxel centers differently
+                for ( auto [d, v] : { std::pair( all->data[i], vol->data[i] ), std::pair( allFunc->data[i], func.data( indexer.toPos( i ) ) ) } )
+                {
+                    const bool valid = d >= minDist && d <= maxDist;
+                    if ( valid )
+                        ++numValid;
+                    if ( valid ? v != d : !std::isnan( v ) )
+                        ++numDiff;
+                }
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_EQ( numValid > 0, signMode != SignDetectionMode::Unsigned || maxDist > 0 );
+        }
+    }
+}
+
+// skipping of voxels in large blocks must not change the distances
+TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
+{
+    // two overlapping spheres, not united
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    const auto firstSphere = mesh.topology.getValidFaces();
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    // the volume is much longer than the mesh to have large blocks both too close and too far
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.6f, -1.55f, -1.5f );
+    params.vol.voxelSize = Vector3f( 0.14f, 0.16f, 0.18f );
+    params.vol.dimensions = Vector3i( 66, 20, 18 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( const auto& mp : { MeshPart( mesh ), MeshPart( mesh, &firstSphere ) } )
+    for ( auto signMode : { SignDetectionMode::Unsigned, SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings, SignDetectionMode::HoleWindingRule } )
+    {
+        if ( mp.region && signMode == SignDetectionMode::HoleWindingRule )
+            continue; // regions are not supported
+        params.dist = {};
+        params.dist.signMode = signMode;
+        const auto allFunc = meshToDistanceFunctionVolume( mp, params );
+        const auto all = functionVolumeToSimpleVolume( allFunc );
+        ASSERT_TRUE( all.has_value() );
+        for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, 0.3f ), std::pair( 4.0f, FLT_MAX ) } )
+        {
+            if ( signMode == SignDetectionMode::Unsigned && maxDist < 0 )
+                continue;
+            params.dist.minDist = minDist;
+            params.dist.maxDist = maxDist;
+            const auto isSame = [minDist, maxDist] ( float d, float limited )
+            {
+                return d >= minDist && d <= maxDist ? limited == d : std::isnan( limited );
+            };
+            const auto func = meshToDistanceFunctionVolume( mp, params );
+            const auto vol = functionVolumeToSimpleVolume( func );
+            ASSERT_TRUE( vol.has_value() );
+            int numValid = 0, numDiff = 0;
+            for ( auto i = 0_vox; i < indexer.endId(); ++i )
+            {
+                if ( !isSame( all->data[i], vol->data[i] ) )
+                    ++numDiff;
+                if ( !std::isnan( vol->data[i] ) )
+                    ++numValid;
+            }
+            EXPECT_EQ( numDiff, 0 );
+            EXPECT_GT( numValid, 100 );
+            EXPECT_LT( numValid, (int)indexer.size() / 2 );
+
+            // the signs in OddCrossings mode are known only inside the volume
+            if ( signMode != SignDetectionMode::OddCrossings )
+            {
+                for ( const auto& pos : { Vector3i( -50, 10, 9 ), Vector3i( 12, 60, 9 ), Vector3i( 12, 10, -40 ), Vector3i( 100, 10, 9 ) } )
+                    EXPECT_TRUE( isSame( allFunc.data( pos ), func.data( pos ) ) );
+            }
+        }
+    }
+
+    // mcOffsetMesh passes such dimensions for an empty mesh
+    params.vol.dimensions = Vector3i::diagonal( -INT_MAX );
+    params.dist = {};
+    params.dist.minDist = -0.1f;
+    params.dist.maxDist = 0.1f;
+    EXPECT_NO_THROW( meshToDistanceFunctionVolume( Mesh{}, params ) );
+}
+
+// finding the signs for whole blocks of voxels must not change them
+TEST( MRMesh, WindingNumberVolumeBlocks )
+{
+    // open surfaces close to one another make the winding number vary more than from 0 to 1
+    auto part = makeSphere( { .radius = 1, .numMeshVertices = 300 } );
+    FaceBitSet upper;
+    for ( auto f : part.topology.getValidFaces() )
+        if ( part.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    part.deleteFaces( upper );
+    auto stack = part;
+    for ( int i = 1; i < 8; ++i )
+    {
+        auto next = part;
+        next.transform( AffineXf3f::translation( { 0, 0, 0.01f * i } ) );
+        stack.addMesh( next );
+    }
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.13f );
+    params.vol.dimensions = Vector3i( 31, 32, 43 );
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( const Mesh* mesh : { &part, &stack } )
+    for ( bool nullOutsideMinMax : { false, true } )
+    for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, FLT_MAX ) } )
+    {
+        params.dist = {};
+        params.dist.signMode = SignDetectionMode::HoleWindingRule;
+        params.dist.nullOutsideMinMax = nullOutsideMinMax;
+        params.dist.minDist = minDist;
+        params.dist.maxDist = maxDist;
+        const auto vol = meshToDistanceVolume( *mesh, params );
+        ASSERT_TRUE( vol.has_value() );
+        int numDiff = 0, numInside = 0, numOutside = 0;
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
+            const auto expected = signedDistanceToMesh( *mesh, center, params.dist );
+            const auto d = vol->data[i];
+            if ( expected ? *expected != d : !std::isnan( d ) )
+                ++numDiff;
+            numInside += d < 0;
+            numOutside += d > 0;
+        }
+        EXPECT_EQ( numDiff, 0 );
+        EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        EXPECT_EQ( numOutside > 0, !nullOutsideMinMax || maxDist > 0 );
+    }
+}
+
+// small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels
+TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 3000 } );
+    FaceBitSet upper;
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    mesh.deleteFaces( upper );
+
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -1.1f, -1.1f, -1.1f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.035f );
+    params.vol.dimensions = Vector3i( 63, 63, 40 );
+    params.dist.signMode = SignDetectionMode::HoleWindingRule;
+    params.dist.nullOutsideMinMax = false;
+    params.dist.minDist = -0.1f;
+    params.dist.maxDist = 0.1f;
+    const VolumeIndexer indexer( params.vol.dimensions );
+    for ( float beta : { 0.25f, 1.0f, 1.5f } )
+    {
+        params.dist.windingNumberBeta = beta;
+
+        // the winding numbers are too imprecise for 0.25 to find the sign of any block, but not for 1 and 1.5;
+        // otherwise only the computations in separate voxels are tested below
+        int numSigned = 0;
+        const int blockSize = 4;
+        const float radius = 0.5f * ( blockSize - 1 ) * params.vol.voxelSize.length();
+        for ( int z = 0; z + blockSize <= params.vol.dimensions.z; z += blockSize )
+        for ( int y = 0; y + blockSize <= params.vol.dimensions.y; y += blockSize )
+        for ( int x = 0; x + blockSize <= params.vol.dimensions.x; x += blockSize )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( Vector3i( x, y, z ) ) + Vector3f::diagonal( 0.5f * blockSize ) );
+            const auto dist = std::sqrt( findProjection( center, mesh ).distSq );
+            if ( dist > 2 * radius && calcFastWindingNumberInBall( mesh.getDipoles(), mesh.getAABBTree(), mesh, center, radius, dist, beta )
+                .isSameSide( params.dist.windingNumberThreshold ) )
+                ++numSigned;
+        }
+        if ( beta < 1 )
+        {
+            EXPECT_EQ( numSigned, 0 );
+        }
+        else
+        {
+            EXPECT_GT( numSigned, 100 ) << "beta = " << beta;
+        }
+
+        const auto vol = meshToDistanceVolume( mesh, params );
+        ASSERT_TRUE( vol.has_value() );
+        int numDiff = 0;
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
+            const auto expected = signedDistanceToMesh( mesh, center, params.dist );
+            ASSERT_TRUE( expected.has_value() );
+            numDiff += *expected != vol->data[i];
+        }
+        EXPECT_EQ( numDiff, 0 ) << "beta = " << beta;
+    }
+}
+
+// progress must not jump at the beginning, whether the blocks of voxels are processed or not
+TEST( MRMesh, MeshToDistanceVolumeProgress )
+{
+    const auto mesh = makeTorus( 1.0f, 0.4f, 32, 16 );
+    MeshToDistanceVolumeParams params;
+    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
+    params.vol.voxelSize = Vector3f::diagonal( 0.08f );
+    params.vol.dimensions = Vector3i::diagonal( 50 );
+    for ( auto signMode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::HoleWindingRule } )
+    {
+        params.dist = {};
+        params.dist.signMode = signMode;
+        float first = -1, last = 0;
+        bool monotonic = true;
+        params.vol.cb = [&] ( float v )
+        {
+            if ( first < 0 )
+                first = v;
+            monotonic = monotonic && v >= last;
+            last = v;
+            return true;
+        };
+        // progress is reported only from the calling thread, so let it do all the work not to depend on the speed of other threads
+        tbb::task_arena( 1 ).execute( [&] { EXPECT_TRUE( meshToDistanceVolume( mesh, params ).has_value() ); } );
+        EXPECT_GE( first, 0.0f );
+        EXPECT_LT( first, 0.15f );
+        EXPECT_TRUE( monotonic );
+        EXPECT_NEAR( last, 1.0f, 1e-3f );
+
+        params.vol.cb = [] ( float ) { return false; };
+        EXPECT_FALSE( meshToDistanceVolume( mesh, params ).has_value() );
+
+        // the preparation of function volume can be canceled only if there is something to prepare
+        const auto prepared = meshToDistanceFunctionVolumeWithProgress( mesh, params, params.vol.cb );
+        EXPECT_EQ( prepared.has_value(), signMode == SignDetectionMode::ProjectionNormal );
+    }
+}
+
+// the callback must be passed in both stages of memory efficient offset: the processing of blocks and marching cubes
+TEST( MRMesh, McOffsetMeshMemoryEfficientProgress )
+{
+    const auto mesh = makeTorus( 1.0f, 0.4f, 32, 16 );
+    OffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    params.memoryEfficient = true;
+    params.voxelSize = 0.08f;
+
+    std::vector<float> reports;
+    params.callBack = [&] ( float v ) { reports.push_back( v ); return true; };
+    // progress is reported only from the calling thread, so let it do all the work not to depend on the speed of other threads
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_TRUE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
+    ASSERT_FALSE( reports.empty() );
+    EXPECT_GE( reports.front(), 0.0f );
+    EXPECT_LT( reports.front(), 0.1f );
+    EXPECT_GT( std::count( reports.begin(), reports.end(), 0.1f ), 0 ); // reported after the last block
+    EXPECT_GT( reports.back(), 0.5f );
+    EXPECT_TRUE( std::is_sorted( reports.begin(), reports.end() ) );
+
+    // cancel while the blocks are processed
+    float last = 0;
+    params.callBack = [&] ( float v ) { last = std::max( last, v ); return false; };
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_FALSE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
+    EXPECT_LE( last, 0.1f );
+
+    // cancel in marching cubes
+    params.callBack = [] ( float v ) { return v < 0.3f; };
+    tbb::task_arena( 1 ).execute( [&] { EXPECT_FALSE( mcOffsetMesh( mesh, 0.1f, params ).has_value() ); } );
+}
+
+// ProjectionNormal finds wrong signs near self-intersections, which must not create false pieces of the offset surface
+TEST( MRMesh, OffsetSelfIntersectingProjectionNormal )
+{
+    // two overlapping spheres, not united
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto second = mesh;
+    second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
+    mesh.addMesh( second );
+
+    OffsetParameters params;
+    params.voxelSize = 0.03f;
+    params.signDetectionMode = SignDetectionMode::ProjectionNormal;
+    for ( bool memoryEfficient : { false, true } )
+    {
+        params.memoryEfficient = memoryEfficient;
+        for ( float offset : { 0.1f, -0.1f } )
+        {
+            const auto res = mcOffsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_GT( res->topology.numValidFaces(), 1000 );
+            float maxError = 0;
+            for ( auto v : res->topology.getValidVerts() )
+                maxError = std::max( maxError, std::abs( std::sqrt( findProjection( res->points[v], mesh ).distSq ) - std::abs( offset ) ) );
+            EXPECT_LT( maxError, 0.5f * params.voxelSize );
+        }
+    }
+}
+
+// if some voxels are left inactive, then parallel sign flipping loses the activation of random voxels, and the offset mesh gets holes there
+TEST( MRMesh, MakeSignedByWindingNumberActivatesAllVoxels )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    FaceBitSet top( mesh.topology.faceSize() );
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).z > 0 )
+            top.set( f );
+    mesh.topology.deleteFaces( top );
+
+    const auto voxelSize = Vector3f::diagonal( 0.05f );
+    auto grid = meshToDistanceField( mesh, {}, voxelSize, 2 );
+    const auto activeBox = grid->evalActiveVoxelBoundingBox();
+    EXPECT_LT( grid->activeVoxelCount(), activeBox.volume() );
+    ASSERT_TRUE( makeSignedByWindingNumber( grid, voxelSize, mesh, {} ).has_value() );
+    EXPECT_EQ( grid->evalActiveVoxelBoundingBox(), activeBox );
+    EXPECT_EQ( grid->activeVoxelCount(), activeBox.volume() );
 }
 
 // links only if MRVoxels exports all three overloads

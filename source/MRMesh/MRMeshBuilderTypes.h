@@ -20,9 +20,9 @@ struct Triangle
     ThreeVertIds v;
     FaceId f;
 
-    bool operator==( const Triangle& other )const
+    friend bool operator==( const Triangle& a, const Triangle& b )
     {
-        return f == other.f && v[0] == other.v[0] && v[1] == other.v[1] && v[2] == other.v[2];
+        return a.f == b.f && a.v[0] == b.v[0] && a.v[1] == b.v[1] && a.v[2] == b.v[2];
     }
 };
 

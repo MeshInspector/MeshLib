@@ -30,7 +30,7 @@ struct RasterInfo
     /// returns the size of all values in bytes, or the largest size_t value if the size does not fit in size_t, which no data can have
     [[nodiscard]] MRMESH_API size_t dataSize() const;
 
-    bool operator==( const RasterInfo& ) const = default;
+    friend bool operator==( const RasterInfo&, const RasterInfo& ) = default;
 };
 
 /// regular grid of values of any type: an image if it has one layer, otherwise a volume

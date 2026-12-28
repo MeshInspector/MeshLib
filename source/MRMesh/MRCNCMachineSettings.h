@@ -43,8 +43,8 @@ public:
     void setHomePosition( const Vector3f& homePosition ) { homePosition_ = homePosition; }
     const Vector3f& getHomePosition() const { return homePosition_; }
 
-    MRMESH_API bool operator==( const CNCMachineSettings& rhs );
-    bool operator!=( const CNCMachineSettings& rhs ) { return !(*this == rhs); }
+    MRMESH_API friend bool operator==( const CNCMachineSettings& a, const CNCMachineSettings& b );
+    friend bool operator!=( const CNCMachineSettings& a, const CNCMachineSettings& b ) { return !( a == b ); }
 
     MRMESH_API Json::Value saveToJson() const;
     MRMESH_API bool loadFromJson( const Json::Value& jsonValue );

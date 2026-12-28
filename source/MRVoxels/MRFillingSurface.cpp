@@ -227,7 +227,7 @@ Expected<Mesh> build( const Vector3f& size, const MeshParams& params, ProgressCa
     if ( params.decimate )
     {
         const auto voxelSize = getDimsAndSize( size, params.frequency, params.resolution ).size;
-        decimateMesh( *res, DecimateSettings{ .maxError = std::min( voxelSize.x, std::min( voxelSize.y, voxelSize.z ) ),
+        decimateMesh( *res, DecimateSettings{ .maxError = std::min( voxelSize.x, std::min( voxelSize.y, voxelSize.z ) ), .stabilizer = 1e-3f,
                                               .progressCallback = decProgress, .subdivideParts = 32 } );
     }
     return res;
@@ -327,8 +327,8 @@ namespace
 struct AbsentTip
 {
     int dir = 1; int ax = 0;
-    bool operator==( const AbsentTip& ) const = default;
-    auto operator<=>( const AbsentTip& ) const = default;
+    friend bool operator==( const AbsentTip&, const AbsentTip& ) = default;
+    friend auto operator<=>( const AbsentTip&, const AbsentTip& ) = default;
 };
 using AbsentTips = std::vector<AbsentTip>;
 

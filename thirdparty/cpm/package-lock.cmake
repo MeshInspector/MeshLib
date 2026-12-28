@@ -21,12 +21,16 @@ set(MESHLIB_PACKAGE_boost-libs
   PATCHES
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-no-thread.patch
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-std-mutex.patch
+    ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-source-group.patch
+    ${CMAKE_CURRENT_LIST_DIR}/patches/boost-locale-deprecated-fallback.patch
     ${CMAKE_CURRENT_LIST_DIR}/patches/boost-honor-skip-install-rules.patch
 )
 
 set(MESHLIB_PACKAGE_c-blosc
   GIT_REPOSITORY https://github.com/Blosc/c-blosc.git
   GIT_TAG v1.21.6
+  PATCHES
+    ${CMAKE_CURRENT_LIST_DIR}/patches/c-blosc-stdbool.patch
 )
 
 set(MESHLIB_PACKAGE_clip
@@ -47,10 +51,9 @@ set(MESHLIB_PACKAGE_cpr
 )
 
 set(MESHLIB_PACKAGE_draco
-  GIT_REPOSITORY https://github.com/google/draco
-  GIT_TAG 15bdb3a4f15a7a8d77489ac348a7a50d93de17a3
-  PATCHES
-    ${CMAKE_CURRENT_LIST_DIR}/patches/draco-emscripten-check-only-for-js-glue.patch
+  VERSION 1.5.9
+  URL https://github.com/google/draco/archive/refs/tags/1.5.9.tar.gz
+  URL_HASH SHA256=5b84e0e212ccc7b03ace681760a65a66fe2481a5f54df65154cfc8f0cbb87148
 )
 
 set(MESHLIB_PACKAGE_eigen

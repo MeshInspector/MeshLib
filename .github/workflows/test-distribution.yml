@@ -227,32 +227,28 @@ jobs:
           cmake --build build
           ./build/MeshModification
 
-  macos-test:
+  macos-test-matrix:
     if: ${{ inputs.test_macos }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/workflows/matrix
+      - name: Set matrix
+        id: matrix
+        run: echo "matrix=$(jq -c . .github/workflows/matrix/macos-test-config.json)" >> "$GITHUB_OUTPUT"
+
+  macos-test:
+    needs: macos-test-matrix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-13
-            pkg_pattern: '*arm64.pkg'
-          - arch: arm64
-            runner: macos-15
-            pkg_pattern: '*arm64.pkg'
-          - arch: arm64
-            runner: macos-26
-            pkg_pattern: '*arm64.pkg'
-          - arch: x64
-            runner: macos-12-intel
-            pkg_pattern: '*x64.pkg'
-          - arch: x64
-            runner: macos-15-intel
-            pkg_pattern: '*x64.pkg'
-          - arch: x64
-            runner: macos-26-intel
-            pkg_pattern: '*x64.pkg'
+      matrix: ${{ fromJSON(needs.macos-test-matrix.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -296,6 +292,13 @@ jobs:
           fi
           echo "MESHLIB_FW=${MESHLIB_FW}" >> "${GITHUB_ENV}"
           echo "${MESHLIB_FW}/bin" >> "${GITHUB_PATH}"
+
+      # Every binary in the package must be x86_64 and run on macOS 12.0.
+      - name: Check package binary compatibility
+        if: ${{ matrix.arch != 'arm64' }}
+        run: >-
+          python3 scripts/check_macos_binary_compatibility.py "$MESHLIB_FW"
+          --arch x86_64 --floor 12.0
 
       # [error] NSGL: Failed to find a suitable pixel format
       - name: Run MeshViewer

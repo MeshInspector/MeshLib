@@ -5,7 +5,6 @@
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRConvexHull.h"
 #include "MRMesh/MREndMill.h"
-#include "MRMesh/MRExtractIsolines.h"
 #include "MRMesh/MRInplaceStack.h"
 #include "MRMesh/MRMesh.h"
 #include "MRMesh/MRMovementBuildBody.h"
@@ -25,11 +24,6 @@ namespace
 {
 
 using namespace MR;
-
-bool fuzzyEqual( const Vector3f& a, const Vector3f& b, float eps )
-{
-    return ( a - b ).lengthSq() <= sqr( eps );
-}
 
 // https://stackoverflow.com/a/28139075
 template <typename T>
@@ -71,28 +65,6 @@ Contour2f makeToolOutline( const MeshPart& tool )
         outline.emplace_back( outline.front() );
 
     return outline;
-}
-
-Contours3f makeToolProfile( const MeshPart& tool )
-{
-    Contours3f results;
-    for ( const auto& section : extractPlaneSections( tool, { Vector3f::minusX(), 0.f } ) )
-    {
-        Contour3f contour;
-        contour.reserve( section.size() );
-
-        Vector3f prevP;
-        for ( const auto& ep : section )
-        {
-            const auto p = tool.mesh.edgePoint( ep );
-            if ( contour.empty() || !fuzzyEqual( p, prevP, 1e-6f ) )
-                contour.emplace_back( p );
-            prevP = p;
-        }
-
-        results.emplace_back( std::move( contour ) );
-    }
-    return results;
 }
 
 float getBoundarySignedDistanceSq( const Box2f& box, const Vector2f& p )
@@ -468,20 +440,19 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         return unexpected( "Incompatible dims" );
     const size_t maxSliceCount = maxDims->z;
 
+    const auto* isoComp = dynamic_cast<const IComputeToolDistanceIsoPart*>( &comp );
+    IsoVolumePart isoPart;
     SimpleVolume volume {
-        .dims = dims,
         .voxelSize = Vector3f::diagonal( params.voxelSize ),
     };
     VolumeIndexer indexer( dims );
-    volume.data.resize( indexer.sizeXY() * maxSliceCount );
-    if ( auto res = comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin, padding ); !res )
-        return unexpected( std::move( res.error() ) );
+    constexpr float iso = 0.f;
 
     Timer timer( "" );
     MarchingCubesByParts mesher( dims, {
         .origin = origin,
         .cb = subprogress( params.cb, 0.00f, 0.90f ),
-        .iso = 0.f,
+        .iso = iso,
         .lessInside = true,
         .freeVolume = [&] { decltype( volume.data )().swap( volume.data ); }
     } );
@@ -493,10 +464,18 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         timer.restart( "compute distance volume" );
         const auto shift = Vector3f{ 0, 0, (float)begin } * params.voxelSize;
         // TODO: async
-        MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin + shift, padding ) )
+        if ( isoComp )
+        {
+            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, volume.dims, params.voxelSize, origin + shift, padding, iso ) )
+        }
+        else
+        {
+            volume.data.resize( indexer.sizeXY() * volume.dims.z );
+            MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin + shift, padding ) )
+        }
 
         timer.restart( "triangulating distance volume" );
-        MR_RETURN_IF_UNEXPECTED( mesher.addPart( volume ) )
+        MR_RETURN_IF_UNEXPECTED( isoComp ? mesher.addIsoPart( isoPart ) : mesher.addPart( volume ) )
     }
     timer.restart( "building mesh" );
     return mesher.finalize().transform( [&] ( TriMesh&& mesh )

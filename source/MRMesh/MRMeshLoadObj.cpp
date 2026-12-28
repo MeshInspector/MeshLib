@@ -587,10 +587,10 @@ struct VertexRepr
     VertexRepr( int vId = 0, int vtId = 0 ) : vId( vId ), vtId( vtId ) {}
     VertexRepr( NoInit ) {}
 
-    bool operator==( const VertexRepr& o ) const = default;
-    bool operator<( const VertexRepr& o ) const
+    friend bool operator==( const VertexRepr& a, const VertexRepr& b ) = default;
+    friend bool operator<( const VertexRepr& a, const VertexRepr& b )
     {
-        return std::tuple( vId, vtId ) < std::tuple( o.vId, o.vtId );
+        return std::tuple( a.vId, a.vtId ) < std::tuple( b.vId, b.vtId );
     }
 };
 

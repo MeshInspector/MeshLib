@@ -1,4 +1,4 @@
-# Stitching holes {#ExampleMeshStitchHole}
+# Mesh Stitch Holes {#ExampleMeshStitchHole}
 
 Example of stitching holes (connect two holes with a cylinder)
 

@@ -69,7 +69,7 @@ jobs:
       contents: read
     steps:
       - name: Install Doxygen
-        uses: ssciwr/doxygen-install@fa3e94d34131d3990b6b8ba939ab982964aa3758 # v1
+        uses: ssciwr/doxygen-install@fd93124e8e362a6d3d5729760a200a5478a6b0e1 # v1
         with:
           version: "1.14.0"
 

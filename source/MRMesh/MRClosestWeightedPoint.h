@@ -56,14 +56,14 @@ struct MeshPointAndDistance
     }
 
     /// comparison telling which point is closer to the location
-    auto operator <=> ( const MeshPointAndDistance& other ) const
+    friend auto operator <=> ( const MeshPointAndDistance& a, const MeshPointAndDistance& b )
     {
-        if ( bidirectionalOrOutside && other.bidirectionalOrOutside  )
-            return eucledeanDist - w <=> other.eucledeanDist - other.w;
-        if ( bidirectionalOrOutside != other.bidirectionalOrOutside )
-            return eucledeanDist <=> other.eucledeanDist;
-        return eucledeanDist + ( bidirectionalOrOutside ? -w : w ) <=>
-                other.eucledeanDist + ( other.bidirectionalOrOutside ? -other.w : other.w );
+        if ( a.bidirectionalOrOutside && b.bidirectionalOrOutside )
+            return a.eucledeanDist - a.w <=> b.eucledeanDist - b.w;
+        if ( a.bidirectionalOrOutside != b.bidirectionalOrOutside )
+            return a.eucledeanDist <=> b.eucledeanDist;
+        return a.eucledeanDist + ( a.bidirectionalOrOutside ? -a.w : a.w ) <=>
+                b.eucledeanDist + ( b.bidirectionalOrOutside ? -b.w : b.w );
     }
 
     /// check for validity, otherwise there is no point closer than maxBidirDist

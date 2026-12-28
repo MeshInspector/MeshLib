@@ -1,9 +1,8 @@
 #pragma once
 
 #include "MRViewerFwd.h"
-#include "MRMesh/MRMeshFwd.h"
+#include "MRMesh/MRQueue.h"
 #include <mutex>
-#include <queue>
 #include <string>
 
 namespace MR
@@ -30,7 +29,7 @@ private:
     };
     // important for wasm to be recursive
     mutable std::recursive_mutex mutex_;
-    std::queue<NamedEvent> queue_;
+    Queue<NamedEvent> queue_;
     bool lastSkipable_{false};
 };
 

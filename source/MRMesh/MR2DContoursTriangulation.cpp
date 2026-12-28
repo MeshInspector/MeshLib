@@ -58,6 +58,9 @@ struct SweepLinePredicates
     // whether the predicates met points they cannot tell apart, after which their answers are arbitrary (empty if they cannot fail);
     // findIntersections and makeMonotone check it after every event, the former also before the first one, and then stop with a failure
     std::function<bool()> failed;
+    // the mesh vertices of the loops, sorted, if vertex i of the sweep is loopVerts[i], so that the ids break the ties as the mesh ids do,
+    // and its point is set already; if empty, the sweep numbers the vertices as it meets them, and calls addInputPoint for each
+    Vector<VertId, VertId> loopVerts;
 };
 
 // the integer points of the sweep: those of the input vertices, and those of the crossings rounded to the grid
@@ -186,7 +189,7 @@ static const Vector<int>& getContourSizes( const Contours2f& contours, Vector<in
     return sizes;
 }
 
-int dominantAxis( const Vector3f& normal )
+static int dominantAxis( const Vector3f& normal )
 {
     int res = 0;
     for ( int i = 1; i < 3; ++i )
@@ -197,7 +200,7 @@ int dominantAxis( const Vector3f& normal )
 
 // the two axes kept by the projection along the axis most aligned with `normal`, ordered so that the 2D ccw
 // of the projection equals the 3D orientation around +normal (swapped when normal points the other way)
-static Vector2i projectionAxes( const Vector3f& normal )
+Vector2i projectionAxes( const Vector3f& normal )
 {
     const int dropAx = dominantAxis( normal );
     const Vector2i axes( ( dropAx + 1 ) % 3, ( dropAx + 2 ) % 3 );
@@ -209,21 +212,15 @@ static Vector2i projectionAxes( const Vector3f& normal )
 // predicates via setPts2Predicates). point() restores each output vertex's exact original mesh position
 // through `patchToInEdges`, the patch->input edge map (no separate coordinate copy, no projection round-trip).
 // `mesh`, `loops` and `patchToInEdges` only need to outlive the run; the map may be filled after construction.
-// `pointOf` gives the coordinates of the loop vertices for the predicates instead of the mesh points, if set.
 static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal, const WholeEdgeMap& patchToInEdges,
-    SweepPoints* pts2, // storage for the dominant-axis projection that drives every predicate
-    std::function<Vector3d( VertId )> pointOf = {} )
+    SweepPoints* pts2 ) // storage for the dominant-axis projection that drives every predicate
 {
-    auto pnt = [&mesh, pointOf = std::move( pointOf )] ( EdgeId e )
-    {
-        return pointOf ? pointOf( mesh.topology.org( e ) ) : Vector3d( mesh.orgPnt( e ) );
-    };
     Box3d box;
     int pointsSize = 0;
     for ( const auto& loop : loops )
     {
         for ( EdgeId e : loop )
-            box.include( pnt( e ) );
+            box.include( Vector3d( mesh.orgPnt( e ) ) );
         if ( loop.size() >= 3 )
             pointsSize += int( loop.size() );
     }
@@ -235,9 +232,9 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
 
     SweepLinePredicates p;
     setPts2Predicates( p, pts2 );
-    p.addInputPoint = [&loops, pts2, toInt, axes, pnt = std::move( pnt )] ( VertId v, int contourId, int pointId )
+    p.addInputPoint = [&mesh, &loops, pts2, toInt, axes] ( VertId v, int contourId, int pointId )
     {
-        const Vector3i q = toInt( pnt( loops[contourId][pointId] ) );
+        const Vector3i q = toInt( mesh.orgPnt( loops[contourId][pointId] ) );
         pts2->pts.autoResizeSet( v, Vector2i( q[axes.x], q[axes.y] ) );
     };
     // every output vertex lies on a copied input edge (disjoint triangulation adds no intersection
@@ -256,6 +253,26 @@ static SweepLinePredicates meshSpacePredicates( const Mesh& mesh, const EdgeLoop
         assert( false ); // a disjoint triangulation vertex always originates from a copied input edge
         return Vector3f{};
     };
+    return p;
+}
+
+// the predicates on the integer points that the caller gives for the mesh vertices of the loops; point stays empty, as nothing is triangulated
+static SweepLinePredicates givenPointsPredicates( const Mesh& mesh, const EdgeLoops& loops, const std::function<Vector2i( VertId )>& pointOf, SweepPoints* pts2 )
+{
+    SweepLinePredicates p;
+    auto& verts = p.loopVerts;
+    for ( const auto& loop : loops )
+    {
+        assert( loop.size() >= 2 ); // the sweep skips shorter loops, so their vertices would have no edges in it
+        for ( auto e : loop )
+            verts.push_back( mesh.topology.org( e ) );
+    }
+    std::sort( verts.begin(), verts.end() );
+    verts.erase( std::unique( verts.begin(), verts.end() ), verts.end() );
+    pts2->clear();
+    for ( auto v : verts )
+        pts2->pts.push_back( pointOf( v ) );
+    setPts2Predicates( p, pts2 );
     return p;
 }
 
@@ -369,6 +386,10 @@ struct SweepLineParams
     /// if set, the loops of 2 edges (a slit: one edge taken both ways) are swept too, otherwise skipped; shorter loops are always skipped
     bool allowTwoEdgeLoops{ false };
 
+    /// if set, the run fails where the predicates sort the edges of the loops around a vertex not as the input mesh does,
+    /// since the result would go in the wrong places of the mesh
+    bool sameRings{ false };
+
     /// optional out per-face winding numbers
     Vector<int, FaceId>* outFaceWinding{ nullptr };
 
@@ -376,8 +397,8 @@ struct SweepLineParams
     WholeEdgeMap* outPatchMap{ nullptr };
 
     /// optional output: the chords makeMonotone() adds, in creation order. Because makeEdge() only
-    /// appends, chord k is the undirected edge patchToInEdges.size() + k - but only while nothing is
-    /// injected between the loop edges and the chords (i.e. findIntersections() found no intersection)
+    /// appends and injectIntersections() maps the parts of the edges it splits in outPatchMap too,
+    /// chord k is the undirected edge outPatchMap->size() + k if outPatchMap is set
     Vector<MonotoneChord>* outChords{ nullptr };
 };
 
@@ -424,6 +445,8 @@ private:
     void initMeshBySegments_( const Vector<TwoVertIds>& segments );
     // two different loop edges join the same two vertices: coincident segments the sweep cannot order, so the run fails
     bool multipleEdge_{ false };
+    // the predicates sort the edges of the loops around some vertex not as the input mesh does
+    bool differentRing_{ false };
     // merge same points on base mesh
     void mergeSamePoints_();
     void mergeSinglePare_( VertId unique, VertId same );
@@ -678,7 +701,7 @@ MeshTopology* SweepLineQueue::runTopology( IntersectionsMap* interMap )
 
 bool SweepLineQueue::findIntersections()
 {
-    if ( multipleEdge_ || predicatesFailed_() )
+    if ( multipleEdge_ || ( params_.sameRings && differentRing_ ) || predicatesFailed_() )
         return false;
     stage_ = Stage::Intersections;
     events_.clear();
@@ -793,6 +816,13 @@ void SweepLineQueue::injectIntersections( IntersectionsMap* interMap )
         // winding modifiers of new parts should be same as old parts
         windingInfo_[ll.undirected()].windingModifier = windingInfo_[inter.lower.undirected()].windingModifier;
         windingInfo_[ul.undirected()].windingModifier = windingInfo_[inter.upper.undirected()].windingModifier;
+        // the new parts copy the same input edges in the same directions (as the oddity above)
+        if ( auto* p2in = params_.outPatchMap )
+        {
+            const EdgeId inL = ( *p2in )[inter.lower.undirected()], inU = ( *p2in )[inter.upper.undirected()];
+            p2in->autoResizeSet( ll.undirected(), inL );
+            p2in->autoResizeSet( ul.undirected(), inU );
+        }
 
         auto& otfnL = oldToFirstNewEdgeMap[inter.lower.undirected()];
         if ( !otfnL )
@@ -1310,6 +1340,17 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
     tp_.vertReserve( numLoopEdges );
     tp_.edgeReserve( 2 * numLoopEdges );
 
+    const auto& inVerts = predicates_.loopVerts;
+    tp_.vertResize( inVerts.size() );
+    auto addVert = [&] ( VertId inV, int cId, int pId )
+    {
+        if ( !inVerts.empty() )
+            return VertId( int( std::lower_bound( inVerts.begin(), inVerts.end(), inV ) - inVerts.begin() ) );
+        const VertId v = tp_.addVertId();
+        predicates_.addInputPoint( v, cId, pId );
+        return v;
+    };
+
     // a fresh dest vertex has exactly one mapped edge in its ring - the one just created - so the next
     // loop edge can skip the search below, unless it backtracks along the same undirected edge, which is
     // a re-traversal the dest search cannot see (orgRing0 skips the edge itself)
@@ -1317,9 +1358,9 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
     UndirectedEdgeId prevInUE;
 
     // the ring edge to splice lone edge `e` (directed from the shared vertex toward baseV) right after:
-    // the one angularly closest to `e` clockwise among `n` and its ring predecessor - enough candidates,
-    // because `n` is angularly adjacent to `e` (it maps the input-mesh ring neighbor) and the ring being
-    // built stays angularly sorted by induction
+    // the one angularly closest to `e` clockwise. `n` maps the next edge of the input-mesh ring, so usually `e` is between it and its
+    // ring predecessor; the mesh can have another order than the predicates (e.g. of edges along one line), then it is found in the
+    // whole ring, so that the ring being built stays angularly sorted for the sweep
     auto findCCWPrev = [&] ( EdgeId e, EdgeId n, VertId baseV )->EdgeId
     {
         auto p = tp_.prev( n );
@@ -1329,6 +1370,12 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
         findClosestCache_.push_back( e );
         findClosestCache_.push_back( n );
         findClosestCache_.push_back( p );
+        if ( findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )] == p )
+            return p;
+        differentRing_ = true;
+        findClosestCache_.resize( 1 );
+        for ( auto r : orgRing( tp_, n ) )
+            findClosestCache_.push_back( r );
         return findClosestCache_[findClosestToFront( tp_, predicates_, findClosestCache_, false, baseV )];
     };
 
@@ -1381,8 +1428,7 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
             else
             {
                 // no ring edges at all
-                orgP = tp_.addVertId();
-                predicates_.addInputPoint( orgP, cId, pId );
+                orgP = addVert( inTp.org( inE ), cId, pId );
                 newPE = tp_.makeEdge();
                 tp_.setOrg( newPE, orgP );
             }
@@ -1412,9 +1458,8 @@ void SweepLineQueue::initMeshByLoops_( const MeshTopology& inTp, const EdgeLoops
             }
             else
             {
-                destP = tp_.addVertId();
                 // `pId + 1` can never reach `size` because loops are closed and we will always be in previous "if" block
-                predicates_.addInputPoint( destP, cId, pId + 1 );
+                destP = addVert( inTp.dest( inE ), cId, pId + 1 );
                 tp_.setOrg( newPE.sym(), destP );
                 prevFreshPE = newPE.sym();
                 prevInUE = inE.undirected();
@@ -1935,7 +1980,7 @@ MeshTopology* triangulateDisjointContoursTopology( const Mesh& mesh, const EdgeL
     }
     // copy the boundary sub-topology from the mesh: shared vertices and slit edges arrive already shared
     SweepLineQueue triangulator( cacheImpl, mesh.topology, meshSpacePredicates( mesh, loops, normal, outPatchMap, &cacheImpl.pts2Buffer ), loops,
-        { .abortWhenIntersect = true, .outPatchMap = &outPatchMap } );
+        { .abortWhenIntersect = true, .sameRings = true, .outPatchMap = &outPatchMap } );
     return triangulator.runTopology();
 }
 
@@ -1951,7 +1996,7 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
     WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
     Vector<MonotoneChord> chords;
     SweepLineQueue triangulator( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+        { .abortWhenIntersect = true, .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
     if ( !triangulator.findIntersections() )
         return {};
     // passing findIntersections here means there is nothing to inject, so monotonation can run at
@@ -1993,16 +2038,74 @@ static std::optional<HoleFillPlan> getMonotonePlanImpl( const Mesh& mesh, const 
 
 std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
 {
-    return getMonotonePlan( mesh, loops, normal, {} );
-}
-
-std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
-{
     return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer );
     } );
+}
+
+std::optional<HoleFillPlan> getMonotonePlan( const Mesh& mesh, const EdgeLoops& loops, const std::function<Vector2i( VertId )>& pointOf )
+{
+    return getMonotonePlanImpl( mesh, loops, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& cache )
+    {
+        return givenPointsPredicates( mesh, loops, pointOf, &cache.pts2Buffer );
+    } );
+}
+
+bool addMonotoneChordsWithCrossings( Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal )
+{
+    SweepLineQueue::Cache cache;
+    WholeEdgeMap patchToInEdges; // initMeshByLoops_ reserves it from the loop sizes
+    Vector<MonotoneChord> chords;
+    SweepLineQueue triangulator( cache, mesh.topology, meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer ), loops,
+        { .windingMode = WindingMode::Positive, .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges, .outChords = &chords } );
+    auto& tp = cache.tp;
+    const VertId firstCrossing( tp.vertSize() ); // findIntersections adds the crossings after the loop vertices
+    if ( !triangulator.findIntersections() )
+        return false;
+    triangulator.injectIntersections( nullptr ); // the parts of the loop edges between the crossings join patchToInEdges
+    if ( !triangulator.makeMonotone() )
+        return false;
+
+    // a patch edge is a loop edge copied from the mesh or its part (patchToInEdges maps it back), or, past those, the chord of this index
+    auto chordOf = [&] ( EdgeId patch ) { return int( patch.undirected() ) - int( patchToInEdges.size() ); };
+    // a chord lands in the wedge left of each of its anchors, which must be a hole of the mesh. So an anchor moves forward along its face to the
+    // first earlier chord or loop edge leaving a mesh vertex along its loop (the even half, see initMeshByLoops_: both sides of a bridge are holes)
+    auto meshAnchor = [&] ( EdgeId a )
+    {
+        for ( EdgeId g : leftRing( tp, a ) )
+            if ( chordOf( g ) >= 0 || ( g.even() && tp.org( g ) < firstCrossing ) )
+                return g;
+        return EdgeId{};
+    };
+    // before the mesh changes, the chords are taken out from the last, so that the left ring of an anchor of chord k is the face that it splits
+    for ( int k = int( chords.size() ) - 1; k >= 0; --k )
+    {
+        // makeEdge() only appends, and the parts of the loop edges come before the chords, so chord k is the k-th edge past them
+        assert( chords[k].edge.undirected() == patchToInEdges.size() + k );
+        for ( EdgeId c : { chords[k].edge, chords[k].edge.sym() } )
+            tp.splice( tp.prev( c ), c );
+        chords[k].anchor1 = meshAnchor( chords[k].anchor1 );
+        chords[k].anchor2 = meshAnchor( chords[k].anchor2 );
+        if ( !chords[k].anchor1 || !chords[k].anchor2 )
+            return false;
+    }
+
+    // the mesh edges at both ends of every chord: its halves, or its anchors if makeBridgeEdge does not add it, as it would join a vertex
+    // with itself or two vertices joined by an edge of the mesh or an earlier chord
+    Vector<std::array<EdgeId, 2>> ends( chords.size() );
+    auto meshEdge = [&] ( EdgeId patch )
+    {
+        const int k = chordOf( patch );
+        return k < 0 ? mapEdge( patchToInEdges, patch ) : ends[k][patch.odd() != chords[k].edge.odd()];
+    };
+    for ( int k = 0; k < int( chords.size() ); ++k )
+    {
+        const EdgeId a1 = meshEdge( chords[k].anchor1 ), a2 = meshEdge( chords[k].anchor2 );
+        const EdgeId e = makeBridgeEdge( mesh.topology, a1, a2 );
+        ends[k] = e ? std::array{ e, e.sym() } : std::array{ a1, a2 };
+    }
+    return true;
 }
 
 // the exact predicates on the vertices of the loops of one cut triangle, for a sweep over them
@@ -2098,7 +2201,7 @@ static std::optional<Vector<EdgePair>> findCrossingsImpl( const Mesh& mesh, cons
     WholeEdgeMap patchToInEdges;
     // abortWhenIntersect is not set, so the sweep finds all crossings, in the order of the sweep; their points are not injected in its edges
     SweepLineQueue sweep( cache, mesh.topology, makePredicates( patchToInEdges, cache ), loops,
-        { .allowTwoEdgeLoops = true, .outPatchMap = &patchToInEdges } );
+        { .allowTwoEdgeLoops = true, .sameRings = true, .outPatchMap = &patchToInEdges } );
     if ( !sweep.findIntersections() )
         return {};
     Vector<EdgePair> res;
@@ -2134,12 +2237,11 @@ std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops
     } );
 }
 
-std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const Vector3f& normal,
-    const std::function<Vector3d( VertId )>& pointOf )
+std::optional<Vector<EdgePair>> findCrossings( const Mesh& mesh, const EdgeLoops& loops, const std::function<Vector2i( VertId )>& pointOf )
 {
-    return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap& patchToInEdges, SweepLineQueue::Cache& cache )
+    return findCrossingsImpl( mesh, loops, [&] ( const WholeEdgeMap&, SweepLineQueue::Cache& cache )
     {
-        return meshSpacePredicates( mesh, loops, normal, patchToInEdges, &cache.pts2Buffer, pointOf );
+        return givenPointsPredicates( mesh, loops, pointOf, &cache.pts2Buffer );
     } );
 }
 
@@ -2188,23 +2290,14 @@ bool hasCrossing( const Vector<TwoVertIds>& segments, const CutTrianglePredicate
     return hasCrossingT( segments, preds, cache );
 }
 
-bool hasCrossing( const Vector<TwoVertIds>& segments, const VertCoords& points, const Vector3f& normal, ISweepLineCache* cache )
+bool hasCrossing( const Vector<TwoVertIds>& segments, const Vector<Vector2i, VertId>& points, ISweepLineCache* cache )
 {
-    Box3f box;
-    for ( const auto& q : points )
-        box.include( q );
-    if ( box.size() == Vector3f() )
+    if ( std::all_of( points.begin(), points.end(), [&] ( const Vector2i& q ) { return q == points.front(); } ) )
         return false; // all points in one position
     SweepPoints localPts; // without a cache, which the sweep alone makes for more segments
     auto& pts = cache ? static_cast<SweepLineQueue::Cache&>( *cache ).pts2Buffer : localPts;
     pts.clear();
-    const auto toInt = getToIntConverter( Box3d( box ) );
-    const auto axes = projectionAxes( normal );
-    for ( const auto& q : points )
-    {
-        const auto i = toInt( q );
-        pts.pts.push_back( { i[axes.x], i[axes.y] } );
-    }
+    pts.pts = points;
     SweepLinePredicates p;
     setPts2Predicates( p, &pts );
     p.failed = [] { return false; };

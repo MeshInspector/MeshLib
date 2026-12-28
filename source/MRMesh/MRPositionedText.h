@@ -14,7 +14,7 @@ struct PositionedText
     std::string text;
     Vector3f position;
 
-    bool operator==( const PositionedText& ) const = default;
+    friend bool operator==( const PositionedText&, const PositionedText& ) = default;
 };
 
 using MeshLabel [[deprecated]] MR_BIND_IGNORE = PositionedText;

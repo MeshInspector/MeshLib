@@ -503,6 +503,26 @@ TEST( MRMesh, FastIntMixedWidths )
     }
 }
 
+TEST( MRMesh, FastIntMulTo )
+{
+    std::mt19937_64 gen( 778 );
+    for ( int i = 0; i < 1000; ++i )
+    {
+        // 380 + 128 significant bits: the product fits in 512 bits with its sign
+        const auto fa = toFastInt<448>( randomWords<7>( gen, 380 ) );
+        const auto fb = toFastInt<192>( randomWords<3>( gen, 128 ) );
+        static_assert( std::is_same_v<decltype( mulTo<512>( fa, fb ) ), FastInt<512> > );
+        EXPECT_TRUE( mulTo<512>( fa, fb ) == FastInt<512>( fa * fb ) );
+        EXPECT_TRUE( mulTo<512>( fb, fa ) == FastInt<512>( fa * fb ) );
+
+        // a result narrower than an argument
+        const auto fc = toFastInt<384>( randomWords<6>( gen, 200 ) );
+        const auto fd = toFastInt<256>( randomWords<4>( gen, 110 ) );
+        EXPECT_TRUE( mulTo<320>( fc, fd ) == FastInt<320>( fc * fd ) );
+        EXPECT_TRUE( mulTo<320>( fd, fc ) == FastInt<320>( fc * fd ) );
+    }
+}
+
 namespace
 {
 

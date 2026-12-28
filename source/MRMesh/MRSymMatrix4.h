@@ -59,7 +59,7 @@ struct SymMatrix4
     /// much faster than eigens() or pseudoinverse(); pivots that are not positive are skipped
     Vector4<T> solveLDLT( const Vector4<T> & b ) const MR_REQUIRES_IF_SUPPORTED( std::is_floating_point_v<T> );
 
-    bool operator ==( const SymMatrix4<T> & ) const = default;
+    friend bool operator ==( const SymMatrix4<T> &, const SymMatrix4<T> & ) = default;
 };
 
 /// \related SymMatrix4

@@ -14,7 +14,7 @@ namespace Cuda
             return;
         }
 
-        const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+        const size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
         if ( index >= chunkSize )
             return;
 

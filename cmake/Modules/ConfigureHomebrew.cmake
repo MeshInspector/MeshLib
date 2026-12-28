@@ -38,4 +38,9 @@ IF(APPLE)
   if(NOT OPENSSL_ROOT_DIR AND EXISTS "${HOMEBREW_PREFIX}/opt/openssl@3")
     set(OPENSSL_ROOT_DIR "${HOMEBREW_PREFIX}/opt/openssl@3")
   endif()
+
+  # jpeg-turbo is keg-only
+  if(EXISTS "${HOMEBREW_PREFIX}/opt/jpeg-turbo")
+    list(APPEND CMAKE_PREFIX_PATH "${HOMEBREW_PREFIX}/opt/jpeg-turbo")
+  endif()
 ENDIF() # APPLE

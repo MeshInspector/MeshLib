@@ -1,6 +1,7 @@
 #pragma once
 #include "MRMeshFwd.h"
 #include "MRVector3.h"
+#include "MRPlane3.h"
 #include <optional>
 
 namespace MR
@@ -40,6 +41,9 @@ struct MovementBuildBodyParams
 /// if allowRotation rotate it in corners
 [[nodiscard]] MRMESH_API Mesh makeMovementBuildBody( const Contours3f& body, const Contours3f& trajectory,
     const MovementBuildBodyParams& params = {} );
+
+/// the sections of `tool` by `plane`; the default plane x = 0 gives the profile of a tool whose axis is Z, for makeMovementBuildBody
+[[nodiscard]] MRMESH_API Contours3f makeToolProfile( const MeshPart& tool, const Plane3f& plane = { Vector3f::minusX(), 0.f } );
 
 }
 

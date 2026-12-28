@@ -25,13 +25,9 @@ struct LineSegm
     [[nodiscard]] T length() const { return dir().length(); }
     /// returns point on the line, where param=0 returns a and param=1 returns b
     [[nodiscard]] V operator()( T param ) const { return ( 1 - param ) * a + param * b; }
-};
 
-template <typename V> 
-[[nodiscard]] inline bool operator == ( const LineSegm<V> & a, const LineSegm<V> & b )
-{
-    return a.a == b.a && a.b == b.b;
-}
+    [[nodiscard]] friend bool operator == ( const LineSegm & a, const LineSegm & b ) { return a.a == b.a && a.b == b.b; }
+};
 
 template <typename V> 
 [[nodiscard]] V closestPointOnLineSegm( const V& pt, const LineSegm<V> & l )

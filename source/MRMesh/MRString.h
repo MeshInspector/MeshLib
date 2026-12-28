@@ -34,6 +34,13 @@ namespace MR
 [[nodiscard]] MR_BIND_IGNORE MRMESH_API char32_t caseFold( char32_t ch );
 
 /**
+ * Converts the given UTF-8 encoded string to UTF-32 and applies \ref caseFold to every codepoint,
+ * for case-insensitive search and comparison.
+ * \ingroup BasicGroup
+ */
+[[nodiscard]] MR_BIND_IGNORE MRMESH_API std::u32string foldToUtf32( const std::string& str );
+
+/**
  * Calculates Damerau-Levenshtein distance between two UTF-32 strings, in codepoints
  * \param outLeftRightAddition if provided return amount of insertions to the left and to the right
  * \note if not caseSensitive, only ASCII letters are compared case-insensitively, for other alphabets case-fold both strings first

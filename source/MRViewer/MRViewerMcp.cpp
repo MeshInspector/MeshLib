@@ -10,7 +10,9 @@
 #include "MRMesh/MRImageLoad.h"
 #include "MRMesh/MRImageSave.h"
 #include "MRMesh/MRObject.h"
+#include "MRMesh/MRObjectSave.h"
 #include "MRMesh/MROnInit.h"
+#include "MRMesh/MRSceneRoot.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRUniqueTemporaryFolder.h"
 #include "MRMesh/MRVector2.h"
@@ -20,8 +22,10 @@
 #include "MRViewer/MRFitData.h"
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRMouse.h"
+#include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRShortcutManager.h"
 #include "MRViewer/MRUITestEngineControl.h"
+#include "MRViewer/MRUnitSettings.h"
 #include "MRViewer/MRViewer.h"
 #include "MRViewer/MRViewerSignals.h"
 #include "MRViewer/MRViewport.h"
@@ -291,9 +295,10 @@ static nlohmann::json mcpViewerGetCamera( const nlohmann::json& )
     return out;
 }
 
-static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
+// the common part of `viewer_captureScreenshot` and `viewer_saveScreenshot`
+static Image takeScreenshot( const char* toolId, const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_captureScreenshot" );
+    requireOpenGL( toolId );
     const bool includeUi = args.value( "includeUi", true );
     const int width = args.value( "width", 0 );
     const int height = args.value( "height", 0 );
@@ -321,21 +326,32 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
         } );
     }
 
-    nlohmann::json structured = nlohmann::json::object();
-    structured["width"]  = img.resolution.x;
-    structured["height"] = img.resolution.y;
+    return img;
+}
 
-    if ( args.contains( "filePath" ) )
-    {
-        const auto path = pathFromUtf8( args["filePath"].get<std::string>() );
-        auto saved = ImageSave::toAnySupportedFormat( img, path );
-        if ( !saved )
-            throw std::runtime_error( saved.error() );
-        structured["path"] = utf8string( path );
-        return structured;
-    }
+static nlohmann::json mcpViewerSaveScreenshot( const nlohmann::json& args )
+{
+    const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
+    const Image img = takeScreenshot( "viewer_saveScreenshot", args );
+    auto saved = ImageSave::toAnySupportedFormat( img, path );
+    if ( !saved )
+        throw std::runtime_error( saved.error() );
+    return nlohmann::json::object( {
+        { "path",   utf8string( path ) },
+        { "width",  img.resolution.x },
+        { "height", img.resolution.y },
+    } );
+}
+
+static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
+{
+    if ( args.contains( "filePath" ) ) // this tool accepted it before
+        throw std::runtime_error( "`viewer_captureScreenshot` does not write files, pass `filePath` to `viewer_saveScreenshot`." );
+    const Image img = takeScreenshot( "viewer_captureScreenshot", args );
 
     UniqueTemporaryFolder tmp{};
+    if ( !tmp )
+        throw std::runtime_error( "Cannot create temporary folder" );
     const std::filesystem::path path = tmp / "screenshot.png";
     auto saved = ImageSave::toAnySupportedFormat( img, path );
     if ( !saved )
@@ -354,7 +370,7 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
                 { "mimeType", "image/png" },
             },
         } ) },
-        { "structuredContent", structured },
+        { "structuredContent", { { "width", img.resolution.x }, { "height", img.resolution.y } } },
     };
 }
 
@@ -586,16 +602,45 @@ static nlohmann::json mcpViewerSendTouchpadEvent( const nlohmann::json& args )
 
 static nlohmann::json mcpViewerShutdown( const nlohmann::json& args )
 {
-    const bool force = args.value( "force", false );
+    const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
     runOnMainThread( [&]
     {
-        MR::getViewerInstance().stopEventLoop( 0, !force );
+        // a running operation may still use the scene objects
+        if ( ProgressBar::isOrdered() )
+            throw std::runtime_error( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
+        if ( !savePath.empty() )
+        {
+            auto saved = ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
+                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } );
+            if ( !saved )
+                throw std::runtime_error( saved.error() );
+        }
+        // not interruptible: no save prompt for MCP
+        MR::getViewerInstance().stopEventLoop( 0, false );
     } );
     return nlohmann::json::object();
 }
 
+static constexpr std::string_view kScreenshotOptions =
+    "Default (`includeUi: true`) captures the whole window including panels, ribbon, and dialogs; set "
+    "`includeUi: false` to capture only the 3D viewport. "
+    "For the 3D-only mode, optional `width`/`height` request a specific resolution (zero or missing = "
+    "current viewport size) and `transparentBg` (default false) omits the background — these options "
+    "are ignored when `includeUi` is true (window capture always uses the current framebuffer with its "
+    "normal background). "
+    "Not available in -noWindow mode.";
+
 MR_ON_INIT{
     Server& server = getDefaultServer();
+
+    static const auto screenshotInputSchema = []
+    {
+        return Schema::Object{}
+            .addMemberOpt( "includeUi",     Schema::Bool{} )
+            .addMemberOpt( "width",         Schema::Number{} )
+            .addMemberOpt( "height",        Schema::Number{} )
+            .addMemberOpt( "transparentBg", Schema::Bool{} );
+    };
 
     server.addTool(
         /*id*/  "viewer_fit",
@@ -613,7 +658,8 @@ MR_ON_INIT{
             .addMemberOpt( "factor",    Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerFit
+        /*func*/mcpViewerFit,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -637,7 +683,8 @@ MR_ON_INIT{
             .addMemberOpt( "factor",     Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetupCamera
+        /*func*/mcpViewerSetupCamera,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -658,7 +705,8 @@ MR_ON_INIT{
             .addMemberOpt( "startPos",    Schema::Array( Schema::Number{} ) )
             .addMemberOpt( "scaling",     Schema::Array( Schema::Number{} ) ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetBackground
+        /*func*/mcpViewerSetBackground,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -680,33 +728,33 @@ MR_ON_INIT{
             .addMember( "zoom",         Schema::Number{} )
             .addMember( "viewAngle",    Schema::Number{} ),
         /*func*/mcpViewerGetCamera,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
         /*id*/  "viewer_captureScreenshot",
         /*name*/"Capture viewport screenshot",
-        /*desc*/"Render the viewer to a PNG. Default (`includeUi: true`) captures the whole window including panels, ribbon, and dialogs; set "
-                "`includeUi: false` to capture only the 3D viewport. "
-                "For the 3D-only mode, optional `width`/`height` request a specific resolution (zero or missing = "
-                "current viewport size) and `transparentBg` (default false) omits the background — these options "
-                "are ignored when `includeUi` is true (window capture always uses the current framebuffer with its "
-                "normal background). "
-                "Pass `filePath` to save server-side; response is `{path, width, height}`. Omit `filePath` to "
-                "receive the PNG inline as an MCP image content block; `structuredContent` carries `{width, height}`. "
-                "Not available in -noWindow mode.",
-        /*input_schema*/Schema::Object{}
-            .addMemberOpt( "includeUi",     Schema::Bool{} )
-            .addMemberOpt( "width",         Schema::Number{} )
-            .addMemberOpt( "height",        Schema::Number{} )
-            .addMemberOpt( "transparentBg", Schema::Bool{} )
-            .addMemberOpt( "filePath",      Schema::String{} ),
+        /*desc*/"Render the viewer to a PNG, returned inline as an MCP image content block; `structuredContent` carries "
+                "`{width, height}`. To write a file instead, use `viewer_saveScreenshot`. " + std::string( kScreenshotOptions ),
+        /*input_schema*/screenshotInputSchema(),
         /*output_schema*/Schema::Object{}
-            .addMemberOpt( "path",   Schema::String{} )
-            .addMember(    "width",  Schema::Number{} )
-            .addMember(    "height", Schema::Number{} ),
+            .addMember( "width",  Schema::Number{} )
+            .addMember( "height", Schema::Number{} ),
         /*func*/mcpViewerCaptureScreenshot,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
+    );
+
+    server.addTool(
+        /*id*/  "viewer_saveScreenshot",
+        /*name*/"Save viewport screenshot to file",
+        /*desc*/"Render the viewer to an image file at `filePath` (server-side path; format selected by extension, e.g. `.png`; "
+                "an existing file is overwritten). Returns `{path, width, height}`. " + std::string( kScreenshotOptions ),
+        /*input_schema*/screenshotInputSchema().addMember( "filePath", Schema::String{} ),
+        /*output_schema*/Schema::Object{}
+            .addMember( "path",   Schema::String{} )
+            .addMember( "width",  Schema::Number{} )
+            .addMember( "height", Schema::Number{} ),
+        /*func*/mcpViewerSaveScreenshot
     );
 
     server.addTool(
@@ -808,20 +856,23 @@ MR_ON_INIT{
             .addMemberOpt( "scale",   Schema::Number{} )
             .addMemberOpt( "kinetic", Schema::Bool{} ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
-        /*func*/mcpViewerSendTouchpadEvent
+        /*func*/mcpViewerSendTouchpadEvent,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
         /*id*/  "viewer_shutdown",
         /*name*/"Close MeshInspector",
-        /*desc*/"Cleanly stop MeshInspector's event loop and exit the process. Returns immediately so the MCP "
+        /*desc*/"Cleanly stop MeshInspector's event loop and exit the process, without a save prompt. "
+                "`saveScenePath` is required: pass \"\" to discard unsaved changes, or an absolute file path to save the whole "
+                "scene there first (a relative one is resolved against MeshInspector's working directory; an existing file is "
+                "overwritten; the format follows the extension, e.g. `.mru`). While an operation is in progress "
+                "(`ui_progressStatus`), the call fails. If saving fails, the error is returned and "
+                "MeshInspector keeps running. Otherwise returns right after the save (a large scene takes a while) so the MCP "
                 "response can flush before the server socket closes; the actual shutdown happens on the next frame. "
                 "Until the process has exited, other tools fail and the gateway's `status` still says `running`; once it "
-                "says `not started`, the gateway's `launch` tool can bring MeshInspector back up. "
-                "If the scene has unsaved changes, an `Application Close` modal is raised instead of exiting; "
-                "check `ui_listEntries` for the modal and dismiss it with the `Cancel` / `Don't Save` / `Save` buttons. "
-                "Pass `force: true` to discard unsaved changes and exit without the modal.",
-        /*input_schema*/Schema::Object{}.addMemberOpt( "force", Schema::Bool{} ),
+                "says `not started`, the gateway's `launch` tool can bring MeshInspector back up.",
+        /*input_schema*/Schema::Object{}.addMember( "saveScenePath", Schema::String{} ),
         /*output_schema*/Schema::Object{},
         /*func*/mcpViewerShutdown
     );

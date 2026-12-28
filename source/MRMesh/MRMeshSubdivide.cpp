@@ -27,12 +27,8 @@ struct EdgeLength
     EdgeLength( UndirectedEdgeId edge = {}, float lenSq = 0 ) : edge( edge ), lenSq( lenSq ) {}
     EdgeLength( NoInit ) : edge( noInit ) {}
     explicit operator bool() const { return edge.valid(); }
+    friend bool operator < ( const EdgeLength & a, const EdgeLength & b ) { return std::tie( a.lenSq, a.edge ) < std::tie( b.lenSq, b.edge ); }
 };
-
-inline bool operator < ( const EdgeLength & a, const EdgeLength & b )
-{
-    return std::tie( a.lenSq, a.edge ) < std::tie( b.lenSq, b.edge );
-}
 
 int subdivideMesh( Mesh & mesh, const SubdivideSettings & settings )
 {

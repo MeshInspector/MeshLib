@@ -15,32 +15,12 @@ on:
         type: boolean
         default: true # Temporarily true.
 
+env:
+  TAG: ${{ inputs.version_tag || github.event.release.tag_name }}
+
 jobs:
-  setup:
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    outputs:
-      version_tag: ${{ steps.get-tag.outputs.version_tag }}
-    steps:
-      - name: Checkout
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        uses: actions/checkout@v7
-
-      - uses: actions-ecosystem/action-get-latest-tag@v1
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        id: get-latest-tag
-
-      - name: Output tag from ENV
-        id: get-tag
-        run: |
-          version_tag=${{ github.event_name == 'workflow_dispatch' && inputs.version_tag || steps.get-latest-tag.outputs.tag }}
-          echo ${version_tag}
-          version_tag=${version_tag%%-*}
-          echo "version_tag=${version_tag}" >> "$GITHUB_OUTPUT"
-
   sign-upload:
     timeout-minutes: 10
-    needs: setup
     runs-on: [windows-x64-codesign]
     permissions:
       contents: read   # checkout + gh release download
@@ -55,24 +35,35 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Remove old local NuGet packages
-        run: Remove-Item "MeshLib_*.nupkg"
+        run: Remove-Item "MeshLib_*.nupkg", "MeshLib.Wasm_*.nupkg"
 
-      - name: Download NuGet package
+      # MeshLib and MeshLib.Wasm (the build for .NET browser-wasm), which older releases do not have:
+      # the next steps take the packages that were downloaded
+      - name: Download NuGet packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ${{needs.setup.outputs.version_tag}} `
+          gh release download $env:TAG `
                               --repo $env:GITHUB_REPOSITORY `
-                              --pattern "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg"
+                              --pattern "MeshLib_$env:TAG.nupkg" `
+                              --pattern "MeshLib.Wasm_$env:TAG.nupkg"
 
       - name: Make Beta
         if: ${{ inputs.beta }}
-        run: py -3 scripts\nuget_patch\nuget_make_beta.py "MeshLib_${{needs.setup.outputs.version_tag}}.nupkg"
-
-      - name: Sign NuGet package with certificate
         run: |
-          jsign --storetype ETOKEN --storepass "${{ secrets.WINDOWS_SIGNTOOL_KC_PARAM_TOKEN_PASSWORD }}" -tsaurl http://timestamp.digicert.com MeshLib_${{needs.setup.outputs.version_tag}}.nupkg
-          nuget verify -All -Verbosity detailed MeshLib_${{needs.setup.outputs.version_tag}}.nupkg
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
+            py -3 scripts\nuget_patch\nuget_make_beta.py $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Sign NuGet packages with certificate
+        run: |
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
+            jsign --storetype ETOKEN --storepass "${{ secrets.WINDOWS_SIGNTOOL_KC_PARAM_TOKEN_PASSWORD }}" -tsaurl http://timestamp.digicert.com $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            nuget verify -All -Verbosity detailed $pkg
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: NuGet login (OIDC -> temporary API key)
         id: nuget-login
@@ -80,8 +71,12 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
 
-      - name: Upload signed NuGet package
+      - name: Upload signed NuGet packages
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          nuget push MeshLib_${{needs.setup.outputs.version_tag}}.nupkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json
+          foreach ($pkg in (Get-ChildItem "MeshLib*_$env:TAG.nupkg").Name) {
+            # -SkipDuplicate: a re-run after a partial failure must not stop on the package already pushed
+            nuget push $pkg -ApiKey $env:NUGET_API_KEY -Source https://api.nuget.org/v3/index.json -SkipDuplicate
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }

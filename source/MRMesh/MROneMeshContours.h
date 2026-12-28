@@ -17,7 +17,9 @@ struct SortIntersectionsData
     const ContinuousContours& contours;
     ConvertToIntVector converter;
     const AffineXf3f* rigidB2A{nullptr};
-    size_t meshAVertsNum;
+    /// added to the vertex ids of mesh B in the predicates; 0 if a mesh is cut along its self-intersections: then no rigidB2A,
+    /// and the contours must have the points of getOneMeshSelfIntersectionContours, except at mesh vertices
+    size_t meshAVertsNum{0};
     bool isOtherA{false};
 };
 
@@ -108,7 +110,7 @@ struct OneMeshContours
         size_t c = 0;
         [[nodiscard]] OneMeshContourView operator*() const { return ( *contours )[c]; }
         ConstIterator& operator++() { ++c; return *this; }
-        [[nodiscard]] bool operator==( const ConstIterator& ) const = default;
+        [[nodiscard]] friend bool operator==( const ConstIterator&, const ConstIterator& ) = default;
     };
     [[nodiscard]] ConstIterator begin() const { return { this, 0 }; }
     [[nodiscard]] ConstIterator end() const { return { this, size() }; }
@@ -141,8 +143,10 @@ MRMESH_API void getOneMeshIntersectionContours( const Mesh& meshA, const Mesh& m
     Contours3f* outPtsA = nullptr,
     bool addSelfyTerminalVerts = false ); ///< if true, then open self-intersection contours will be prolonged to terminal vertices
 
-// Converts ordered continuous self contours of single meshes to OneMeshContours
-// converters are required for better precision in case of degenerations
+/// Converts the self-intersection contours of a mesh, as orderSelfIntersectionContours returns them, to OneMeshContours;
+/// contours 2i and 2i+1 must be the same intersections in opposite order, because their points are computed only once,
+/// and no contours are returned if any of them has no pair of the same length;
+/// converters are required for better precision in case of degenerations
 [[nodiscard]]
 MRMESH_API OneMeshContours getOneMeshSelfIntersectionContours( const Mesh& mesh, const ContinuousContours& contours,
     const CoordinateConverters& converters, const AffineXf3f* rigidB2A = nullptr );

@@ -287,10 +287,10 @@ public:
         return res;
     }
 
-    bool operator == ( const Box & a ) const
-        { return min == a.min && max == a.max;  }
-    bool operator != ( const Box & a ) const
-        { return !( *this == a ); }
+    friend bool operator == ( const Box & a, const Box & b )
+        { return a.min == b.min && a.max == b.max; }
+    friend bool operator != ( const Box & a, const Box & b )
+        { return !( a == b ); }
 
     friend std::ostream& operator<<( std::ostream& s, const Box<V>& box )
     {

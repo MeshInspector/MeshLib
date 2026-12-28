@@ -84,7 +84,11 @@ ENDIF()
 
 set(MESHLIB_THIRDPARTY_DIR "${PROJECT_SOURCE_DIR}/thirdparty")
 
-set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+IF(EXISTS "${PROJECT_SOURCE_DIR}/installed")
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}/installed" CACHE PATH "Thirdparty library location")
+ELSE()
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+ENDIF()
 IF(NOT APPLE)
   # FIXME: the line below breaks building Python modules on macOS
   list(APPEND CMAKE_FIND_ROOT_PATH ${MESHLIB_THIRDPARTY_ROOT_DIR})
@@ -225,7 +229,9 @@ else()
   endif()
 endif()
 
-if(MESHLIB_USE_VCPKG)
+include(CMakeDependentOption)
+cmake_dependent_option(MESHLIB_INSTALL_VCPKG_DEPENDENCIES "Install the vcpkg-built dependencies together with MeshLib" ON "MESHLIB_USE_VCPKG" OFF)
+if(MESHLIB_INSTALL_VCPKG_DEPENDENCIES)
   set(VCPKG_TRIPLET_DIR "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
   # headers of private dependencies, not reachable from MeshLib's public headers
   set(VCPKG_PRIVATE_HEADERS

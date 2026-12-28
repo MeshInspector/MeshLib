@@ -8,6 +8,7 @@
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRColor.h>
 #include <gtest/gtest.h>
+#include <atomic>
 
 namespace MR
 {
@@ -180,6 +181,23 @@ TEST( MRMesh, makeInterHoleBridgeEdges )
     bdEdges = mesh2.topology.findHoleRepresentiveEdges();
     EXPECT_EQ( bdEdges.size(), 2 );
     EXPECT_TRUE( makeInterHoleBridgeEdges( mesh2, bdEdges ).empty() );
+}
+
+// a bridge going deep inside a thin triangle was created because of float errors in the search of the closest point in it
+TEST( MRMesh, makeInterHoleBridgeEdgesThinTriangle )
+{
+    VertCoords points;
+    points.push_back( { 0.f, 0.f, 0.f } );
+    points.push_back( { 0.6875f, -0.359375f, 0.484375f } );
+    points.push_back( { -0.461691052f, 0.241258621f, -0.325301409f } );
+    points.push_back( { 0.262011707f, -0.139624029f, 0.190600589f } );
+    points.push_back( { 0.246386707f, -0.905249f, 0.768725574f } );
+    points.push_back( { 0.402636707f, -1.061499f, 0.315600574f } );
+    Triangulation t;
+    t.push_back( { 0_v, 1_v, 2_v } );
+    t.push_back( { 3_v, 4_v, 5_v } );
+    auto mesh = Mesh::fromTriangles( std::move( points ), t );
+    EXPECT_TRUE( makeInterHoleBridgeEdges( mesh, mesh.topology.findHoleRepresentiveEdges() ).empty() );
 }
 
 TEST( MRMesh, bridgeFillAllHoles )
@@ -369,6 +387,59 @@ TEST( MRMesh, HoleFillPlanEdgesOnly )
     EXPECT_TRUE( mesh.topology.findEdge( v[0], v[4] ).valid() );
     // without the sym bit the second chord would have started at the other end of the first one
     EXPECT_FALSE( mesh.topology.findEdge( v[2], v[4] ).valid() );
+}
+
+TEST( MRMesh, HoleFillPlanWithIds )
+{
+    EdgeId e;
+    std::vector<EdgeId> he;
+    auto mesh = makeHexagonHole( e, he );
+    mesh.topology.setLeft( e, mesh.topology.addFaceId() );
+    auto plan = getPlanarHoleFillPlan( mesh, e );
+    ASSERT_EQ( plan.items.size(), 3 );
+    ASSERT_EQ( plan.numTris, 4 );
+
+    // the same fill with the new edges and faces made in advance in the order executeHoleFillPlan makes them
+    auto test = [&] ( HoleFillPlan p, int numEdges )
+    {
+        auto expected = mesh;
+        auto expectedPlan = p;
+        executeHoleFillPlan( expected, e, expectedPlan );
+
+        auto m = mesh;
+        auto newEdge = m.topology.makeEdges( numEdges );
+        FaceId newFace( m.topology.faceSize() );
+        m.topology.faceResize( m.topology.faceSize() + p.numTris - 1 );
+        executeHoleFillPlanWithIds( m, e, p, [&] { const auto res = newEdge; newEdge += 2; return res; }, [&] { return newFace++; } );
+        EXPECT_EQ( m.topology, expected.topology );
+        EXPECT_EQ( m.points, expected.points );
+        EXPECT_TRUE( m.topology.checkValidity() );
+    };
+    test( plan, int( plan.items.size() ) );
+    test( HoleFillPlan{ .numTris = 6 }, 6 ); // trivial fill with a new vertex
+}
+
+TEST( MRMesh, HoleFillPlansWithCallback )
+{
+    // an edge loop without faces: a hole of 6 edges on each side
+    EdgeId e;
+    std::vector<EdgeId> he;
+    const auto mesh = makeHexagonHole( e, he );
+    const std::vector<EdgeId> holes{ e, e.sym() };
+
+    std::atomic<int> numCalls[2]{ 0, 0 };
+    const auto plans = getPlanarHoleFillPlansWithCallback( mesh, holes, [&] ( size_t i, HoleFillPlan& plan )
+    {
+        ++numCalls[i];
+        plan.numTris = -plan.numTris; // the returned plan has the changes
+    } );
+    const auto expected = getPlanarHoleFillPlans( mesh, holes );
+    for ( size_t i = 0; i < holes.size(); ++i )
+    {
+        EXPECT_EQ( numCalls[i].load(), 1 );
+        EXPECT_EQ( plans[i].items.size(), expected[i].items.size() );
+        EXPECT_EQ( plans[i].numTris, -expected[i].numTris );
+    }
 }
 
 TEST( MRMesh, HoleFillPlanSymAnchorMultipleEdge )

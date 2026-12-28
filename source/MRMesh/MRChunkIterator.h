@@ -25,7 +25,7 @@ struct ChunkIterator
     size_t overlap{ 0 };
     size_t index{ 0 };
 
-    MRMESH_API bool operator ==( const ChunkIterator& other ) const;
+    MRMESH_API friend bool operator ==( const ChunkIterator& a, const ChunkIterator& b );
 
     using iterator_category = std::input_iterator_tag;
     using value_type = Chunk;

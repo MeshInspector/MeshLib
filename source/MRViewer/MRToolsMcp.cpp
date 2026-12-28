@@ -190,7 +190,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{},
         /*output_schema*/Schema::Array( Schema::String{} ),
         /*func*/mcpToolsListAll,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -201,7 +201,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{},
         /*output_schema*/Schema::Array( Schema::String{} ),
         /*func*/mcpToolsListActive,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -230,7 +230,7 @@ MR_ON_INIT{
             ) )
             .addMember( "missing", Schema::Array( Schema::String{} ) ),
         /*func*/mcpToolsGetInfo,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(

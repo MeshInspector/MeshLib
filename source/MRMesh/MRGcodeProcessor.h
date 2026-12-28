@@ -62,6 +62,11 @@ public:
     MRMESH_API void setCNCMachineSettings( const CNCMachineSettings& settings );
     const CNCMachineSettings& getCNCMachineSettings() { return cncSettings_; }
 
+    // the max distance of the sampled path from the true path of an arc or of a move turning the tool;
+    // 0, the default, samples them in fixed steps instead: 6 degrees of an arc, from 10 to 60 steps, and 20 steps of a turning move
+    void setMaxChordDeviation( float maxChordDeviation ) { maxChordDeviation_ = maxChordDeviation; }
+    float getMaxChordDeviation() const { return maxChordDeviation_; }
+
 private:
     enum class WorkPlane
     {
@@ -93,14 +98,22 @@ private:
 
     // g-command helper methods
 
-    // sample arc points in 2d by begin point, end point and center in (0, 0)
-    BaseAction2f getArcPoints2_( const Vector2f& beginPoint, const Vector2f& endPoint, bool clockwise );
+    // sample arc points in 2d by begin point, end point and center in (0, 0);
+    // turnSpeed is the angle (radians) by which the tool turns along the arc, whose machine positions are no farther than maxDistance from the origin
+    BaseAction2f getArcPoints2_( const Vector2f& beginPoint, const Vector2f& endPoint, bool clockwise, float turnSpeed, float maxDistance );
     // sample arc points in 3d by begin point, end point and center
-    BaseAction3f getArcPoints3_( const Vector3f& center, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise );
+    BaseAction3f getArcPoints3_( const Vector3f& center, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise, float turnSpeed, float maxDistance );
     // sample arc points in 3d by begin point, end point and radius
     // r > 0 : angle - [0, 180]
     // r < 0 : angle - (0, 360)
-    BaseAction3f getArcPoints3_( float r, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise );
+    BaseAction3f getArcPoints3_( float r, const Vector3f& beginPoint, const Vector3f& endPoint, bool clockwise, float turnSpeed, float maxDistance );
+
+    // the total angle (radians) of the turns by `angles` (degrees) about the axes
+    static float turnSpeed_( const Vector3f& angles );
+    // the number of steps for maxChordDeviation_ of a path whose second derivative by the parameter from 0 to 1 is at most `acceleration`
+    int stepCount_( float acceleration ) const;
+    // the number of steps of a move turning the tool by `angles` (degrees) while its machine position moves `pathLength` no farther than `maxDistance` from the origin
+    int turnStepCount_( float maxDistance, float pathLength, const Vector3f& angles ) const;
 
     // sample arc points of tool movement during rotation
     MoveAction getToolRotationPoints_( const Vector3f& newRotationAngles );
@@ -158,6 +171,7 @@ private:
 
     // internal / machine settings
     float accuracy_ = 1.e-3f;
+    float maxChordDeviation_ = 0.f;
     CNCMachineSettings cncSettings_;
     std::vector<int> rotationAxesOrderMap_ = {0, 1, 2}; // mapping axis sequence number to axis number in storage
 

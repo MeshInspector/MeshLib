@@ -143,13 +143,13 @@ Mesh Mesh::fromPointTriples( const std::vector<Triangle3f> & posTriples, bool du
     return fromTriangles( vi.takePoints(), vi.takeTriangulation() );
 }
 
-bool Mesh::operator ==( const Mesh & b ) const
+bool operator ==( const Mesh & a, const Mesh & b )
 {
     MR_TIMER;
-    if ( topology != b.topology )
+    if ( a.topology != b.topology )
         return false;
-    for ( auto v : topology.getValidVerts() )
-        if ( points[v] != b.points[v] )
+    for ( auto v : a.topology.getValidVerts() )
+        if ( a.points[v] != b.points[v] )
             return false;
     return true;
 }

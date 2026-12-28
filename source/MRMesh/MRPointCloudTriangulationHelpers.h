@@ -61,13 +61,13 @@ struct FanOptimizerQueueElement
     int nextId{ -1 }; // id of next neighbor
 
     bool stable{ false }; // if this flag is true, edge cannot be flipped
-    bool operator < ( const FanOptimizerQueueElement& other ) const
+    friend bool operator < ( const FanOptimizerQueueElement& a, const FanOptimizerQueueElement& b )
     {
-        if ( stable == other.stable )
-            return weight < other.weight;
-        return stable;
+        if ( a.stable == b.stable )
+            return a.weight < b.weight;
+        return a.stable;
     }
-    bool operator==( const FanOptimizerQueueElement& other ) const = default;
+    friend bool operator==( const FanOptimizerQueueElement& a, const FanOptimizerQueueElement& b ) = default;
 
     bool isOutdated( const std::vector<VertId>& neighbors ) const
     {

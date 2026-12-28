@@ -15,7 +15,7 @@ struct ShortcutKey
     /// a shortcut on the held key alone also fires when a chord starts
     int heldKey{ 0 };
 
-    auto operator<=>( const ShortcutKey& ) const = default;
+    friend auto operator<=>( const ShortcutKey&, const ShortcutKey& ) = default;
 };
 
 enum class ShortcutCategory : char
@@ -40,7 +40,7 @@ struct Shortcut
     Shortcut( ShortcutKey k, ShortcutCategory c ) : keys{ k }, category( c ) {}
     Shortcut( std::vector<ShortcutKey> ks, ShortcutCategory c ) : keys( std::move( ks ) ), category( c ) {}
 
-    bool operator==( const Shortcut& ) const = default;
+    friend bool operator==( const Shortcut&, const Shortcut& ) = default;
 };
 
 } //namespace MR

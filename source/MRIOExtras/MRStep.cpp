@@ -13,6 +13,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRStringConvert.h"
 #include "MRMesh/MRTimer.h"
+#include "MRMesh/MRVector.h"
 
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRSuppressWarning.h"
@@ -238,7 +239,7 @@ public:
         if ( !reportProgress( callback, 0.80f ) )
             return unexpectedOperationCanceled();
 
-        std::deque<TopoDS_Shape> shapes;
+        Vector<TopoDS_Shape> shapes;
         for ( auto shi = 1; shi <= reader.NbShapes(); ++shi )
         {
             const auto shape = reader.Shape( shi );
@@ -295,7 +296,7 @@ public:
 
         rootObj_ = std::make_shared<Object>();
         rootObj_->select( true );
-        objStack_.push( rootObj_ );
+        objStack_.push_back( rootObj_ );
 
         using LabelSequence = NCollection_Sequence<TDF_Label>;
         LabelSequence shapes;
@@ -314,7 +315,7 @@ public:
 #endif
 
         assert( objStack_.size() == 1 );
-        assert( objStack_.top() == rootObj_ );
+        assert( objStack_.back() == rootObj_ );
     }
 #endif
 
@@ -506,7 +507,7 @@ private:
             obj->setName( name );
             obj->setXf( xf );
             obj->select( true );
-            objStack_.top()->addChild( obj );
+            objStack_.back()->addChild( obj );
 
             iterateLabel_( label, obj );
         }
@@ -522,7 +523,7 @@ private:
                 obj->setName( name );
                 obj->setXf( xf );
                 obj->select( true );
-                objStack_.top()->addChild( obj );
+                objStack_.back()->addChild( obj );
 
                 iterateLabel_( ref, obj );
                 return;
@@ -539,7 +540,7 @@ private:
 
                 if ( addSplitSimpleShapeChildren_( refShape, obj, faceColor, edgeColor ) )
                 {
-                    objStack_.top()->addChild( obj );
+                    objStack_.back()->addChild( obj );
                     return;
                 }
             }
@@ -549,7 +550,7 @@ private:
             objMesh->setMesh( std::make_shared<Mesh>() );
             objMesh->setXf( xf );
             objMesh->select( true );
-            objStack_.top()->addChild( objMesh );
+            objStack_.back()->addChild( objMesh );
 
                 meshTriangulationContexts_.emplace_back( refShape, objMesh, faceColor, edgeColor );
         }
@@ -561,7 +562,7 @@ private:
             auto [faceColor, edgeColor] = readShapeColors_( shape );
             if ( ShapeTool::IsSubShape( label ) )
             {
-                objMesh = std::dynamic_pointer_cast<ObjectMesh>( objStack_.top() );
+                objMesh = std::dynamic_pointer_cast<ObjectMesh>( objStack_.back() );
                 assert( objMesh );
                 assert( objMesh->meshPtr() );
             }
@@ -574,7 +575,7 @@ private:
 
                 if ( addSplitSimpleShapeChildren_( shape, obj, faceColor, edgeColor ) )
                 {
-                    objStack_.top()->addChild( obj );
+                    objStack_.back()->addChild( obj );
                     return;
                 }
 
@@ -583,7 +584,7 @@ private:
                 objMesh->setMesh( std::make_shared<Mesh>() );
                 objMesh->setXf( xf );
                 objMesh->select( true );
-                objStack_.top()->addChild( objMesh );
+                objStack_.back()->addChild( objMesh );
             }
 
             meshTriangulationContexts_.emplace_back( shape, objMesh, faceColor, edgeColor );
@@ -594,7 +595,7 @@ private:
     {
         using ShapeTool = XCAFDoc_ShapeTool;
 
-        objStack_.push( obj );
+        objStack_.push_back( obj );
 
         auto subShapeCount = 0;
         for ( TDF_ChildIterator it( label ); it.More(); it.Next() )
@@ -604,7 +605,7 @@ private:
             readLabel_( child );
         }
 
-        objStack_.pop();
+        objStack_.pop_back();
 
         return subShapeCount;
     }
@@ -662,7 +663,7 @@ private:
             }
         };
 
-        std::deque<FeatureData> features;
+        Vector<FeatureData> features;
         for ( auto faceExp = TopExp_Explorer( shape, TopAbs_FACE ); faceExp.More(); faceExp.Next() )
             features.emplace_back( faceExp.Current() );
 
@@ -745,7 +746,7 @@ private:
     Handle( XCAFDoc_ShapeTool ) shapeTool_;
 
     std::shared_ptr<Object> rootObj_;
-    std::stack<std::shared_ptr<Object>> objStack_;
+    Vector<std::shared_ptr<Object>> objStack_;
 
     struct MeshTriangulationContext
     {
@@ -762,7 +763,7 @@ private:
             , edgeColor( edgeColor )
         {}
     };
-    std::deque<MeshTriangulationContext> meshTriangulationContexts_;
+    Vector<MeshTriangulationContext> meshTriangulationContexts_;
 };
 
 #if !STEP_READSTREAM_SUPPORTED

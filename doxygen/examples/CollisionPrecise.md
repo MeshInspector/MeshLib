@@ -1,4 +1,4 @@
-# Precise detect collisions of two meshes {#ExampleDetectCollisionsPrecise}
+# Detect Collisions Precise {#ExampleDetectCollisionsPrecise}
 
 Following code presents example of finding preceise collision triangles and edges of two meshes
 

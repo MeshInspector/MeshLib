@@ -19,7 +19,7 @@ mesh = mm.loadMesh("mesh.stl")
 # Setup parameters
 params = mm.OffsetParameters()
 params.voxelSize = mesh.computeBoundingBox().diagonal() * 5e-3  # offset grid precision (algorithm is voxel based)
-if mm.findRightBoundary(mesh.topology).empty():
+if not mm.findRightBoundary(mesh.topology).empty():
     params.signDetectionMode = mm.SignDetectionMode.HoleWindingRule  # use if you have holes in mesh
 
 # Make offset mesh

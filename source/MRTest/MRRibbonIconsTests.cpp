@@ -71,7 +71,7 @@ TEST( MRViewer, RibbonIconsFromZip )
 }
 
 #if !defined( MRIOEXTRAS_NO_XML ) && !defined( MRIOEXTRAS_NO_FREETYPE )
-// an SVG drawing of a ribbon item icon is rasterized at the requested width, unless a PNG is up to 5% bigger
+// an SVG drawing of an icon is rasterized at the requested width, unless a PNG is up to 5% bigger
 TEST( MRViewer, RibbonIconsSvg )
 {
     UniqueTemporaryFolder tmp;
@@ -80,7 +80,7 @@ TEST( MRViewer, RibbonIconsSvg )
     std::error_code ec;
     std::filesystem::create_directories( iconsDir / "icons" / "X0_5", ec );
     std::filesystem::create_directories( iconsDir / "icons" / "X1", ec );
-    std::filesystem::create_directories( iconsDir / "object_icons" / "X1", ec );
+    std::filesystem::create_directories( iconsDir / "object_icons" / "X0_5", ec );
     // a drawing filled with the color; its folder gives the size it is made for
     const auto writeSvg = [&] ( const char* file, const char* color )
     {
@@ -90,7 +90,8 @@ TEST( MRViewer, RibbonIconsSvg )
     writeSvg( "icons/X0_5/Tool.svg", "#ff0000" );
     writeSvg( "icons/X1/Tool.svg", "#0000ff" );
     writeSvg( "icons/X1/Only.svg", "#0000ff" );
-    writeSvg( "object_icons/X1/Mesh.svg", "#0000ff" );
+    writeSvg( "object_icons/X0_5/Mesh.svg", "#0000ff" );
+    std::ofstream( iconsDir / "icons/X1/Wide.svg", std::ofstream::binary ) << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 8"><rect width="32" height="8"/></svg>)";
     const Image png{ .pixels = std::vector<Color>( 32 * 32, Color::green() ), .resolution = { 32, 32 } };
     ASSERT_TRUE( ImageSave::toPng( png, iconsDir / "icons/X1/Tool.png" ).has_value() );
     const auto resourcesDir = tmp / "resources";
@@ -123,8 +124,12 @@ TEST( MRViewer, RibbonIconsSvg )
     const auto* raster = RibbonIcons::findByName( "Tool", 20, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
     EXPECT_EQ( raster, RibbonIcons::findByName( "Tool", 20.2f, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon ) );
     EXPECT_TRUE( raster && raster->getMeshTexture().filter == FilterType::Linear );
-    // other icon types have no drawings
-    EXPECT_FALSE( RibbonIcons::findByName( "Mesh", 32, RibbonIcons::ColorType::White, RibbonIcons::IconType::ObjectTypeIcon ) );
+    // other icon types have drawings too, also in the size folders their PNGs do not use
+    const auto* mesh = RibbonIcons::findByName( "Mesh", 20, RibbonIcons::ColorType::White, RibbonIcons::IconType::ObjectTypeIcon );
+    EXPECT_TRUE( mesh && mesh->getImageWidth() == 20 );
+    // a drawing that is not square keeps its aspect ratio
+    const auto* wide = RibbonIcons::findByName( "Wide", 40, RibbonIcons::ColorType::White, RibbonIcons::IconType::RibbonItemIcon );
+    EXPECT_TRUE( wide && wide->getImageWidth() == 40 && wide->getImageHeight() == 10 );
     RibbonIcons::free();
     SystemPath::overrideDirectory( SystemPath::Directory::Resources, oldResourcesDir );
 }

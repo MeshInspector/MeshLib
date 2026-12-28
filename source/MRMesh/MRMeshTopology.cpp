@@ -231,15 +231,16 @@ void MeshTopology::splice( EdgeId a, EdgeId b )
     if ( wasSameOriginId && bData.org.valid() )
     {
         setOrg_( b, VertId() );
-        if ( !fromSameOriginRing( edgePerVertex_[aData.org], a ) )
-            edgePerVertex_[aData.org] = a;
+        // no walk over the remaining ring: in parallel decimation, other threads can change its edges from other parts
+        if ( auto & ev = edgePerVertex_[aData.org]; edges_[ev].org != aData.org )
+            ev = a; // ev was in the detached ring
     }
 
     if ( wasSameLeftId && bData.left.valid() )
     {
         setLeft_( b, FaceId() );
-        if ( !fromSameLeftRing( edgePerFace_[aData.left], a ) )
-            edgePerFace_[aData.left] = a;
+        if ( auto & ef = edgePerFace_[aData.left]; edges_[ef].left != aData.left )
+            ef = a; // ef was in the detached ring
     }
 }
 
@@ -1644,30 +1645,30 @@ void MeshTopology::addPart( const MeshTopology & from, const PartMapping & map, 
         *map.src2tgtEdges = std::move( emap );
 }
 
-bool MeshTopology::operator ==( const MeshTopology & b ) const
+bool operator ==( const MeshTopology & a, const MeshTopology & b )
 {
     MR_TIMER;
     // make fast comparisons first
-    if ( updateValids_ && b.updateValids_ )
+    if ( a.updateValids_ && b.updateValids_ )
     {
-        if ( numValidVerts_ != b.numValidVerts_
-            || numValidFaces_ != b.numValidFaces_
-            || validVerts_ != b.validVerts_
-            || validFaces_ != b.validFaces_ )
+        if ( a.numValidVerts_ != b.numValidVerts_
+            || a.numValidFaces_ != b.numValidFaces_
+            || a.validVerts_ != b.validVerts_
+            || a.validFaces_ != b.validFaces_ )
             return false;
 
         /* uncommenting this breaks MeshDiff unit test
-        for ( auto v : validVerts_ )
-            if ( edgePerVertex_[v] != b.edgePerVertex_[v] )
+        for ( auto v : a.validVerts_ )
+            if ( a.edgePerVertex_[v] != b.edgePerVertex_[v] )
                 return false;
 
-        for ( auto f : validFaces_ )
-            if ( edgePerFace_[f] != b.edgePerFace_[f] )
+        for ( auto f : a.validFaces_ )
+            if ( a.edgePerFace_[f] != b.edgePerFace_[f] )
                 return false;
         */
     }
 
-    return edges_ == b.edges_;
+    return a.edges_ == b.edges_;
 }
 
 void MeshTopology::resizeBeforeParallelAdd( size_t edgeSize, size_t vertSize, size_t faceSize )
@@ -1736,11 +1737,22 @@ void MeshTopology::stopUpdatingValids()
 {
     assert( updateValids_ );
     updateValids_ = false;
+}
+
+void MeshTopology::resumeUpdatingValids()
+{
+    assert( !updateValids_ );
+    // the valid sets kept their sizes since the stop
+    numValidVerts_ += int( edgePerVertex_.size() - validVerts_.size() );
+    validVerts_.resize( edgePerVertex_.size(), true );
+    numValidFaces_ += int( edgePerFace_.size() - validFaces_.size() );
+    validFaces_.resize( edgePerFace_.size(), true );
+    updateValids_ = true;
 #ifndef NDEBUG
-    validFaces_ = {};
-    validVerts_ = {};
-    numValidFaces_ = -1;
-    numValidFaces_ = -1;
+    BitSetParallelForAll( validVerts_, [&] ( VertId v ) { assert( validVerts_.test( v ) == edgePerVertex_[v].valid() ); } );
+    BitSetParallelForAll( validFaces_, [&] ( FaceId f ) { assert( validFaces_.test( f ) == edgePerFace_[f].valid() ); } );
+    assert( numValidVerts_ == (int)validVerts_.count() );
+    assert( numValidFaces_ == (int)validFaces_.count() );
 #endif
 }
 

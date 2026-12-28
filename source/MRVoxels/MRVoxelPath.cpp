@@ -107,13 +107,10 @@ struct VoxelPathInfo
     {
         return prevVoxel == InvalidVoxel;
     }
-};
 
-// smaller metric to be the first
-inline bool operator <( const VoxelPathInfo & a, const VoxelPathInfo & b )
-{
-    return a.metric > b.metric;
-}
+    // smaller metric to be the first
+    friend bool operator <( const VoxelPathInfo & a, const VoxelPathInfo & b ) { return a.metric > b.metric; }
+};
 
 using VoxelPathInfoMap = ParallelHashMap<size_t, VoxelPathInfo>;
 

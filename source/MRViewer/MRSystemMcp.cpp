@@ -84,7 +84,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{}.addMemberOpt( "maxLines", Schema::Number{} ),
         /*output_schema*/Schema::Array( Schema::String{} ),
         /*func*/mcpSystemLog,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -97,7 +97,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{},
         /*output_schema*/Schema::Object{},
         /*func*/mcpSystemInfo,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 }; // MR_ON_INIT
 

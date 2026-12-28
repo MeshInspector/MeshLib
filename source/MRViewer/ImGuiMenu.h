@@ -9,6 +9,7 @@
 #include "MRMesh/MRFlagOperators.h"
 #include "MRMesh/MRBox.h"
 #include "MRMesh/MRColor.h"
+#include "MRMesh/MRVector2.h"
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -16,6 +17,7 @@
 // Forward declarations
 struct ImGuiContext;
 struct ImGuiWindow;
+struct GLFWwindow;
 
 namespace MR
 {
@@ -78,6 +80,18 @@ protected:
   int testKeyModifiers_ = 0;
   // the real down states of the ImGui modifier keys replaced by testKeyModifiers_ in this frame
   std::vector<std::pair<ImGuiKey, bool>> realKeyModifiers_;
+
+  // positions of a secondary viewport seen at the previous frame start: in ImGui and of its OS window
+  struct ViewportPositions
+  {
+    unsigned int id = 0;
+    Vector2f imgui;
+    Vector2f os;
+    friend bool operator ==( const ViewportPositions&, const ViewportPositions& ) = default;
+  };
+  std::vector<ViewportPositions> prevViewportPositions_;
+  // asks ImGui to take the OS window position of a secondary viewport moved by the window manager; call right before ImGui::NewFrame()
+  void syncMovedViewports_();
 
   // if true, then pre_draw will start from polling glfw events
   bool pollEventsInPreDraw = false; // be careful here with true, this can cause infinite recurse
@@ -472,6 +486,12 @@ MRVIEWER_API void reserveKeyEvent( ImGuiKey key );
 
 // returns true if reserveKeyEvent was called for this key in the last frame
 MRVIEWER_API bool isKeyEventReserved( ImGuiKey key );
+
+/// called right after ImGui creates the GLFW window of a secondary viewport and sets the window's GLFW callbacks, while the window is hidden and its OpenGL context is current
+using ImGuiPlatformWindowCreateFun = void ( * )( GLFWwindow* window );
+
+/// sets the function called for each GLFW window ImGui creates for a secondary viewport, nullptr removes it; returns the previously set function
+MRVIEWER_API ImGuiPlatformWindowCreateFun setImGuiPlatformWindowCreateCallback( ImGuiPlatformWindowCreateFun callback );
 
 
 } // end namespace

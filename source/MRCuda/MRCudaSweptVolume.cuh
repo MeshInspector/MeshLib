@@ -22,7 +22,7 @@ struct VolumeIndexer
         return sizeXY_ * dims.z;
     }
 
-    __host__ __device__ inline int3 toCoord( int vox ) const
+    __host__ __device__ inline int3 toCoord( std::uint64_t vox ) const
     {
         int3 result;
         result.z = int( vox / sizeXY_ );

@@ -21,7 +21,7 @@ public:
     {
         ViewportId vId;
         RegionId rId;
-        bool operator==( const PickedIds& other ) const = default;
+        friend bool operator==( const PickedIds& a, const PickedIds& b ) = default;
     };
 
     CornerControllerObject() = default;

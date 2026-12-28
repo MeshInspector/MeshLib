@@ -7,7 +7,7 @@ void ViewerEventQueue::emplace( std::string name, ViewerEventCallback cb, bool s
 {
     std::unique_lock lock( mutex_ );
     if ( queue_.empty() || !skipable || !lastSkipable_ )
-        queue_.emplace( NamedEvent{ std::move( name ), std::move( cb ) } );
+        queue_.push( { std::move( name ), std::move( cb ) } );
     else
         queue_.back() = { std::move( name ), std::move( cb ) };
     lastSkipable_ = skipable;
@@ -18,9 +18,11 @@ void ViewerEventQueue::execute()
     std::unique_lock lock( mutex_ );
     while ( !queue_.empty() )
     {
-        if ( queue_.front().cb )
-            queue_.front().cb();
+        // remove the event before the call, which can change the queue
+        auto cb = std::move( queue_.front().cb );
         queue_.pop();
+        if ( cb )
+            cb();
     }
 }
 

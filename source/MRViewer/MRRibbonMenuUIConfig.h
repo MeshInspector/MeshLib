@@ -25,7 +25,7 @@ struct RibbonMenuUIConfig
     bool alwaysDrawModalMessages{ false }; ///< if true - error, warning and info messages are drawn even if both the top panel and the scene panel are hidden
     bool alwaysDrawProgressBar{ true }; ///< if false - progress bar is drawn only with the top panel, and operations with progress bar finish only after the top panel is shown
 
-    bool operator==( const RibbonMenuUIConfig& ) const = default;
+    friend bool operator==( const RibbonMenuUIConfig&, const RibbonMenuUIConfig& ) = default;
 };
 
 } //namespace MR

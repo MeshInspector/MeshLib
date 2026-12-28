@@ -89,13 +89,12 @@ TEST(MRMesh, getAllComponentsFaces)
     EXPECT_EQ( comps.faces.size(), 12 );
 }
 
-// a mesh large enough for parallel processing gives the same as in one thread
 TEST(MRMesh, getAllComponentsFacesParallel)
 {
     const Mesh sphere = makeUVSphere( 1, 160, 160 );
     Mesh mesh = sphere;
     mesh.addMesh( sphere );
-    // from two components to thousands of them
+    // the whole mesh, then regions with holes, which have up to 50K components
     for ( int step : { 1000000, 5, 3, 2 } )
     {
         FaceBitSet region = mesh.topology.getValidFaces();
@@ -110,6 +109,29 @@ TEST(MRMesh, getAllComponentsFacesParallel)
         EXPECT_EQ( comps.faces, expected.faces );
         EXPECT_EQ( comps.offsets, expected.offsets );
     }
+}
+
+// every component has faces all over the mesh
+TEST(MRMesh, getAllComponentsFacesInterleaved)
+{
+    const int numComps = 1000;
+    Face2RegionMap map( 200 * numComps );
+    std::vector<FaceId> faces;
+    Vector<int, RegionId> offsets{ 0 };
+    for ( int c = 0; c < numComps; ++c )
+    {
+        for ( FaceId f( c ); f < map.size(); f += numComps )
+        {
+            map[f] = RegionId( c );
+            faces.push_back( f );
+        }
+        offsets.push_back( int( faces.size() ) );
+    }
+    offsets.push_back( offsets.back() ); // the last component is empty
+
+    const auto comps = MeshComponents::getAllComponentsFaces( map, numComps + 1, FaceBitSet( map.size(), true ) );
+    EXPECT_EQ( comps.faces, faces );
+    EXPECT_EQ( comps.offsets, offsets );
 }
 
 TEST(MRMesh, getAllComponentsMapBySharpEdges)

@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
-#include <utility>
 
 namespace MR
 {
@@ -594,12 +593,12 @@ ComponentsFaces getAllComponentsFaces( const MeshPart& meshPart, FaceIncidence i
 ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int componentsCount, const FaceBitSet& region )
 {
     MR_TIMER;
-    // counting sort by component: every chunk of faces counts its faces in each component, then puts them after the faces of the previous chunks;
-    // chunks are large enough for the summation of their counts to take much less time than the passes over faces
-    const size_t numBlocks = region.num_blocks();
+    // counting sort: every chunk of faces counts its faces in each component, then puts them after the faces of the previous chunks;
+    // more components mean fewer chunks, since the counts of all chunks are summed serially
     const size_t numThreads = tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism );
-    const size_t numChunks = std::clamp( numBlocks / std::max( size_t( 512 ), size_t( componentsCount ) / 8 ), size_t( 1 ), numThreads );
-    const size_t stride = componentsCount + 16; // one cache line between the counts of two chunks prevents false sharing
+    const size_t numChunks = std::clamp( region.count() / std::max( size_t( 32768 ), 8 * size_t( componentsCount ) ), size_t( 1 ), numThreads );
+    const size_t numBlocks = region.num_blocks();
+    const size_t stride = componentsCount + 32; // padding against false sharing
     Vector<int> pos( numChunks * stride );
     // calls f( pos of the component in the chunk, face ) for all faces of the region
     auto forEachFace = [&]( auto && f )
@@ -612,7 +611,9 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
                 for ( auto bits = region.bits()[b]; bits; bits &= bits - 1 )
                 {
                     const FaceId face( b * BitSet::bits_per_block + std::countr_zero( bits ) );
-                    f( chunkPos[componentsMap[face]], face );
+                    const RegionId c = componentsMap[face];
+                    assert( c >= 0 && c < componentsCount );
+                    f( chunkPos[c], face );
                 }
         };
         if ( numChunks > 1 )
@@ -629,7 +630,12 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
     {
         res.offsets[c] = sum;
         for ( size_t chunk = 0; chunk < numChunks; ++chunk )
-            sum += std::exchange( pos[chunk * stride + c], sum );
+        {
+            auto & countToPos = pos[chunk * stride + c];
+            const int count = countToPos;
+            countToPos = sum;
+            sum += count;
+        }
     }
     res.offsets.back() = sum;
 

@@ -1631,7 +1631,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
-    const bool selfCut = sortData && sortData->meshAVertsNum == 0; // along the self-intersections of the mesh
+    const bool selfCut = sortData && sortData->meshAVertsNum == 0 && !sortData->rigidB2A; // along the self-intersections of the mesh
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )

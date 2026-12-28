@@ -84,7 +84,7 @@ static AffineXf3f composeXf( const DecomposedXf& d )
 static DecomposedXf parseTransform( const nlohmann::json& t )
 {
     DecomposedXf d{ .translation = {}, .rotationDeg = {}, .scale = { 1.f, 1.f, 1.f } };
-    const auto readVec3 = []( const nlohmann::json& j )
+    const auto readVec3 = []( const nlohmann::json& j ) // the size is checked by vec3Schema
     {
         return Vector3f{ j[0].get<float>(), j[1].get<float>(), j[2].get<float>() };
     };
@@ -186,31 +186,33 @@ static nlohmann::json objectRow( const Object& obj, const Object* parent )
     } );
 }
 
-static nlohmann::json mcpSceneListObjectTree( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneListObjectTree( const nlohmann::json& args )
 {
     nlohmann::json rows = nlohmann::json::array();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto rootEx = pickRoot( args );
         if ( !rootEx )
-            throw std::runtime_error( rootEx.error() );
+            return unexpected( rootEx.error() );
         Object* root = *rootEx;
 
         for ( const auto& obj : getAllObjectsInTree<Object>( root, ObjectSelectivityType::Selectable ) )
             rows.push_back( objectRow( *obj, obj->parent() ) );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return nlohmann::json::object( { { "result", std::move( rows ) } } );
 }
 
-static nlohmann::json mcpSceneGetObjectInfo( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneGetObjectInfo( const nlohmann::json& args )
 {
     nlohmann::json out;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         const uint64_t id = args.at( "id" ).get<uint64_t>();
         auto objEx = resolveId( id );
         if ( !objEx )
-            throw std::runtime_error( objEx.error() );
+            return unexpected( objEx.error() );
         const auto& obj = *objEx;
 
         out = objectRow( *obj, obj->parent() );
@@ -244,17 +246,19 @@ static nlohmann::json mcpSceneGetObjectInfo( const nlohmann::json& args )
         out["stats"] = statsToJson( *obj );
 
         out["visualization"] = visualizationToJson( *obj );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return out;
 }
 
-static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneSetObjectState( const nlohmann::json& args )
 {
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
         if ( !objEx )
-            throw std::runtime_error( objEx.error() );
+            return unexpected( objEx.error() );
         auto obj = *objEx;
 
         SCOPED_HISTORY( _t( "MCP setObjectState" ) );
@@ -286,17 +290,17 @@ static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
             const bool touchesVisProps =
                 viz.contains( "selectedColor" ) || viz.contains( "unselectedColor" ) || viz.contains( "globalAlpha" );
             if ( touchesVisProps && !visObj )
-                throw std::runtime_error( "Object does not support color/alpha visualization properties." );
+                return unexpected( "Object does not support color/alpha visualization properties." );
 
             if ( viz.contains( "selectedColor" ) )
             {
-                const Color c = parseColor( viz["selectedColor"], "selectedColor" );
+                const Color c = parseColor( viz["selectedColor"] );
                 AppendHistory<ChangeObjectColorAction>( "selected color", visObj, ChangeObjectColorAction::Type::Selected );
                 visObj->setFrontColorsForAllViewports( ViewportProperty<Color>{ c }, true );
             }
             if ( viz.contains( "unselectedColor" ) )
             {
-                const Color c = parseColor( viz["unselectedColor"], "unselectedColor" );
+                const Color c = parseColor( viz["unselectedColor"] );
                 AppendHistory<ChangeObjectColorAction>( "unselected color", visObj, ChangeObjectColorAction::Type::Unselected );
                 visObj->setFrontColorsForAllViewports( ViewportProperty<Color>{ c }, false );
             }
@@ -304,7 +308,7 @@ static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
             {
                 const float a = viz["globalAlpha"].get<float>();
                 if ( !std::isfinite( a ) || a < 0.f || a > 1.f )
-                    throw std::runtime_error( "`globalAlpha` must be in [0, 1]" );
+                    return unexpected( "`globalAlpha` must be in [0, 1]" );
                 // No dedicated history action for alpha yet — note: Ctrl+Z won't revert this alone.
                 visObj->setGlobalAlphaForAllViewports( ViewportProperty<uint8_t>{ uint8_t( a * 255.f + 0.5f ) } );
             }
@@ -316,7 +320,7 @@ static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
             if ( viz.contains( "flatShading" ) )
             {
                 if ( !meshHolder )
-                    throw std::runtime_error( "`flatShading` is only available on mesh objects." );
+                    return unexpected( "`flatShading` is only available on mesh objects." );
                 const bool v = viz["flatShading"].get<bool>();
                 AppendHistory<ChangeVisualizePropertyAction>( "flat shading", meshHolder, AnyVisualizeMaskEnum{ MeshVisualizePropertyType::FlatShading } );
                 meshHolder->setVisualizeProperty( v, MeshVisualizePropertyType::FlatShading, ViewportMask::all() );
@@ -324,7 +328,7 @@ static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
             if ( viz.contains( "showEdges" ) )
             {
                 if ( !meshHolder )
-                    throw std::runtime_error( "`showEdges` is only available on mesh objects." );
+                    return unexpected( "`showEdges` is only available on mesh objects." );
                 const bool v = viz["showEdges"].get<bool>();
                 AppendHistory<ChangeVisualizePropertyAction>( "show edges", meshHolder, AnyVisualizeMaskEnum{ MeshVisualizePropertyType::Edges } );
                 meshHolder->setVisualizeProperty( v, MeshVisualizePropertyType::Edges, ViewportMask::all() );
@@ -333,43 +337,47 @@ static nlohmann::json mcpSceneSetObjectState( const nlohmann::json& args )
             {
                 const float w = viz["edgeWidth"].get<float>();
                 if ( !std::isfinite( w ) || w < 0.f )
-                    throw std::runtime_error( "`edgeWidth` must be a non-negative finite number." );
+                    return unexpected( "`edgeWidth` must be a non-negative finite number." );
                 // No dedicated history action yet — Ctrl+Z won't revert this alone.
                 if ( meshHolder )
                     meshHolder->setEdgeWidth( w );
                 else if ( linesHolder )
                     linesHolder->setLineWidth( w );
                 else
-                    throw std::runtime_error( "`edgeWidth` is only available on mesh or polyline objects." );
+                    return unexpected( "`edgeWidth` is only available on mesh or polyline objects." );
             }
             if ( viz.contains( "pointSize" ) )
             {
                 if ( !pointsHolder )
-                    throw std::runtime_error( "`pointSize` is only available on point-cloud objects." );
+                    return unexpected( "`pointSize` is only available on point-cloud objects." );
                 const float s = viz["pointSize"].get<float>();
                 if ( !std::isfinite( s ) || s < 0.f )
-                    throw std::runtime_error( "`pointSize` must be a non-negative finite number." );
+                    return unexpected( "`pointSize` must be a non-negative finite number." );
                 // No dedicated history action yet — Ctrl+Z won't revert this alone.
                 pointsHolder->setPointSize( s );
             }
         }
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     (void)waitFramesAfterInput();
     return nlohmann::json::object();
 }
 
-static nlohmann::json mcpSceneRemoveObject( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneRemoveObject( const nlohmann::json& args )
 {
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
         if ( !objEx )
-            throw std::runtime_error( objEx.error() );
+            return unexpected( objEx.error() );
         auto obj = *objEx;
 
         AppendHistory<ChangeSceneAction>( _t( "MCP removeObject" ), obj, ChangeSceneAction::Type::RemoveObject );
         obj->detachFromParent();
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     (void)waitFramesAfterInput();
     return nlohmann::json::object();
 }
@@ -391,31 +399,33 @@ static std::string mimeForExt( std::string_view ext )
     return "application/octet-stream";
 }
 
-static nlohmann::json mcpSceneSaveObject( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneSaveObject( const nlohmann::json& args )
 {
     const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
         if ( !objEx )
-            throw std::runtime_error( objEx.error() );
+            return unexpected( objEx.error() );
         auto saved = ObjectSave::toAnySupportedFormat( **objEx, path );
         if ( !saved )
-            throw std::runtime_error( saved.error() );
+            return unexpected( saved.error() );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return nlohmann::json::object( { { "path", utf8string( path ) } } );
 }
 
-static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
 {
     if ( args.contains( "filePath" ) ) // this tool accepted it before
-        throw std::runtime_error( "`scene_getObject` does not write files, pass `filePath` to `scene_saveObject`." );
+        return unexpected( "`scene_getObject` does not write files, pass `filePath` to `scene_saveObject`." );
     nlohmann::json out = nlohmann::json::object();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
         if ( !objEx )
-            throw std::runtime_error( objEx.error() );
+            return unexpected( objEx.error() );
         auto obj = *objEx;
 
         std::string ext = args.at( "extension" ).get<std::string>();
@@ -424,16 +434,16 @@ static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
 
         UniqueTemporaryFolder tmp{};
         if ( !tmp )
-            throw std::runtime_error( "Cannot create temporary folder" );
+            return unexpected( "Cannot create temporary folder" );
         // not the object's name, which may be a path or no valid file name
         const std::filesystem::path path = tmp / pathFromUtf8( "object" + replaceProhibitedChars( ext ) );
         auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
         if ( !saved )
-            throw std::runtime_error( saved.error() );
+            return unexpected( saved.error() );
         std::ifstream in( path, std::ios::binary );
         const auto bytes = readCharBuffer( in );
         if ( !bytes )
-            throw std::runtime_error( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
+            return unexpected( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
 
         // MCP-spec embedded-resource block. URN form because the resource is
         // ephemeral (regenerated per call) — the URI is an identity label, not
@@ -454,14 +464,16 @@ static nlohmann::json mcpSceneGetObject( const nlohmann::json& args )
                 },
             } ) },
         };
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return out;
 }
 
-static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
 {
     std::vector<uint64_t> addedIds;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         std::shared_ptr<Object> parentHolder;
         Object* parent = &SceneRoot::get();
@@ -469,7 +481,7 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
         {
             auto pEx = resolveId( args["parentId"].get<uint64_t>() );
             if ( !pEx )
-                throw std::runtime_error( pEx.error() );
+                return unexpected( pEx.error() );
             parentHolder = *pEx;
             parent = parentHolder.get();
         }
@@ -482,7 +494,7 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
         {
             path = pathFromUtf8( args["filePath"].get<std::string>() );
         }
-        else if ( args.contains( "bytes" ) )
+        else if ( args.contains( "bytes" ) && args.contains( "extension" ) && args.contains( "name" ) )
         {
             std::string ext = args.at( "extension" ).get<std::string>();
             if ( !ext.empty() && ext.front() != '.' )
@@ -492,21 +504,21 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
 
             tmp.emplace();
             if ( !*tmp )
-                throw std::runtime_error( "Cannot create temporary folder" );
+                return unexpected( "Cannot create temporary folder" );
             path = *tmp / pathFromUtf8( "object" + replaceProhibitedChars( ext ) ); // not the given name, see mcpSceneGetObject
             std::ofstream out( path, std::ios::binary );
             if ( !out )
-                throw std::runtime_error( fmt::format( "Could not write temp file {}", utf8string( path ) ) );
+                return unexpected( fmt::format( "Could not write temp file {}", utf8string( path ) ) );
             out.write( reinterpret_cast<const char*>( decoded.data() ), std::streamsize( decoded.size() ) );
         }
         else
         {
-            throw std::runtime_error( "scene_addObject requires either `filePath` or `bytes`+`extension`+`name`." );
+            return unexpected( "scene_addObject requires either `filePath` or `bytes`+`extension`+`name`." );
         }
 
         auto loaded = loadObjectFromFile( path );
         if ( !loaded )
-            throw std::runtime_error( loaded.error() );
+            return unexpected( loaded.error() );
 
         SCOPED_HISTORY( _t( "MCP addObject" ) );
         for ( auto& obj : loaded->objs )
@@ -517,7 +529,9 @@ static nlohmann::json mcpSceneAddObject( const nlohmann::json& args )
             parent->addChild( obj );
             addedIds.push_back( idOf( obj.get() ) );
         }
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     (void)waitFramesAfterInput();
     return nlohmann::json::object( { { "ids", addedIds } } );
 }
@@ -530,20 +544,21 @@ static constexpr std::string_view kSceneIdSemantics =
 MR_ON_INIT{
     Server& server = getDefaultServer();
 
+    static const auto vec3Schema = [] { return Schema::Array( Schema::Number{}, 3, 3 ); };
     static const auto transformSchema = []
     {
         return Schema::Object{}
-            .addMember( "translation", Schema::Array( Schema::Number{} ) )
-            .addMember( "rotation",    Schema::Array( Schema::Number{} ) )
-            .addMember( "scale",       Schema::Array( Schema::Number{} ) );
+            .addMember( "translation", vec3Schema() )
+            .addMember( "rotation",    vec3Schema() )
+            .addMember( "scale",       vec3Schema() );
     };
     // `scene_setObjectState` input: every component is optional, see parseTransform().
     static const auto transformInputSchema = []
     {
         return Schema::Object{}
-            .addMemberOpt( "translation", Schema::Array( Schema::Number{} ) )
-            .addMemberOpt( "rotation",    Schema::Array( Schema::Number{} ) )
-            .addMemberOpt( "scale",       Schema::AnyOf( { Schema::Number{}, Schema::Array( Schema::Number{} ) } ) );
+            .addMemberOpt( "translation", vec3Schema() )
+            .addMemberOpt( "rotation",    vec3Schema() )
+            .addMemberOpt( "scale",       Schema::AnyOf( { Schema::Number{}, vec3Schema() } ) );
     };
     static const auto entrySchema = []
     {
@@ -590,8 +605,8 @@ MR_ON_INIT{
         /*output_schema*/entrySchema()
             .addMember( "childIds", Schema::Array( Schema::Number{} ) )
             .addMember( "worldBox", Schema::Object{}
-                .addMember( "min", Schema::Array( Schema::Number{} ) )
-                .addMember( "max", Schema::Array( Schema::Number{} ) ) )
+                .addMember( "min", vec3Schema() )
+                .addMember( "max", vec3Schema() ) )
             .addMember( "info",     Schema::Array( Schema::String{} ) )
             .addMember( "stats",    Schema::Object{} )
             .addMember( "visualization", Schema::Object{} ),
@@ -621,8 +636,8 @@ MR_ON_INIT{
             .addMemberOpt( "selected",  Schema::Bool{} )
             .addMemberOpt( "transform", transformInputSchema() )
             .addMemberOpt( "visualization", Schema::Object{}
-                .addMemberOpt( "selectedColor",   Schema::Array( Schema::Number{} ) )
-                .addMemberOpt( "unselectedColor", Schema::Array( Schema::Number{} ) )
+                .addMemberOpt( "selectedColor",   colorSchema() )
+                .addMemberOpt( "unselectedColor", colorSchema() )
                 .addMemberOpt( "globalAlpha",     Schema::Number{} )
                 .addMemberOpt( "flatShading",     Schema::Bool{} )
                 .addMemberOpt( "showEdges",       Schema::Bool{} )

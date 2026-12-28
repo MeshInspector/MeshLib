@@ -21,7 +21,7 @@
 namespace MR::Mcp
 {
 
-static nlohmann::json mcpSystemLog( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSystemLog( const nlohmann::json& args )
 {
     size_t maxLines = args.value( "maxLines", uint64_t( 100 ) );
     maxLines = std::min<size_t>( maxLines, 1000 );
@@ -56,18 +56,19 @@ static nlohmann::json mcpSystemLog( const nlohmann::json& args )
     return nlohmann::json::object( { { "result", std::move( lines ) } } );
 }
 
-static nlohmann::json mcpSystemInfo( const nlohmann::json& )
+static Expected<nlohmann::json> mcpSystemInfo( const nlohmann::json& )
 {
     nlohmann::json out;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         const Json::Value sys = MR::GetSystemInfoJson();
         Json::StreamWriterBuilder builder;
         std::unique_ptr<Json::StreamWriter> writer{ builder.newStreamWriter() };
         std::ostringstream oss;
         writer->write( sys, &oss );
-        out = nlohmann::json::parse( oss.str() );
+        out = nlohmann::json::parse( oss.str(), nullptr, /* allow_exceptions */ false );
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return out;
 }
 

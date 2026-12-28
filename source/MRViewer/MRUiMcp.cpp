@@ -45,16 +45,18 @@ static nlohmann::json entryToJson( const UI::TestEngine::Control::TypedEntry& en
     return ret;
 }
 
-static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolListUiEntries( const nlohmann::json& args )
 {
     std::vector<UI::TestEngine::Control::TypedEntry> list;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto ex = UI::TestEngine::Control::listEntries( args.at( "path" ).get<std::vector<std::string>>() );
         if ( !ex )
-            throw std::runtime_error( ex.error() );
+            return unexpected( ex.error() );
         list = std::move( *ex );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
 
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& elem : list )
@@ -63,16 +65,18 @@ static nlohmann::json mcpToolListUiEntries( const nlohmann::json& args )
     return nlohmann::json::object( { { "result", ret } } );
 }
 
-static nlohmann::json mcpToolListAllUiEntries( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolListAllUiEntries( const nlohmann::json& args )
 {
     std::vector<UI::TestEngine::Control::PathedEntry> list;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto ex = UI::TestEngine::Control::listAllEntries( args.value( "path", std::vector<std::string>{} ) );
         if ( !ex )
-            throw std::runtime_error( ex.error() );
+            return unexpected( ex.error() );
         list = std::move( *ex );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
 
     const auto filter = toLower( args.value( "filter", std::string{} ) );
     nlohmann::json ret = nlohmann::json::array();
@@ -92,56 +96,61 @@ static nlohmann::json mcpToolListAllUiEntries( const nlohmann::json& args )
 // Drain any TestEngine status messages emitted during a just-dispatched UI action and surface
 // them as a tool error. Call on the GUI thread (as `after` of `waitFramesAfterInput`) because TE state isn't thread-safe.
 // Non-static so MRToolsMcp.cpp's `tools_action` handler can reuse it across TUs.
-void surfaceTestEngineStatusMessages()
+Expected<void> surfaceTestEngineStatusMessages()
 {
     const auto msgs = UI::TestEngine::consumeStatusMessages();
     if ( msgs.empty() )
-        return;
+        return {};
     std::string joined = msgs.front();
     for ( size_t i = 1; i < msgs.size(); ++i )
         joined += '\n' + msgs[i];
-    throw std::runtime_error( std::move( joined ) );
+    return unexpected( std::move( joined ) );
 }
 
-static nlohmann::json mcpToolPressButton( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolPressButton( const nlohmann::json& args )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto ex = UI::TestEngine::Control::pressButton( path );
         if ( !ex )
-            throw std::runtime_error( ex.error() );
+            return unexpected( ex.error() );
         // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
         if ( !ex->empty() )
-            throw std::runtime_error( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
+            return unexpected( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
 }
 
-static nlohmann::json mcpToolStageFileDialogPaths( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolStageFileDialogPaths( const nlohmann::json& args )
 {
     std::vector<std::filesystem::path> paths;
     for ( const auto& p : args.at( "paths" ) )
         paths.push_back( pathFromUtf8( p.get<std::string>() ) );
 
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         UI::TestEngine::stageFileDialogPaths( std::move( paths ) );
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return nlohmann::json::object();
 }
 
 template <typename T>
-static nlohmann::json mcpToolReadValue( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolReadValue( const nlohmann::json& args )
 {
     UI::TestEngine::Control::Value<T> value;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto ex = UI::TestEngine::Control::readValue<T>( args.at( "path" ).get<std::vector<std::string>>() );
         if ( !ex )
-            throw std::runtime_error( ex.error() );
+            return unexpected( ex.error() );
         value = std::move( *ex );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
 
     nlohmann::json ret = nlohmann::json::object();
     ret["value"] = value.value;
@@ -160,18 +169,20 @@ static nlohmann::json mcpToolReadValue( const nlohmann::json& args )
 }
 
 template <typename T>
-static nlohmann::json mcpToolWriteValue( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolWriteValue( const nlohmann::json& args )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto ex = UI::TestEngine::Control::writeValue<T>( path, T( args.at( "value" ) ) );
         if ( !ex )
-            throw std::runtime_error( ex.error() );
+            return unexpected( ex.error() );
         // Non-empty = disabled status; surface to MCP as an error (empty = OK, write simulated).
         if ( !ex->empty() )
-            throw std::runtime_error( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
+            return unexpected( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
 }
 
@@ -199,7 +210,7 @@ static std::string withPreamble( std::string_view specific )
 
 // Returns a snapshot of the global progress bar state, after waiting up to `waitSeconds` for MeshInspector to become idle.
 // Read-only; safe to call any time.
-static nlohmann::json mcpToolProgressStatus( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolProgressStatus( const nlohmann::json& args )
 {
     using namespace std::chrono;
     const auto deadline = steady_clock::now() + ceil<milliseconds>( duration<double>(
@@ -237,23 +248,24 @@ static nlohmann::json mcpToolProgressStatus( const nlohmann::json& args )
 }
 
 #ifndef MRVIEWER_NO_LOCALE
-static nlohmann::json mcpToolGetLanguage( const nlohmann::json& )
+static Expected<nlohmann::json> mcpToolGetLanguage( const nlohmann::json& )
 {
     nlohmann::json out;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         auto available = nlohmann::json::array();
         for ( const auto& locale : Locale::getAvailableLocales() )
             available.push_back( { { "language", locale }, { "name", Locale::getDisplayName( locale ) } } );
         out = { { "language", Locale::getName() }, { "available", std::move( available ) } };
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return out;
 }
 
-static nlohmann::json mcpToolSetLanguage( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolSetLanguage( const nlohmann::json& args )
 {
     const auto language = args.at( "language" ).get<std::string>();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         const auto available = Locale::getAvailableLocales();
         if ( std::find( available.begin(), available.end(), language ) == available.end() )
@@ -261,10 +273,12 @@ static nlohmann::json mcpToolSetLanguage( const nlohmann::json& args )
             std::string list;
             for ( const auto& locale : available )
                 list += ( list.empty() ? "" : ", " ) + locale;
-            throw std::runtime_error( fmt::format( "Unknown language \"{}\", available: {}", language, list ) );
+            return unexpected( fmt::format( "Unknown language \"{}\", available: {}", language, list ) );
         }
         Locale::set( language );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return nlohmann::json::object();
 }
 #endif

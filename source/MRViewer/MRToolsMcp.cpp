@@ -22,7 +22,7 @@ namespace MR::Mcp
 {
 
 // Defined in MRUiMcp.cpp — drains TestEngine status messages and surfaces them as a tool error; call on the GUI thread.
-void surfaceTestEngineStatusMessages();
+Expected<void> surfaceTestEngineStatusMessages();
 
 // Public type label for a ribbon item. State plugins split by `blocking()` (default: true);
 // plain RibbonMenuItem subclasses are one-shot buttons.
@@ -70,24 +70,25 @@ static nlohmann::json mcpToolInfoJson( const std::string& id, const MenuItemInfo
     } );
 }
 
-static nlohmann::json mcpToolsListAll( const nlohmann::json& )
+static Expected<nlohmann::json> mcpToolsListAll( const nlohmann::json& )
 {
     std::vector<std::string> ids;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         const auto& items = RibbonSchemaHolder::schema().items;
         ids.reserve( items.size() );
         for ( const auto& [id, info] : items )
             ids.push_back( id );
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     std::sort( ids.begin(), ids.end() );
     return nlohmann::json::object( { { "result", std::move( ids ) } } );
 }
 
-static nlohmann::json mcpToolsListActive( const nlohmann::json& )
+static Expected<nlohmann::json> mcpToolsListActive( const nlohmann::json& )
 {
     std::vector<std::string> ids;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         for ( const auto& [id, info] : RibbonSchemaHolder::schema().items )
         {
@@ -95,17 +96,18 @@ static nlohmann::json mcpToolsListActive( const nlohmann::json& )
                 ids.push_back( id );
         }
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     std::sort( ids.begin(), ids.end() );
     return nlohmann::json::object( { { "result", std::move( ids ) } } );
 }
 
-static nlohmann::json mcpToolsGetInfo( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolsGetInfo( const nlohmann::json& args )
 {
     const auto ids = args.at( "ids" ).get<std::vector<std::string>>();
 
     nlohmann::json items   = nlohmann::json::array();
     nlohmann::json missing = nlohmann::json::array();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         const auto& schemaItems = RibbonSchemaHolder::schema().items;
         // Snapshot once — same selection set every iteration.
@@ -121,6 +123,7 @@ static nlohmann::json mcpToolsGetInfo( const nlohmann::json& args )
             items.push_back( mcpToolInfoJson( id, it->second, selected ) );
         }
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
 
     return nlohmann::json::object( {
         { "items",   std::move( items ) },
@@ -128,23 +131,23 @@ static nlohmann::json mcpToolsGetInfo( const nlohmann::json& args )
     } );
 }
 
-static nlohmann::json mcpToolsAction( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
 {
     const auto id = args.at( "id" ).get<std::string>();
     std::shared_ptr<RibbonMenuItem> item;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto& items = RibbonSchemaHolder::schema().items;
         auto it = items.find( id );
         if ( it == items.end() || !it->second.item )
-            throw std::runtime_error( fmt::format( "tool '{}' not found", id ) );
+            return unexpected( fmt::format( "tool '{}' not found", id ) );
         item = it->second.item;
         if ( !item->isActive() )
         {
             const auto& selected = SceneCache::getAllObjects<const Object, ObjectSelectivityType::Selected>();
             auto reason = item->isAvailable( selected );
             if ( !reason.empty() )
-                throw std::runtime_error( fmt::format( "tools_action {}: {}", id, reason ) );
+                return unexpected( fmt::format( "tools_action {}: {}", id, reason ) );
         }
         // not here: a long action must not keep this call waiting, see waitFramesAfterInput
         getViewerInstance().emplaceEvent( "mcp tools_action", [item]
@@ -156,24 +159,29 @@ static nlohmann::json mcpToolsAction( const nlohmann::json& args )
             UI::TestEngine::markFrameTriggered();
             item->action();
         } );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     nlohmann::json res = nlohmann::json::object();
-    if ( auto busy = waitFramesAfterInput( [&] { surfaceTestEngineStatusMessages(); res["active"] = item->isActive(); } ); !busy.empty() )
+    MR_TRY_ASSIGN( busy, waitFramesAfterInput( [&] { res["active"] = item->isActive(); return surfaceTestEngineStatusMessages(); } ) );
+    if ( !busy.empty() )
         res["busy"] = std::move( busy );
     return res;
 }
 
-static nlohmann::json mcpToolsReset( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
 {
     const auto id = args.at( "id" ).get<std::string>();
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         // a running operation may refer to the tool that ordered it
         if ( ProgressBar::isOrdered() )
-            throw std::runtime_error( fmt::format( "tools_reset {}: an operation is in progress, see `ui_progressStatus`", id ) );
+            return unexpected( fmt::format( "tools_reset {}: an operation is in progress, see `ui_progressStatus`", id ) );
         if ( auto res = RibbonSchemaHolder::resetItem( id ); !res )
-            throw std::runtime_error( fmt::format( "tools_reset {}: {}", id, res.error() ) );
+            return unexpected( fmt::format( "tools_reset {}: {}", id, res.error() ) );
+        return {};
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     (void)waitFramesAfterInput();
     return nlohmann::json::object();
 }

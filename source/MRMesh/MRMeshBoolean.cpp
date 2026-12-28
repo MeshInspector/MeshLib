@@ -34,44 +34,6 @@ namespace MR
 namespace
 {
 
-enum class EdgeTriComponent
-{
-    Edge,
-    Tri,
-};
-
-Vector3f findEdgeTriIntersectionPoint( const Mesh& edgeMesh, EdgeId edge, const Mesh& triMesh, FaceId tri,
-                                       const CoordinateConverters& converters,
-                                       const AffineXf3f* rigidB2A = nullptr,
-                                       EdgeTriComponent meshBComponent = EdgeTriComponent::Edge )
-{
-    Vector3f ev0, ev1;
-    ev0 = edgeMesh.orgPnt( edge );
-    ev1 = edgeMesh.destPnt( edge );
-
-    Vector3f fv0, fv1, fv2;
-    triMesh.getTriPoints( tri, fv0, fv1, fv2 );
-
-    if ( rigidB2A )
-    {
-        const auto& xf = *rigidB2A;
-        switch ( meshBComponent )
-        {
-        case EdgeTriComponent::Edge:
-            ev0 = xf( ev0 );
-            ev1 = xf( ev1 );
-            break;
-        case EdgeTriComponent::Tri:
-            fv0 = xf( fv0 );
-            fv1 = xf( fv1 );
-            fv2 = xf( fv2 );
-            break;
-        }
-    }
-
-    return findTriangleSegmentIntersectionPrecise( fv0, fv1, fv2, ev0, ev1, converters );
-}
-
 void gatherEdgeInfo( const MeshTopology& topology, EdgeId e, FaceBitSet& faces, VertBitSet& orgs, VertBitSet& dests )
 {
     if ( auto l = topology.left( e ) )
@@ -929,8 +891,11 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
     result.meshBVerts.resize( meshB.topology.lastValidVert() + 1 );
 
     const auto converters = getVectorConverters( meshA, meshB, rigidB2A );
-    const auto intersections = findCollidingEdgeTrisPrecise( meshA, meshB, converters.toInt, rigidB2A );
-    result.intersectionPoints.reserve( intersections.size() );
+    ContinuousContours intersections( 1 );
+    intersections[0] = findCollidingEdgeTrisPrecise( meshA, meshB, converters.toInt, rigidB2A );
+    Contours3f points;
+    getOneMeshIntersectionContours( meshA, meshB, intersections, nullptr, nullptr, converters, rigidB2A, &points );
+    result.intersectionPoints = std::move( points.front() );
 
     FaceBitSet collFacesA, collFacesB;
     VertBitSet destVertsA, destVertsB, orgVertsA, orgVertsB;
@@ -940,23 +905,17 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
     orgVertsB.resize( meshB.topology.lastValidVert() + 1 );
     destVertsA.resize( meshA.topology.lastValidVert() + 1 );
     destVertsB.resize( meshB.topology.lastValidVert() + 1 );
-    for ( const auto& et : intersections )
+    for ( const auto& et : intersections[0] )
     {
         if ( et.isEdgeATriB() )
         {
             gatherEdgeInfo( meshA.topology, et.edge, collFacesA, orgVertsA, destVertsA );
             collFacesB.set( et.tri() );
-
-            const auto isect = findEdgeTriIntersectionPoint( meshA, et.edge, meshB, et.tri(), converters, rigidB2A, EdgeTriComponent::Tri );
-            result.intersectionPoints.emplace_back( isect );
         }
         else
         {
             gatherEdgeInfo( meshB.topology, et.edge, collFacesB, orgVertsB, destVertsB );
             collFacesA.set( et.tri() );
-
-            const auto isect = findEdgeTriIntersectionPoint( meshB, et.edge, meshA, et.tri(), converters, rigidB2A, EdgeTriComponent::Edge );
-            result.intersectionPoints.emplace_back( isect );
         }
     }
 

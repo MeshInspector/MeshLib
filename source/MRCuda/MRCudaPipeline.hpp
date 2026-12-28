@@ -1,32 +1,31 @@
 #pragma once
 
-#include "MRCudaVolumePacker.h"
+#include "MRCudaBasic.h"
 
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRFinally.h"
-#include "MRMesh/MRVector3.h"
 #include "MRPch/MRTBB.h"
 
 namespace MR::Cuda
 {
 
-template <typename BufferType, typename InputIt, typename GPUFunc, typename CPUFunc>
-Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFunc gpuFunc, CPUFunc cpuFunc, [[maybe_unused]] const Vector3i& maxPartDims )
+template <typename BufferType, typename InputIt, typename GPUFunc, typename CPUFunc, typename... Arrays>
+Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFunc gpuFunc, CPUFunc cpuFunc, size_t arraySize, Arrays BufferType::*... arrays )
 {
     std::array<BufferType, 2> buffers { init, init };
-    constexpr bool cAllocate = std::is_same_v<BufferType, IsoVolumePart>;
-    bool pinned = false;
-    if constexpr ( cAllocate )
+    const bool pinned = isPinningFaster( arraySize * ( sizeof( typename Arrays::value_type ) + ... + 0 ), std::distance( begin, end ) );
+    [[maybe_unused]] const auto allocate = [&] ( auto& array )
     {
-        pinned = isPinningFaster( maxPartDims, std::distance( begin, end ) );
-        allocateBits( buffers[0], maxPartDims, pinned );
-    }
+        array.resize( arraySize );
+        if ( pinned )
+            pinHostMemory( array.data(), arraySize * sizeof( array[0] ) );
+    };
+    ( allocate( buffers[0].*arrays ), ... );
     MR_FINALLY
     {
-        if constexpr ( cAllocate )
-            if ( pinned )
-                for ( auto& buffer : buffers )
-                    unpinBits( buffer );
+        if ( pinned )
+            for ( [[maybe_unused]] auto& buffer : buffers )
+                ( unpinHostMemory( ( buffer.*arrays ).data() ), ... );
     };
 
     std::array<InputIt, 2> it;
@@ -55,11 +54,10 @@ Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFun
                 return cpuRes;
             }
         }
-        else if constexpr ( cAllocate )
+        else if ( std::next( begin ) != end )
         {
             // CPU has nothing else to do during the first part
-            if ( std::next( begin ) != end )
-                allocateBits( buffers[CPU], maxPartDims, pinned );
+            ( allocate( buffers[CPU].*arrays ), ... );
         }
 
         gpuTask.wait();

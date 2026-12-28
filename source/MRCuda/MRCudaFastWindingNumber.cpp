@@ -306,12 +306,13 @@ Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, 
     return {};
 }
 
-/// \p kernel computes a part in GPU memory, \p toHost copies it from there, \p addPart processes it in parallel with the next part
-template <typename Part>
+/// \p kernel computes a part in GPU memory, \p toHost copies it from there, \p addPart processes it in parallel with the next part,
+/// \p arrays are bit sets of a part to be allocated in advance
+template <typename Part, typename... Arrays>
 static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3i& dims, size_t bufferSize, int layerOverlap, const ProgressCallback& cb,
     std::function<Expected<void> ( float* volume, Chunk chunk )> kernel,
     std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
-    std::function<Expected<void> ( Part&& part, const Vector3i& dims, int zOffset )> addPart )
+    std::function<Expected<void> ( Part&& part, const Vector3i& dims, int zOffset )> addPart, Arrays Part::*... arrays )
 {
     const auto layerSize = (size_t)dims.x * dims.y;
     const auto totalSize = layerSize * dims.z;
@@ -363,7 +364,7 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
                 return unexpectedOperationCanceled();
             return {};
         },
-        Vector3i( dims.x, dims.y, int( bufferSize / layerSize ) )
+        VolumePartData{ nullptr, { dims.x, dims.y, int( bufferSize / layerSize ) }, 0 }.wordCount(), arrays...
     );
 }
 
@@ -407,7 +408,8 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
     return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), 1, cb,
         [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
         [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims ) { return packer.pack( part, volume, partDims, voxelSize, iso ); },
-        [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); } );
+        [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); },
+        &IsoVolumePart::invalids, &IsoVolumePart::lowerIso );
 }
 
 } //namespace Cuda

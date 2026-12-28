@@ -132,7 +132,7 @@ TEST( MRCuda, PointsToDistanceVolumePinned )
         } ) );
         return res;
     };
-    const auto pinned = getBits( 128 ), notPinned = getBits( 127 ); // 16 MB in each bit set of a part, and less
+    const auto pinned = getBits( 128 ), notPinned = getBits( 127 ); // 32 MB in two bit sets of a part, and less
     EXPECT_EQ( pinned[0].size(), 600 * 1024 * 1024 / 64 );
     EXPECT_TRUE( pinned == notPinned );
 }

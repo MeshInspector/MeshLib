@@ -2,7 +2,6 @@
 
 #if !( defined( MR_PARSING_FOR_ANY_BINDINGS ) || defined( MR_COMPILING_ANY_BINDINGS ) )
 
-#include "exports.h"
 #include "MRCudaVolumePacker.cuh"
 
 #include "MRMesh/MRExpected.h"
@@ -24,13 +23,6 @@ private:
     DynamicArrayU64 groupOffsets_;
     DynamicArray<VoxelCrossing> crossings_;
 };
-
-/// returns true if copying the bits of so many parts to pinned memory saves more time than pinning takes
-[[nodiscard]] MRCUDA_API bool isPinningFaster( const Vector3i& partDims, size_t numParts );
-
-/// allocates the memory for the bits of a part and optionally pins it; then it must be unpinned before it is reallocated or freed
-MRCUDA_API void allocateBits( IsoVolumePart& part, const Vector3i& partDims, bool pin );
-MRCUDA_API void unpinBits( IsoVolumePart& part );
 
 } // namespace MR::Cuda
 

@@ -577,9 +577,13 @@ TEST( MRMesh, IsoVolumeToSparseGrid )
 {
     // a ball touching no border of the volume, which dimensions are not divisible by the size of a block
     const Vector3i dims( 45, 37, 29 );
-    const auto dist = [] ( const Vector3i& p ) { return ( Vector3f( p ) - Vector3f( 20.3f, 18.1f, 14.6f ) ).length() - 12; };
     const float iso = 0.4f, scale = 2;
     const VolumeIndexer indexer( dims );
+    // computed once, because the compiler can round the same expression differently in different places
+    Vector<float, VoxelId> dists( indexer.size() );
+    for ( auto v = 0_vox; v < indexer.endId(); ++v )
+        dists[v] = ( Vector3f( indexer.toPos( v ) ) - Vector3f( 20.3f, 18.1f, 14.6f ) ).length() - 12;
+    const auto dist = [&] ( const Vector3i& p ) { return dists[indexer.toVoxelId( p )]; };
     const auto layerWords = ( indexer.sizeXY() + 63 ) / 64;
     IsoVolumePart volume;
     volume.dims = dims;
@@ -602,9 +606,8 @@ TEST( MRMesh, IsoVolumeToSparseGrid )
         {
             auto next = pos;
             ++next[i];
-            const auto nextValue = dist( next );
-            const bool found = next[i] < dims[i] && ( nextValue < iso ) != lower;
-            c.next[i] = found ? nextValue : std::numeric_limits<float>::quiet_NaN();
+            const bool found = next[i] < dims[i] && ( dist( next ) < iso ) != lower;
+            c.next[i] = found ? dist( next ) : std::numeric_limits<float>::quiet_NaN();
             if ( found )
             {
                 crossed = true;

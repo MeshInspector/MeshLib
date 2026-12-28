@@ -183,6 +183,12 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
         };
         if ( findSigns && sign == BlockState::Compute )
             sign = findSign( radius );
+        // returns true if the voxels adjacent to the block have the same sign as well
+        const auto sameSignAround = [&]
+        {
+            const auto r = radius + maxVoxelSide;
+            return closedMesh ? centerDist > r : findSign( r ) == sign;
+        };
         if ( sign != BlockState::Compute )
         {
             const bool inside = sign == BlockState::Inside;
@@ -190,8 +196,7 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
             if ( dist.nullOutsideMinMax && wrongSide )
                 return;
             if ( !dist.nullOutsideMinMax && ( centerDist >= maxDist + radius
-                // the voxels adjacent to the block are on the same side as well
-                || ( onlyIsoSurface && wrongSide && findSign( radius + maxVoxelSide ) == sign ) ) )
+                || ( onlyIsoSurface && wrongSide && sameSignAround() ) ) )
                 return fill( begin, end, inside ? BlockState::FarInside : BlockState::FarOutside );
         }
 

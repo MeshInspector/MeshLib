@@ -335,17 +335,27 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
     hollow.addMesh( other );
 
     MeshToDistanceVolumeParams params;
-    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
-    params.vol.voxelSize = Vector3f::diagonal( 0.13f );
-    params.vol.dimensions = Vector3i( 31, 32, 43 );
-    const VolumeIndexer indexer( params.vol.dimensions );
-    for ( const Mesh* mesh : { &part, &stack, &sphere, &overlapping, &hollow } )
+    const std::pair<const Mesh*, float> meshThresholds[] =
+    {
+        { &part, 0.5f }, { &stack, 0.5f }, { &sphere, 0.5f }, { &overlapping, 0.5f }, { &hollow, 0.5f },
+        { &hollow, 0.2f },
+        { &overlapping, 1.5f }, // only the intersection of the spheres is inside
+        { &sphere, 1.0f } // equal to the winding number inside, so the signs there depend on the errors of its approximation
+    };
+    for ( const auto& [mesh, threshold] : meshThresholds )
     for ( bool nullOutsideMinMax : { false, true } )
     for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, FLT_MAX ) } )
     {
+        // smaller voxels for closed meshes to have whole blocks inside
+        const bool closed = mesh->topology.isClosed();
+        params.vol.origin = Vector3f::diagonal( closed ? -1.1f : -2.0f );
+        params.vol.voxelSize = Vector3f::diagonal( closed ? 0.07f : 0.13f );
+        params.vol.dimensions = closed ? Vector3i( 23, 24, 25 ) : Vector3i( 31, 32, 43 );
+        const VolumeIndexer indexer( params.vol.dimensions );
         params.dist = {};
         params.dist.signMode = SignDetectionMode::HoleWindingRule;
         params.dist.nullOutsideMinMax = nullOutsideMinMax;
+        params.dist.windingNumberThreshold = threshold;
         params.dist.minDist = minDist;
         params.dist.maxDist = maxDist;
         const auto vol = meshToDistanceVolume( *mesh, params );
@@ -362,7 +372,10 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
             numOutside += d > 0;
         }
         EXPECT_EQ( numDiff, 0 );
-        EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        if ( threshold != 1 )
+        {
+            EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        }
         EXPECT_EQ( numOutside > 0, !nullOutsideMinMax || maxDist > 0 );
     }
 }

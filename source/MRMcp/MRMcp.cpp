@@ -16,6 +16,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <typeinfo>
 
@@ -92,17 +93,6 @@ std::string describeSchema( const nlohmann::json& schema )
     return res;
 }
 
-bool hasSchemaType( const nlohmann::json& value, const std::string& type )
-{
-    return
-        type == "number" ? value.is_number() :
-        type == "string" ? value.is_string() :
-        type == "boolean" ? value.is_boolean() :
-        type == "array" ? value.is_array() :
-        type == "object" ? value.is_object() :
-        true;
-}
-
 // Checks an argument with the name `name`, or all arguments if it is empty, against a schema.
 // Supports only what the classes in `Schema` produce. Members that are not in the schema are ignored.
 Expected<void> validate( const nlohmann::json& value, const nlohmann::json& schema, const std::string& name )
@@ -120,7 +110,7 @@ Expected<void> validate( const nlohmann::json& value, const nlohmann::json& sche
         return mismatch();
     }
 
-    if ( !hasSchemaType( value, stringField( schema, "type" ) ) )
+    if ( schema.at( "type" ) != value.type_name() )
         return mismatch();
     if ( auto allowed = schema.find( "enum" ); allowed != schema.end() && std::find( allowed->begin(), allowed->end(), value ) == allowed->end() )
         return mismatch();
@@ -129,21 +119,18 @@ Expected<void> validate( const nlohmann::json& value, const nlohmann::json& sche
     {
         if ( auto minItems = schema.find( "minItems" ); minItems != schema.end() && ( value.size() < *minItems || value.size() > schema.at( "maxItems" ) ) )
             return mismatch();
-        if ( auto items = schema.find( "items" ); items != schema.end() )
-            for ( std::size_t i = 0; i < value.size(); ++i )
-                MR_RETURN_IF_UNEXPECTED( validate( value[i], *items, name + "[" + std::to_string( i ) + "]" ) )
+        for ( std::size_t i = 0; i < value.size(); ++i )
+            MR_RETURN_IF_UNEXPECTED( validate( value[i], schema.at( "items" ), name + "[" + std::to_string( i ) + "]" ) )
     }
     else if ( value.is_object() )
     {
         const std::string prefix = name.empty() ? "" : name + ".";
-        if ( auto required = schema.find( "required" ); required != schema.end() )
-            for ( const auto& member : *required )
-                if ( !value.contains( member.get_ref<const std::string&>() ) )
-                    return unexpected( "Missing required argument `" + prefix + member.get<std::string>() + "`." );
-        if ( auto properties = schema.find( "properties" ); properties != schema.end() )
-            for ( const auto& [member, memberSchema] : properties->items() )
-                if ( auto it = value.find( member ); it != value.end() )
-                    MR_RETURN_IF_UNEXPECTED( validate( *it, memberSchema, prefix + member ) )
+        for ( const auto& member : schema.at( "required" ) )
+            if ( !value.contains( member.get_ref<const std::string&>() ) )
+                return unexpected( "Missing required argument `" + prefix + member.get<std::string>() + "`." );
+        for ( const auto& [member, memberSchema] : schema.at( "properties" ).items() )
+            if ( auto it = value.find( member ); it != value.end() )
+                MR_RETURN_IF_UNEXPECTED( validate( *it, memberSchema, prefix + member ) )
     }
     return {};
 }
@@ -183,22 +170,27 @@ enum class RpcErrorCode : int
     InternalError  = -32603,
 };
 
-// Call only from a catch block: logs the exception being handled and returns its message.
-std::string onToolException( const std::string& toolId )
+// Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
+Expected<nlohmann::json> callTool( const std::string& toolId, const Server::ToolFunc& func, const nlohmann::json& args )
 {
     try
     {
-        throw;
+        return func( args );
+    }
+    catch ( const std::system_error& e )
+    {
+        spdlog::error( "MCP tool `{}` threw {} ({} {})", toolId, typeid( e ).name(), e.code().category().name(), e.code().value() );
+        return unexpected( e.what() );
     }
     catch ( const std::exception& e )
     {
         spdlog::error( "MCP tool `{}` threw {}", toolId, typeid( e ).name() );
-        return e.what();
+        return unexpected( e.what() );
     }
     catch ( ... )
     {
         spdlog::error( "MCP tool `{}` threw an unknown exception", toolId );
-        return "Unknown exception.";
+        return unexpected( "Unknown exception." );
     }
 }
 
@@ -485,18 +477,7 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
         const auto prepared = prepareArgs( id, args, schema );
         if ( !prepared )
             return toolErrorResult( prepared.error() );
-        auto res = [&]() -> Expected<nlohmann::json>
-        {
-            // tools should not throw, but e.g. a library they use may
-            try
-            {
-                return inner( *prepared );
-            }
-            catch ( ... )
-            {
-                return unexpected( onToolException( id ) );
-            }
-        }();
+        auto res = callTool( id, inner, *prepared );
         if ( !res )
         {
             // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).

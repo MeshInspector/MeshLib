@@ -80,8 +80,7 @@ Expected<void> waitCameraAnimation( ViewportId vid, float seconds )
     for ( ;; )
     {
         bool animated = false;
-        auto done = runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } );
-        MR_RETURN_IF_UNEXPECTED( done )
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } ) )
         if ( !animated || std::chrono::steady_clock::now() > deadline )
             return {};
         std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
@@ -166,10 +165,8 @@ static Expected<nlohmann::json> mcpViewerFit( const nlohmann::json& args )
         Box3f box;
         for ( uint64_t id : ids )
         {
-            auto objEx = resolveId( id );
-            if ( !objEx )
-                return unexpected( objEx.error() );
-            box.include( ( *objEx )->getWorldBox() );
+            MR_TRY_ASSIGN( obj, resolveId( id ) );
+            box.include( obj->getWorldBox() );
         }
         for ( const Vector3f& pt : points )
             box.include( pt );
@@ -257,10 +254,8 @@ static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& ar
         }
         if ( !( bg.scaling.x > 0 && bg.scaling.y > 0 ) )
             return unexpected( "`scaling` must be positive." );
-        auto image = ImageLoad::fromAnySupportedFormat( pathFromUtf8( path ) );
-        if ( !image )
-            return unexpected( image.error() );
-        static_cast<Image&>( bg.texture ) = std::move( *image );
+        MR_TRY_ASSIGN( image, ImageLoad::fromAnySupportedFormat( pathFromUtf8( path ) ) );
+        static_cast<Image&>( bg.texture ) = std::move( image );
         bg.texture.filter = FilterType::Linear;
     }
     else if ( args.contains( "stretchMode" ) || args.contains( "startPos" ) || args.contains( "scaling" ) )
@@ -287,13 +282,12 @@ static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& ar
 
 static Expected<nlohmann::json> mcpViewerGetCamera( const nlohmann::json& )
 {
-    nlohmann::json out;
-    auto done = runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         const auto& vp = getViewerInstance().viewport();
         const auto vec = []( const Vector3f& v ) { return nlohmann::json::array( { v.x, v.y, v.z } ); };
         const auto& params = vp.getParameters();
-        out = nlohmann::json::object( {
+        return nlohmann::json::object( {
             { "forwardDir",   vec( -vp.getBackwardDirection() ) },
             { "upDir",        vec( vp.getUpDirection() ) },
             { "position",     vec( vp.getCameraPoint() ) },
@@ -303,8 +297,6 @@ static Expected<nlohmann::json> mcpViewerGetCamera( const nlohmann::json& )
             { "viewAngle",    params.cameraViewAngle },
         } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return out;
 }
 
 // the common part of `viewer_captureScreenshot` and `viewer_saveScreenshot`
@@ -318,7 +310,6 @@ static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json&
         return unexpected( "`width` and `height` must be non-negative." );
     const bool transparentBg = args.value( "transparentBg", false );
 
-    Image img;
     if ( includeUi )
     {
         // captureUIScreenShot is async — it queues onto the GUI thread and fires the callback after
@@ -328,27 +319,16 @@ static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json&
         getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } );
         if ( future.wait_for( cMainThreadTimeout ) != std::future_status::ready )
             return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
-        img = future.get();
+        return future.get();
     }
-    else
-    {
-        auto done = runOnMainThread( [&]
-        {
-            img = getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg );
-        } );
-        MR_RETURN_IF_UNEXPECTED( done )
-    }
-
-    return img;
+    return runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } );
 }
 
 static Expected<nlohmann::json> mcpViewerSaveScreenshot( const nlohmann::json& args )
 {
     const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
     MR_TRY_ASSIGN( img, takeScreenshot( "viewer_saveScreenshot", args ) );
-    auto saved = ImageSave::toAnySupportedFormat( img, path );
-    if ( !saved )
-        return unexpected( saved.error() );
+    MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
     return nlohmann::json::object( {
         { "path",   utf8string( path ) },
         { "width",  img.resolution.x },
@@ -366,9 +346,7 @@ static Expected<nlohmann::json> mcpViewerCaptureScreenshot( const nlohmann::json
     if ( !tmp )
         return unexpected( "Cannot create temporary folder" );
     const std::filesystem::path path = tmp / "screenshot.png";
-    auto saved = ImageSave::toAnySupportedFormat( img, path );
-    if ( !saved )
-        return unexpected( saved.error() );
+    MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
     std::ifstream in( path, std::ios::binary );
     const auto bytes = readCharBuffer( in );
     if ( !bytes )
@@ -600,24 +578,20 @@ static Expected<nlohmann::json> mcpViewerSendTouchpadEvent( const nlohmann::json
 static Expected<nlohmann::json> mcpViewerShutdown( const nlohmann::json& args )
 {
     const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         // a running operation may still use the scene objects
         if ( ProgressBar::isOrdered() )
             return unexpected( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
         if ( !savePath.empty() )
         {
-            auto saved = ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
-                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } );
-            if ( !saved )
-                return unexpected( saved.error() );
+            MR_RETURN_IF_UNEXPECTED( ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
+                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } ) )
         }
         // not interruptible: no save prompt for MCP
         MR::getViewerInstance().stopEventLoop( 0, false );
-        return {};
+        return nlohmann::json::object();
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return nlohmann::json::object();
 }
 
 static constexpr std::string_view kScreenshotOptions =

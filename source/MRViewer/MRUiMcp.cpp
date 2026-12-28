@@ -47,16 +47,7 @@ static nlohmann::json entryToJson( const UI::TestEngine::Control::TypedEntry& en
 
 static Expected<nlohmann::json> mcpToolListUiEntries( const nlohmann::json& args )
 {
-    std::vector<UI::TestEngine::Control::TypedEntry> list;
-    auto done = runOnMainThread( [&]() -> Expected<void>
-    {
-        auto ex = UI::TestEngine::Control::listEntries( args.at( "path" ).get<std::vector<std::string>>() );
-        if ( !ex )
-            return unexpected( ex.error() );
-        list = std::move( *ex );
-        return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_TRY_ASSIGN( list, runOnMainThread( [&] { return UI::TestEngine::Control::listEntries( args.at( "path" ).get<std::vector<std::string>>() ); } ) );
 
     nlohmann::json ret = nlohmann::json::array();
     for ( const auto& elem : list )
@@ -67,16 +58,7 @@ static Expected<nlohmann::json> mcpToolListUiEntries( const nlohmann::json& args
 
 static Expected<nlohmann::json> mcpToolListAllUiEntries( const nlohmann::json& args )
 {
-    std::vector<UI::TestEngine::Control::PathedEntry> list;
-    auto done = runOnMainThread( [&]() -> Expected<void>
-    {
-        auto ex = UI::TestEngine::Control::listAllEntries( args.value( "path", std::vector<std::string>{} ) );
-        if ( !ex )
-            return unexpected( ex.error() );
-        list = std::move( *ex );
-        return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_TRY_ASSIGN( list, runOnMainThread( [&] { return UI::TestEngine::Control::listAllEntries( args.value( "path", std::vector<std::string>{} ) ); } ) );
 
     const auto filter = toLower( args.value( "filter", std::string{} ) );
     nlohmann::json ret = nlohmann::json::array();
@@ -110,17 +92,10 @@ Expected<void> surfaceTestEngineStatusMessages()
 static Expected<nlohmann::json> mcpToolPressButton( const nlohmann::json& args )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
-    auto done = runOnMainThread( [&]() -> Expected<void>
-    {
-        auto ex = UI::TestEngine::Control::pressButton( path );
-        if ( !ex )
-            return unexpected( ex.error() );
-        // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
-        if ( !ex->empty() )
-            return unexpected( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
-        return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::pressButton( path ); } ) );
+    // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
+    if ( !status.empty() )
+        return unexpected( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
     return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
 }
 
@@ -130,27 +105,14 @@ static Expected<nlohmann::json> mcpToolStageFileDialogPaths( const nlohmann::jso
     for ( const auto& p : args.at( "paths" ) )
         paths.push_back( pathFromUtf8( p.get<std::string>() ) );
 
-    auto done = runOnMainThread( [&]
-    {
-        UI::TestEngine::stageFileDialogPaths( std::move( paths ) );
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { UI::TestEngine::stageFileDialogPaths( std::move( paths ) ); } ) )
     return nlohmann::json::object();
 }
 
 template <typename T>
 static Expected<nlohmann::json> mcpToolReadValue( const nlohmann::json& args )
 {
-    UI::TestEngine::Control::Value<T> value;
-    auto done = runOnMainThread( [&]() -> Expected<void>
-    {
-        auto ex = UI::TestEngine::Control::readValue<T>( args.at( "path" ).get<std::vector<std::string>>() );
-        if ( !ex )
-            return unexpected( ex.error() );
-        value = std::move( *ex );
-        return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_TRY_ASSIGN( value, runOnMainThread( [&] { return UI::TestEngine::Control::readValue<T>( args.at( "path" ).get<std::vector<std::string>>() ); } ) );
 
     nlohmann::json ret = nlohmann::json::object();
     ret["value"] = value.value;
@@ -172,17 +134,10 @@ template <typename T>
 static Expected<nlohmann::json> mcpToolWriteValue( const nlohmann::json& args )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
-    auto done = runOnMainThread( [&]() -> Expected<void>
-    {
-        auto ex = UI::TestEngine::Control::writeValue<T>( path, T( args.at( "value" ) ) );
-        if ( !ex )
-            return unexpected( ex.error() );
-        // Non-empty = disabled status; surface to MCP as an error (empty = OK, write simulated).
-        if ( !ex->empty() )
-            return unexpected( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), *ex ) );
-        return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::writeValue<T>( path, T( args.at( "value" ) ) ); } ) );
+    // Non-empty = disabled status; surface to MCP as an error (empty = OK, write simulated).
+    if ( !status.empty() )
+        return unexpected( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
     return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
 }
 
@@ -250,22 +205,19 @@ static Expected<nlohmann::json> mcpToolProgressStatus( const nlohmann::json& arg
 #ifndef MRVIEWER_NO_LOCALE
 static Expected<nlohmann::json> mcpToolGetLanguage( const nlohmann::json& )
 {
-    nlohmann::json out;
-    auto done = runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         auto available = nlohmann::json::array();
         for ( const auto& locale : Locale::getAvailableLocales() )
             available.push_back( { { "language", locale }, { "name", Locale::getDisplayName( locale ) } } );
-        out = { { "language", Locale::getName() }, { "available", std::move( available ) } };
+        return nlohmann::json::object( { { "language", Locale::getName() }, { "available", std::move( available ) } } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return out;
 }
 
 static Expected<nlohmann::json> mcpToolSetLanguage( const nlohmann::json& args )
 {
     const auto language = args.at( "language" ).get<std::string>();
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         const auto available = Locale::getAvailableLocales();
         if ( std::find( available.begin(), available.end(), language ) == available.end() )
@@ -276,10 +228,8 @@ static Expected<nlohmann::json> mcpToolSetLanguage( const nlohmann::json& args )
             return unexpected( fmt::format( "Unknown language \"{}\", available: {}", language, list ) );
         }
         Locale::set( language );
-        return {};
+        return nlohmann::json::object();
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return nlohmann::json::object();
 }
 #endif
 

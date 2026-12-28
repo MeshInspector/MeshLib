@@ -58,18 +58,18 @@ static Expected<nlohmann::json> mcpSystemLog( const nlohmann::json& args )
 
 static Expected<nlohmann::json> mcpSystemInfo( const nlohmann::json& )
 {
-    nlohmann::json out;
-    auto done = runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         const Json::Value sys = MR::GetSystemInfoJson();
         Json::StreamWriterBuilder builder;
         std::unique_ptr<Json::StreamWriter> writer{ builder.newStreamWriter() };
         std::ostringstream oss;
         writer->write( sys, &oss );
-        out = nlohmann::json::parse( oss.str(), nullptr, /* allow_exceptions */ false );
+        auto out = nlohmann::json::parse( oss.str(), nullptr, /* allow_exceptions */ false );
+        if ( out.is_discarded() )
+            return unexpected( "Cannot parse the system information." );
+        return out;
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return out;
 }
 
 MR_ON_INIT{

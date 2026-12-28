@@ -48,10 +48,8 @@ static Expected<Object*> pickRoot( const nlohmann::json& args )
     const uint64_t id = args.value( "rootId", uint64_t( 0 ) );
     if ( id == 0 )
         return &SceneRoot::get();
-    auto resolved = resolveId( id );
-    if ( !resolved )
-        return unexpected( resolved.error() );
-    return resolved->get();
+    MR_TRY_ASSIGN( resolved, resolveId( id ) );
+    return resolved.get();
 }
 
 // Same translation/rotation/scale shape that `scene_setObjectState` accepts. Rotation is XYZ-Euler
@@ -188,34 +186,23 @@ static nlohmann::json objectRow( const Object& obj, const Object* parent )
 
 static Expected<nlohmann::json> mcpSceneListObjectTree( const nlohmann::json& args )
 {
-    nlohmann::json rows = nlohmann::json::array();
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
-        auto rootEx = pickRoot( args );
-        if ( !rootEx )
-            return unexpected( rootEx.error() );
-        Object* root = *rootEx;
-
+        MR_TRY_ASSIGN( root, pickRoot( args ) );
+        nlohmann::json rows = nlohmann::json::array();
         for ( const auto& obj : getAllObjectsInTree<Object>( root, ObjectSelectivityType::Selectable ) )
             rows.push_back( objectRow( *obj, obj->parent() ) );
-        return {};
+        return nlohmann::json::object( { { "result", std::move( rows ) } } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return nlohmann::json::object( { { "result", std::move( rows ) } } );
 }
 
 static Expected<nlohmann::json> mcpSceneGetObjectInfo( const nlohmann::json& args )
 {
-    nlohmann::json out;
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
-        const uint64_t id = args.at( "id" ).get<uint64_t>();
-        auto objEx = resolveId( id );
-        if ( !objEx )
-            return unexpected( objEx.error() );
-        const auto& obj = *objEx;
+        MR_TRY_ASSIGN( obj, resolveId( args.at( "id" ).get<uint64_t>() ) );
 
-        out = objectRow( *obj, obj->parent() );
+        nlohmann::json out = objectRow( *obj, obj->parent() );
 
         nlohmann::json childIds = nlohmann::json::array();
         for ( const auto& child : obj->children() )
@@ -246,20 +233,15 @@ static Expected<nlohmann::json> mcpSceneGetObjectInfo( const nlohmann::json& arg
         out["stats"] = statsToJson( *obj );
 
         out["visualization"] = visualizationToJson( *obj );
-        return {};
+        return out;
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return out;
 }
 
 static Expected<nlohmann::json> mcpSceneSetObjectState( const nlohmann::json& args )
 {
     auto done = runOnMainThread( [&]() -> Expected<void>
     {
-        auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
-        if ( !objEx )
-            return unexpected( objEx.error() );
-        auto obj = *objEx;
+        MR_TRY_ASSIGN( obj, resolveId( args.at( "id" ).get<uint64_t>() ) );
 
         SCOPED_HISTORY( _t( "MCP setObjectState" ) );
         if ( args.contains( "name" ) )
@@ -368,10 +350,7 @@ static Expected<nlohmann::json> mcpSceneRemoveObject( const nlohmann::json& args
 {
     auto done = runOnMainThread( [&]() -> Expected<void>
     {
-        auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
-        if ( !objEx )
-            return unexpected( objEx.error() );
-        auto obj = *objEx;
+        MR_TRY_ASSIGN( obj, resolveId( args.at( "id" ).get<uint64_t>() ) );
 
         AppendHistory<ChangeSceneAction>( _t( "MCP removeObject" ), obj, ChangeSceneAction::Type::RemoveObject );
         obj->detachFromParent();
@@ -402,31 +381,21 @@ static std::string mimeForExt( std::string_view ext )
 static Expected<nlohmann::json> mcpSceneSaveObject( const nlohmann::json& args )
 {
     const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
-        auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
-        if ( !objEx )
-            return unexpected( objEx.error() );
-        auto saved = ObjectSave::toAnySupportedFormat( **objEx, path );
-        if ( !saved )
-            return unexpected( saved.error() );
-        return {};
+        MR_TRY_ASSIGN( obj, resolveId( args.at( "id" ).get<uint64_t>() ) );
+        MR_RETURN_IF_UNEXPECTED( ObjectSave::toAnySupportedFormat( *obj, path ) )
+        return nlohmann::json::object( { { "path", utf8string( path ) } } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return nlohmann::json::object( { { "path", utf8string( path ) } } );
 }
 
 static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
 {
     if ( args.contains( "filePath" ) ) // this tool accepted it before
         return unexpected( "`scene_getObject` does not write files, pass `filePath` to `scene_saveObject`." );
-    nlohmann::json out = nlohmann::json::object();
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
-        auto objEx = resolveId( args.at( "id" ).get<uint64_t>() );
-        if ( !objEx )
-            return unexpected( objEx.error() );
-        auto obj = *objEx;
+        MR_TRY_ASSIGN( obj, resolveId( args.at( "id" ).get<uint64_t>() ) );
 
         std::string ext = args.at( "extension" ).get<std::string>();
         if ( !ext.empty() && ext.front() != '.' )
@@ -437,9 +406,7 @@ static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
             return unexpected( "Cannot create temporary folder" );
         // not the object's name, which may be a path or no valid file name
         const std::filesystem::path path = tmp / pathFromUtf8( "object" + replaceProhibitedChars( ext ) );
-        auto saved = ObjectSave::toAnySupportedFormat( *obj, path );
-        if ( !saved )
-            return unexpected( saved.error() );
+        MR_RETURN_IF_UNEXPECTED( ObjectSave::toAnySupportedFormat( *obj, path ) )
         std::ifstream in( path, std::ios::binary );
         const auto bytes = readCharBuffer( in );
         if ( !bytes )
@@ -452,7 +419,7 @@ static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
         const std::string normExt = ext.front() == '.' ? ext.substr( 1 ) : ext;
         const std::string urn = fmt::format( "urn:meshinspector:object:{}:{}",
             args.at( "id" ).get<uint64_t>(), normExt );
-        out = nlohmann::json{
+        return nlohmann::json{
             { "content", nlohmann::json::array( {
                 {
                     { "type", "resource" },
@@ -464,25 +431,19 @@ static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
                 },
             } ) },
         };
-        return {};
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return out;
 }
 
 static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
 {
-    std::vector<uint64_t> addedIds;
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    auto addedIds = runOnMainThread( [&]() -> Expected<std::vector<uint64_t>>
     {
         std::shared_ptr<Object> parentHolder;
         Object* parent = &SceneRoot::get();
         if ( args.contains( "parentId" ) && args["parentId"].get<uint64_t>() != 0 )
         {
-            auto pEx = resolveId( args["parentId"].get<uint64_t>() );
-            if ( !pEx )
-                return unexpected( pEx.error() );
-            parentHolder = *pEx;
+            MR_TRY_ASSIGN( found, resolveId( args["parentId"].get<uint64_t>() ) );
+            parentHolder = std::move( found );
             parent = parentHolder.get();
         }
 
@@ -516,24 +477,23 @@ static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
             return unexpected( "scene_addObject requires either `filePath` or `bytes`+`extension`+`name`." );
         }
 
-        auto loaded = loadObjectFromFile( path );
-        if ( !loaded )
-            return unexpected( loaded.error() );
+        MR_TRY_ASSIGN( loaded, loadObjectFromFile( path ) );
 
         SCOPED_HISTORY( _t( "MCP addObject" ) );
-        for ( auto& obj : loaded->objs )
+        std::vector<uint64_t> ids;
+        for ( auto& obj : loaded.objs )
         {
             if ( overrideName )
                 obj->setName( *overrideName );
             AppendHistory<ChangeSceneAction>( "add", obj, ChangeSceneAction::Type::AddObject );
             parent->addChild( obj );
-            addedIds.push_back( idOf( obj.get() ) );
+            ids.push_back( idOf( obj.get() ) );
         }
-        return {};
+        return ids;
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
+    MR_RETURN_IF_UNEXPECTED( addedIds )
     (void)waitFramesAfterInput();
-    return nlohmann::json::object( { { "ids", addedIds } } );
+    return nlohmann::json::object( { { "ids", std::move( *addedIds ) } } );
 }
 
 static constexpr std::string_view kSceneIdSemantics =

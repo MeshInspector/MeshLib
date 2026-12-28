@@ -72,33 +72,31 @@ static nlohmann::json mcpToolInfoJson( const std::string& id, const MenuItemInfo
 
 static Expected<nlohmann::json> mcpToolsListAll( const nlohmann::json& )
 {
-    std::vector<std::string> ids;
-    auto done = runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
+        std::vector<std::string> ids;
         const auto& items = RibbonSchemaHolder::schema().items;
         ids.reserve( items.size() );
         for ( const auto& [id, info] : items )
             ids.push_back( id );
+        std::sort( ids.begin(), ids.end() );
+        return nlohmann::json::object( { { "result", std::move( ids ) } } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    std::sort( ids.begin(), ids.end() );
-    return nlohmann::json::object( { { "result", std::move( ids ) } } );
 }
 
 static Expected<nlohmann::json> mcpToolsListActive( const nlohmann::json& )
 {
-    std::vector<std::string> ids;
-    auto done = runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
+        std::vector<std::string> ids;
         for ( const auto& [id, info] : RibbonSchemaHolder::schema().items )
         {
             if ( info.item && info.item->isActive() )
                 ids.push_back( id );
         }
+        std::sort( ids.begin(), ids.end() );
+        return nlohmann::json::object( { { "result", std::move( ids ) } } );
     } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    std::sort( ids.begin(), ids.end() );
-    return nlohmann::json::object( { { "result", std::move( ids ) } } );
 }
 
 static Expected<nlohmann::json> mcpToolsGetInfo( const nlohmann::json& args )

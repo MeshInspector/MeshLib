@@ -45,15 +45,14 @@ MRVIEWER_API std::string busyError( std::string_view what );
 // `CommandLoop::runCommandFromGUIThread`, but returns `busyError` if the main thread does not start `func` in time
 [[nodiscard]] MRVIEWER_API Expected<void> runOnMainThread( const std::function<void()>& func );
 
-// Same for a function that can fail: returns its error too
+// Same for a function returning `Expected<T>`: returns its result
 template <typename F>
-    requires std::is_same_v<std::invoke_result_t<F&>, Expected<void>>
-[[nodiscard]] Expected<void> runOnMainThread( F&& func )
+    requires ( !std::is_void_v<std::invoke_result_t<F&>> )
+[[nodiscard]] std::invoke_result_t<F&> runOnMainThread( F&& func )
 {
-    Expected<void> res;
-    if ( auto done = runOnMainThread( std::function<void()>( [&] { res = func(); } ) ); !done )
-        return done;
-    return res;
+    std::invoke_result_t<F&> out;
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { out = func(); } ) )
+    return out;
 }
 
 // `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;

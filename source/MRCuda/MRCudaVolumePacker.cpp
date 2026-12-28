@@ -56,9 +56,9 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
 
 bool isPinningFaster( const Vector3i& partDims, size_t numParts )
 {
-    // measured: pinning takes as much time as it saves on two parts, and small parts are copied fast anyway
+    // measured: pinning takes as much time as it saves on four parts, and small parts are copied fast anyway
     constexpr size_t cMinPartSize = 1 << 27; // 32 MB of bits
-    return numParts > 2 && size_t( partDims.x ) * partDims.y * partDims.z >= cMinPartSize;
+    return numParts > 4 && size_t( partDims.x ) * partDims.y * partDims.z >= cMinPartSize;
 }
 
 void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin )

@@ -14,18 +14,19 @@ template <typename BufferType, typename InputIt, typename GPUFunc, typename CPUF
 Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFunc gpuFunc, CPUFunc cpuFunc, [[maybe_unused]] const Vector3i& maxPartDims )
 {
     std::array<BufferType, 2> buffers { init, init };
+    constexpr bool cAllocate = std::is_same_v<BufferType, IsoVolumePart>;
     bool pinned = false;
-    if constexpr ( std::is_same_v<BufferType, IsoVolumePart> )
+    if constexpr ( cAllocate )
     {
-        const auto numParts = int( std::distance( begin, end ) );
-        pinned = isPinningFaster( maxPartDims, numParts );
-        tbb::parallel_for( 0, std::min( numParts, 2 ), [&] ( int i ) { allocate( buffers[i], maxPartDims, pinned ); } );
+        pinned = isPinningFaster( maxPartDims, std::distance( begin, end ) );
+        allocate( buffers[0], maxPartDims, pinned );
     }
     MR_FINALLY
     {
-        if constexpr ( std::is_same_v<BufferType, IsoVolumePart> )
+        if constexpr ( cAllocate )
             if ( pinned )
-                tbb::parallel_for( 0, 2, [&] ( int i ) { unpin( buffers[i] ); } );
+                for ( auto& buffer : buffers )
+                    unpin( buffer );
     };
 
     std::array<InputIt, 2> it;
@@ -53,6 +54,12 @@ Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFun
                 gpuTask.wait();
                 return cpuRes;
             }
+        }
+        else if constexpr ( cAllocate )
+        {
+            // CPU has nothing else to do during the first part
+            if ( std::next( begin ) != end )
+                allocate( buffers[CPU], maxPartDims, pinned );
         }
 
         gpuTask.wait();

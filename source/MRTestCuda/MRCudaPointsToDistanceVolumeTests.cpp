@@ -111,9 +111,9 @@ TEST( MRCuda, PointsToDistanceVolume )
 TEST( MRCuda, PointsToDistanceVolumePinned )
 {
     PointCloud cloud;
-    cloud.addPoint( Vector3f( 512, 512, 200 ), Vector3f::plusZ() );
+    cloud.addPoint( Vector3f( 512, 512, 300 ), Vector3f::plusZ() );
     PointsToDistanceVolumeParams params;
-    params.dimensions = Vector3i( 1024, 1024, 400 );
+    params.dimensions = Vector3i( 1024, 1024, 600 );
     params.sigma = 50;
     params.minWeight = 0.1f;
 
@@ -133,7 +133,7 @@ TEST( MRCuda, PointsToDistanceVolumePinned )
         return res;
     };
     const auto pinned = getBits( 128 ), notPinned = getBits( 127 ); // 32 MB of bits in a part and less
-    EXPECT_EQ( pinned[0].size(), 400 * 1024 * 1024 / 64 );
+    EXPECT_EQ( pinned[0].size(), 600 * 1024 * 1024 / 64 );
     EXPECT_TRUE( pinned == notPinned );
 }
 #endif

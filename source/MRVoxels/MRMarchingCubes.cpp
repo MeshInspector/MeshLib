@@ -1024,6 +1024,12 @@ Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastL
     if ( !keepGoing )
         return unexpectedOperationCanceled();
 
+    // the remaining cubes need only the points of the last layer and above
+    ParallelFor( firstLayer / layersPerBlock_, lastLayer / layersPerBlock_, [&] ( int blockIndex )
+    {
+        sepStorage_.getBlock( blockIndex ).smap = {};
+    } );
+
     return {};
 }
 

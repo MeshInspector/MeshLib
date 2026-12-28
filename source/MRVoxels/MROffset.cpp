@@ -60,7 +60,8 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     volParams.dist.signMode = params.signDetectionMode;
     volParams.onlyIsoSurface = true;
 
-    const auto volume = meshToDistanceFunctionVolumeWithProgress( mp, volParams, subprogress( cb, 0.0f, 0.2f ) );
+    std::function<bool( const Vector3i& )> sameInBlock;
+    const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, 0.2f ), sameInBlock );
     if ( !volume )
         return unexpected( volume.error() );
     const auto scale = 1 / voxelSize;
@@ -69,6 +70,7 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
         .minCoord = minCoord,
         .scale = scale,
         .background = scale * std::sqrt( volParams.dist.maxDistSq() ), // exactly equal to the values far outside
+        .sameInBlock = sameInBlock,
         .cb = subprogress( cb, 0.2f, 1.0f )
     } );
     if ( !grid )
@@ -107,7 +109,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    if ( params.signDetectionMode != SignDetectionMode::OpenVDB && !signPostprocess )
+    if ( ( useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
     {
         auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
         if ( !maybeGrid )
@@ -117,7 +119,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     }
     else if ( !signPostprocess )
     {
-        // Compute signed distance grid
+        // Compute signed distance grid, also for the modes not supported here
         grid = meshToLevelSet( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
             subprogress( params.callBack, 0.0f, 0.5f ) );
     }

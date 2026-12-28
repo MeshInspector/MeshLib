@@ -493,11 +493,11 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     // different constants meet at x = 16 exactly between two blocks, and one block has different values
     volume.data = [] ( const Vector3i& p ) { return p == Vector3i( 3, 12, 5 ) ? 0.5f : p.x < 16 ? -1.0f : 1.0f; };
     const Vector3i minCoord( -8, 16, 0 );
-    const FunctionVolumeToSparseGridParams params{ .minCoord = minCoord, .scale = 2, .background = 2 };
+    FunctionVolumeToSparseGridParams params{ .minCoord = minCoord, .scale = 2, .background = 2 };
     const auto grid = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( grid );
     const auto accessor = grid->getConstAccessor();
-    int numWrong = 0, numInactiveNearChange = 0, numInactiveNearOutside = 0;
+    int numWrong = 0, numWrongActive = 0;
     for ( int z = -1; z <= volume.dims.z; ++z )
         for ( int y = -1; y <= volume.dims.y; ++y )
             for ( int x = -1; x <= volume.dims.x; ++x )
@@ -506,21 +506,58 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
                 const bool in = x >= 0 && y >= 0 && z >= 0 && x < volume.dims.x && y < volume.dims.y && z < volume.dims.z;
                 const openvdb::Coord coord( x + minCoord.x, y + minCoord.y, z + minCoord.z );
                 numWrong += accessor.getValue( coord ) != ( in ? 2 * volume.data( pos ) : 2.0f );
-                numInactiveNearChange += in && ( x == 15 || x == 16 ) && !accessor.isValueOn( coord );
                 // the values with x < 16 differ from the background
-                const bool onBoundary = x == 0 || y == 0 || z == 0 || y + 1 == volume.dims.y || z + 1 == volume.dims.z;
-                numInactiveNearOutside += in && x < 16 && onBoundary && !accessor.isValueOn( coord );
+                numWrongActive += accessor.isValueOn( coord ) != ( in && x < 16 );
             }
     EXPECT_EQ( numWrong, 0 );
-    EXPECT_EQ( numInactiveNearChange, 0 );
-    EXPECT_EQ( numInactiveNearOutside, 0 );
-    EXPECT_FALSE( accessor.isValueOn( openvdb::Coord( minCoord.x + 28, minCoord.y, minCoord.z ) ) );
+    EXPECT_EQ( numWrongActive, 0 );
+    EXPECT_EQ( grid->tree().leafCount(), 1 );
+
+    // the iso-surface passes between two blocks and between a block and the outside
+    const auto mesh = gridToMesh( grid, { .voxelSize = volume.voxelSize } );
+    ASSERT_TRUE( mesh.has_value() );
+    EXPECT_TRUE( mesh->topology.isClosed() );
+    EXPECT_NEAR( std::abs( mesh->volume() ), 16 * 16 * 24, 100 ); // the corners and the edges are cut
+
+    // one voxel is computed in each block with the same value, and all voxels in the other blocks inside the volume
+    std::atomic<int> numCalls{ 0 };
+    volume.data = [&numCalls, data = volume.data] ( const Vector3i& p ) { ++numCalls; return data( p ); };
+    params.sameInBlock = [] ( const Vector3i& p ) { return p != Vector3i( 0, 8, 0 ); };
+    const auto grid2 = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid2 );
+    EXPECT_EQ( numCalls, 17 + 512 + 6 * ( 6 * 8 * 8 ) ); // 17 blocks, 1 block, and 6 blocks not completely inside
+    EXPECT_TRUE( grid2->tree().hasSameTopology( grid->tree() ) );
+    volume.data = [] ( const Vector3i& ) { return 1.0f; };
+    params.sameInBlock = {};
 
     volume.dims = Vector3i( 30, 0, 24 );
     const auto emptyGrid = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( emptyGrid );
     EXPECT_TRUE( emptyGrid->empty() );
 }
+
+#ifdef NDEBUG // there is an assert against these modes
+TEST( MRMesh, SmoothOffsetNotSupportedModes )
+{
+    // two overlapping spheres
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto other = mesh;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.1f } ) );
+    mesh.addMesh( other );
+    OffsetParameters params;
+    params.voxelSize = 0.1f;
+    params.signDetectionMode = SignDetectionMode::OpenVDB;
+    const auto expected = offsetMesh( mesh, 0.2f, params );
+    ASSERT_TRUE( expected.has_value() );
+    for ( auto mode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings } )
+    {
+        params.signDetectionMode = mode;
+        const auto res = offsetMesh( mesh, 0.2f, params );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_TRUE( *res == *expected );
+    }
+}
+#endif
 
 TEST( MRMesh, SmoothOffsetEmptyMesh )
 {

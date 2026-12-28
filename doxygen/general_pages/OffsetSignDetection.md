@@ -18,7 +18,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 
  - The default mode is `OpenVDB`. It is suitable for closed meshes only.
  - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), or to offset a mesh with large holes in any direction, [heal it first](\ref OffsetSignDetection_Shrink).
- - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes.
+ - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes in Standard and Sharpening offsets.
 
 The same choice in C++:
 ```cpp
@@ -86,7 +86,7 @@ A voxel is inside if a ray from it crosses the surface an odd number of times.
 
 ### HoleWindingRule {#OffsetSignDetection_HoleWindingRule}
 The sign is found from the generalized winding number, which takes into account all triangles of the mesh. It changes smoothly near holes, and is not confused by self-intersections.
- - It is the most robust mode and the slowest one on CPU.
+ - It is the most robust mode, but on CPU it is slower than `Unsigned`, `ProjectionNormal` and `OddCrossings`.
  - The orientation must be correct in most of the mesh: with the default `windingNumberThreshold`, an inside-out part is considered outside. A positive offset then makes a shell around that part, and a zero or negative one removes it. If the whole mesh is inside-out, then with the default threshold the result of a zero or negative offset is empty.
  - The surface that closes a hole is not moved by the offset, because there are no triangles in the hole to measure the distance to. If the holes are large, [heal the mesh first](\ref OffsetSignDetection_Shrink).
  - Mesh regions are not supported: pass a whole mesh, not a part of it.
@@ -126,12 +126,12 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 | Mode | Standard | Smooth |
 |---|---|---|
-| `Unsigned` | 0.24 s | 0.81 s |
-| `OpenVDB` | 0.82 s | 0.86 s |
-| `ProjectionNormal` | 0.24 s | not supported |
-| `OddCrossings` | 0.19 s | not supported |
-| `HoleWindingRule` | 0.95 s | 1.60 s |
-| `HoleWindingRule` with CUDA | 0.15 s | 1.06 s |
+| `Unsigned` | 0.21 s | 0.19 s |
+| `OpenVDB` | 0.81 s | 0.76 s |
+| `ProjectionNormal` | 0.21 s | not supported |
+| `OddCrossings` | 0.15 s | not supported |
+| `HoleWindingRule` | 0.33 s | 0.27 s |
+| `HoleWindingRule` with CUDA | 0.16 s | 1.02 s |
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important.
 
@@ -139,7 +139,7 @@ If the triangles are much larger than a voxel, subdividing the mesh first can sp
 
 ### CUDA {#OffsetSignDetection_Cuda}
 
-Only `HoleWindingRule` is accelerated. Assign an object from the `MRCuda` library to `fwn`:
+Only `HoleWindingRule` is accelerated, and only in Standard and Sharpening offsets: Smooth offset is faster on CPU, without `fwn`. Assign an object from the `MRCuda` library to `fwn`:
 ```cpp
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>

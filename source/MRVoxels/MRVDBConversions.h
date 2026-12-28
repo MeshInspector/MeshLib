@@ -133,12 +133,17 @@ struct FunctionVolumeToSparseGridParams
     /// the value outside of the volume (not multiplied by scale)
     float background = 0;
 
+    /// optional function returning true if all voxels in the block of 8x8x8 voxels with given minimal corner (divisible by 8)
+    /// certainly have the same value, then only one of them is computed;
+    /// it is called only for the blocks completely inside the volume, see \ref meshToDistanceFunctionVolumeWithBlocks
+    std::function<bool( const Vector3i& )> sameInBlock;
+
     /// to receive progress and request cancellation
     ProgressCallback cb;
 };
 
-/// computes all values of the volume in parallel, and makes a grid from them, where only the voxels near changing values are active
-/// (in the blocks of 8x8x8 voxels with different values, or adjacent to a block with another value or to the outside with another value)
+/// computes the values of the volume in parallel, and makes a grid from them, where every block of 8x8x8 voxels with the same value
+/// is stored as one tile, which is not active if that value is equal to the background
 /// \return empty pointer if the operation was canceled by params.cb
 MRVOXELS_API FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const FunctionVolumeToSparseGridParams& params );
 

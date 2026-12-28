@@ -4,6 +4,8 @@
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRPch/MRBindingMacros.h"
+#include <functional>
 #include <memory>
 
 namespace MR
@@ -37,6 +39,12 @@ MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, co
 /// same as \ref meshToDistanceFunctionVolume, but the preparation before return reports its progress in \p prepareCb (not called if there is nothing to report) and can be canceled by it
 MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
     const ProgressCallback& prepareCb );
+
+/// same as \ref meshToDistanceFunctionVolumeWithProgress, but also outputs the function that quickly tells about the parts of the volume with constant values
+/// \param outSameInBlock receives the function returning true if all voxels in the block of 8x8x8 voxels with given minimal corner (divisible by 8)
+/// certainly have the same value; the block must be completely inside the volume; the function is empty if nothing is known
+MR_BIND_IGNORE MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb, std::function<bool( const Vector3i& )>& outSameInBlock );
 
 struct CloseToMeshVolumeParams
 {

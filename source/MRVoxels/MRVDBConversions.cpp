@@ -376,70 +376,51 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Functi
     if ( volume.dims.x <= 0 || volume.dims.y <= 0 || volume.dims.z <= 0 )
         return MakeFloatGrid( std::move( grid ) );
     const VolumeIndexer leafIndexer( ( volume.dims + Vector3i::diagonal( cLeafSize - 1 ) ) / cLeafSize );
-    struct Block
+    struct Blocks
     {
-        std::unique_ptr<Leaf> leaf; // null if all values are the same
-        bool same = true;
-        float value = 0;
+        std::vector<std::unique_ptr<Leaf>> leaves;
+        std::vector<std::pair<openvdb::Coord, float>> tiles; // the blocks with the same value in all voxels
     };
-    Vector<Block, VoxelId> blocks( leafIndexer.size() );
-    if ( !ParallelFor( blocks, [&] ( VoxelId i )
+    tbb::enumerable_thread_specific<Blocks> blocksPerThread;
+    if ( !ParallelFor( 0_vox, leafIndexer.endId(), blocksPerThread, [&] ( VoxelId i, Blocks& blocks )
     {
         const auto begin = cLeafSize * leafIndexer.toPos( i );
+        const auto end = begin + Vector3i::diagonal( cLeafSize );
+        const bool allIn = end.x <= volume.dims.x && end.y <= volume.dims.y && end.z <= volume.dims.z;
+        const openvdb::Coord org( begin.x + minCoord.x, begin.y + minCoord.y, begin.z + minCoord.z );
+        const auto addTile = [&] ( float value )
+        {
+            if ( value != background )
+                blocks.tiles.emplace_back( org, value );
+        };
+        if ( allIn && params.sameInBlock && params.sameInBlock( begin ) )
+            return addTile( params.scale * volume.data( begin ) );
+
         std::array<float, Leaf::SIZE> values;
         bool same = true;
         for ( openvdb::Index n = 0; n < Leaf::SIZE; ++n )
         {
             const auto local = Leaf::offsetToLocalCoord( n );
             const Vector3i pos = begin + Vector3i( local.x(), local.y(), local.z() );
-            const bool in = pos.x < volume.dims.x && pos.y < volume.dims.y && pos.z < volume.dims.z;
+            const bool in = allIn || ( pos.x < volume.dims.x && pos.y < volume.dims.y && pos.z < volume.dims.z );
             values[n] = in ? params.scale * volume.data( pos ) : background;
             same = same && values[n] == values[0];
         }
-        blocks[i].value = values[0];
-        blocks[i].same = same;
         if ( same )
-            return;
-        const auto org = begin + minCoord;
-        auto leaf = std::make_unique<Leaf>( openvdb::Coord( org.x, org.y, org.z ), background, true );
+            return addTile( values[0] );
+        auto leaf = std::make_unique<Leaf>( org, background, true );
         std::copy( values.begin(), values.end(), leaf->buffer().data() );
-        blocks[i].leaf = std::move( leaf );
+        blocks.leaves.push_back( std::move( leaf ) );
     }, params.cb ) )
         return {};
 
-    // if two adjacent blocks (or a block and the outside) have different constant values, then the iso-surface can pass between them, and it is found only near active voxels
-    const auto needLeaf = [&] ( VoxelId i )
+    for ( auto& blocks : blocksPerThread )
     {
-        const auto pos = leafIndexer.toPos( i );
-        for ( int axis = 0; axis < 3; ++axis )
-            for ( int delta : { -1, 1 } )
-            {
-                auto nei = pos;
-                nei[axis] += delta;
-                if ( !leafIndexer.isInDims( nei ) )
-                {
-                    if ( blocks[i].value != background )
-                        return true;
-                    continue;
-                }
-                const auto& n = blocks[leafIndexer.toVoxelId( nei )];
-                if ( n.same && n.value != blocks[i].value )
-                    return true;
-            }
-        return false;
-    };
-
-    for ( auto i = blocks.beginId(); i < blocks.endId(); ++i )
-    {
-        auto& b = blocks[i];
-        const auto org = cLeafSize * leafIndexer.toPos( i ) + minCoord;
-        const openvdb::Coord coord( org.x, org.y, org.z );
-        if ( b.leaf )
-            grid->tree().addLeaf( b.leaf.release() ); // only the grid owns the leaf now
-        else if ( needLeaf( i ) )
-            grid->tree().addLeaf( new Leaf( coord, b.value, true ) );
-        else if ( b.value != background )
-            grid->tree().addTile( 1, coord, b.value, false );
+        for ( auto& leaf : blocks.leaves )
+            grid->tree().addLeaf( leaf.release() ); // only the grid owns the leaf now
+        // the tiles must be active, because OpenVDB finds the iso-surface between two tiles only if at least one of them is active
+        for ( const auto& [org, value] : blocks.tiles )
+            grid->tree().addTile( 1, org, value, true );
     }
     return MakeFloatGrid( std::move( grid ) );
 }

@@ -273,6 +273,14 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
 
 Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
 {
+    std::function<bool( const Vector3i& )> sameInBlock;
+    return meshToDistanceFunctionVolumeWithBlocks( mp, params, prepareCb, sameInBlock );
+}
+
+Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb, std::function<bool( const Vector3i& )>& outSameInBlock )
+{
+    outSameInBlock = {};
     MR_TIMER;
     assert( params.dist.signMode != SignDetectionMode::OpenVDB );
 
@@ -315,6 +323,17 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
         if ( !states )
             return unexpectedOperationCanceled();
         blocks = std::make_shared<BlockStates>( std::move( *states ) );
+        outSameInBlock = [blocks] ( const Vector3i& minPos )
+        {
+            const auto state = blocks->get( minPos );
+            if ( state != BlockState::TooClose && state != BlockState::FarOutside && state != BlockState::FarInside )
+                return false;
+            static_assert( 2 * cBlockSize == 8 );
+            for ( int i = 1; i < 8; ++i )
+                if ( blocks->get( minPos + cBlockSize * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ) ) != state )
+                    return false;
+            return true;
+        };
     }
 
     // to compute only the distances of the voxels with known signs

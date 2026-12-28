@@ -28,6 +28,8 @@
 #include <climits>
 #include <cmath>
 #include <sstream>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace MR
@@ -367,31 +369,50 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
     shifted.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.1f } ) );
     overlapping.addMesh( shifted );
 
-    constexpr float cVoxelSize = 0.05f;
+    struct Mode
+    {
+        const char* name;
+        Vector3f voxelSize;
+        float beta;
+    };
+    const Mode modes[] =
+    {
+        { "cubic voxels", Vector3f::diagonal( 0.08f ), 2.0f },
+        { "non-cubic voxels", Vector3f( 0.08f, 0.1f, 0.09f ), 2.0f },
+        { "small beta", Vector3f::diagonal( 0.08f ), 1.0f },
+    };
+    const std::pair<const char*, const Mesh*> meshes[] = { { "closed", &closed }, { "open", &open }, { "overlapping", &overlapping } };
+
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -1.7f, -1.7f, -1.7f );
-    params.vol.voxelSize = Vector3f::diagonal( cVoxelSize );
-    params.vol.dimensions = Vector3i( 78, 74, 71 );
+    params.vol.dimensions = Vector3i( 49, 47, 43 );
     params.dist.signMode = SignDetectionMode::HoleWindingRule;
     params.dist.nullOutsideMinMax = false;
     const VolumeIndexer indexer( params.vol.dimensions );
-    for ( const Mesh* mesh : { &closed, &open, &overlapping } )
+    for ( const auto& mode : modes )
+    for ( const auto& [meshName, mesh] : meshes )
     for ( float iso : { -0.4f, -0.12f, -0.03f, 0.0f, 0.03f, 0.12f, 0.4f } )
     {
-        params.dist.minDist = iso - 1.001f * cVoxelSize;
-        params.dist.maxDist = iso + 1.001f * cVoxelSize;
+        SCOPED_TRACE( std::string( mode.name ) + ", " + meshName + " mesh, iso " + std::to_string( iso ) );
+        const float maxVoxelSide = std::max( { mode.voxelSize.x, mode.voxelSize.y, mode.voxelSize.z } );
+        params.vol.voxelSize = mode.voxelSize;
+        params.dist.windingNumberBeta = mode.beta;
+        params.dist.minDist = iso - 1.001f * maxVoxelSide;
+        params.dist.maxDist = iso + 1.001f * maxVoxelSide;
         params.onlyIsoSurface = false;
         const auto expected = meshToDistanceVolume( *mesh, params );
         params.onlyIsoSurface = true;
         const auto vol = meshToDistanceVolume( *mesh, params );
         ASSERT_TRUE( expected.has_value() && vol.has_value() );
+        const auto func = meshToDistanceFunctionVolume( *mesh, params ); // used by mcOffsetMesh if memoryEfficient
 
-        int numWrongSide = 0, numWrongValue = 0, numCrossings = 0, numSkipped = 0;
+        int numWrongSide = 0, numWrongValue = 0, numCrossings = 0, numSkipped = 0, numWrongFunc = 0;
         for ( auto i = 0_vox; i < indexer.endId(); ++i )
         {
             numWrongSide += ( expected->data[i] < iso ) != ( vol->data[i] < iso );
             numSkipped += expected->data[i] != vol->data[i];
             const auto pos = indexer.toPos( i );
+            numWrongFunc += func.data( pos ) != vol->data[i];
             for ( int axis = 0; axis < 3; ++axis )
             {
                 auto nextPos = pos;
@@ -407,8 +428,9 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
         }
         EXPECT_EQ( numWrongSide, 0 );
         EXPECT_EQ( numWrongValue, 0 );
+        EXPECT_EQ( numWrongFunc, 0 );
         EXPECT_GT( numCrossings, 0 );
-        EXPECT_EQ( numSkipped > 0, std::abs( iso ) > cVoxelSize );
+        EXPECT_EQ( numSkipped > 0, std::abs( iso ) > maxVoxelSide );
     }
 }
 

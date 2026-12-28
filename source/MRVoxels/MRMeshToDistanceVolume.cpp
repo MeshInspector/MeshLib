@@ -302,6 +302,8 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
     // in HoleWindingRule mode, the blocks save time even if no voxel can be skipped, because the winding number is not computed in each voxel
     std::shared_ptr<const BlockStates> blocks;
     const bool onlyIsoSurface = params.onlyIsoSurface && distOp.signMode == SignDetectionMode::HoleWindingRule && !distOp.nullOutsideMinMax;
+    // otherwise no iso-value is far enough from both limits
+    assert( !onlyIsoSurface || params.dist.maxDist - params.dist.minDist >= 2 * std::max( { params.vol.voxelSize.x, params.vol.voxelSize.y, params.vol.voxelSize.z } ) );
     if ( limitedRange || distOp.signMode == SignDetectionMode::HoleWindingRule )
     {
         auto volParams = params.vol;

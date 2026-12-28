@@ -56,12 +56,12 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
 
 bool isPinningFaster( const Vector3i& partDims, size_t numParts )
 {
-    // measured: pinning takes as much time as it saves on four parts, and small parts are copied fast anyway
-    constexpr size_t cMinPartSize = 1 << 27; // 32 MB of bits
+    // a rough limit measured on one PC: pinning takes as much time as it saves on about four parts, and small parts are copied fast anyway
+    constexpr size_t cMinPartSize = 1 << 27; // in voxels, 16 MB in each of two bit sets
     return numParts > 4 && size_t( partDims.x ) * partDims.y * partDims.z >= cMinPartSize;
 }
 
-void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin )
+void allocateBits( IsoVolumePart& part, const Vector3i& partDims, bool pin )
 {
     for ( auto* bits : { &part.invalids, &part.lowerIso } )
     {
@@ -71,7 +71,7 @@ void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin )
     }
 }
 
-void unpin( IsoVolumePart& part )
+void unpinBits( IsoVolumePart& part )
 {
     for ( auto* bits : { &part.invalids, &part.lowerIso } )
         if ( cudaHostUnregister( bits->data() ) != cudaSuccess )

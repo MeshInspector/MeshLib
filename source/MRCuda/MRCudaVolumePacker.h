@@ -29,8 +29,8 @@ private:
 [[nodiscard]] MRCUDA_API bool isPinningFaster( const Vector3i& partDims, size_t numParts );
 
 /// allocates the memory for the bits of a part and optionally pins it; then it must be unpinned before it is reallocated or freed
-MRCUDA_API void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin );
-MRCUDA_API void unpin( IsoVolumePart& part );
+MRCUDA_API void allocateBits( IsoVolumePart& part, const Vector3i& partDims, bool pin );
+MRCUDA_API void unpinBits( IsoVolumePart& part );
 
 } // namespace MR::Cuda
 

@@ -19,14 +19,14 @@ Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFun
     if constexpr ( cAllocate )
     {
         pinned = isPinningFaster( maxPartDims, std::distance( begin, end ) );
-        allocate( buffers[0], maxPartDims, pinned );
+        allocateBits( buffers[0], maxPartDims, pinned );
     }
     MR_FINALLY
     {
         if constexpr ( cAllocate )
             if ( pinned )
                 for ( auto& buffer : buffers )
-                    unpin( buffer );
+                    unpinBits( buffer );
     };
 
     std::array<InputIt, 2> it;
@@ -59,7 +59,7 @@ Expected<void> cudaPipeline( BufferType init, InputIt begin, InputIt end, GPUFun
         {
             // CPU has nothing else to do during the first part
             if ( std::next( begin ) != end )
-                allocate( buffers[CPU], maxPartDims, pinned );
+                allocateBits( buffers[CPU], maxPartDims, pinned );
         }
 
         gpuTask.wait();

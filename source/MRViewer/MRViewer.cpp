@@ -185,7 +185,8 @@ void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modif
 }
 
 // ImGui queries all monitors in every frame, so an unavailable display produces the same errors each frame;
-// each distinct error is logged at most once per minute, with the number of repetitions skipped before it
+// each distinct error is logged at most once per minute, with the number of repetitions skipped before it;
+// repetitions after the last logged one are never reported if the error does not come back
 static void glfw_error_callback( int /*error*/, const char* description )
 {
     using Clock = std::chrono::steady_clock;
@@ -196,8 +197,9 @@ static void glfw_error_callback( int /*error*/, const char* description )
     };
     constexpr auto cMinInterval = std::chrono::minutes( 1 );
 
-    static std::mutex mutex; // GLFW calls this function in the thread where the error occurred
-    static std::unordered_map<std::string, Record> records;
+    // never destroyed, because GLFW can report errors even from static destructors at exit
+    static auto& mutex = *new std::mutex; // GLFW calls this function in the thread where the error occurred
+    static auto& records = *new std::unordered_map<std::string, Record>;
 
     const auto now = Clock::now();
     size_t numSkipped = 0;

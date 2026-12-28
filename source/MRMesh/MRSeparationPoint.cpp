@@ -66,7 +66,7 @@ Triangulation SeparationPointStorage::getTriangulation( Vector<VoxelId, FaceId>*
 void SeparationPointStorage::getPoints( VertCoords & points ) const
 {
     MR_TIMER;
-    points.resize( blocks_.back().nextVid() );
+    points.resize( blocks_.empty() ? 0 : blocks_.back().nextVid() );
     ParallelFor( size_t( 0 ), blocks_.size(), [&] ( size_t bi )
     {
         VertId v = blocks_[bi].shift;

@@ -900,8 +900,17 @@ TEST( MRMesh, OffsetOpenVDB )
         EXPECT_EQ( MeshComponents::getNumComponents( *res ), 1 ); // the cavity is filled
         EXPECT_NEAR( res->volume(), volumeOf( 1 + offset ), 0.01f * volumeOf( 1 + offset ) );
 
+        progress = 0;
+        const auto smooth = offsetMesh( *mesh, offset, params );
+        ASSERT_TRUE( smooth.has_value() );
+        EXPECT_TRUE( monotonic );
+        EXPECT_TRUE( smooth->topology.isClosed() );
+        EXPECT_EQ( MeshComponents::getNumComponents( *smooth ), 1 );
+        EXPECT_NEAR( smooth->volume(), volumeOf( 1 + offset ), 0.01f * volumeOf( 1 + offset ) );
+
         params.callBack = [] ( float v ) { return v < 0.1f; };
         EXPECT_FALSE( mcOffsetMesh( *mesh, offset, params ).has_value() );
+        EXPECT_FALSE( offsetMesh( *mesh, offset, params ).has_value() );
     }
 }
 

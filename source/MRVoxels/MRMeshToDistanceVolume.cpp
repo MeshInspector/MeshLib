@@ -93,28 +93,12 @@ bool findVoxelsInside( const MeshPart& mp, const DistanceVolumeParams& params, I
     }, params.cb );
 }
 
-/// sets the bits of the voxels, which centers are inside the mesh according to OpenVDB:
+/// makes a grid with negative values in the voxels, which centers are inside the mesh according to OpenVDB:
 /// separated from infinity by the surface, ignoring triangle orientation
-bool findVoxelsInsideVdb( const MeshPart& mp, const DistanceVolumeParams& params, VoxelBitSet& res )
+FloatGrid makeInsideGrid( const MeshPart& mp, const DistanceVolumeParams& params )
 {
-    MR_TIMER;
     // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
-    const auto grid = meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ),
-        params.voxelSize, 0.5f, subprogress( params.cb, 0.0f, 0.8f ) );
-    if ( !grid )
-        return false;
-
-    VolumeIndexer indexer( params.dimensions );
-    res.clear();
-    res.resize( indexer.size(), false );
-
-    tbb::enumerable_thread_specific accessorPerThread( grid->getConstAccessor() );
-    return BitSetParallelForAll( res, [&] ( VoxelId i )
-    {
-        const auto pos = indexer.toPos( i );
-        if ( accessorPerThread.local().getValue( openvdb::Coord( pos.x, pos.y, pos.z ) ) < 0 )
-            res.set( i );
-    }, subprogress( params.cb, 0.8f, 1.0f ) );
+    return meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ), params.voxelSize, 0.5f, params.cb );
 }
 
 /// the volume is divided on cubic blocks with this number of voxels along each side
@@ -350,23 +334,25 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
     const float blocksProgress = params.dist.signMode == SignDetectionMode::OpenVDB ? 0.9f : 0.0f; // when the signs of voxels are found
     // in OddCrossings mode (by one ray per row of voxels) and in OpenVDB mode, the signs of all voxels are found first, and then only unsigned distances are computed
     std::shared_ptr<VoxelBitSet> insideVoxels;
+    FloatGrid insideGrid;
     auto distOp = params.dist;
     if ( distOp.signMode == SignDetectionMode::Unsigned )
         distOp.minDist = std::max( distOp.minDist, 0.0f ); // as in signedDistanceToMesh
     const bool limitedRange = distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX );
     if ( distOp.signMode == SignDetectionMode::OddCrossings || distOp.signMode == SignDetectionMode::OpenVDB )
     {
-        insideVoxels = std::make_shared<VoxelBitSet>();
         auto volParams = params.vol;
         if ( distOp.signMode == SignDetectionMode::OddCrossings )
         {
+            insideVoxels = std::make_shared<VoxelBitSet>();
             volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
             findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
         }
         else
         {
             volParams.cb = subprogress( prepareCb, 0.0f, blocksProgress );
-            if ( !findVoxelsInsideVdb( mp, volParams, *insideVoxels ) )
+            insideGrid = makeInsideGrid( mp, volParams );
+            if ( !insideGrid )
                 return unexpectedOperationCanceled();
         }
         distOp.signMode = SignDetectionMode::Unsigned;
@@ -377,7 +363,7 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
     // in HoleWindingRule mode, the blocks save time even if no voxel can be skipped, because the winding number is not computed in each voxel
     std::shared_ptr<const BlockStates> blocks;
     const bool onlyIsoSurface = params.onlyIsoSurface && !distOp.nullOutsideMinMax
-        && ( params.dist.signMode == SignDetectionMode::HoleWindingRule || params.dist.signMode == SignDetectionMode::Unsigned );
+        && ( params.dist.signMode == SignDetectionMode::HoleWindingRule || params.dist.signMode == SignDetectionMode::Unsigned || params.dist.signMode == SignDetectionMode::OpenVDB );
     // otherwise no iso-value is far enough from both limits
     assert( !onlyIsoSurface || params.dist.maxDist - params.dist.minDist >= 2 * std::max( { params.vol.voxelSize.x, params.vol.voxelSize.y, params.vol.voxelSize.z } ) );
     if ( limitedRange || onlyIsoSurface || distOp.signMode == SignDetectionMode::HoleWindingRule )
@@ -414,7 +400,7 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
 
     return FunctionVolume
     {
-        .data = [params, distOp, unsignedOp, mp, insideVoxels, blocks, onlyIsoSurface, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
+        .data = [params, distOp, unsignedOp, mp, insideVoxels, insideGrid, blocks, onlyIsoSurface, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
             assert( !insideVoxels || indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
             const auto state = blocks && indexer.isInDims( pos ) ? blocks->get( pos ) : BlockState::Compute;
@@ -422,12 +408,13 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
                 return cQuietNan;
             if ( state == BlockState::TooClose )
                 return unsignedOp.minDist;
-            if ( state == BlockState::FarOutside )
-                return unsignedOp.maxDist;
+            const auto isInsideGrid = [&] { return insideGrid->tree().getValue( openvdb::Coord( pos.x, pos.y, pos.z ) ) < 0; };
+            if ( state == BlockState::FarOutside ) // the signs of blocks are unknown if there is insideGrid, but they are the same in the whole block
+                return insideGrid && isInsideGrid() ? -unsignedOp.maxDist : unsignedOp.maxDist;
             if ( state == BlockState::FarInside )
                 return -unsignedOp.maxDist;
-            const bool signKnown = insideVoxels || state != BlockState::Compute;
-            const bool inside = insideVoxels ? insideVoxels->test( indexer.toVoxelId( pos ) ) : state == BlockState::Inside;
+            const bool signKnown = insideVoxels || insideGrid || state != BlockState::Compute;
+            const bool inside = insideGrid ? isInsideGrid() : insideVoxels ? insideVoxels->test( indexer.toVoxelId( pos ) ) : state == BlockState::Inside;
             const auto& range = params.dist;
             if ( signKnown && range.nullOutsideMinMax && ( inside ? range.minDist > 0 : range.maxDist < 0 ) )
                 return cQuietNan; // all distances with this sign are out of range
@@ -499,10 +486,25 @@ Expected<SimpleBinaryVolume> makeInsideMeshVolumeVdb( const MeshPart& mp, const 
     if ( !mp.mesh.topology.isClosed( mp.region ) )
         return unexpected( "Only closed mesh can be converted to inside volume" );
 
+    auto gridParams = params;
+    gridParams.cb = subprogress( params.cb, 0.0f, 0.8f );
+    const auto grid = makeInsideGrid( mp, gridParams );
+    if ( !grid )
+        return unexpectedOperationCanceled();
+
     SimpleBinaryVolume res;
     res.voxelSize = params.voxelSize;
     res.dims = params.dimensions;
-    if ( !findVoxelsInsideVdb( mp, params, res.data ) )
+    VolumeIndexer indexer( res.dims );
+    res.data.resize( indexer.size(), false );
+
+    tbb::enumerable_thread_specific accessorPerThread( grid->getConstAccessor() );
+    if ( !BitSetParallelForAll( res.data, [&] ( VoxelId i )
+    {
+        const auto pos = indexer.toPos( i );
+        if ( accessorPerThread.local().getValue( openvdb::Coord( pos.x, pos.y, pos.z ) ) < 0 )
+            res.data.set( i );
+    }, subprogress( params.cb, 0.8f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
     return res;

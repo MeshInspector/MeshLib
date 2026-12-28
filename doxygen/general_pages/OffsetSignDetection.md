@@ -125,12 +125,12 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 | Mode | Standard | Smooth |
 |---|---|---|
-| `Unsigned` | 0.28 s | 0.23 s |
-| `OpenVDB` | 0.48 s | 0.83 s |
-| `ProjectionNormal` | 0.28 s | not supported |
-| `OddCrossings` | 0.20 s | not supported |
-| `HoleWindingRule` | 0.20 s | 0.18 s |
-| `HoleWindingRule` with CUDA | 0.15 s | 1.05 s |
+| `Unsigned` | 0.20 s | 0.17 s |
+| `OpenVDB` | 0.42 s | 0.44 s |
+| `ProjectionNormal` | 0.19 s | not supported |
+| `OddCrossings` | 0.14 s | not supported |
+| `HoleWindingRule` | 0.15 s | 0.16 s |
+| `HoleWindingRule` with CUDA | 0.16 s | 0.90 s |
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important. The offsets smaller than a few voxels take more time in `HoleWindingRule` mode: with zero Smooth offset it is about as fast as `OpenVDB` for this mesh, and up to 2.5 times slower for simple meshes with few triangles.
 

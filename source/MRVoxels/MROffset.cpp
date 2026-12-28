@@ -34,7 +34,7 @@ namespace
 {
 
 /// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
-/// supports only SignDetectionMode::Unsigned and SignDetectionMode::HoleWindingRule
+/// supports only SignDetectionMode::Unsigned, SignDetectionMode::HoleWindingRule, and (for offset > 2 voxels) SignDetectionMode::OpenVDB
 Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, const ProgressCallback& cb )
 {
     MR_TIMER;
@@ -61,7 +61,8 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     volParams.onlyIsoSurface = true;
 
     std::function<bool( const Vector3i&, int )> sameInBlock;
-    const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, 0.2f ), sameInBlock );
+    const float prepared = params.signDetectionMode == SignDetectionMode::OpenVDB ? 0.6f : 0.2f;
+    const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, prepared ), sameInBlock );
     if ( !volume )
         return unexpected( volume.error() );
     const auto scale = 1 / voxelSize;
@@ -71,7 +72,7 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
         .scale = scale,
         .background = scale * std::sqrt( volParams.dist.maxDistSq() ), // exactly equal to the values far outside
         .sameInBlock = sameInBlock,
-        .cb = subprogress( cb, 0.2f, 1.0f )
+        .cb = subprogress( cb, prepared, 1.0f )
     } );
     if ( !grid )
         return unexpectedOperationCanceled();
@@ -109,7 +110,8 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    if ( ( useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
+    const bool signsFromVdb = params.signDetectionMode == SignDetectionMode::OpenVDB && offset > 2 * voxelSize;
+    if ( ( useShell || signsFromVdb || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
     {
         auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
         if ( !maybeGrid )

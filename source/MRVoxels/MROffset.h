@@ -84,7 +84,8 @@ struct SharpOffsetParameters : OffsetParameters
     int maxDeletedComponentFaces = 50;
 };
 
-/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB or our implementation otherwise),
+/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB and the offset is not larger than 2 voxels,
+/// or our implementation otherwise),
 /// signDetectionMode = Unsigned | OpenVDB | HoleWindingRule,
 /// and then converts back using OpenVDB library (dual marching cubes),
 /// so result mesh is always closed

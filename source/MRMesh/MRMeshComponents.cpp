@@ -593,19 +593,18 @@ ComponentsFaces getAllComponentsFaces( const MeshPart& meshPart, FaceIncidence i
 ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int componentsCount, const FaceBitSet& region )
 {
     MR_TIMER;
-    // counting sort: every chunk of faces counts its faces in each component, then puts them after the faces of the previous chunks;
-    // more components mean fewer chunks, since the counts of all chunks are summed serially
+    // counting sort with separate counts for every chunk of the region
+    const size_t minChunkFaces = std::max( size_t( 32768 ), 8 * size_t( componentsCount ) ); // the counts of all chunks are summed serially
     const size_t numThreads = tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism );
-    const size_t numChunks = std::clamp( region.count() / std::max( size_t( 32768 ), 8 * size_t( componentsCount ) ), size_t( 1 ), numThreads );
+    const size_t numChunks = std::clamp( region.count() / minChunkFaces, size_t( 1 ), numThreads );
     const size_t numBlocks = region.num_blocks();
-    const size_t stride = componentsCount + 32; // padding against false sharing
-    Vector<int> pos( numChunks * stride );
-    // calls f( pos of the component in the chunk, face ) for all faces of the region
+    const size_t stride = componentsCount + 128 / sizeof( int ); // padding against false sharing
+    Vector<int> countsThenPos( numChunks * stride );
     auto forEachFace = [&]( auto && f )
     {
         auto processChunk = [&]( size_t chunk )
         {
-            const auto chunkPos = pos.data() + chunk * stride;
+            const auto row = countsThenPos.data() + chunk * stride;
             const auto endBlock = numBlocks * ( chunk + 1 ) / numChunks;
             for ( auto b = numBlocks * chunk / numChunks; b < endBlock; ++b )
                 for ( auto bits = region.bits()[b]; bits; bits &= bits - 1 )
@@ -613,7 +612,7 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
                     const FaceId face( b * BitSet::bits_per_block + std::countr_zero( bits ) );
                     const RegionId c = componentsMap[face];
                     assert( c >= 0 && c < componentsCount );
-                    f( chunkPos[c], face );
+                    f( row[c], face );
                 }
         };
         if ( numChunks > 1 )
@@ -630,17 +629,12 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
     {
         res.offsets[c] = sum;
         for ( size_t chunk = 0; chunk < numChunks; ++chunk )
-        {
-            auto & countToPos = pos[chunk * stride + c];
-            const int count = countToPos;
-            countToPos = sum;
-            sum += count;
-        }
+            sum += std::exchange( countsThenPos[chunk * stride + c], sum );
     }
     res.offsets.back() = sum;
 
     resizeNoInit( res.faces, sum );
-    forEachFace( [&]( int & facePos, FaceId face ) { res.faces[facePos++] = face; } );
+    forEachFace( [&]( int & pos, FaceId face ) { res.faces[pos++] = face; } );
     return res;
 }
 
@@ -727,6 +721,26 @@ static void getUnionFindStructureFacesPerEdge( const MeshTopology& topology, con
     }
 }
 
+/// same as getUniqueRootIds( unionFind.roots(), region ), but in parallel; the root in ParallelUnionFind is the first face of its component
+static std::pair<Face2RegionMap, int> getUniqueRootIdsParallel( ParallelUnionFind<FaceId>& unionFind, const FaceBitSet& region )
+{
+    MR_TIMER;
+    const auto& allRoots = updateRootsParallel( unionFind );
+    Face2RegionMap res;
+    res.resizeNoInit( allRoots.size() );
+    int k = 0;
+    for ( auto root : findRootsBitSet( unionFind, &region ) )
+        res[root] = RegionId( k++ );
+    ParallelFor( allRoots, [&]( FaceId f )
+    {
+        if ( const auto root = allRoots[f]; root != f )
+            res[f] = res[root];
+        else if ( !region.test( f ) )
+            res[f] = RegionId{};
+    } );
+    return { std::move( res ), k };
+}
+
 std::pair<Face2RegionMap, int> getAllComponentsMap( const MeshPart& meshPart, FaceIncidence incidence, const UndirectedEdgeBitSet * isCompBd )
 {
     MR_TIMER;
@@ -738,21 +752,7 @@ std::pair<Face2RegionMap, int> getAllComponentsMap( const MeshPart& meshPart, Fa
     {
         ParallelUnionFind<FaceId> unionFindStruct;
         getUnionFindStructureFacesPerEdge( topology, meshPart.region, isCompBd, unionFindStruct );
-        const auto& allRoots = updateRootsParallel( unionFindStruct );
-        // same as getUniqueRootIds: the root in ParallelUnionFind is the first face of its component
-        Face2RegionMap res;
-        res.resizeNoInit( allRoots.size() );
-        int k = 0;
-        for ( auto root : findRootsBitSet( unionFindStruct, &region ) )
-            res[root] = RegionId( k++ );
-        ParallelFor( allRoots, [&]( FaceId f )
-        {
-            if ( allRoots[f] != f )
-                res[f] = res[allRoots[f]];
-            else if ( !region.test( f ) )
-                res[f] = RegionId{};
-        } );
-        return { std::move( res ), k };
+        return getUniqueRootIdsParallel( unionFindStruct, region );
     }
 
     auto unionFindStruct = getUnionFindStructureFaces( meshPart, incidence, isCompBd );

@@ -94,8 +94,8 @@ TEST(MRMesh, getAllComponentsFacesParallel)
     const Mesh sphere = makeUVSphere( 1, 160, 160 );
     Mesh mesh = sphere;
     mesh.addMesh( sphere );
-    // the whole mesh, then regions with holes, which have up to 50K components
-    for ( int step : { 1000000, 5, 3, 2 } )
+    // the whole mesh, then regions with holes: of 2 components, 17K and 50K
+    for ( int step : { mesh.topology.numValidFaces(), 5, 3, 2 } )
     {
         FaceBitSet region = mesh.topology.getValidFaces();
         for ( FaceId f( step ); f < region.size(); f += step )
@@ -111,7 +111,7 @@ TEST(MRMesh, getAllComponentsFacesParallel)
     }
 }
 
-// every component has faces all over the mesh
+// every chunk of the sort has faces of all components
 TEST(MRMesh, getAllComponentsFacesInterleaved)
 {
     const int numComps = 1000;

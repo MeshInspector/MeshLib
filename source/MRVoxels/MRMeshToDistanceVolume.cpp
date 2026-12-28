@@ -103,8 +103,8 @@ enum class BlockState : char
     Compute,    ///< nothing, both distance and sign must be found for each voxel
     Outside,    ///< all voxels are outside of the mesh
     Inside,     ///< all voxels are inside the mesh
-    FarOutside, ///< all voxels are outside of the mesh and not closer to it than the maximal distance
-    FarInside   ///< all voxels are inside the mesh and not closer to it than the maximal distance
+    FarOutside, ///< all voxels are outside of the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
+    FarInside   ///< all voxels are inside the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
 };
 
 struct BlockStates
@@ -305,6 +305,8 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
     std::shared_ptr<const BlockStates> blocks;
     const bool onlyIsoSurface = params.onlyIsoSurface && !distOp.nullOutsideMinMax
         && ( params.dist.signMode == SignDetectionMode::HoleWindingRule || params.dist.signMode == SignDetectionMode::Unsigned );
+    // otherwise no iso-value is far enough from both limits
+    assert( !onlyIsoSurface || params.dist.maxDist - params.dist.minDist >= 2 * std::max( { params.vol.voxelSize.x, params.vol.voxelSize.y, params.vol.voxelSize.z } ) );
     if ( limitedRange || onlyIsoSurface || distOp.signMode == SignDetectionMode::HoleWindingRule )
     {
         auto volParams = params.vol;

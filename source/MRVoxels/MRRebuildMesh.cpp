@@ -74,7 +74,8 @@ Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& setti
     genOffsetParams.mode = settings.offsetMode;
     genOffsetParams.windingNumberThreshold = settings.windingNumberThreshold;
     genOffsetParams.windingNumberBeta = settings.windingNumberBeta;
-    genOffsetParams.fwn = settings.fwn;
+    if ( settings.fwnFactory && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
+        genOffsetParams.fwn = settings.fwnFactory( subMesh ? *subMesh : mp.mesh );
     genOffsetParams.callBack = offsetProgress;
 
     UndirectedEdgeBitSet sharpEdges;

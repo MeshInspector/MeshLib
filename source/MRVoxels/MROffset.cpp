@@ -228,7 +228,7 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             } );
     }
 
-    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn };
+    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn, /*onlyIsoSurface=*/true };
 
     if ( isFuncVolume )
     {

@@ -645,6 +645,18 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
 }
 
+// segments of the contours that cross with their boxes apart: they end at mesh vertices, where the contour points are not the exact ones rounded
+TEST( MRMesh, SelfBooleanCrossingAtVertices )
+{
+    const Triangulation t{ { 6_v, 3_v, 5_v }, { 5_v, 7_v, 6_v }, { 6_v, 2_v, 0_v }, { 0_v, 3_v, 6_v }, { 6_v, 7_v, 1_v }, { 1_v, 2_v, 6_v },
+        { 4_v, 0_v, 2_v }, { 2_v, 1_v, 4_v }, { 3_v, 0_v, 4_v }, { 4_v, 5_v, 3_v }, { 4_v, 1_v, 7_v }, { 7_v, 5_v, 4_v } };
+    const auto res = selfBoolean( Mesh::fromTriangles( {
+        Vector3f{ 3, 1, 2 }, { 3, 1, 4 }, { 0, 0, 1 }, { 2, 0, 4 }, { 0, 4, 1 }, { 2, 1, 2 }, { 0, 1, 1 }, { 1, 0, 2 } }, t ) );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+}
+
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
 // without volume, a copy of that part away from the cube, and a doubled hexagon through the cube: two fans of four triangles from
 // its first vertex glued along its sides, whose fins appear one after another as those before them are eliminated; the crossings

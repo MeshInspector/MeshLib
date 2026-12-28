@@ -594,7 +594,7 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
 {
     MR_TIMER;
     // counting sort with separate counts for every chunk of the region
-    const size_t minChunkFaces = std::max( size_t( 32768 ), 8 * size_t( componentsCount ) ); // the counts of all chunks are summed serially
+    const size_t minChunkFaces = std::max( size_t( 32768 ), 8 * size_t( componentsCount ) ); // keeps the serial summation of the counts short
     const size_t numThreads = tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism );
     const size_t numChunks = std::clamp( region.count() / minChunkFaces, size_t( 1 ), numThreads );
     const size_t numBlocks = region.num_blocks();
@@ -627,11 +627,10 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
     int sum = 0;
     for ( RegionId c( 0 ); c < componentsCount; ++c )
     {
-        res.offsets[c] = sum;
         for ( size_t chunk = 0; chunk < numChunks; ++chunk )
             sum += std::exchange( countsThenPos[chunk * stride + c], sum );
+        res.offsets[c + 1] = sum;
     }
-    res.offsets.back() = sum;
 
     resizeNoInit( res.faces, sum );
     forEachFace( [&]( int & pos, FaceId face ) { res.faces[pos++] = face; } );
@@ -733,10 +732,10 @@ static std::pair<Face2RegionMap, int> getUniqueRootIdsParallel( ParallelUnionFin
         res[root] = RegionId( k++ );
     ParallelFor( allRoots, [&]( FaceId f )
     {
-        if ( const auto root = allRoots[f]; root != f )
-            res[f] = res[root];
-        else if ( !region.test( f ) )
+        if ( !region.test( f ) )
             res[f] = RegionId{};
+        else if ( const auto root = allRoots[f]; root != f )
+            res[f] = res[root];
     } );
     return { std::move( res ), k };
 }

@@ -9,7 +9,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 | Input mesh | Standard or Sharpening offset | Smooth offset |
 |---|---|---|
 | Closed, consistently oriented, without self-intersections | `ProjectionNormal` | `OpenVDB` |
-| Closed, with internal cavities to keep | `ProjectionNormal` | `HoleWindingRule` |
+| Closed, with internal cavities to keep, without self-intersections | `ProjectionNormal` | `HoleWindingRule` |
 | Closed, some parts are inside-out, without self-intersections | `OddCrossings` | `OpenVDB` |
 | Closed, with self-intersections or overlapping parts | `HoleWindingRule` | `HoleWindingRule` |
 | With holes, but still representing a solid | `HoleWindingRule` | `HoleWindingRule` |
@@ -96,14 +96,14 @@ These fields of \ref MR::OffsetParameters are used only in this mode:
 | Field | Default | When to change |
 |---|---|---|
 | `closeHolesInHoleWindingNumber` | `true` | Set `false` to leave the holes of the input open in the result; it is also faster. Ignored in Smooth offset, where the holes are always closed. |
-| `windingNumberThreshold` | `0.5` | Set `0` for almost flat open surfaces, such as a terrain: one side of the surface is then considered inside. The result is open in Standard and Sharpening offsets; in Smooth offset it gets an extra surface along the border of the processed voxels, which closes it except for possible small gaps. |
+| `windingNumberThreshold` | `0.5` | Set `0` for almost flat open surfaces, such as a terrain: one side of the surface is then considered inside. The result is open in Standard and Sharpening offsets; in Smooth offset it gets an extra surface along the border of the processed voxels, which closes it. |
 | `windingNumberBeta` | `2` | Larger values are more precise and slower. The minimum is 1. |
 | `fwn` | not set | Set it to compute [on GPU](\ref OffsetSignDetection_Cuda). |
 
 ## Healing Before Offset: Self-Intersections and Large Holes {#OffsetSignDetection_Shrink}
 
 The modes above decide where the inside is, but the distance is still measured to the triangles of the input mesh:
- - In every mode except `OpenVDB` it is measured to **all** triangles, including those hidden inside the solid. They do not affect a positive offset, but with a negative one the result is cut around them. `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
+ - In every mode except `OpenVDB` it is measured to **all** triangles, including those hidden inside the solid. With `HoleWindingRule` they do not affect a positive offset, but with a negative one the result is cut around them. `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
  - There are no triangles in a hole, so the surface that closes it stays in place both for positive and for negative offsets. For example, if a cube without the top face is offset by `HoleWindingRule`, the middle of the new top stays at the height of the hole.
 
 In both cases, remove the hidden triangles and close the holes by a zero offset first, and then offset the result:
@@ -115,7 +115,7 @@ auto healed = MR::generalOffsetMesh( mesh, 0.0f, params );
 if ( !healed )
     return MR::unexpected( healed.error() );
 
-params.signDetectionMode = MR::SignDetectionMode::ProjectionNormal; // healed mesh is closed
+params.signDetectionMode = MR::SignDetectionMode::ProjectionNormal; // healed mesh is closed; for Smooth offset keep HoleWindingRule
 return MR::generalOffsetMesh( *healed, offset, params ); // negative offset to shrink
 ```
 For example, for two spheres `makeUVSphere( 1, 64, 64 )` with the distance 1 between the centers, shrunk by 0.2, the volume must be about 3.90. With voxel size 0.03 this code gives 3.88, `OpenVDB` alone gives 3.59, and `HoleWindingRule` alone gives 2.31. With voxel size 0.0125 `OpenVDB` alone gives 3.73.

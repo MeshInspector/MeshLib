@@ -112,7 +112,7 @@ public:
     /// the last z-layer of the previous part and the first z-layer of the next part
     MRVOXELS_API int nextZ() const;
 
-    /// adds one more part of volume into consideration, with first z=nextZ()
+    /// triangulates one more part of volume, with first z=nextZ()
     MRVOXELS_API Expected<void> addPart( const SimpleVolume& part );
 
     /// same as \ref addPart for a part already reduced with the same iso-value as in the parameters

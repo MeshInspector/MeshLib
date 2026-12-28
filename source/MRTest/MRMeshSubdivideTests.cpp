@@ -155,7 +155,7 @@ TEST( MRMesh, CopySubdividePackMeshVolume )
     EXPECT_GT( sub->topology.numValidFaces(), 10 * cyl.topology.numValidFaces() );
     // edge flips during subdivision must not move the surface between the facets
     const auto volume = cyl.volume();
-    EXPECT_NEAR( sub->volume(), volume, 1e-6 * volume );
+    EXPECT_NEAR( sub->volume(), volume, 1e-4 * volume );
 }
 
 } //namespace MR

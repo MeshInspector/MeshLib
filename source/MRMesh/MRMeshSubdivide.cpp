@@ -293,7 +293,7 @@ Expected<Mesh> copySubdividePackMesh( const MeshPart & mp, float voxelSize, cons
         .maxEdgeSplits = int( subMesh.area() / sqr( approxMaxEdgeLen ) ),
         // flips are necessary for good triangles in planar regions, but with a larger value here (0.1f)
         // they also happened between the facets of a cylinder, changing its volume by up to 0.5%
-        .maxDeviationAfterFlip = 0.01f * voxelSize,
+        .maxDeviationAfterFlip = 0.03f * voxelSize,
         .progressCallback = subprogress( cb, 0.25f, 0.75f )
     };
     subdivideMesh( subMesh, subSettings );

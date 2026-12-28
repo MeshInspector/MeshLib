@@ -1,6 +1,8 @@
 #ifndef MESHLIB_NO_VOXELS
 
 #include "MRVoxels/MRBoolean.h"
+#include "MRVoxels/MRCalcDims.h"
+#include "MRVoxels/MRMarchingCubes.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
 #include "MRVoxels/MROffset.h"
 #include "MRVoxels/MRPolylineToVoxels.h"
@@ -364,6 +366,14 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
         if ( open.triCenter( f ).z > 0.2f )
             upper.autoResizeSet( f );
     open.deleteFaces( upper );
+    // close layers make the winding number change fast near the hole
+    auto stack = open;
+    for ( int i = 1; i < 8; ++i )
+    {
+        auto next = open;
+        next.transform( AffineXf3f::translation( { 0, 0, 0.01f * i } ) );
+        stack.addMesh( next );
+    }
     auto overlapping = closed;
     auto shifted = closed;
     shifted.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.1f } ) );
@@ -381,7 +391,7 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
         { "non-cubic voxels", Vector3f( 0.08f, 0.1f, 0.09f ), 2.0f },
         { "small beta", Vector3f::diagonal( 0.08f ), 1.0f },
     };
-    const std::pair<const char*, const Mesh*> meshes[] = { { "closed", &closed }, { "open", &open }, { "overlapping", &overlapping } };
+    const std::pair<const char*, const Mesh*> meshes[] = { { "closed", &closed }, { "open", &open }, { "stack", &stack }, { "overlapping", &overlapping } };
 
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -1.7f, -1.7f, -1.7f );
@@ -404,15 +414,13 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
         params.onlyIsoSurface = true;
         const auto vol = meshToDistanceVolume( *mesh, params );
         ASSERT_TRUE( expected.has_value() && vol.has_value() );
-        const auto func = meshToDistanceFunctionVolume( *mesh, params ); // used by mcOffsetMesh if memoryEfficient
 
-        int numWrongSide = 0, numWrongValue = 0, numCrossings = 0, numSkipped = 0, numWrongFunc = 0;
+        int numWrongSide = 0, numWrongValue = 0, numCrossings = 0, numSkipped = 0;
         for ( auto i = 0_vox; i < indexer.endId(); ++i )
         {
             numWrongSide += ( expected->data[i] < iso ) != ( vol->data[i] < iso );
             numSkipped += expected->data[i] != vol->data[i];
             const auto pos = indexer.toPos( i );
-            numWrongFunc += func.data( pos ) != vol->data[i];
             for ( int axis = 0; axis < 3; ++axis )
             {
                 auto nextPos = pos;
@@ -428,9 +436,51 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
         }
         EXPECT_EQ( numWrongSide, 0 );
         EXPECT_EQ( numWrongValue, 0 );
-        EXPECT_EQ( numWrongFunc, 0 );
         EXPECT_GT( numCrossings, 0 );
         EXPECT_EQ( numSkipped > 0, std::abs( iso ) > maxVoxelSide );
+    }
+}
+
+// mcOffsetMesh computes only a part of the volume, but the mesh must be the same as from the whole volume
+TEST( MRMesh, McOffsetMeshHoleWindingRule )
+{
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    FaceBitSet upper;
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).z > 0.2f )
+            upper.autoResizeSet( f );
+    mesh.deleteFaces( upper );
+
+    OffsetParameters params;
+    params.voxelSize = 0.08f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    for ( float offset : { -0.2f, 0.0f, 0.3f } )
+    {
+        SCOPED_TRACE( "offset " + std::to_string( offset ) );
+        const auto box = mesh.computeBoundingBox().expanded( Vector3f::diagonal( std::abs( offset ) ) );
+        const auto [origin, dimensions] = calcOriginAndDimensions( box, params.voxelSize );
+        MeshToDistanceVolumeParams volParams;
+        volParams.vol.origin = origin;
+        volParams.vol.voxelSize = Vector3f::diagonal( params.voxelSize );
+        volParams.vol.dimensions = dimensions;
+        volParams.dist.signMode = params.signDetectionMode;
+        volParams.dist.nullOutsideMinMax = false;
+        // the location of the surface in the hole depends on these limits
+        volParams.dist.minDist = offset - 1.001f * params.voxelSize;
+        volParams.dist.maxDist = offset + 1.001f * params.voxelSize;
+        const auto volume = meshToDistanceVolume( mesh, volParams );
+        ASSERT_TRUE( volume.has_value() );
+        const auto expected = marchingCubes( *volume, { .origin = origin, .iso = offset, .lessInside = true } );
+        ASSERT_TRUE( expected.has_value() );
+        EXPECT_GT( expected->topology.numValidFaces(), 0 );
+        for ( bool memoryEfficient : { false, true } )
+        {
+            params.memoryEfficient = memoryEfficient;
+            const auto res = mcOffsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_TRUE( res->points == expected->points );
+            EXPECT_TRUE( res->topology == expected->topology );
+        }
     }
 }
 

@@ -258,7 +258,7 @@ TEST( MRMesh, MarchingCubesIsoParts )
     }
 }
 
-// the progress never goes back, and canceling at any moment returns an error
+// the progress always moves forward, and canceling at any moment returns an error
 TEST( MRMesh, MarchingCubesByPartsCallback )
 {
     SimpleVolume part{ .dims = { 20, 20, 9 }, .voxelSize = Vector3f::diagonal( 1.f ) };
@@ -270,22 +270,26 @@ TEST( MRMesh, MarchingCubesByPartsCallback )
         part.data[v] = std::sin( 0.5f * pos.x ) + std::sin( 0.4f * pos.y ); // the same in all layers, so the parts match
     }
 
-    bool finished = false;
-    for ( int cancelCall = 1; !finished; ++cancelCall )
+    for ( int partLayers : { 9, 2 } )
     {
-        int calls = 0;
-        float lastProgress = 0;
-        MarchingCubesByParts mesher( { 20, 20, 25 }, { .cb = [&] ( float progress )
+        part.dims.z = partLayers;
+        bool finished = false;
+        for ( int cancelCall = 1; !finished; ++cancelCall )
         {
-            EXPECT_GE( progress, lastProgress );
-            lastProgress = progress;
-            return ++calls != cancelCall;
-        } } );
-        Expected<void> added;
-        for ( int i = 0; added && i < 3; ++i )
-            added = mesher.addPart( part );
-        finished = added && mesher.finalize().has_value();
-        ASSERT_EQ( finished, calls < cancelCall );
+            int calls = 0;
+            float lastProgress = 0;
+            MarchingCubesByParts mesher( { 20, 20, 25 }, { .cb = [&] ( float progress )
+            {
+                EXPECT_GT( progress, lastProgress );
+                lastProgress = progress;
+                return ++calls != cancelCall;
+            } } );
+            Expected<void> added;
+            while ( added && mesher.nextZ() < 24 )
+                added = mesher.addPart( part );
+            finished = added && mesher.finalize().has_value();
+            ASSERT_EQ( finished, calls < cancelCall );
+        }
     }
 }
 

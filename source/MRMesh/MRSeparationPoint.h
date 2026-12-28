@@ -28,10 +28,10 @@ public:
     {
         SeparationPointMap smap;
         std::vector<Vector3f> coords;
-        /// the id of first point in coords, updated in makeUniqueVids()
+        /// after makeUniqueVids(), it is the unique id of first point in coords
         VertId shift{ 0 };
 
-        /// during filling, it is the id of next valid point;
+        /// the id of the point to be added next in coords
         VertId nextVid() const { return shift + coords.size(); }
 
         Triangulation tris;
@@ -45,7 +45,7 @@ public:
     Block & getBlock( size_t blockIndex ) { return blocks_[blockIndex]; }
 
     /// shifts vertex ids in each block (after they are filled) to make them unique;
-    /// can be called again after more points are added to the last filled block or to the next ones;
+    /// a repeated call keeps the ids given before, if new points were added only to the last filled block and the blocks after it;
     /// returns the total number of valid points in the storage
     MRMESH_API int makeUniqueVids();
 

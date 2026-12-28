@@ -340,7 +340,7 @@ public: // custom interface
     /// \param layersPerBlock all z-slices of the volume will be partitioned on blocks of given size to process in parallel (0 means auto-select layersPerBlock)
     explicit VolumeMesher( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock );
 
-    /// adds one more part of volume into consideration,
+    /// triangulates one more part of volume
     template<typename V>
     Expected<void> addPart( const V& part );
 
@@ -371,23 +371,17 @@ private:
     /// adds the point with iso-value on the edge from the voxel at \p pos0 to its next neighbor in direction \p n, given the values in both
     void addSeparationPoint_( SeparationPointStorage::Block& block, SeparationPointSet& set, int n, const Vector3f& pos0, const Vector3f& voxelSize, float v0, float v1 ) const;
 
-    /// triangulates all remaining cubes below the layer \p endZ, the points and the bits of this layer must be ready;
-    /// returns false if the operation was canceled
-    bool triangulateLayers_( int endZ, const ProgressCallback& cb );
+    Expected<void> triangulateCubesBetween_( int firstLayer, int lastLayer, const ProgressCallback& cb );
 
 private:
     VolumeIndexer indexer_;
     const MarchingCubesParams params_;
-    int blockCount_ = 0;
     int layersPerBlock_ = 0;
     int nextZ_ = 0;
-    int triangulatedZ_ = 0; ///< all cubes below this layer are already triangulated
-    int vertexCount_ = 0; ///< in all parts added so far
 
     // a layer without set bits is stored as an empty bit set
     Vector<BitSet> invalids_; ///< invalid voxels in each layer
     Vector<BitSet> lowerIso_; ///< voxels with the values lower then params.iso
-    Vector<std::atomic<bool>> oneSideTriangulated_; ///< the cubes on one side of each layer are triangulated, so the layer is freed after the other side
 
     SeparationPointStorage sepStorage_;
 };
@@ -403,7 +397,7 @@ Expected<TriMesh> VolumeMesher::run( const V& volume, const MarchingCubesParams&
     return mesher.addPart( volume ).and_then( [&] { return mesher.finalize(); } );
 }
 
-VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock ) : indexer_( dims ), params_( params ), oneSideTriangulated_( dims.z )
+VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock ) : indexer_( dims ), params_( params )
 {
     int threadCount = (int)tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism );
     if ( threadCount == 0 )
@@ -423,11 +417,11 @@ VolumeMesher::VolumeMesher( const Vector3i & dims, const MarchingCubesParams& pa
         layersPerBlock = (int)std::ceil( (float)layerCount / (float)approxBlockCount );
     }
     layersPerBlock_ = layersPerBlock;
-    blockCount_ = ( layerCount + layersPerBlock_ - 1 ) / layersPerBlock_;
+    const int blockCount = ( layerCount + layersPerBlock_ - 1 ) / layersPerBlock_;
     const auto blockSize = layersPerBlock_ * layerSize;
-    assert( indexer_.size() <= blockSize * blockCount_ );
+    assert( indexer_.size() <= blockSize * blockCount );
 
-    sepStorage_.resize( blockCount_, blockSize );
+    sepStorage_.resize( blockCount, blockSize );
 
     invalids_.resize( layerCount );
     lowerIso_.resize( layerCount );
@@ -500,11 +494,7 @@ Expected<void> VolumeMesher::addPart( const V& part )
     assert( lastLayer < layerCount );
     const int lastBlock = lastLayer / layersPerBlock_;
 
-    const auto partCb = subprogress(
-        subprogress( params_.cb, 0.0f, 0.85f ),
-        (float)partFirstZ / (float)indexer_.dims().z,
-        (float)lastLayer / (float)indexer_.dims().z
-    );
+    const auto partCb = subprogress( params_.cb, 0.85f * partFirstZ / ( layerCount - 1 ), 0.85f * nextZ_ / ( layerCount - 1 ) );
     auto currentSubprogress = subprogress( partCb, 0.0f, 0.7f );
 
     ParallelFor( firstBlock, lastBlock + 1, [&] ( int blockIndex )
@@ -550,18 +540,14 @@ Expected<void> VolumeMesher::addPart( const V& part )
     if ( currentSubprogress && !keepGoing )
         return unexpectedOperationCanceled();
 
-    // free input volume, since it will not be used below any more
     if ( lastPart && params_.freeVolume )
         params_.freeVolume();
 
-    vertexCount_ = sepStorage_.makeUniqueVids();
-    if ( vertexCount_ > params_.maxVertices )
+    if ( sepStorage_.makeUniqueVids() > params_.maxVertices )
         return unexpected( "Vertices number limit exceeded." );
 
-    if ( !triangulateLayers_( lastLayer, subprogress( partCb, 0.7f, 1.0f ) ) )
-        return unexpectedOperationCanceled();
-
-    return {};
+    // the cubes just below this part have been waiting for the points in its first layer
+    return triangulateCubesBetween_( std::max( partFirstZ - 1, 0 ), lastLayer, subprogress( partCb, 0.7f, 1.0f ) );
 }
 
 void VolumeMesher::addSeparationPoint_( SeparationPointStorage::Block& block, SeparationPointSet& set, int n, const Vector3f& pos0, const Vector3f& voxelSize, float v0, float v1 ) const
@@ -812,7 +798,7 @@ BitSet::block_type get64Bits( const BitSet& bs, size_t firstBit )
 
 } // anonymous namespace
 
-bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
+Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastLayer, const ProgressCallback& cb )
 {
     MR_TIMER;
 
@@ -846,16 +832,19 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
     static_assert( alignof(S) == hardware_destructive_interference_size );
     static_assert( sizeof(S) == hardware_destructive_interference_size );
 
-    const int layerCount = indexer_.dims().z;
-    const int firstBlock = triangulatedZ_ / layersPerBlock_;
-    const int endBlock = ( endZ + layersPerBlock_ - 1 ) / layersPerBlock_;
-    ParallelFor( firstBlock, endBlock, [&] ( int blockIndex )
+    // a layer is freed after the cubes on both its sides are processed:
+    // those below the first layer were processed with the previous part, and there are none above the last layer of the volume
+    Vector<std::atomic<bool>> oneSideProcessed( indexer_.dims().z );
+    oneSideProcessed[firstLayer] = true;
+    oneSideProcessed.back() = true;
+
+    ParallelFor( firstLayer / layersPerBlock_, lastLayer / layersPerBlock_ + 1, [&] ( int blockIndex )
     {
         auto & block = sepStorage_.getBlock( blockIndex );
         const bool report = cb && std::this_thread::get_id() == callingThreadId;
 
-        const int layerBegin = std::max( blockIndex * layersPerBlock_, triangulatedZ_ );
-        const auto layerEnd = std::min( ( blockIndex + 1 ) * layersPerBlock_, endZ );
+        const int layerBegin = std::max( blockIndex * layersPerBlock_, firstLayer );
+        const auto layerEnd = std::min( ( blockIndex + 1 ) * layersPerBlock_, lastLayer );
 
         // cell data
         std::array<const SeparationPointSet*, 7> neis;
@@ -1016,7 +1005,7 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
             // free memory containing unused data
             for ( int layer : { z, z + 1 } )
             {
-                if ( layer == 0 || layer + 1 == layerCount || oneSideTriangulated_[layer].exchange( true ) )
+                if ( oneSideProcessed[layer].exchange( true ) )
                 {
                     invalids_[layer] = {};
                     lowerIso_[layer] = {};
@@ -1024,7 +1013,7 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
             }
 
             const auto numProcessedLayers = 1 + cacheLineStorage.numProcessedLayers.fetch_add( 1, std::memory_order_relaxed );
-            if ( report && !reportProgress( cb, float( numProcessedLayers ) / ( endZ - triangulatedZ_ ) ) )
+            if ( report && !reportProgress( cb, float( numProcessedLayers ) / ( lastLayer - firstLayer ) ) )
             {
                 keepGoing.store( false, std::memory_order_relaxed );
                 return;
@@ -1032,8 +1021,10 @@ bool VolumeMesher::triangulateLayers_( int endZ, const ProgressCallback& cb )
         }
     } );
 
-    triangulatedZ_ = endZ;
-    return keepGoing;
+    if ( !keepGoing )
+        return unexpectedOperationCanceled();
+
+    return {};
 }
 
 Expected<TriMesh> VolumeMesher::finalize()
@@ -1049,8 +1040,6 @@ Expected<TriMesh> VolumeMesher::finalize()
     if ( params_.cb && !params_.cb( 0.95f ) )
         return unexpectedOperationCanceled();
 
-    // some points may be not referenced by any triangle due to NaNs
-    result.points.resize( vertexCount_ );
     sepStorage_.getPoints( result.points );
 
     if ( params_.cb && !params_.cb( 1.0f ) )

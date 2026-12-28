@@ -19,8 +19,9 @@ namespace MRTest
             var offset = offsetMesh(mesh, 0.5f, parameters);
             Assert.That( offset.points.size() == 8792 );
 
-            offset = mcOffsetMesh(mesh, 0.5f, parameters);
-            Assert.That( offset.points.size() == 8790 );
+            // the surface of 0.5 offset passes exactly via voxel centers, where the number of points depends on rounding errors
+            offset = mcOffsetMesh(mesh, 0.49f, parameters);
+            Assert.That( offset.points.size() == 8718 );
 
             offset = doubleOffsetMesh(mesh, 0.5f, -0.5f, parameters);
             Assert.That( offset.points.size() == 2408 );
@@ -28,14 +29,14 @@ namespace MRTest
             var sharpParameters = new SharpOffsetParameters();
             sharpParameters.voxelSize = suggestVoxelSize(mesh, 8000);
 
-            offset = sharpOffsetMesh(mesh, 0.5f, sharpParameters);
-            Assert.That( offset.points.size() == 8790 );
+            offset = sharpOffsetMesh(mesh, 0.49f, sharpParameters);
+            Assert.That( offset.points.size() == 8718 );
 
             var generalParameters = new GeneralOffsetParameters();
             generalParameters.voxelSize = suggestVoxelSize(mesh, 8000);
 
-            offset = generalOffsetMesh(mesh, 0.5f, generalParameters);
-            Assert.That( offset.points.size() == 8790 );
+            offset = generalOffsetMesh(mesh, 0.49f, generalParameters);
+            Assert.That( offset.points.size() == 8718 );
         }
 
         [Test]
@@ -46,9 +47,9 @@ namespace MRTest
             var parameters = new GeneralOffsetParameters();
             parameters.voxelSize = suggestVoxelSize(mesh, 8000);
 
-            var offset = thickenMesh(mesh, 0.5f, parameters);
+            var offset = thickenMesh(mesh, 0.49f, parameters);
 
-            Assert.That( offset.points.size() == 8798 );
+            Assert.That( offset.points.size() == 8726 );
         }
     }
 }

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -55,17 +56,29 @@ template <typename F>
     return out;
 }
 
-// Calls `ready` every `period` until it returns true, then returns what `next` does; an error of `ready` ends the waiting
-[[nodiscard]] ToolResult waitUntil( std::function<Expected<bool>()> ready, std::function<ToolResult()> next,
+// Calls `step` now, and then every `period` until it returns false. Blocks until then, except in the browser:
+// there tools run on the main thread, which must not be blocked, so this returns after the first call, and the others happen later
+void callRepeatedly( std::function<bool()> step, std::chrono::microseconds period );
+
+// Waits as `skipFramesAfterInput`, then calls `after` on the main thread, limited to `cMainThreadTimeout` in total; `next` is called at the end in any case.
+// `busy` is a message for the agent if the main thread is still busy, likely with the action the input started, otherwise empty;
+// or the error of a closed command loop. If it is an error or not empty, `after` did not run. Blocks as `callRepeatedly`
+void waitFramesAfterInput( std::function<void( Expected<std::string> busy )> next, std::function<void()> after = {} );
+
+// The result of a tool that sends an input: `{}`, or `{busy: <message>}` from `waitFramesAfterInput`
+Expected<nlohmann::json> inputResult( Expected<std::string> busy );
+
+// The functions below end a tool that has to wait, they return no errors but pass them to `onDone`:
+
+// Passes to `onDone` what `after` returns once the UI has processed the input, or `{busy: <message>}`, see `waitFramesAfterInput`
+Expected<void> finishAfterInput( std::function<Expected<nlohmann::json>()> after, OnToolDone onDone );
+
+// Passes `res` to `onDone` once the UI has processed the changes; for a tool that cannot start a long action: if the main thread is busy, the next call reports it
+Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone );
+
+// Calls `poll` every `period` until it returns a result or an error for `onDone`, and not `nullopt`
+Expected<void> finishByPolling( std::function<Expected<std::optional<nlohmann::json>>()> poll, OnToolDone onDone,
     std::chrono::microseconds period = std::chrono::milliseconds( 5 ) );
-
-// Waits as `skipFramesAfterInput`, then calls `after` on the main thread, limited to `cMainThreadTimeout` in total; returns the error of `after` or of a closed command loop, or what `next` does.
-// `busy` is a message for the agent if the main thread is still busy, likely with the action the input started
-// (then `after` did not run), otherwise empty; a tool whose input cannot start a long action may ignore this message, the next call reports it
-[[nodiscard]] ToolResult waitFramesAfterInput( std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after = {} );
-
-// The result of a tool that sends an input: `{busy: <message>}` if `busy` is not empty, otherwise `res`
-nlohmann::json inputResult( std::string busy, nlohmann::json res = nlohmann::json::object() );
 
 } // namespace Mcp
 

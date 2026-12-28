@@ -10,7 +10,12 @@
 #include "MRViewer/MRCommandLoop.h"
 #include "MRViewer/MRViewer.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 #include <algorithm>
+#include <thread>
 
 namespace MR::Mcp
 {
@@ -62,14 +67,26 @@ Expected<void> runOnMainThread( const std::function<void()>& func )
     return {};
 }
 
-ToolResult waitUntil( std::function<Expected<bool>()> ready, std::function<ToolResult()> next, std::chrono::microseconds period )
+void callRepeatedly( std::function<bool()> step, std::chrono::microseconds period )
 {
-    auto res = ready();
-    if ( !res )
-        return unexpected( std::move( res.error() ) );
-    if ( *res )
-        return next();
-    return { period, [ready = std::move( ready ), next = std::move( next ), period] { return waitUntil( ready, next, period ); } };
+#ifdef __EMSCRIPTEN__
+    if ( !step() )
+        return;
+    struct Pending
+    {
+        std::function<bool()> step;
+        std::chrono::microseconds period;
+    };
+    const int periodMs = int( std::chrono::ceil<std::chrono::milliseconds>( period ).count() );
+    emscripten_async_call( [] ( void* arg )
+    {
+        std::unique_ptr<Pending> pending( static_cast<Pending*>( arg ) );
+        callRepeatedly( std::move( pending->step ), pending->period );
+    }, new Pending{ std::move( step ), period }, periodMs );
+#else
+    while ( step() )
+        std::this_thread::sleep_for( period );
+#endif
 }
 
 static std::string busyAfterInput()
@@ -80,32 +97,32 @@ static std::string busyAfterInput()
         cMainThreadTimeout.count() );
 }
 
-#ifdef __EMSCRIPTEN__
-// This is the main thread: each iteration of the main loop runs only after the tool returns to the browser.
-static ToolResult waitMainLoop( int iterations, std::chrono::steady_clock::time_point deadline,
-    std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after )
-{
-    if ( iterations <= 0 )
-    {
-        if ( after )
-            MR_RETURN_IF_UNEXPECTED( after() )
-        return next( {} );
-    }
-    auto done = std::make_shared<bool>( false );
-    CommandLoop::appendCommand( [done] { *done = true; } );
-    return waitUntil( [done, deadline] { return *done || std::chrono::steady_clock::now() > deadline; }, [=]
-    {
-        return *done ? waitMainLoop( iterations - 1, deadline, next, after ) : next( busyAfterInput() );
-    } );
-}
-#endif
-
-ToolResult waitFramesAfterInput( std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after )
+void waitFramesAfterInput( std::function<void( Expected<std::string> busy )> next, std::function<void()> after )
 {
     const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
 #ifdef __EMSCRIPTEN__
-    return waitMainLoop( iterations, deadline, std::move( next ), std::move( after ) );
+    // each iteration of the main loop runs only after the tool returns to the browser
+    callRepeatedly( [=, left = iterations, done = std::shared_ptr<bool>{}] () mutable
+    {
+        if ( done && !*done )
+        {
+            if ( std::chrono::steady_clock::now() <= deadline )
+                return true;
+            next( busyAfterInput() );
+            return false;
+        }
+        if ( left-- > 0 )
+        {
+            done = std::make_shared<bool>( false );
+            CommandLoop::appendCommand( [done] { *done = true; } );
+            return true;
+        }
+        if ( after )
+            after();
+        next( std::string{} );
+        return false;
+    }, std::chrono::milliseconds( 5 ) );
 #else
     auto run = [&] ( const std::function<void()>& func )
     {
@@ -115,22 +132,59 @@ ToolResult waitFramesAfterInput( std::function<ToolResult( std::string busy )> n
     Expected<bool> started = true;
     for ( int i = 0; started && *started && i < iterations; ++i )
         started = run( [] {} );
-    Expected<void> afterRes;
     if ( after && started && *started )
-        started = run( [&] { afterRes = after(); } );
-    MR_RETURN_IF_UNEXPECTED( started )
-    if ( !*started )
-        return next( busyAfterInput() );
-    MR_RETURN_IF_UNEXPECTED( afterRes )
-    return next( {} );
+        started = run( after );
+    if ( started )
+        next( *started ? std::string{} : busyAfterInput() );
+    else
+        next( unexpected( std::move( started.error() ) ) );
 #endif
 }
 
-nlohmann::json inputResult( std::string busy, nlohmann::json res )
+Expected<nlohmann::json> inputResult( Expected<std::string> busy )
 {
-    if ( !busy.empty() )
-        return nlohmann::json::object( { { "busy", std::move( busy ) } } );
-    return res;
+    MR_RETURN_IF_UNEXPECTED( busy )
+    if ( busy->empty() )
+        return nlohmann::json::object();
+    return nlohmann::json::object( { { "busy", std::move( *busy ) } } );
+}
+
+Expected<void> finishAfterInput( std::function<Expected<nlohmann::json>()> after, OnToolDone onDone )
+{
+    auto res = std::make_shared<Expected<nlohmann::json>>();
+    waitFramesAfterInput( [res, onDone = std::move( onDone )] ( Expected<std::string> busy )
+    {
+        onDone( busy && busy->empty() ? std::move( *res ) : inputResult( std::move( busy ) ) );
+    }, [res, after = std::move( after )] { *res = after(); } );
+    return {};
+}
+
+Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone )
+{
+    waitFramesAfterInput( [res = std::move( res ), onDone = std::move( onDone )] ( const Expected<std::string>& busy )
+    {
+        if ( busy )
+            onDone( res );
+        else
+            onDone( unexpected( busy.error() ) );
+    } );
+    return {};
+}
+
+Expected<void> finishByPolling( std::function<Expected<std::optional<nlohmann::json>>()> poll, OnToolDone onDone, std::chrono::microseconds period )
+{
+    callRepeatedly( [poll = std::move( poll ), onDone = std::move( onDone )]
+    {
+        auto res = poll();
+        if ( !res )
+            onDone( unexpected( std::move( res.error() ) ) );
+        else if ( *res )
+            onDone( std::move( **res ) );
+        else
+            return true;
+        return false;
+    }, period );
+    return {};
 }
 
 } // namespace MR::Mcp

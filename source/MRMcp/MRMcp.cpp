@@ -18,7 +18,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <typeinfo>
 
 
@@ -171,13 +170,13 @@ enum class RpcErrorCode : int
     InternalError  = -32603,
 };
 
-// Calls the tool itself or its next step, and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
+// Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
 // In Emscripten builds exceptions are not caught.
-ToolResult callToolStep( const std::string& toolId, const std::function<ToolResult()>& step )
+Expected<void> callTool( const std::string& toolId, const Server::WaitingToolFunc& func, const nlohmann::json& args, const OnToolDone& onDone )
 {
     try
     {
-        return step();
+        return func( args, onDone );
     }
     catch ( const std::system_error& e )
     {
@@ -196,39 +195,6 @@ ToolResult callToolStep( const std::string& toolId, const std::function<ToolResu
     }
 }
 
-// `callToolStep`, turning an error into an error result; does the same for the steps that follow.
-ToolResult runToolStep( const std::string& toolId, const std::function<ToolResult()>& step )
-{
-    auto res = callToolStep( toolId, step );
-    if ( res.next )
-    {
-        res.next = [toolId, next = std::move( res.next )] { return runToolStep( toolId, next ); };
-        return res;
-    }
-    if ( !res.value )
-    {
-        // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
-        TelemetrySignal( "MCP Tool Failed: " + toolId );
-        spdlog::warn( "MCP tool `{}` failed: {}", toolId, res.value.error() );
-        return toolErrorResult( res.value.error() );
-    }
-    return res;
-}
-
-#ifndef __EMSCRIPTEN__
-// Blocks this thread until the tool is done.
-nlohmann::json waitForResult( ToolResult res )
-{
-    while ( res.next )
-    {
-        if ( res.delay.count() > 0 )
-            std::this_thread::sleep_for( res.delay );
-        res = res.next();
-    }
-    return std::move( *res.value ); // `startTool` turns errors into error results
-}
-#endif
-
 struct Tool
 {
     std::string name;
@@ -236,7 +202,7 @@ struct Tool
     nlohmann::json inputSchema;
     nlohmann::json outputSchema;
     nlohmann::json annotations;
-    Server::ToolFunc func;
+    Server::WaitingToolFunc func;
 };
 
 } // namespace
@@ -246,7 +212,7 @@ struct Server::State
     std::map<std::string, Tool> tools; // by id
     Server::ToolValidator toolValidator; // Empty by default; consulted per tool call when set.
 
-    ToolResult startTool( const std::string& id, const nlohmann::json& args ) const;
+    void startTool( const std::string& id, const nlohmann::json& args, std::function<void( nlohmann::json res )> onDone ) const;
 
     // Build the catalog entry JSON for a single registered tool. Shared by
     // `dumpToolsAsJson()` and the `/api/tool/<id>` HTTP route.
@@ -258,6 +224,9 @@ struct Server::State
 
     void createServer( const Params& params );
 
+    // `startTool` that returns the result.
+    nlohmann::json callTool( const std::string& id, const nlohmann::json& args ) const;
+
     // HTTP handlers for the `/api/*` REST routes registered in createServer().
     void handleToolsList( const httplib::Request& req, httplib::Response& res );
     void handleToolDescribe( const httplib::Request& req, httplib::Response& res );
@@ -265,29 +234,46 @@ struct Server::State
 #endif
 };
 
-ToolResult Server::State::startTool( const std::string& id, const nlohmann::json& args ) const
+void Server::State::startTool( const std::string& id, const nlohmann::json& args, std::function<void( nlohmann::json res )> onDone ) const
 {
     const auto it = tools.find( id );
     if ( it == tools.end() )
     {
         spdlog::warn( "MCP tool `{}` not found", id );
-        return toolErrorResult( "tool not found: " + id );
+        return onDone( toolErrorResult( "tool not found: " + id ) );
     }
     if ( toolValidator )
     {
         if ( auto res = toolValidator( id ); !res )
-            return toolErrorResult( res.error() );
+            return onDone( toolErrorResult( res.error() ) );
     }
     // Analytics: tool id only, never args or error text (may carry file paths or object names).
     TelemetrySignal( "MCP Tool: " + id );
     const auto& tool = it->second;
     const auto prepared = prepareArgs( id, args, tool.inputSchema );
     if ( !prepared )
-        return toolErrorResult( prepared.error() );
-    return runToolStep( id, [&] { return tool.func( *prepared ); } );
+        return onDone( toolErrorResult( prepared.error() ) );
+    const OnToolDone finish = [id, onDone = std::move( onDone )]( Expected<nlohmann::json> res )
+    {
+        if ( res )
+            return onDone( std::move( *res ) );
+        // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
+        TelemetrySignal( "MCP Tool Failed: " + id );
+        spdlog::warn( "MCP tool `{}` failed: {}", id, res.error() );
+        onDone( toolErrorResult( res.error() ) );
+    };
+    if ( auto res = MR::Mcp::callTool( id, tool.func, *prepared, finish ); !res )
+        finish( unexpected( std::move( res.error() ) ) );
 }
 
 #ifndef __EMSCRIPTEN__
+nlohmann::json Server::State::callTool( const std::string& id, const nlohmann::json& args ) const
+{
+    nlohmann::json out;
+    startTool( id, args, [&out]( nlohmann::json res ) { out = std::move( res ); } );
+    return out;
+}
+
 void Server::State::createServer( const Params& params )
 {
     assert( !server );
@@ -296,7 +282,7 @@ void Server::State::createServer( const Params& params )
     for ( const auto& [id, tool] : tools )
     {
         fastmcpp::tools::Tool fastmcppTool( id, tool.inputSchema, tool.outputSchema,
-            [this, id = id]( const nlohmann::json& args ) { return waitForResult( startTool( id, args ) ); }, tool.name, tool.desc, {} );
+            [this, id = id]( const nlohmann::json& args ) { return callTool( id, args ); }, tool.name, tool.desc, {} );
         fastmcppTool.set_annotations( tool.annotations );
         toolManager.register_tool( fastmcppTool );
         toolDescs.emplace( id, tool.desc );
@@ -494,7 +480,7 @@ void Server::State::handleToolsCall( const httplib::Request& req, httplib::Respo
         writeJsonError( res, 400, std::move( prepared.error() ), RpcErrorCode::InvalidParams );
         return;
     }
-    const auto result = waitForResult( startTool( toolId, *prepared ) );
+    const auto result = callTool( toolId, *prepared );
     if ( result.is_object() && result.value( "isError", false ) )
     {
         // "MCP Tool Failed" is emitted by `startTool()`.
@@ -530,6 +516,18 @@ Server::~Server() = default;
 bool Server::addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
     ToolEffect effect )
 {
+    return addTool( std::move( id ), std::move( name ), std::move( desc ), std::move( inputSchema ), std::move( outputSchema ),
+        [func = std::move( func )]( const nlohmann::json& args, const OnToolDone& onDone ) -> Expected<void>
+        {
+            MR_TRY_ASSIGN( res, func( args ) );
+            onDone( std::move( res ) );
+            return {};
+        }, effect );
+}
+
+bool Server::addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, WaitingToolFunc func,
+    ToolEffect effect )
+{
     if ( !state_ )
         state_ = std::make_unique<State>();
 #ifndef __EMSCRIPTEN__
@@ -561,9 +559,12 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
     return true;
 }
 
-ToolResult Server::startTool( const std::string& id, const nlohmann::json& args ) const
+void Server::startTool( const std::string& id, const nlohmann::json& args, std::function<void( nlohmann::json res )> onDone ) const
 {
-    return state_ ? state_->startTool( id, args ) : toolErrorResult( "No tools are registered." );
+    if ( state_ )
+        state_->startTool( id, args, std::move( onDone ) );
+    else
+        onDone( toolErrorResult( "No tools are registered." ) );
 }
 
 const Server::Params& Server::getParams() const

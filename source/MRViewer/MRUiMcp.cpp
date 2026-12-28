@@ -76,7 +76,7 @@ static Expected<nlohmann::json> mcpToolListAllUiEntries( const nlohmann::json& a
 }
 
 // Drain any TestEngine status messages emitted during a just-dispatched UI action and surface
-// them as a tool error. Call on the GUI thread (as `after` of `waitFramesAfterInput`) because TE state isn't thread-safe.
+// them as a tool error. Call on the GUI thread (in `after` of `finishAfterInput`) because TE state isn't thread-safe.
 // Non-static so MRToolsMcp.cpp's `tools_action` handler can reuse it across TUs.
 Expected<void> surfaceTestEngineStatusMessages()
 {
@@ -89,14 +89,24 @@ Expected<void> surfaceTestEngineStatusMessages()
     return unexpected( std::move( joined ) );
 }
 
-static ToolResult mcpToolPressButton( const nlohmann::json& args )
+// The end of a tool that simulated an action on a UI entry
+static Expected<void> finishUiInput( OnToolDone onDone )
+{
+    return finishAfterInput( []() -> Expected<nlohmann::json>
+    {
+        MR_RETURN_IF_UNEXPECTED( surfaceTestEngineStatusMessages() )
+        return nlohmann::json::object();
+    }, std::move( onDone ) );
+}
+
+static Expected<void> mcpToolPressButton( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
     MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::pressButton( path ); } ) );
     // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
     if ( !status.empty() )
         return unexpected( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
-    return waitFramesAfterInput( [] ( std::string busy ) { return inputResult( std::move( busy ) ); }, surfaceTestEngineStatusMessages );
+    return finishUiInput( std::move( onDone ) );
 }
 
 static Expected<nlohmann::json> mcpToolStageFileDialogPaths( const nlohmann::json& args )
@@ -131,14 +141,14 @@ static Expected<nlohmann::json> mcpToolReadValue( const nlohmann::json& args )
 }
 
 template <typename T>
-static ToolResult mcpToolWriteValue( const nlohmann::json& args )
+static Expected<void> mcpToolWriteValue( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
     MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::writeValue<T>( path, T( args.at( "value" ) ) ); } ) );
     // Non-empty = disabled status; surface to MCP as an error (empty = OK, write simulated).
     if ( !status.empty() )
         return unexpected( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
-    return waitFramesAfterInput( [] ( std::string busy ) { return inputResult( std::move( busy ) ); }, surfaceTestEngineStatusMessages );
+    return finishUiInput( std::move( onDone ) );
 }
 
 // Prepended to every path-accepting tool's `desc`. One place defines the vocabulary;
@@ -163,36 +173,34 @@ static std::string withPreamble( std::string_view specific )
     return std::string( kPathSemantics ) + std::string( specific );
 }
 
-// Returns a snapshot of the global progress bar state, after waiting until `deadline` for MeshInspector to become idle.
+// Returns a snapshot of the global progress bar state, after waiting up to `waitSeconds` for MeshInspector to become idle.
 // Read-only; safe to call any time.
-static ToolResult progressStatus( std::chrono::steady_clock::time_point deadline )
+static Expected<void> mcpToolProgressStatus( const nlohmann::json& args, OnToolDone onDone )
 {
     using namespace std::chrono;
-    // a probe of at least 2 s: an action that runs in a frame without the progress bar blocks the main thread;
-    // longer than the 1 s after which CommandLoop re-posts a lost wake-up event on Linux, not to report an idle thread as busy
-    MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( [] {},
-        std::max<milliseconds>( seconds( 2 ), ceil<milliseconds>( deadline - steady_clock::now() ) ) ) );
-    const bool busy = !started;
-    // not `isFinished()`: the progress popup blocks `ui_*` until the post-processing, and operations ordered meanwhile follow it
-    const bool active = MR::ProgressBar::isOrdered();
-    if ( !busy && active && steady_clock::now() < deadline )
-        return { milliseconds( 250 ), [deadline] { return progressStatus( deadline ); } }; // the operation runs in a background thread
-    nlohmann::json out = nlohmann::json::object( { { "busy", busy }, { "active", active } } );
-    if ( busy )
-        out["busyFor"] = duration_cast<seconds>( steady_clock::now() - CommandLoop::lastProcessTime() ).count();
-    if ( active )
+    const auto deadline = steady_clock::now() + ceil<milliseconds>( duration<double>(
+        std::clamp( args.value( "waitSeconds", 0.0 ), 0.0, double( cMainThreadTimeout.count() ) ) ) );
+    return finishByPolling( [deadline]() -> Expected<std::optional<nlohmann::json>>
     {
-        out["title"]   = MR::ProgressBar::getLastOperationTitle();
-        out["percent"] = MR::ProgressBar::getProgress() * 100.f;
-    }
-    return out;
-}
-
-static ToolResult mcpToolProgressStatus( const nlohmann::json& args )
-{
-    using namespace std::chrono;
-    return progressStatus( steady_clock::now() + ceil<milliseconds>( duration<double>(
-        std::clamp( args.value( "waitSeconds", 0.0 ), 0.0, double( cMainThreadTimeout.count() ) ) ) ) );
+        // a probe of at least 2 s: an action that runs in a frame without the progress bar blocks the main thread;
+        // longer than the 1 s after which CommandLoop re-posts a lost wake-up event on Linux, not to report an idle thread as busy
+        MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( [] {},
+            std::max<milliseconds>( seconds( 2 ), ceil<milliseconds>( deadline - steady_clock::now() ) ) ) );
+        const bool busy = !started;
+        // not `isFinished()`: the progress popup blocks `ui_*` until the post-processing, and operations ordered meanwhile follow it
+        const bool active = MR::ProgressBar::isOrdered();
+        if ( !busy && active && steady_clock::now() < deadline )
+            return std::nullopt; // the operation runs in a background thread
+        nlohmann::json out = nlohmann::json::object( { { "busy", busy }, { "active", active } } );
+        if ( busy )
+            out["busyFor"] = duration_cast<seconds>( steady_clock::now() - CommandLoop::lastProcessTime() ).count();
+        if ( active )
+        {
+            out["title"]   = MR::ProgressBar::getLastOperationTitle();
+            out["percent"] = MR::ProgressBar::getProgress() * 100.f;
+        }
+        return out;
+    }, std::move( onDone ), milliseconds( 250 ) );
 }
 
 #ifndef MRVIEWER_NO_LOCALE

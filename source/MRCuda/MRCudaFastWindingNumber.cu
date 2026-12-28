@@ -315,7 +315,7 @@ static constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
 __global__ void findVoxelBlockStatesKernel( GridPart part,
     const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints,
-    VoxelBlockState* states, DistanceToMeshOptions options, float minDist, float maxDist ) // pass options by value to avoid reference on CPU memory
+    bool closedMesh, VoxelBlockState* states, DistanceToMeshOptions options, float minDist, float maxDist ) // pass options by value to avoid reference on CPU memory
 {
     const size_t block = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( block >= part.numBlocks() )
@@ -351,9 +351,10 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
 
     auto state = VoxelBlockState::Compute;
     const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
-    if ( dist > 2 * radius ) // closer to the mesh the winding number usually changes too much
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
+    if ( dist > ( closedMesh ? 1 : 2 ) * radius ) // closer to an open mesh the winding number usually changes too much
     {
-        const auto w = processBall( center, radius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
+        const auto w = processBall( center, closedMesh ? 0.0f : radius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
         if ( w.isSameSide( options.windingNumberThreshold ) )
         {
             const bool inside = w.center > options.windingNumberThreshold;
@@ -453,7 +454,7 @@ void fastWindingNumberFromGrid( int3 dims, Matrix4 gridToMeshXf,
 void findVoxelBlockStates( const GridPart& part, FastWindingNumberData data, VoxelBlockState* states, const DistanceToMeshOptions& options )
 {
     const int numGroups = int( ( part.numBlocks() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    findVoxelBlockStatesKernel<<< numGroups, maxThreadsPerBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states,
+    findVoxelBlockStatesKernel<<< numGroups, maxThreadsPerBlock >>>( part, data.dipoles, data.tree, data.meshPoints, data.closedMesh, states,
         options, std::sqrt( options.minDistSq() ), std::sqrt( options.maxDistSq() ) );
 }
 

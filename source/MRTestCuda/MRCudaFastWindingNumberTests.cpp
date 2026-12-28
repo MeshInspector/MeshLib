@@ -100,13 +100,15 @@ TEST( MRCuda, FastWindingNumberFromGrid )
 // the result must be the same as if each voxel was computed separately
 TEST( MRCuda, SignedDistancesByVoxelBlocks )
 {
-    auto mesh = makeTorus( 1.0f, 0.7f, 32, 16 );
+    const auto closedMesh = makeTorus( 1.0f, 0.7f, 32, 16 );
+    ASSERT_TRUE( closedMesh.topology.isClosed() );
+    auto openMesh = closedMesh;
     FaceBitSet toDelete;
-    for ( auto f : mesh.topology.getValidFaces() )
-        if ( mesh.triCenter( f ).x > 0.2f )
+    for ( auto f : openMesh.topology.getValidFaces() )
+        if ( openMesh.triCenter( f ).x > 0.2f )
             toDelete.autoResizeSet( f );
-    mesh.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
-    ASSERT_FALSE( mesh.topology.isClosed() );
+    openMesh.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
+    ASSERT_FALSE( openMesh.topology.isClosed() );
 
     const Vector3i dims{ 61, 58, 31 }; // not divisible by the size of a block
     const auto voxelSize = Vector3f( 0.05f, 0.055f, 0.045f );
@@ -116,9 +118,11 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
     const AffineXf3f rotXf( rot * Matrix3f::scale( voxelSize ), -( rot * center ) );
     const auto numVoxels = size_t( dims.x ) * dims.y * dims.z;
 
-    Cuda::FastWindingNumber gpu( mesh );
+    const Mesh * const meshes[] = { &openMesh, &closedMesh };
+    for ( const auto * mesh : meshes )
     for ( const auto & xf : { simpleXf, rotXf } )
     {
+        Cuda::FastWindingNumber gpu( *mesh );
         std::vector<float> wn;
         auto r = gpu.calcFromGrid( wn, dims, xf, 2, {} );
         ASSERT_TRUE( r ) << r.error();
@@ -127,7 +131,7 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
         for ( size_t i = 0; i < numVoxels; ++i )
         {
             const Vector3i pos( int( i % dims.x ), int( i / dims.x % dims.y ), int( i / dims.x / dims.y ) );
-            dists[i] = std::sqrt( findProjection( xf( Vector3f( pos ) ), mesh ).distSq );
+            dists[i] = std::sqrt( findProjection( xf( Vector3f( pos ) ), *mesh ).distSq );
         }
         for ( auto [minDist, maxDist] : { std::pair( -0.05f, 0.05f ), std::pair( 0.15f, 0.25f ), std::pair( -0.2f, -0.1f ), std::pair( -FLT_MAX, FLT_MAX ) } )
         {

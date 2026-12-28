@@ -134,6 +134,8 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     const float minDist = std::sqrt( dist.minDistSq() );
     const float maxDist = std::sqrt( dist.maxDistSq() );
     const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
+    const bool closedMesh = findSigns && mp.mesh.topology.isClosed();
     const bool skipTooClose = dist.nullOutsideMinMax || onlyIsoSurface;
     const float maxVoxelSide = std::max( { params.voxelSize.x, params.voxelSize.y, params.voxelSize.z } );
 
@@ -173,10 +175,10 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
         // returns the sign of all points in the ball or BlockState::Compute if they can be different
         const auto findSign = [&] ( float ballRadius )
         {
-            if ( centerDist <= 2 * ballRadius ) // closer to the mesh the winding number usually changes too much
+            if ( centerDist <= ( closedMesh ? 1 : 2 ) * ballRadius ) // closer to an open mesh the winding number usually changes too much
                 return BlockState::Compute;
             const auto w = calcFastWindingNumberInBall( mp.mesh.getDipoles(), mp.mesh.getAABBTree(), mp.mesh,
-                center, ballRadius, centerDist, dist.windingNumberBeta );
+                center, closedMesh ? 0 : ballRadius, centerDist, dist.windingNumberBeta );
             if ( !w.isSameSide( dist.windingNumberThreshold ) )
                 return BlockState::Compute;
             return w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
@@ -190,8 +192,9 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
             if ( dist.nullOutsideMinMax && wrongSide )
                 return;
             if ( !dist.nullOutsideMinMax && ( centerDist >= maxDist + radius
-                // the voxels adjacent to the block are on the same side as well
-                || ( onlyIsoSurface && wrongSide && findSign( radius + maxVoxelSide ) == sign ) ) )
+                // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
+                // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
+                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == sign ) ) ) )
                 return fill( begin, end, inside ? BlockState::FarInside : BlockState::FarOutside );
         }
 

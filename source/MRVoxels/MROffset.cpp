@@ -39,7 +39,10 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
 {
     MR_TIMER;
     const auto voxelSize = params.voxelSize;
-    const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
+    auto box = mp.mesh.computeBoundingBox( mp.region );
+    if ( !box.valid() )
+        return functionVolumeToSparseGrid( FunctionVolume{}, Vector3i{}, 1.0f, 1.0f ); // empty grid
+    box = box.expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
     Vector3i minCoord, maxCoord;
     for ( int i = 0; i < 3; ++i )
     {
@@ -63,7 +66,9 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     const auto volume = meshToDistanceFunctionVolumeWithProgress( mp, volParams, subprogress( cb, 0.0f, 0.2f ) );
     if ( !volume )
         return unexpected( volume.error() );
-    auto grid = functionVolumeToSparseGrid( *volume, minCoord, 1 / voxelSize, std::sqrt( volParams.dist.maxDistSq() ) / voxelSize, subprogress( cb, 0.2f, 1.0f ) );
+    const auto scale = 1 / voxelSize;
+    const auto background = scale * std::sqrt( volParams.dist.maxDistSq() ); // exactly equal to the values far outside
+    auto grid = functionVolumeToSparseGrid( *volume, minCoord, scale, background, subprogress( cb, 0.2f, 1.0f ) );
     if ( !grid )
         return unexpectedOperationCanceled();
     return grid;

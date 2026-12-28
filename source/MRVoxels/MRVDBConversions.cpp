@@ -370,6 +370,9 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
     using Leaf = openvdb::FloatTree::LeafNodeType;
     constexpr int cLeafSize = Leaf::DIM;
     assert( minCoord.x % cLeafSize == 0 && minCoord.y % cLeafSize == 0 && minCoord.z % cLeafSize == 0 );
+    auto grid = std::make_shared<openvdb::FloatGrid>( background );
+    if ( volume.dims.x <= 0 || volume.dims.y <= 0 || volume.dims.z <= 0 )
+        return MakeFloatGrid( std::move( grid ) );
     const VolumeIndexer leafIndexer( ( volume.dims + Vector3i::diagonal( cLeafSize - 1 ) ) / cLeafSize );
     struct Block
     {
@@ -402,7 +405,7 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
     }, cb ) )
         return {};
 
-    // if two adjacent blocks have different constant values, then the iso-surface can pass between them, and it is found only near active voxels
+    // if two adjacent blocks (or a block and the outside) have different constant values, then the iso-surface can pass between them, and it is found only near active voxels
     const auto needLeaf = [&] ( size_t i )
     {
         const auto pos = leafIndexer.toPos( VoxelId( i ) );
@@ -412,7 +415,11 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
                 auto nei = pos;
                 nei[axis] += delta;
                 if ( !leafIndexer.isInDims( nei ) )
+                {
+                    if ( blocks[i].value != background )
+                        return true;
                     continue;
+                }
                 const auto& n = blocks[leafIndexer.toVoxelId( nei )];
                 if ( n.same && n.value != blocks[i].value )
                     return true;
@@ -420,7 +427,6 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector
         return false;
     };
 
-    auto grid = std::make_shared<openvdb::FloatGrid>( background );
     for ( size_t i = 0; i < blocks.size(); ++i )
     {
         auto& b = blocks[i];

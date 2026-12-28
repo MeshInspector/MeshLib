@@ -496,7 +496,7 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     const auto grid = functionVolumeToSparseGrid( volume, minCoord, 2.0f, 2.0f );
     ASSERT_TRUE( grid );
     const auto accessor = grid->getConstAccessor();
-    int numWrong = 0, numInactiveNearChange = 0;
+    int numWrong = 0, numInactiveNearChange = 0, numInactiveNearOutside = 0;
     for ( int z = -1; z <= volume.dims.z; ++z )
         for ( int y = -1; y <= volume.dims.y; ++y )
             for ( int x = -1; x <= volume.dims.x; ++x )
@@ -506,10 +506,65 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
                 const openvdb::Coord coord( x + minCoord.x, y + minCoord.y, z + minCoord.z );
                 numWrong += accessor.getValue( coord ) != ( in ? 2 * volume.data( pos ) : 2.0f );
                 numInactiveNearChange += in && ( x == 15 || x == 16 ) && !accessor.isValueOn( coord );
+                // the values with x < 16 differ from the background
+                const bool onBoundary = x == 0 || y == 0 || z == 0 || y + 1 == volume.dims.y || z + 1 == volume.dims.z;
+                numInactiveNearOutside += in && x < 16 && onBoundary && !accessor.isValueOn( coord );
             }
     EXPECT_EQ( numWrong, 0 );
     EXPECT_EQ( numInactiveNearChange, 0 );
+    EXPECT_EQ( numInactiveNearOutside, 0 );
     EXPECT_FALSE( accessor.isValueOn( openvdb::Coord( minCoord.x + 28, minCoord.y, minCoord.z ) ) );
+
+    volume.dims = Vector3i( 30, 0, 24 );
+    const auto emptyGrid = functionVolumeToSparseGrid( volume, minCoord, 2.0f, 2.0f );
+    ASSERT_TRUE( emptyGrid );
+    EXPECT_TRUE( emptyGrid->empty() );
+}
+
+TEST( MRMesh, SmoothOffsetEmptyMesh )
+{
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 100 } );
+    const FaceBitSet noFaces;
+    const Mesh empty;
+    OffsetParameters params;
+    params.voxelSize = 0.1f;
+    for ( auto mode : { SignDetectionMode::Unsigned, SignDetectionMode::HoleWindingRule } )
+    {
+        params.signDetectionMode = mode;
+        for ( const auto& mp : { MeshPart( empty ), MeshPart( sphere, &noFaces ) } )
+        {
+            const auto res = offsetMesh( mp, 0.2f, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_EQ( res->topology.numValidFaces(), 0 );
+        }
+    }
+}
+
+// with a small threshold, the inside of an open mesh continues through the hole up to the boundary of the volume, and must be closed there
+TEST( MRMesh, SmoothOffsetSmallThreshold )
+{
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    params.windingNumberThreshold = 0.1f;
+    for ( int axis = 0; axis < 3; ++axis )
+        for ( float side : { -1.0f, 1.0f } )
+        {
+            auto mesh = sphere;
+            FaceBitSet cap;
+            for ( auto f : mesh.topology.getValidFaces() )
+                if ( side * mesh.triCenter( f )[axis] > 0.1f )
+                    cap.autoResizeSet( f );
+            mesh.deleteFaces( cap );
+            for ( float offset : { -0.12f, 0.0f, 0.12f } )
+            {
+                const auto res = offsetMesh( mesh, offset, params );
+                ASSERT_TRUE( res.has_value() );
+                EXPECT_GT( res->topology.numValidFaces(), 0 );
+                EXPECT_TRUE( res->topology.isClosed() );
+            }
+        }
 }
 
 // the offset of an open mesh must be closed for any location of the hole relative to the blocks of voxels

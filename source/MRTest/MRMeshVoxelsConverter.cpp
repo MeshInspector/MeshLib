@@ -549,13 +549,22 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     // one voxel is computed in each block with the same value, and all voxels in the other blocks inside the volume
     std::atomic<int> numCalls{ 0 };
     volume.data = [&numCalls, data = volume.data] ( const Vector3i& p ) { ++numCalls; return data( p ); };
-    params.sameInBlock = [] ( const Vector3i& p ) { return p != Vector3i( 0, 8, 0 ); };
+    params.sameInBlock = [] ( const Vector3i& p, int size ) { return size == 8 && p != Vector3i( 0, 8, 0 ); };
     const auto grid2 = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( grid2 );
     EXPECT_EQ( numCalls, 17 + 512 + 6 * ( 6 * 8 * 8 ) ); // 17 blocks, 1 block, and 6 blocks not completely inside
     EXPECT_TRUE( grid2->tree().hasSameTopology( grid->tree() ) );
-    volume.data = [] ( const Vector3i& ) { return 1.0f; };
-    params.sameInBlock = {};
+
+    // large blocks: only one of two is equal to the background
+    volume.dims = Vector3i( 64, 32, 32 );
+    volume.data = [&numCalls] ( const Vector3i& p ) { ++numCalls; return p.x < 32 ? 1.0f : -1.0f; };
+    params.sameInBlock = [] ( const Vector3i&, int ) { return true; };
+    numCalls = 0;
+    const auto grid3 = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid3 );
+    EXPECT_EQ( numCalls, 2 + 64 );
+    EXPECT_EQ( grid3->activeVoxelCount(), 32 * 32 * 32 );
+    EXPECT_EQ( grid3->tree().leafCount(), 0 );
 
     volume.dims = Vector3i( 30, 0, 24 );
     const auto emptyGrid = functionVolumeToSparseGrid( volume, params );

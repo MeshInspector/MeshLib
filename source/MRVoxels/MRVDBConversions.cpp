@@ -10,6 +10,7 @@
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRRegionBoundary.h"
 #include "MRMesh/MRParallelFor.h"
+#include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
 #include "MRVDBProgressInterrupter.h"
 #include "MRVoxelsVolumeAccess.h"
@@ -375,25 +376,29 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Functi
     auto grid = std::make_shared<openvdb::FloatGrid>( background );
     if ( volume.dims.x <= 0 || volume.dims.y <= 0 || volume.dims.z <= 0 )
         return MakeFloatGrid( std::move( grid ) );
-    const VolumeIndexer leafIndexer( ( volume.dims + Vector3i::diagonal( cLeafSize - 1 ) ) / cLeafSize );
+    // the volume is processed by large blocks, because most of them have the same value in all voxels if the surface is sparse
+    constexpr int cLargeSize = 4 * cLeafSize;
+    const VolumeIndexer largeIndexer( ( volume.dims + Vector3i::diagonal( cLargeSize - 1 ) ) / cLargeSize );
+    const auto isInside = [&volume] ( const Vector3i& begin, int size )
+    {
+        return begin.x + size <= volume.dims.x && begin.y + size <= volume.dims.y && begin.z + size <= volume.dims.z;
+    };
     struct Blocks
     {
         std::vector<std::unique_ptr<Leaf>> leaves;
         std::vector<std::pair<openvdb::Coord, float>> tiles; // the blocks with the same value in all voxels
     };
     tbb::enumerable_thread_specific<Blocks> blocksPerThread;
-    if ( !ParallelFor( 0_vox, leafIndexer.endId(), blocksPerThread, [&] ( VoxelId i, Blocks& blocks )
+    const auto processLeaf = [&] ( const Vector3i& begin, Blocks& blocks )
     {
-        const auto begin = cLeafSize * leafIndexer.toPos( i );
-        const auto end = begin + Vector3i::diagonal( cLeafSize );
-        const bool allIn = end.x <= volume.dims.x && end.y <= volume.dims.y && end.z <= volume.dims.z;
+        const bool allIn = isInside( begin, cLeafSize );
         const openvdb::Coord org( begin.x + minCoord.x, begin.y + minCoord.y, begin.z + minCoord.z );
         const auto addTile = [&] ( float value )
         {
             if ( value != background )
                 blocks.tiles.emplace_back( org, value );
         };
-        if ( allIn && params.sameInBlock && params.sameInBlock( begin ) )
+        if ( allIn && params.sameInBlock && params.sameInBlock( begin, cLeafSize ) )
             return addTile( params.scale * volume.data( begin ) );
 
         std::array<float, Leaf::SIZE> values;
@@ -411,6 +416,27 @@ FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Functi
         auto leaf = std::make_unique<Leaf>( org, background, true );
         std::copy( values.begin(), values.end(), leaf->buffer().data() );
         blocks.leaves.push_back( std::move( leaf ) );
+    };
+
+    VoxelBitSet notBackground( largeIndexer.size(), true );
+    if ( params.sameInBlock )
+        BitSetParallelForAll( notBackground, [&] ( VoxelId i )
+        {
+            const auto begin = cLargeSize * largeIndexer.toPos( i );
+            if ( isInside( begin, cLargeSize ) && params.sameInBlock( begin, cLargeSize ) && params.scale * volume.data( begin ) == background )
+                notBackground.reset( i );
+        } );
+    std::vector<Vector3i> largeBlocks;
+    largeBlocks.reserve( notBackground.count() );
+    for ( auto i : notBackground )
+        largeBlocks.push_back( cLargeSize * largeIndexer.toPos( i ) );
+
+    // the time of large blocks is very different, so the work is divided among the threads by leaves
+    if ( !ParallelFor( size_t( 0 ), 64 * largeBlocks.size(), blocksPerThread, [&] ( size_t i, Blocks& blocks )
+    {
+        const auto begin = largeBlocks[i / 64] + cLeafSize * Vector3i( int( i % 4 ), int( i / 4 % 4 ), int( i / 16 % 4 ) );
+        if ( begin.x < volume.dims.x && begin.y < volume.dims.y && begin.z < volume.dims.z )
+            processLeaf( begin, blocks );
     }, params.cb ) )
         return {};
 

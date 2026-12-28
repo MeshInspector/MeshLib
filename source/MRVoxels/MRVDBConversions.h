@@ -133,10 +133,10 @@ struct FunctionVolumeToSparseGridParams
     /// the value outside of the volume (not multiplied by scale)
     float background = 0;
 
-    /// optional function returning true if all voxels in the block of 8x8x8 voxels with given minimal corner (divisible by 8)
+    /// optional function returning true if all voxels in the cubic block with given minimal corner and size (32 or 8, the corner is divisible by it)
     /// certainly have the same value, then only one of them is computed;
     /// it is called only for the blocks completely inside the volume, see \ref meshToDistanceFunctionVolumeWithBlocks
-    std::function<bool( const Vector3i& )> sameInBlock;
+    std::function<bool( const Vector3i&, int )> sameInBlock;
 
     /// to receive progress and request cancellation
     ProgressCallback cb;

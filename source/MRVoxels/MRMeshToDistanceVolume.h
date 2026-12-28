@@ -41,10 +41,10 @@ MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( 
     const ProgressCallback& prepareCb );
 
 /// same as \ref meshToDistanceFunctionVolumeWithProgress, but also outputs the function that quickly tells about the parts of the volume with constant values
-/// \param outSameInBlock receives the function returning true if all voxels in the block of 8x8x8 voxels with given minimal corner (divisible by 8)
+/// \param outSameInBlock receives the function returning true if all voxels in the cubic block with given minimal corner and size (32 or 8, the corner is divisible by it)
 /// certainly have the same value; the block must be completely inside the volume; the function is empty if nothing is known
 MR_BIND_IGNORE MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
-    const ProgressCallback& prepareCb, std::function<bool( const Vector3i& )>& outSameInBlock );
+    const ProgressCallback& prepareCb, std::function<bool( const Vector3i&, int )>& outSameInBlock );
 
 struct CloseToMeshVolumeParams
 {

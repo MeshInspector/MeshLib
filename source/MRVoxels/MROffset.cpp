@@ -60,7 +60,7 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     volParams.dist.signMode = params.signDetectionMode;
     volParams.onlyIsoSurface = true;
 
-    std::function<bool( const Vector3i& )> sameInBlock;
+    std::function<bool( const Vector3i&, int )> sameInBlock;
     const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, 0.2f ), sameInBlock );
     if ( !volume )
         return unexpected( volume.error() );

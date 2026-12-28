@@ -62,36 +62,75 @@ Expected<void> runOnMainThread( const std::function<void()>& func )
     return {};
 }
 
-Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after )
+ToolResult waitUntil( std::function<Expected<bool>()> ready, std::function<ToolResult()> next, std::chrono::microseconds period )
 {
+    auto res = ready();
+    if ( !res )
+        return unexpected( std::move( res.error() ) );
+    if ( *res )
+        return next();
+    return { period, [ready = std::move( ready ), next = std::move( next ), period] { return waitUntil( ready, next, period ); } };
+}
+
+static std::string busyAfterInput()
+{
+    return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
+        "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
+        "before the next call.",
+        cMainThreadTimeout.count() );
+}
+
+#ifdef __EMSCRIPTEN__
+// This is the main thread: each iteration of the main loop runs only after the tool returns to the browser.
+static ToolResult waitMainLoop( int iterations, std::chrono::steady_clock::time_point deadline,
+    std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after )
+{
+    if ( iterations <= 0 )
+    {
+        if ( after )
+            MR_RETURN_IF_UNEXPECTED( after() )
+        return next( {} );
+    }
+    auto done = std::make_shared<bool>( false );
+    CommandLoop::appendCommand( [done] { *done = true; } );
+    return waitUntil( [done, deadline] { return *done || std::chrono::steady_clock::now() > deadline; }, [=]
+    {
+        return *done ? waitMainLoop( iterations - 1, deadline, next, after ) : next( busyAfterInput() );
+    } );
+}
+#endif
+
+ToolResult waitFramesAfterInput( std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after )
+{
+    const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
+#ifdef __EMSCRIPTEN__
+    return waitMainLoop( iterations, deadline, std::move( next ), std::move( after ) );
+#else
     auto run = [&] ( const std::function<void()>& func )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
         return CommandLoop::tryRunCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
     };
     Expected<bool> started = true;
-    for ( int i = 0; started && *started && i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
+    for ( int i = 0; started && *started && i < iterations; ++i )
         started = run( [] {} );
     Expected<void> afterRes;
     if ( after && started && *started )
         started = run( [&] { afterRes = after(); } );
     MR_RETURN_IF_UNEXPECTED( started )
     if ( !*started )
-        return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
-            "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
-            "before the next call.",
-            cMainThreadTimeout.count() );
+        return next( busyAfterInput() );
     MR_RETURN_IF_UNEXPECTED( afterRes )
-    return {};
+    return next( {} );
+#endif
 }
 
-Expected<nlohmann::json> inputResult( Expected<std::string> busy )
+nlohmann::json inputResult( std::string busy, nlohmann::json res )
 {
-    MR_RETURN_IF_UNEXPECTED( busy )
-    if ( busy->empty() )
-        return nlohmann::json::object();
-    return nlohmann::json::object( { { "busy", std::move( *busy ) } } );
+    if ( !busy.empty() )
+        return nlohmann::json::object( { { "busy", std::move( busy ) } } );
+    return res;
 }
 
 } // namespace MR::Mcp

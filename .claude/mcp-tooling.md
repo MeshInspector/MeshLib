@@ -12,9 +12,10 @@ Copy the handler shape from a current tool in `MRSceneMcp.cpp` or `MRToolsMcp.cp
 - Namespace `MR::Mcp` (not bare `MR`). Pulls in `Schema` / `Server` unqualified.
 - Run the handler body through `runOnMainThread` (`MRViewer/MRMcpCommon.h`); do not call `CommandLoop` directly.
 - Pass `ToolEffect::ReadOnly` or `ToolEffect::NonDestructive` to `addTool` if that holds for all arguments of the tool. The default is `Destructive`: clients may ask the user before each call.
-- A handler returns `Expected<nlohmann::json>`; it reports an error by `return unexpected( "message" )`, not by throwing. `MR_TRY_ASSIGN` and `MR_RETURN_IF_UNEXPECTED` work in handlers. `runOnMainThread` returns what its function does if that is an `Expected<T>`; check the result in any case, it also reports a busy main thread.
+- A handler returns `Expected<nlohmann::json>`, or `ToolResult` if it has to wait; it reports an error by `return unexpected( "message" )`. Do not throw: there are no exceptions in the browser, any of them kills the page. `MR_TRY_ASSIGN` and `MR_RETURN_IF_UNEXPECTED` work in handlers. `runOnMainThread` returns what its function does if that is an `Expected<T>`; check the result in any case, it also reports a busy main thread.
 - The arguments are checked against the input schema before the handler is called, so make the schema strict: `String( allowedValues )`, `Array( elem, minSize, maxSize )`. Then `args.at( "x" ).get<T>()` cannot fail for a required member. An optional member needs `args.contains( "x" )` or `args.value( "x", default )` first, also if the description says that it is required with some values of the others. The schema does not express ranges of numbers, check them in the handler.
-- A tool that sends input returns `inputResult( waitFramesAfterInput() )`, or passes the state it reads afterwards as `waitFramesAfterInput( after )`. A scene mutation that cannot start a long action ignores the message about a busy main thread: `MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )`. Do not call `skipFramesAfterInput` directly.
+- Never block in a handler: in the browser it runs on the only thread that draws frames. A tool that has to wait returns a `ToolResult` with the next step instead, using `waitUntil( ready, next )` or `waitFramesAfterInput( next, after )`. State shared between the steps goes into the lambda captures by value.
+- A tool that sends input returns `waitFramesAfterInput( []( std::string busy ) { return inputResult( std::move( busy ) ); } )`, and reads any state it needs afterwards in `after`. Do not call `skipFramesAfterInput` directly.
 - Domain-object IDs = raw `Object*` cast to `uint64_t`. Same integer appears as the `##<id>` suffix in ImGui labels, so it works across `scene_*` and `ui_*`. Resolve and print them with `resolveId` and `idOf` from `MRMcpCommon.h`; do not write a file-local copy.
 - Mutations push `AppendHistory<T>(_t("desc"), obj, ...)` *before* the mutation. Multi-field calls wrap in `SCOPED_HISTORY(_t("outer desc"))` for atomic Ctrl+Z. **History descriptions always use `_t(...)`** — see [i18n](i18n.md). Action types: `ChangeNameAction`, `ChangeObjectVisibilityAction`, `ChangeObjectSelectedAction`, `ChangeXfAction`, `ChangeSceneAction(Type::AddObject | Type::RemoveObject)`.
 - Listings filter to `ObjectSelectivityType::Selectable`, not `Any` (`Any` includes ancillary labels/gizmos).
@@ -29,6 +30,13 @@ Copy the handler shape from a current tool in `MRSceneMcp.cpp` or `MRToolsMcp.cp
 
 - HTTP+SSE on loopback, no auth. Settings `mcp.enableByDefault` and `mcp.port` (default 7887, `source/MRViewer/MRMcpSettings.cpp`); `-mcpPort <N>` forces a start on port N.
 - `MRMCPGateway` is a stdio MCP entry that proxies to a running viewer (launching one with `-mcpPort` when needed) and primes a tool-schema cache.
+
+## Emscripten
+
+The tools exist there too, without the server: the application calls them by `Server::startTool`. So a new tool is available to all of them with no extra code.
+
+- A tool that makes no sense in a browser page (e.g. `viewer_shutdown`) is excluded by `#ifndef __EMSCRIPTEN__`.
+- `test_ui_wasm/embed.spec.ts` of the application calls every tool with arguments generated from its schema, which finds a handler that can still throw.
 
 ## LLM-facing output
 

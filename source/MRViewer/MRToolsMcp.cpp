@@ -15,6 +15,7 @@
 #include "MRViewer/MRViewer.h"
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -129,7 +130,7 @@ static Expected<nlohmann::json> mcpToolsGetInfo( const nlohmann::json& args )
     } );
 }
 
-static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
+static ToolResult mcpToolsAction( const nlohmann::json& args )
 {
     const auto id = args.at( "id" ).get<std::string>();
     std::shared_ptr<RibbonMenuItem> item;
@@ -160,14 +161,16 @@ static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    nlohmann::json res = nlohmann::json::object();
-    MR_TRY_ASSIGN( busy, waitFramesAfterInput( [&] { res["active"] = item->isActive(); return surfaceTestEngineStatusMessages(); } ) );
-    if ( !busy.empty() )
-        res["busy"] = std::move( busy );
-    return res;
+    auto active = std::make_shared<bool>( false );
+    return waitFramesAfterInput( [active] ( std::string busy ) { return inputResult( std::move( busy ), nlohmann::json::object( { { "active", *active } } ) ); },
+        [active, item]
+        {
+            *active = item->isActive();
+            return surfaceTestEngineStatusMessages();
+        } );
 }
 
-static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
+static ToolResult mcpToolsReset( const nlohmann::json& args )
 {
     const auto id = args.at( "id" ).get<std::string>();
     auto done = runOnMainThread( [&]() -> Expected<void>
@@ -180,8 +183,7 @@ static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
-    return nlohmann::json::object();
+    return waitFramesAfterInput( [] ( const std::string& ) { return nlohmann::json::object(); } );
 }
 
 MR_ON_INIT{

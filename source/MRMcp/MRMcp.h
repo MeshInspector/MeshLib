@@ -6,7 +6,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -152,7 +154,24 @@ enum class ToolEffect
     Destructive,    ///< may modify or delete the user's data, or start any action that does
 };
 
-/// Owns a HTTP MCP server (using the SSE protocol).
+/// What a tool returns: its result, an error (`return unexpected( "message" );`), or the next step to call to get one of those.
+/// A tool that has to wait, e.g. until the UI processes an input, returns a step instead of blocking its thread:
+/// in the browser tools run on the main thread, and nothing else happens there until they return.
+struct ToolResult
+{
+    Expected<nlohmann::json> value;     ///< the result or an error, if `next` is empty
+    std::function<ToolResult()> next;   ///< the next step
+    std::chrono::microseconds delay{};  ///< how long to wait before calling `next`
+
+    ToolResult( nlohmann::json value ) : value( std::move( value ) ) {}
+    ToolResult( Expected<nlohmann::json> value ) : value( std::move( value ) ) {}
+    template <typename E>
+    ToolResult( Unexpected<E> error ) : value( std::move( error ) ) {}
+    ToolResult( std::chrono::microseconds delay, std::function<ToolResult()> next ) : next( std::move( next ) ), delay( delay ) {}
+};
+
+/// A registry of tools, and a HTTP MCP server for them (using the SSE protocol).
+/// Under Emscripten there is no HTTP server, the tools are only available through `startTool`.
 class Server
 {
 public:
@@ -175,8 +194,9 @@ public:
 
     /// The arguments are already checked against the input schema of the tool, so the tool itself needs to check only what the schema
     /// does not express, e.g. that an optional argument is present before reading it.
-    /// Report errors by returning `unexpected( "message" )`. Tools should not throw, but exceptions are turned into errors too.
-    using ToolFunc = std::function<Expected<nlohmann::json>( const nlohmann::json& args )>;
+    /// Report errors by returning `unexpected( "message" )`. Exceptions are turned into errors too, but not in Emscripten builds:
+    /// there they terminate the application.
+    using ToolFunc = std::function<ToolResult( const nlohmann::json& args )>;
 
     /// Registers a new tool.
     /// @param id An arbitrary function name, e.g. `foo.bar`.
@@ -191,6 +211,10 @@ public:
     /// NOTE: Consult `docs/testing_mcp.md` for how to test your tool.
     MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
         ToolEffect effect = ToolEffect::Destructive );
+
+    /// Calls a tool from inside the application, with the same checks as for MCP clients.
+    /// Never throws, also in the steps it returns: an error is the result `{content: [{type: "text", text: <message>}], isError: true}`.
+    [[nodiscard]] MRMCP_API ToolResult startTool( const std::string& id, const nlohmann::json& args ) const;
 
     [[nodiscard]] MRMCP_API const Params& getParams() const;
 
@@ -227,7 +251,7 @@ public:
 private:
     struct State;
 
-    /// This is null until either `setParams()` or `setRunning(true)` is called for the first time.
+    /// This is null until `addTool()`, `setToolValidator()` or `setRunning(true)` is called for the first time.
     std::unique_ptr<State> state_;
 
     Params params_;

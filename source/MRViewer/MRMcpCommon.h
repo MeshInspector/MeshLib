@@ -55,13 +55,17 @@ template <typename F>
     return out;
 }
 
-// `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;
-// returns the error of `after` or of a closed command loop, or a message for the agent if the main thread is still busy, likely with the action the input started
-// (then `after` did not run); a tool whose input cannot start a long action may ignore this message, the next call reports it
-[[nodiscard]] Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after = {} );
+// Calls `ready` every `period` until it returns true, then returns what `next` does; an error of `ready` ends the waiting
+[[nodiscard]] ToolResult waitUntil( std::function<Expected<bool>()> ready, std::function<ToolResult()> next,
+    std::chrono::microseconds period = std::chrono::milliseconds( 5 ) );
 
-// The result of a tool that sends an input: `{}`, or `{busy: <message>}` from `waitFramesAfterInput`
-Expected<nlohmann::json> inputResult( Expected<std::string> busy );
+// Waits as `skipFramesAfterInput`, then calls `after` on the main thread, limited to `cMainThreadTimeout` in total; returns the error of `after` or of a closed command loop, or what `next` does.
+// `busy` is a message for the agent if the main thread is still busy, likely with the action the input started
+// (then `after` did not run), otherwise empty; a tool whose input cannot start a long action may ignore this message, the next call reports it
+[[nodiscard]] ToolResult waitFramesAfterInput( std::function<ToolResult( std::string busy )> next, std::function<Expected<void>()> after = {} );
+
+// The result of a tool that sends an input: `{busy: <message>}` if `busy` is not empty, otherwise `res`
+nlohmann::json inputResult( std::string busy, nlohmann::json res = nlohmann::json::object() );
 
 } // namespace Mcp
 

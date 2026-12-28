@@ -1,5 +1,7 @@
+#ifndef __EMSCRIPTEN__
 // Must not include any standard headers (fastmcpp's macro shenanigans rely on it).
 #include "MRMcp/MRFastmcpp.h"
+#endif
 
 #include "MRMcp.h"
 
@@ -8,16 +10,15 @@
 #include "MRMesh/MRSystem.h"
 #include "MRMesh/MRTelemetry.h"
 #include "MRPch/MRSpdlog.h"
-#include "MRViewer/MRCommandLoop.h"
-#include "MRViewer/MRUITestEngineControl.h"
-#include "MRViewer/MRViewer.h"
 
 #include <algorithm>
+#include <cassert>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
-#include <type_traits>
+#include <thread>
 #include <typeinfo>
 
 
@@ -170,12 +171,13 @@ enum class RpcErrorCode : int
     InternalError  = -32603,
 };
 
-// Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
-Expected<nlohmann::json> callTool( const std::string& toolId, const Server::ToolFunc& func, const nlohmann::json& args )
+// Calls the tool itself or its next step, and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
+// In Emscripten builds exceptions are not caught.
+ToolResult callToolStep( const std::string& toolId, const std::function<ToolResult()>& step )
 {
     try
     {
-        return func( args );
+        return step();
     }
     catch ( const std::system_error& e )
     {
@@ -194,30 +196,112 @@ Expected<nlohmann::json> callTool( const std::string& toolId, const Server::Tool
     }
 }
 
+// `callToolStep`, turning an error into an error result; does the same for the steps that follow.
+ToolResult runToolStep( const std::string& toolId, const std::function<ToolResult()>& step )
+{
+    auto res = callToolStep( toolId, step );
+    if ( res.next )
+    {
+        res.next = [toolId, next = std::move( res.next )] { return runToolStep( toolId, next ); };
+        return res;
+    }
+    if ( !res.value )
+    {
+        // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
+        TelemetrySignal( "MCP Tool Failed: " + toolId );
+        spdlog::warn( "MCP tool `{}` failed: {}", toolId, res.value.error() );
+        return toolErrorResult( res.value.error() );
+    }
+    return res;
+}
+
+#ifndef __EMSCRIPTEN__
+// Blocks this thread until the tool is done.
+nlohmann::json waitForResult( ToolResult res )
+{
+    while ( res.next )
+    {
+        if ( res.delay.count() > 0 )
+            std::this_thread::sleep_for( res.delay );
+        res = res.next();
+    }
+    return std::move( *res.value ); // `startTool` turns errors into error results
+}
+#endif
+
+struct Tool
+{
+    std::string name;
+    std::string desc;
+    nlohmann::json inputSchema;
+    nlohmann::json outputSchema;
+    nlohmann::json annotations;
+    Server::ToolFunc func;
+};
+
 } // namespace
 
 struct Server::State
 {
-    fastmcpp::tools::ToolManager toolManager; // This has to be persistent, or `fastmcpp::mcp::make_mcp_handler()` dangles it.
-    std::unordered_map<std::string, std::string> toolDescs; // No idea why this is not a part of `toolManager`.
-    std::optional<fastmcpp::server::SseServerWrapper> server;
+    std::map<std::string, Tool> tools; // by id
     Server::ToolValidator toolValidator; // Empty by default; consulted per tool call when set.
 
-    void createServer( const Params& params );
+    ToolResult startTool( const std::string& id, const nlohmann::json& args ) const;
 
     // Build the catalog entry JSON for a single registered tool. Shared by
     // `dumpToolsAsJson()` and the `/api/tool/<id>` HTTP route.
-    nlohmann::json buildToolEntryJson( const std::string& name ) const;
+    nlohmann::json buildToolEntryJson( const std::string& id ) const;
+
+#ifndef __EMSCRIPTEN__
+    fastmcpp::tools::ToolManager toolManager; // `tools` for fastmcpp. This has to be persistent, or `fastmcpp::mcp::make_mcp_handler()` dangles it.
+    std::optional<fastmcpp::server::SseServerWrapper> server;
+
+    void createServer( const Params& params );
 
     // HTTP handlers for the `/api/*` REST routes registered in createServer().
     void handleToolsList( const httplib::Request& req, httplib::Response& res );
     void handleToolDescribe( const httplib::Request& req, httplib::Response& res );
     void handleToolsCall( const httplib::Request& req, httplib::Response& res, bool isGet );
+#endif
 };
 
+ToolResult Server::State::startTool( const std::string& id, const nlohmann::json& args ) const
+{
+    const auto it = tools.find( id );
+    if ( it == tools.end() )
+    {
+        spdlog::warn( "MCP tool `{}` not found", id );
+        return toolErrorResult( "tool not found: " + id );
+    }
+    if ( toolValidator )
+    {
+        if ( auto res = toolValidator( id ); !res )
+            return toolErrorResult( res.error() );
+    }
+    // Analytics: tool id only, never args or error text (may carry file paths or object names).
+    TelemetrySignal( "MCP Tool: " + id );
+    const auto& tool = it->second;
+    const auto prepared = prepareArgs( id, args, tool.inputSchema );
+    if ( !prepared )
+        return toolErrorResult( prepared.error() );
+    return runToolStep( id, [&] { return tool.func( *prepared ); } );
+}
+
+#ifndef __EMSCRIPTEN__
 void Server::State::createServer( const Params& params )
 {
     assert( !server );
+    toolManager = {};
+    std::unordered_map<std::string, std::string> toolDescs; // No idea why this is not a part of `toolManager`.
+    for ( const auto& [id, tool] : tools )
+    {
+        fastmcpp::tools::Tool fastmcppTool( id, tool.inputSchema, tool.outputSchema,
+            [this, id = id]( const nlohmann::json& args ) { return waitForResult( startTool( id, args ) ); }, tool.name, tool.desc, {} );
+        fastmcppTool.set_annotations( tool.annotations );
+        toolManager.register_tool( fastmcppTool );
+        toolDescs.emplace( id, tool.desc );
+    }
+
     // Logs JSON-RPC errors made outside the tool wrapper (unknown method or tool, fastmcpp internals).
     // Notifications (no `id`) are skipped: fastmcpp answers e.g. `notifications/initialized` with "not found".
     auto handler = [inner = fastmcpp::mcp::make_mcp_handler( params.name, params.version, toolManager, toolDescs )]( const fastmcpp::Json& request )
@@ -254,22 +338,19 @@ void Server::State::createServer( const Params& params )
     server->add_route( "POST", R"(/api/tools/call/(.+))", onCall );
 }
 
-nlohmann::json Server::State::buildToolEntryJson( const std::string& name ) const
+#endif
+
+nlohmann::json Server::State::buildToolEntryJson( const std::string& id ) const
 {
-    const auto& tool = toolManager.get( name );
+    const auto& tool = tools.at( id );
     nlohmann::json entry = {
-        { "name", tool.name() },
-        { "inputSchema", tool.input_schema() },
+        { "name", id },
+        { "title", tool.name },
+        { "description", tool.desc },
+        { "inputSchema", tool.inputSchema },
+        { "annotations", tool.annotations },
     };
-    if ( tool.title().has_value() )
-        entry["title"] = *tool.title();
-    if ( tool.description().has_value() )
-        entry["description"] = *tool.description();
-    else if ( auto it = toolDescs.find( name ); it != toolDescs.end() )
-        entry["description"] = it->second;
-    if ( tool.annotations() )
-        entry["annotations"] = *tool.annotations();
-    const auto& outSchema = tool.output_schema();
+    const auto& outSchema = tool.outputSchema;
     if ( !outSchema.is_null() && !( outSchema.is_object() && outSchema.empty() ) )
     {
         // MCP requires `outputSchema.type == "object"`. fastmcpp's mcp/handler.cpp
@@ -290,6 +371,7 @@ nlohmann::json Server::State::buildToolEntryJson( const std::string& name ) cons
     return entry;
 }
 
+#ifndef __EMSCRIPTEN__
 namespace
 {
 
@@ -354,17 +436,17 @@ std::optional<BinaryOutput> extractBinaryOutput( const nlohmann::json& result )
 
 void Server::State::handleToolsList( const httplib::Request&, httplib::Response& res )
 {
-    auto tools = nlohmann::json::array();
-    for ( const auto& name : toolManager.list_names() )
-        tools.push_back( buildToolEntryJson( name ) );
+    auto entries = nlohmann::json::array();
+    for ( const auto& [id, _] : tools )
+        entries.push_back( buildToolEntryJson( id ) );
     res.status = 200;
-    res.set_content( nlohmann::json{ { "tools", std::move( tools ) } }.dump(), "application/json" );
+    res.set_content( nlohmann::json{ { "tools", std::move( entries ) } }.dump(), "application/json" );
 }
 
 void Server::State::handleToolDescribe( const httplib::Request& req, httplib::Response& res )
 {
     const std::string toolId = req.matches.size() > 1 ? req.matches[1].str() : std::string{};
-    if ( !toolManager.has( toolId ) )
+    if ( !tools.contains( toolId ) )
     {
         writeJsonError( res, 404, "tool not found: " + toolId, RpcErrorCode::MethodNotFound );
         return;
@@ -376,7 +458,7 @@ void Server::State::handleToolDescribe( const httplib::Request& req, httplib::Re
 void Server::State::handleToolsCall( const httplib::Request& req, httplib::Response& res, bool isGet )
 {
     const std::string toolId = req.matches.size() > 1 ? req.matches[1].str() : std::string{};
-    if ( !toolManager.has( toolId ) )
+    if ( !tools.contains( toolId ) )
     {
         writeJsonError( res, 404, "tool not found: " + toolId, RpcErrorCode::MethodNotFound );
         return;
@@ -405,17 +487,17 @@ void Server::State::handleToolsCall( const httplib::Request& req, httplib::Respo
         args = std::move( parsed );
     }
 
-    // The tool wrapper does the same check but reports it as an `isError` result; here it stays a 400.
-    auto prepared = prepareArgs( toolId, std::move( args ), toolManager.get( toolId ).input_schema() );
+    // `startTool` does the same check but reports it as an `isError` result; here it stays a 400.
+    auto prepared = prepareArgs( toolId, std::move( args ), tools.at( toolId ).inputSchema );
     if ( !prepared )
     {
         writeJsonError( res, 400, std::move( prepared.error() ), RpcErrorCode::InvalidParams );
         return;
     }
-    const auto result = toolManager.invoke( toolId, *prepared );
+    const auto result = waitForResult( startTool( toolId, *prepared ) );
     if ( result.is_object() && result.value( "isError", false ) )
     {
-        // "MCP Tool Failed" is emitted by the tool wrapper in `addTool()`.
+        // "MCP Tool Failed" is emitted by `startTool()`.
         writeJsonError( res, 500, result["content"][0].value( "text", std::string() ), RpcErrorCode::InternalError );
         return;
     }
@@ -433,6 +515,7 @@ void Server::State::handleToolsCall( const httplib::Request& req, httplib::Respo
     res.status = 200;
     res.set_content( result.dump(), "application/json" );
 }
+#endif
 
 Server::Params::Params()
     : name( getProductName() ),
@@ -448,54 +531,39 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
     ToolEffect effect )
 {
     if ( !state_ )
-    {
         state_ = std::make_unique<State>();
-    }
-    else if ( state_->server )
+#ifndef __EMSCRIPTEN__
+    if ( state_->server )
     {
         assert( false && "`MR::Mcp::Server::addTool()`: Called too late, the server is already initialized." );
         return false;
     }
+#endif
 
-    // Why is managing the descriptions not automated by the library?
-    if ( !state_->toolDescs.try_emplace( id, desc ).second )
-    {
-        assert( false && "`MR::Mcp::Server::addTool()`: Duplicate tool id." );
-        return false;
-    }
-
-    auto schemaJson = std::move( inputSchema ).asJson();
-    auto wrapped = [statePtr = state_.get(), id, schema = schemaJson, inner = std::move( func )]( const nlohmann::json& args ) -> nlohmann::json
-    {
-        if ( statePtr->toolValidator )
-        {
-            if ( auto res = statePtr->toolValidator( id ); !res )
-                return toolErrorResult( res.error() );
-        }
-        // Analytics: tool id only, never args or error text (may carry file paths or object names).
-        TelemetrySignal( "MCP Tool: " + id );
-        const auto prepared = prepareArgs( id, args, schema );
-        if ( !prepared )
-            return toolErrorResult( prepared.error() );
-        auto res = callTool( id, inner, *prepared );
-        if ( !res )
-        {
-            // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
-            TelemetrySignal( "MCP Tool Failed: " + id );
-            spdlog::warn( "MCP tool `{}` failed: {}", id, res.error() );
-            return toolErrorResult( res.error() );
-        }
-        return std::move( *res );
-    };
-    fastmcpp::tools::Tool tool( id, std::move( schemaJson ), std::move( outputSchema ).asJson(), std::move( wrapped ), name, desc, {} );
     nlohmann::json annotations = { { "title", name } };
     if ( effect == ToolEffect::ReadOnly )
         annotations["readOnlyHint"] = true;
     else
         annotations["destructiveHint"] = effect == ToolEffect::Destructive;
-    tool.set_annotations( std::move( annotations ) );
-    state_->toolManager.register_tool( std::move( tool ) );
+
+    if ( !state_->tools.try_emplace( std::move( id ), Tool{
+        .name = std::move( name ),
+        .desc = std::move( desc ),
+        .inputSchema = std::move( inputSchema ).asJson(),
+        .outputSchema = std::move( outputSchema ).asJson(),
+        .annotations = std::move( annotations ),
+        .func = std::move( func ),
+    } ).second )
+    {
+        assert( false && "`MR::Mcp::Server::addTool()`: Duplicate tool id." );
+        return false;
+    }
     return true;
+}
+
+ToolResult Server::startTool( const std::string& id, const nlohmann::json& args ) const
+{
+    return state_ ? state_->startTool( id, args ) : toolErrorResult( "No tools are registered." );
 }
 
 const Server::Params& Server::getParams() const
@@ -508,6 +576,9 @@ void Server::setParams( Server::Params params )
     if ( params_ == params )
         return;
 
+#ifdef __EMSCRIPTEN__
+    params_ = std::move( params );
+#else
     const bool serverExisted = state_ && bool( state_->server );
     const bool serverWasRunning = serverExisted && isRunning();
 
@@ -522,15 +593,23 @@ void Server::setParams( Server::Params params )
         state_->createServer( params );
     if ( serverWasRunning )
         setRunning( true );
+#endif
 }
 
 bool Server::isRunning() const
 {
+#ifdef __EMSCRIPTEN__
+    return false;
+#else
     return state_ && state_->server && state_->server->running();
+#endif
 }
 
 bool Server::setRunning( bool enable )
 {
+#ifdef __EMSCRIPTEN__
+    return !enable;
+#else
     if ( enable )
     {
         if ( !state_ )
@@ -554,6 +633,7 @@ bool Server::setRunning( bool enable )
         }
         return true;
     }
+#endif
 }
 
 void Server::shutdown()
@@ -566,8 +646,8 @@ nlohmann::json Server::dumpToolsAsJson() const
     auto out = nlohmann::json::array();
     if ( !state_ )
         return out;
-    for ( const auto& name : state_->toolManager.list_names() )
-        out.push_back( state_->buildToolEntryJson( name ) );
+    for ( const auto& [id, _] : state_->tools )
+        out.push_back( state_->buildToolEntryJson( id ) );
     return out;
 }
 
@@ -603,7 +683,7 @@ Expected<void> Server::saveToolsCache( const std::filesystem::path& path ) const
         return unexpected( fmt::format( "cannot rename {} -> {}: {}",
             utf8string( tmp ), utf8string( path ), ec.message() ) );
     }
-    spdlog::info( "MRMcp: dumped {} tools to {}", state_ ? state_->toolManager.list_names().size() : 0u, utf8string( path ) );
+    spdlog::info( "MRMcp: dumped {} tools to {}", state_ ? state_->tools.size() : 0u, utf8string( path ) );
     return {};
 }
 

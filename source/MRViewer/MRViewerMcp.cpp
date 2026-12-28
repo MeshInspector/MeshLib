@@ -4,7 +4,6 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRMesh/MRBase64.h"
 #include "MRMesh/MRBox.h"
-#include "MRMesh/MRFinally.h"
 #include "MRMesh/MRIOParsing.h"
 #include "MRMesh/MRImage.h"
 #include "MRMesh/MRImageLoad.h"
@@ -22,6 +21,7 @@
 #include "MRViewer/MRFitData.h"
 #include "MRViewer/MRMcpCommon.h"
 #include "MRViewer/MRMouse.h"
+#include "MRViewer/MRMouseController.h"
 #include "MRViewer/MRProgressBar.h"
 #include "MRViewer/MRShortcutManager.h"
 #include "MRViewer/MRUITestEngineControl.h"
@@ -31,15 +31,19 @@
 #include "MRViewer/MRViewport.h"
 
 #include <GLFW/glfw3.h>
+#include <backends/imgui_impl_glfw.h>
 
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <future>
+#include <memory>
 #include <optional>
-#include <thread>
+#include <vector>
 
 namespace MR::Mcp
 {
@@ -72,19 +76,17 @@ Expected<float> readAnimationSeconds( const nlohmann::json& args )
     return seconds;
 }
 
-// waits until the camera of the viewport is not animated: the animation has ended, was stopped or was never started (no GL);
-// at most seconds + 1 s, in case others keep starting new animations
-Expected<void> waitCameraAnimation( ViewportId vid, float seconds )
+// the empty result of a tool once the camera of the viewport is not animated: the animation has ended, was stopped or was never started (no GL);
+// after at most seconds + 1 s, in case others keep starting new animations
+ToolResult waitCameraAnimation( ViewportId vid, float seconds )
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( int( ( seconds + 1 ) * 1000 ) );
-    for ( ;; )
+    return waitUntil( [vid, deadline]() -> Expected<bool>
     {
         bool animated = false;
         MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } ) )
-        if ( !animated || std::chrono::steady_clock::now() > deadline )
-            return {};
-        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
-    }
+        return !animated || std::chrono::steady_clock::now() > deadline;
+    }, [] { return nlohmann::json::object(); }, std::chrono::milliseconds( 10 ) );
 }
 
 Expected<int> parseModifiers( const nlohmann::json& args )
@@ -138,7 +140,7 @@ Expected<void> requireOpenGL( const char* toolId )
 
 } // namespace
 
-static Expected<nlohmann::json> mcpViewerFit( const nlohmann::json& args )
+static ToolResult mcpViewerFit( const nlohmann::json& args )
 {
     const float factor = args.value( "factor", 1.0f );
     MR_TRY_ASSIGN( seconds, readAnimationSeconds( args ) );
@@ -180,11 +182,10 @@ static Expected<nlohmann::json> mcpViewerFit( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitCameraAnimation( vid, seconds ) )
-    return nlohmann::json::object();
+    return waitCameraAnimation( vid, seconds );
 }
 
-static Expected<nlohmann::json> mcpViewerSetupCamera( const nlohmann::json& args )
+static ToolResult mcpViewerSetupCamera( const nlohmann::json& args )
 {
     MR_TRY_ASSIGN( forward, readVec<Vector3f>( args.at( "forwardDir" ), "forwardDir" ) );
     MR_TRY_ASSIGN( upRaw, readVec<Vector3f>( args.at( "upDir" ), "upDir" ) );
@@ -224,8 +225,7 @@ static Expected<nlohmann::json> mcpViewerSetupCamera( const nlohmann::json& args
         vp.animateCamera( camera, seconds, sceneBox );
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitCameraAnimation( vid, seconds ) )
-    return nlohmann::json::object();
+    return waitCameraAnimation( vid, seconds );
 }
 
 static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& args )
@@ -299,8 +299,8 @@ static Expected<nlohmann::json> mcpViewerGetCamera( const nlohmann::json& )
     } );
 }
 
-// the common part of `viewer_captureScreenshot` and `viewer_saveScreenshot`
-static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json& args )
+// the common part of `viewer_captureScreenshot` and `viewer_saveScreenshot`, whose result `next` makes from the image
+static ToolResult takeScreenshot( const char* toolId, const nlohmann::json& args, std::function<ToolResult( const Image& )> next )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( toolId ) )
     const bool includeUi = args.value( "includeUi", true );
@@ -312,36 +312,42 @@ static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json&
 
     if ( includeUi )
     {
-        // captureUIScreenShot is async — it queues onto the GUI thread and fires the callback after
-        // the next frame. Block the MCP handler thread on a future until that happens.
-        auto promise = std::make_shared<std::promise<Image>>(); // outlives this call if the main thread is busy
-        auto future = promise->get_future();
-        getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } );
-        if ( future.wait_for( cMainThreadTimeout ) != std::future_status::ready )
-            return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
-        return future.get();
+        // captureUIScreenShot is async — it queues onto the GUI thread and fires the callback after the next frame
+        struct Capture
+        {
+            Image img;
+            std::atomic<bool> done{ false };
+        };
+        auto capture = std::make_shared<Capture>(); // outlives this call if the main thread is busy
+        getViewerInstance().captureUIScreenShot( [capture]( const Image& i ) { capture->img = i; capture->done = true; } );
+        return waitUntil( [capture, deadline = std::chrono::steady_clock::now() + cMainThreadTimeout]() -> Expected<bool>
+        {
+            if ( !capture->done && std::chrono::steady_clock::now() > deadline )
+                return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
+            return capture->done.load();
+        }, [capture, next = std::move( next )] { return next( capture->img ); } );
     }
-    return runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } );
+
+    MR_TRY_ASSIGN( img, runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } ) );
+    return next( img );
 }
 
-static Expected<nlohmann::json> mcpViewerSaveScreenshot( const nlohmann::json& args )
+static ToolResult mcpViewerSaveScreenshot( const nlohmann::json& args )
 {
     const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
-    MR_TRY_ASSIGN( img, takeScreenshot( "viewer_saveScreenshot", args ) );
-    MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
-    return nlohmann::json::object( {
-        { "path",   utf8string( path ) },
-        { "width",  img.resolution.x },
-        { "height", img.resolution.y },
+    return takeScreenshot( "viewer_saveScreenshot", args, [path] ( const Image& img ) -> ToolResult
+    {
+        MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
+        return nlohmann::json::object( {
+            { "path",   utf8string( path ) },
+            { "width",  img.resolution.x },
+            { "height", img.resolution.y },
+        } );
     } );
 }
 
-static Expected<nlohmann::json> mcpViewerCaptureScreenshot( const nlohmann::json& args )
+static Expected<nlohmann::json> screenshotToJson( const Image& img )
 {
-    if ( args.contains( "filePath" ) ) // this tool accepted it before
-        return unexpected( "`viewer_captureScreenshot` does not write files, pass `filePath` to `viewer_saveScreenshot`." );
-    MR_TRY_ASSIGN( img, takeScreenshot( "viewer_captureScreenshot", args ) );
-
     UniqueTemporaryFolder tmp{};
     if ( !tmp )
         return unexpected( "Cannot create temporary folder" );
@@ -365,7 +371,67 @@ static Expected<nlohmann::json> mcpViewerCaptureScreenshot( const nlohmann::json
     };
 }
 
-static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& args )
+static ToolResult mcpViewerCaptureScreenshot( const nlohmann::json& args )
+{
+    if ( args.contains( "filePath" ) ) // this tool accepted it before
+        return unexpected( "`viewer_captureScreenshot` does not write files, pass `filePath` to `viewer_saveScreenshot`." );
+    return takeScreenshot( "viewer_captureScreenshot", args, screenshotToJson );
+}
+
+// the result of a tool that has just sent its last input
+static ToolResult waitInputProcessed()
+{
+    return waitFramesAfterInput( [] ( std::string busy ) { return inputResult( std::move( busy ) ); } );
+}
+
+// viewer events with pauses and waits for the UI between them
+class InputSequence
+{
+public:
+    void event( std::string name, ViewerEventCallback cb ) { steps_.push_back( { .name = std::move( name ), .cb = std::move( cb ) } ); }
+
+    void pause( float seconds )
+    {
+        if ( seconds > 0 )
+            steps_.push_back( { .pause = std::chrono::microseconds( std::lround( seconds * 1e6f ) ) } );
+    }
+
+    void waitFrames() { steps_.push_back( {} ); }
+
+    // the events are queued in order even if the main thread gets busy, then only waiting for it stops
+    static ToolResult send( InputSequence seq ) { return send_( std::make_shared<InputSequence>( std::move( seq ) ), 0 ); }
+
+private:
+    struct Step // an event, a pause, or a wait for the UI if neither is given
+    {
+        std::string name;
+        ViewerEventCallback cb;
+        std::chrono::microseconds pause{};
+    };
+    std::vector<Step> steps_;
+    std::string busy_;
+
+    static ToolResult send_( const std::shared_ptr<InputSequence>& self, size_t i )
+    {
+        for ( ; i < self->steps_.size(); ++i )
+        {
+            auto& step = self->steps_[i];
+            if ( step.cb )
+                getViewerInstance().emplaceEvent( std::move( step.name ), std::move( step.cb ) );
+            else if ( step.pause.count() > 0 )
+                return { step.pause, [self, i] { return send_( self, i + 1 ); } };
+            else if ( self->busy_.empty() )
+                return waitFramesAfterInput( [self, i] ( std::string busy )
+                {
+                    self->busy_ = std::move( busy );
+                    return send_( self, i + 1 );
+                } );
+        }
+        return inputResult( std::move( self->busy_ ) );
+    }
+};
+
+static ToolResult mcpViewerSendMouseEvent( const nlohmann::json& args )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendMouseEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
@@ -394,64 +460,56 @@ static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& a
         return unexpected( "`steps` is accepted only with `scroll`." );
     if ( type != "move" && type != "scroll" && !args.contains( "button" ) )
         return unexpected( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
-    auto pause = [interval]
-    {
-        if ( interval > 0 )
-            std::this_thread::sleep_for( std::chrono::microseconds( std::lround( interval * 1e6f ) ) ); // not duration<float>: it rounds away when added to now()
-    };
 
     // mouseMove between hover-resolve and click matters for many plugins; follow the pattern used
     // by Python UI tests in test_ui/scenarios/scenario_helpers.py.
     const bool hasXY = args.contains( "x" ) && args.contains( "y" );
+    InputSequence seq;
     // ImGui widgets see the modifiers during this call's events too, e.g. Ctrl+click in the scene list
     if ( mods )
-        v.emplaceEvent( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
-    MR_FINALLY
+        seq.event( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
+    auto addMove = [&] ( Vector2i p )
     {
-        if ( mods )
-            v.emplaceEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
+        seq.event( "mcp mouseMove", [&v, p]
+        {
+            // otherwise a focused window ignores this position in the UI, if the real cursor is outside of it:
+            // ImGui takes the position of the real cursor in each frame, and in the browser it takes no mouse input at all
+            if ( !v.mouseController().isCursorInside() )
+                v.signals().cursorEntranceSignal( true );
+            ImGui_ImplGlfw_CursorEnterCallback( v.window, GLFW_TRUE );
+            v.mouseMove( p.x, p.y );
+        } );
     };
-    // the events are queued in order even if the main thread gets busy, then only waiting for it stops
-    Expected<std::string> busy;
-    auto waitFrames = [&busy]
-    {
-        if ( busy && busy->empty() )
-            busy = waitFramesAfterInput();
-    };
-    auto postMove = [&v] ( Vector2i p )
-    {
-        v.emplaceEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
-    };
-    auto postMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
+    auto addMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
     {
         for ( size_t i = first; i < path.size(); ++i )
         {
             if ( i > 0 )
-                pause();
-            postMove( path[i] );
+                seq.pause( interval );
+            addMove( path[i] );
         }
-        waitFrames();
+        seq.waitFrames();
     };
-    auto doMove = [&]
+    auto addMoveToXY = [&]
     {
-        postMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
-        waitFrames();
+        addMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
+        seq.waitFrames();
     };
-    auto postButton = [&] ( bool down, MouseButton btn )
+    auto addButton = [&] ( bool down, MouseButton btn )
     {
         if ( down )
-            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
+            seq.event( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
         else
-            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
-        waitFrames();
+            seq.event( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
+        seq.waitFrames();
     };
 
     if ( type == "move" )
     {
         if ( !path.empty() )
-            postMoves( 0 );
+            addMoves( 0 );
         else if ( hasXY )
-            doMove();
+            addMoveToXY();
         else
             return unexpected( "`move` requires `x` and `y`, or `path`." );
     }
@@ -463,36 +521,38 @@ static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& a
         for ( int i = 0; i < steps; ++i )
         {
             if ( i > 0 )
-                pause();
-            v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+                seq.pause( interval );
+            seq.event( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
         }
-        waitFrames();
+        seq.waitFrames();
     }
     else if ( type == "drag" )
     {
         if ( path.size() < 2 )
             return unexpected( "`drag` requires `path` with at least 2 points." );
         const auto btn = parseMouseButton( args["button"].get<std::string>() );
-        postMove( path.front() );
-        waitFrames();
-        postButton( true, btn );
-        postMoves( 1 );
-        postButton( false, btn );
+        addMove( path.front() );
+        seq.waitFrames();
+        addButton( true, btn );
+        addMoves( 1 );
+        addButton( false, btn );
     }
     else // `down`, `up` or `click`
     {
         const auto btn = parseMouseButton( args["button"].get<std::string>() );
         if ( hasXY )
-            doMove();
+            addMoveToXY();
         if ( type == "down" || type == "click" )
-            postButton( true, btn );
+            addButton( true, btn );
         if ( type == "up" || type == "click" )
-            postButton( false, btn );
+            addButton( false, btn );
     }
-    return inputResult( std::move( busy ) );
+    if ( mods )
+        seq.event( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
+    return InputSequence::send( std::move( seq ) );
 }
 
-static Expected<nlohmann::json> mcpViewerSendKeyboardEvent( const nlohmann::json& args )
+static ToolResult mcpViewerSendKeyboardEvent( const nlohmann::json& args )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendKeyboardEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
@@ -523,10 +583,10 @@ static Expected<nlohmann::json> mcpViewerSendKeyboardEvent( const nlohmann::json
         else
             v.emplaceEvent( "mcp keyRepeat", [&v, glfwKey, mods]{ v.keyRepeat( glfwKey, mods | gKeyboardMods ); } );
     }
-    return inputResult( waitFramesAfterInput() );
+    return waitInputProcessed();
 }
 
-static Expected<nlohmann::json> mcpViewerSendDragDropEvent( const nlohmann::json& args )
+static ToolResult mcpViewerSendDragDropEvent( const nlohmann::json& args )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendDragDropEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
@@ -551,10 +611,10 @@ static Expected<nlohmann::json> mcpViewerSendDragDropEvent( const nlohmann::json
         v.emplaceEvent( "mcp drop", [&v, paths = std::move( paths )] { v.dragDrop( paths ); } );
     else if ( type == "leave" )
         entrance();
-    return inputResult( waitFramesAfterInput() );
+    return waitInputProcessed();
 }
 
-static Expected<nlohmann::json> mcpViewerSendTouchpadEvent( const nlohmann::json& args )
+static ToolResult mcpViewerSendTouchpadEvent( const nlohmann::json& args )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendTouchpadEvent" ) )
     const std::string gesture = args.at( "gesture" ).get<std::string>();
@@ -572,9 +632,10 @@ static Expected<nlohmann::json> mcpViewerSendTouchpadEvent( const nlohmann::json
     else // `zoom`
         events = { [&v] { v.touchpadZoomGestureBegin(); }, [&v, scale, kinetic] { v.touchpadZoomGestureUpdate( scale, kinetic ); }, [&v] { v.touchpadZoomGestureEnd(); } };
     v.emplaceEvent( "mcp touchpad " + gesture + " " + phase, std::move( events[i] ) );
-    return inputResult( waitFramesAfterInput() );
+    return waitInputProcessed();
 }
 
+#ifndef __EMSCRIPTEN__ // the main loop never ends there
 static Expected<nlohmann::json> mcpViewerShutdown( const nlohmann::json& args )
 {
     const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
@@ -593,6 +654,7 @@ static Expected<nlohmann::json> mcpViewerShutdown( const nlohmann::json& args )
         return nlohmann::json::object();
     } );
 }
+#endif
 
 static constexpr std::string_view kScreenshotOptions =
     "Default (`includeUi: true`) captures the whole window including panels, ribbon, and dialogs; set "
@@ -833,6 +895,7 @@ MR_ON_INIT{
         /*effect*/ToolEffect::NonDestructive
     );
 
+#ifndef __EMSCRIPTEN__
     server.addTool(
         /*id*/  "viewer_shutdown",
         /*name*/"Close MeshInspector",
@@ -849,6 +912,7 @@ MR_ON_INIT{
         /*output_schema*/Schema::Object{},
         /*func*/mcpViewerShutdown
     );
+#endif
 }; // MR_ON_INIT
 
 } // namespace MR::Mcp

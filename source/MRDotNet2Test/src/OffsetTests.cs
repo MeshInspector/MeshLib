@@ -16,10 +16,10 @@ namespace MRTest
             var parameters = new OffsetParameters();
             parameters.voxelSize = suggestVoxelSize(mesh, 8000);
 
-            var offset = offsetMesh(mesh, 0.5f, parameters);
-            Assert.That( offset.points.size() == 8792 );
-
             // the surface of 0.5 offset passes exactly via voxel centers, where the number of points depends on rounding errors
+            var offset = offsetMesh(mesh, 0.49f, parameters);
+            Assert.That( offset.points.size() == 8720 );
+
             offset = mcOffsetMesh(mesh, 0.49f, parameters);
             Assert.That( offset.points.size() == 8718 );
 

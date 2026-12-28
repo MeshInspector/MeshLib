@@ -319,12 +319,23 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
         stack.addMesh( next );
     }
 
+    // the winding number of a closed mesh is a whole number: from 0 to 2 for overlapping spheres, and 0 in the cavity of the hollow sphere
+    auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto overlapping = sphere;
+    auto other = sphere;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.6f } ) );
+    overlapping.addMesh( other );
+    auto hollow = sphere;
+    other = makeSphere( { .radius = 0.5f, .numMeshVertices = 500 } );
+    other.topology.flipOrientation();
+    hollow.addMesh( other );
+
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
     params.vol.voxelSize = Vector3f::diagonal( 0.13f );
     params.vol.dimensions = Vector3i( 31, 32, 43 );
     const VolumeIndexer indexer( params.vol.dimensions );
-    for ( const Mesh* mesh : { &part, &stack } )
+    for ( const Mesh* mesh : { &part, &stack, &sphere, &overlapping, &hollow } )
     for ( bool nullOutsideMinMax : { false, true } )
     for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, FLT_MAX ) } )
     {

@@ -132,6 +132,8 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     const float minDist = std::sqrt( dist.minDistSq() );
     const float maxDist = std::sqrt( dist.maxDistSq() );
     const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
+    const bool closedMesh = findSigns && mp.mesh.topology.isClosed();
 
     // to compensate rounding errors in voxel centers and in distances
     const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
@@ -162,10 +164,10 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
             return; // all voxels are too far from the mesh or too close to it
 
         const auto centerDist = std::sqrt( proj.distSq );
-        if ( findSigns && sign == BlockState::Compute && centerDist > 2 * radius ) // closer to the mesh the winding number usually changes too much
+        if ( findSigns && sign == BlockState::Compute && centerDist > ( closedMesh ? 1 : 2 ) * radius ) // closer to an open mesh the winding number usually changes too much
         {
             const auto w = calcFastWindingNumberInBall( mp.mesh.getDipoles(), mp.mesh.getAABBTree(), mp.mesh,
-                center, radius, centerDist, dist.windingNumberBeta );
+                center, closedMesh ? 0 : radius, centerDist, dist.windingNumberBeta );
             if ( w.isSameSide( dist.windingNumberThreshold ) )
                 sign = w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
         }

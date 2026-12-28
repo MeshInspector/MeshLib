@@ -2,12 +2,11 @@
 
 #if !( defined( MR_PARSING_FOR_ANY_BINDINGS ) || defined( MR_COMPILING_ANY_BINDINGS ) )
 
+#include "exports.h"
 #include "MRCudaVolumePacker.cuh"
 
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRSeparationPoint.h"
-
-#include <memory>
 
 namespace MR::Cuda
 {
@@ -26,14 +25,12 @@ private:
     DynamicArray<VoxelCrossing> crossings_;
 };
 
-/// a part with the bits in pinned memory, where they are copied from GPU faster
-struct PinnedIsoVolumePart : IsoVolumePart
-{
-    std::shared_ptr<void> pins[2]; ///< released before the memory of the bits
-};
+/// returns true if copying the bits of so many parts to pinned memory saves more time than pinning takes
+[[nodiscard]] MRCUDA_API bool isPinningFaster( const Vector3i& partDims, size_t numParts );
 
-/// pins the bits of \p res before its first use, if it pays off for a volume of given dimensions computed by parts of given size
-void pinBits( PinnedIsoVolumePart& res, size_t partSize, const Vector3i& volumeDims );
+/// allocates the memory for the bits of a part and optionally pins it; then it must be unpinned before it is reallocated or freed
+MRCUDA_API void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin );
+MRCUDA_API void unpin( IsoVolumePart& part );
 
 } // namespace MR::Cuda
 

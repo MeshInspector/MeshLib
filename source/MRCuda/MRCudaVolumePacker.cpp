@@ -54,29 +54,28 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
     return {};
 }
 
-/// measured: pinning takes as much time as it saves on two parts, and small parts are copied fast anyway
-static bool isPinningFaster( size_t partSize, size_t volumeSize )
+bool isPinningFaster( const Vector3i& partDims, size_t numParts )
 {
+    // measured: pinning takes as much time as it saves on two parts, and small parts are copied fast anyway
     constexpr size_t cMinPartSize = 1 << 27; // 32 MB of bits
-    return partSize >= cMinPartSize && volumeSize > 2 * partSize;
+    return numParts > 2 && size_t( partDims.x ) * partDims.y * partDims.z >= cMinPartSize;
 }
 
-void pinBits( PinnedIsoVolumePart& res, size_t partSize, const Vector3i& volumeDims )
+void allocate( IsoVolumePart& part, const Vector3i& partDims, bool pin )
 {
-    const auto layerSize = size_t( volumeDims.x ) * volumeDims.y;
-    if ( res.pins[0] || !isPinningFaster( partSize, layerSize * volumeDims.z ) )
-        return;
-
-    const VolumePartData part{ nullptr, { volumeDims.x, volumeDims.y, int( partSize / layerSize ) }, 0 };
-    for ( int i = 0; i < 2; ++i )
+    for ( auto* bits : { &part.invalids, &part.lowerIso } )
     {
-        auto& bits = i == 0 ? res.invalids : res.lowerIso;
-        bits.resize( part.wordCount() );
-        if ( cudaHostRegister( bits.data(), bits.size() * sizeof( bits[0] ), cudaHostRegisterDefault ) == cudaSuccess )
-            res.pins[i] = { bits.data(), [] ( void* data ) { CUDA_LOGE( cudaHostUnregister( data ) ); } };
-        else
+        bits->resize( VolumePartData{ nullptr, fromVec( partDims ), 0 }.wordCount() );
+        if ( pin && cudaHostRegister( bits->data(), bits->size() * sizeof( bits->front() ), cudaHostRegisterDefault ) != cudaSuccess )
             (void)cudaGetLastError(); // the memory is used as is, and the next kernel must not report this error
     }
+}
+
+void unpin( IsoVolumePart& part )
+{
+    for ( auto* bits : { &part.invalids, &part.lowerIso } )
+        if ( cudaHostUnregister( bits->data() ) != cudaSuccess )
+            (void)cudaGetLastError(); // it was not pinned
 }
 
 } // namespace MR::Cuda

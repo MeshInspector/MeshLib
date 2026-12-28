@@ -116,7 +116,8 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
         [&] ( Part& part, Chunk chunk )
         {
             return addPart( part, int( chunk.offset / layerSize ) );
-        }
+        },
+        Vector3i( params.dimensions.x, params.dimensions.y, int( bufferSize / layerSize ) )
     );
 }
 
@@ -171,12 +172,8 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
     float iso, AddIsoPartFunc addPart ) const
 {
     VolumePacker packer;
-    return computeVolumeByParts<PinnedIsoVolumePart>( cloud, params, 1,
-        [&] ( PinnedIsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims )
-        {
-            pinBits( part, volume.size(), params.dimensions );
-            return packer.pack( part, volume, dims, params.voxelSize, iso );
-        },
+    return computeVolumeByParts<IsoVolumePart>( cloud, params, 1,
+        [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims ) { return packer.pack( part, volume, dims, params.voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, int ) { return addPart( part ); } );
 }
 

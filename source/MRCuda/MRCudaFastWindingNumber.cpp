@@ -362,7 +362,8 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
             if ( !reportProgress( cb2, 1.00f ) )
                 return unexpectedOperationCanceled();
             return {};
-        }
+        },
+        Vector3i( dims.x, dims.y, int( bufferSize / layerSize ) )
     );
 }
 
@@ -403,13 +404,9 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     VolumePacker packer;
     DynamicArray<VoxelBlockState> blockStates;
-    return computeVolumeByParts<PinnedIsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), 1, cb,
+    return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxSignedDistancesBufferSize( dims ), 1, cb,
         [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
-        [&] ( PinnedIsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims )
-        {
-            pinBits( part, volume.size(), dims );
-            return packer.pack( part, volume, partDims, voxelSize, iso );
-        },
+        [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims ) { return packer.pack( part, volume, partDims, voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); } );
 }
 

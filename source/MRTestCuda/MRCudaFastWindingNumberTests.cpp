@@ -255,20 +255,33 @@ TEST( MRCuda, FastWindingNumberNotEnoughMemory )
 }
 
 #ifndef MRCUDA_NO_VOXELS
-// the parts reduced on GPU must give the same mesh as the parts with all distances
+// the parts reduced on GPU, where only the voxels near the iso-surface have exact distances, must give the same mesh as the parts with all distances
 TEST( MRCuda, SignedDistancesByIsoParts )
 {
-    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
-    const Vector3i dims{ 60, 60, 20 };
+    const auto closedTorus = makeTorus( 1.0f, 0.5f, 32, 16 );
+    auto openTorus = closedTorus;
+    FaceBitSet toDelete;
+    for ( auto f : openTorus.topology.getValidFaces() )
+        if ( openTorus.triCenter( f ).x > 0.2f )
+            toDelete.autoResizeSet( f );
+    openTorus.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
+    const Vector3i dims{ 82, 82, 42 };
+    const auto layerSize = size_t( dims.x ) * dims.y;
     const auto voxelSize = Vector3f::diagonal( 0.05f );
-    const MarchingCubesParams mcParams{ .origin = Vector3f( -1.5f, -1.5f, -0.5f ), .iso = 0.1f, .lessInside = true };
-    const AffineXf3f xf( Matrix3f::scale( voxelSize ), mcParams.origin + 0.5f * voxelSize );
-    Cuda::FastWindingNumber fwn( torus );
+    const Mesh * const srcMeshes[] = { &closedTorus, &openTorus };
+    for ( const auto * srcMesh : srcMeshes )
+    for ( float iso : { 0.0f, 0.1f, 0.4f, -0.2f } )
     for ( bool nullOutside : { false, true } )
+    for ( bool manyParts : { false, true } )
     {
+        const MarchingCubesParams mcParams{ .origin = -0.5f * mult( voxelSize, Vector3f( dims ) ), .iso = iso, .lessInside = true };
+        const AffineXf3f xf( Matrix3f::scale( voxelSize ), mcParams.origin + 0.5f * voxelSize );
+        const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? layerSize * sizeof( float ) * 15 / 2 : SIZE_MAX );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+        Cuda::FastWindingNumber fwn( *srcMesh );
         DistanceToMeshOptions opts;
-        opts.minDist = 0.04f;
-        opts.maxDist = 0.16f;
+        opts.minDist = iso - 0.06f;
+        opts.maxDist = iso + 0.06f;
         opts.nullOutsideMinMax = nullOutside;
         MarchingCubesByParts mesher( dims, mcParams ), isoMesher( dims, mcParams );
         ASSERT_TRUE( fwn.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& data, const Vector3i& partDims, int )

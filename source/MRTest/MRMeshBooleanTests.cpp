@@ -208,21 +208,34 @@ TEST( MRMesh, BooleanBeyondSharpEdge )
 TEST( MRMesh, GetBooleanPoints )
 {
     const Mesh meshA = makeCube();
-    const Mesh meshB = makeCube( Vector3f::diagonal( 1.f ), Vector3f( -0.2f, -0.1f, 0.05f ) );
+    // each cube has one corner inside the other one, and all triangles around it are cut
+    const Mesh sameCube = makeCube( Vector3f::diagonal( 1.f ), Vector3f( -0.2f, -0.1f, 0.05f ) );
+    // only one corner of meshA is outside
+    Mesh bigCube = makeCube( Vector3f::diagonal( 4.f ), Vector3f( -3.4f, -1.f, -2.f ) );
+    bigCube.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusX(), Vector3f::diagonal( 1.f ) ) ) );
+
     const AffineXf3f xf( Matrix3f::rotation( Vector3f( 1.f, 2.f, 3.f ), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
-    for ( const AffineXf3f* rigidB2A : { (const AffineXf3f*)nullptr, &xf } )
-    {
-        const auto res = boolean( meshA, meshB, BooleanOperation::Intersection, rigidB2A );
-        ASSERT_TRUE( res.valid() );
-        const auto points = getBooleanPoints( meshA, meshB, BooleanOperation::Intersection, rigidB2A );
-        ASSERT_TRUE( points.has_value() );
-        EXPECT_FALSE( points->intersectionPoints.empty() );
-        EXPECT_EQ( points->meshAVerts.count() + points->meshBVerts.count() + points->intersectionPoints.size(),
-            size_t( res.mesh.topology.numValidVerts() ) );
-        for ( const auto& p : points->intersectionPoints )
-            EXPECT_TRUE( std::any_of( begin( res.mesh.points ), end( res.mesh.points ),
-                [&] ( const Vector3f& v ) { return ( v - p ).length() < 1e-6f; } ) );
-    }
+    for ( const Mesh& cube : { sameCube, bigCube } )
+        for ( const AffineXf3f* rigidB2A : { (const AffineXf3f*)nullptr, &xf } )
+        {
+            Mesh meshB = cube;
+            if ( rigidB2A )
+                meshB.transform( xf.inverse() ); // the same position of the meshes
+            for ( int i = 0; i < int( BooleanOperation::Count ); ++i )
+            {
+                const auto op = BooleanOperation( i );
+                const auto res = boolean( meshA, meshB, op, rigidB2A );
+                ASSERT_TRUE( res.valid() );
+                const auto points = getBooleanPoints( meshA, meshB, op, rigidB2A );
+                ASSERT_TRUE( points.has_value() );
+                EXPECT_FALSE( points->intersectionPoints.empty() );
+                EXPECT_EQ( points->meshAVerts.count() + points->meshBVerts.count() + points->intersectionPoints.size(),
+                    size_t( res.mesh.topology.numValidVerts() ) ) << i;
+                for ( const auto& p : points->intersectionPoints )
+                    EXPECT_TRUE( std::any_of( begin( res.mesh.points ), end( res.mesh.points ),
+                        [&] ( const Vector3f& v ) { return ( v - p ).length() < 1e-6f; } ) );
+            }
+        }
 }
 
 TEST( MRMesh, BooleanDisjointMeshes )

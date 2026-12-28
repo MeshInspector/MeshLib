@@ -191,7 +191,7 @@ struct BooleanResultPoints
  *
  * \ingroup BooleanGroup
  * Returns vertices and intersection points of mesh that is result of boolean operation of mesh `A` and mesh `B`.
- * Can be used as fast alternative for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
+ * Calls boolean() and returns only the points, for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
  * \param meshA Input mesh `A`
  * \param meshB Input mesh `B`
  * \param operation Boolean operation to perform

@@ -263,6 +263,17 @@ int orientFractions( const Fraction<T>& a, const Fraction<T>& b, const Fraction<
     return det < zero ? -1 : ( zero < det ? 1 : 0 );
 }
 
+// checks less and ccwFromBehind for points p and q by dir, the signs of the projected coordinates of q - p: the sweep goes along q - p
+// iff its first coordinate is positive, or zero and the second one positive, and seen from far behind p against the sweep,
+// q makes a counterclockwise turn iff it is below p, or level and ahead
+void checkDirection( const CutTrianglePredicates& preds, VertId p, VertId q, const std::optional<Vector2i>& dir )
+{
+    ASSERT_TRUE( dir.has_value() );
+    EXPECT_EQ( preds.less( p, q ), dir->x != 0 ? dir->x > 0 : dir->y > 0 );
+    EXPECT_EQ( preds.ccwFromBehind( q, p ), dir->y != 0 ? dir->y < 0 : dir->x > 0 );
+    EXPECT_EQ( preds.ccwFromBehind( p, q ), dir->y != 0 ? dir->y > 0 : dir->x < 0 );
+}
+
 // the cases that checkOrder met
 struct OrderStats
 {
@@ -292,27 +303,20 @@ void checkOrder( const CutTrianglePredicates& preds, const Tri& f, const CutPoin
         for ( int q = p + 1; q < n; ++q )
         {
             EXPECT_NE( less[p * n + q], less[q * n + p] );
-            // the signs of the projected coordinates of q - p: exact where the exact positions are known and differ, otherwise
-            // from the expansion of the perturbation; the sweep goes along q - p iff its first coordinate is positive, or zero
-            // and the second one positive, and seen from far behind p against the sweep, q makes a counterclockwise turn
-            // iff it is below p, or level and ahead
+            // exact where the exact positions are known and differ, otherwise from the expansion of the perturbation
+            std::optional<Vector2i> dir;
             const auto cx = compare( p, q, kx ), cy = compare( p, q, ky );
-            Vector2i d;
             if ( cx && ( *cx != 0 || *cy != 0 ) )
-                d = Vector2i( -*cx, -*cy );
+                dir = Vector2i( -*cx, -*cy );
             else
             {
                 const int common = pts.lines[p] & pts.lines[q];
                 ++stats.perturbed;
                 stats.perturbedNoLine += common == 0;
                 stats.perturbedOnCut += common > 7 && ( common & 7 ) == 0;
-                const auto dir = preds.directionByPerturbation( VertId( p ), VertId( q ) );
-                ASSERT_TRUE( dir.has_value() );
-                d = *dir;
+                dir = preds.directionByPerturbation( VertId( p ), VertId( q ) );
             }
-            EXPECT_EQ( bool( less[p * n + q] ), d.x != 0 ? d.x > 0 : d.y > 0 );
-            EXPECT_EQ( preds.ccwFromBehind( VertId( q ), VertId( p ) ), d.y != 0 ? d.y < 0 : d.x > 0 );
-            EXPECT_EQ( preds.ccwFromBehind( VertId( p ), VertId( q ) ), d.y != 0 ? d.y > 0 : d.x < 0 );
+            ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( p ), VertId( q ), dir ) );
         }
     }
     int numIntransitive = 0;
@@ -2107,14 +2111,10 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     EXPECT_FALSE( preds.failed() );
     for ( int a = 3; a < 6; ++a )
         for ( int b = 3; b < 6; ++b )
-        {
-            if ( a == b )
-                continue;
-            const auto dir = preds.directionByPerturbation( VertId( a ), VertId( b ) );
-            ASSERT_TRUE( dir.has_value() );
-            EXPECT_EQ( preds.less( VertId( a ), VertId( b ) ), dir->x != 0 ? dir->x > 0 : dir->y > 0 );
-            EXPECT_EQ( preds.ccwFromBehind( VertId( b ), VertId( a ) ), dir->y != 0 ? dir->y < 0 : dir->x > 0 );
-        }
+            if ( a != b )
+            {
+                ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) ) );
+            }
     // the three crossings make a triangle by the perturbation, whose orientation the sides of the planes decide: two of them are on a cut
     const bool c = preds.ccw( 3_v, 4_v, 5_v );
     EXPECT_EQ( preds.ccwByLines( 3_v, 4_v, 5_v ), c );
@@ -3165,6 +3165,38 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsFolds )
     }
     EXPECT_EQ( numWrong, 0 );
     EXPECT_GE( numAtVertex, 4 );
+}
+
+// Triangles with corners of their own at the position of f[0], as where several parts of a mesh touch at a vertex: the crossings of their cuts
+// and of their edges with f coincide there, and skipping the first stages of their perturbation (see moverGuards) must not change the answers
+TEST( MRMesh, CutTrianglePredicatesCommonCorner )
+{
+    CutTrianglePredicates preds;
+    int numCrossings = 0;
+    constexpr int cOthers = 5;
+    RandomVerts rv( 9, 2, 3 + 2 * cOthers );
+    for ( int trial = 0; trial < 100 / cTrialDivisor; ++trial )
+    {
+        rv.newTrial();
+        const Tri f = rv.tri();
+        std::array<PreciseVertCoords, cOthers> ring;
+        for ( auto& v : ring )
+            v = rv.vert();
+        std::vector<Tri> others;
+        for ( int i = 0; i < cOthers; ++i )
+            others.push_back( { PreciseVertCoords{ rv.vert().id, f[0].pt }, ring[i], ring[( i + 1 ) % cOthers] } );
+        auto pts = cutPoints( f, others );
+        std::vector<std::optional<Fraction<std::int64_t>>> pos;
+        const auto crossings = addCrossings( preds, f, others, pts, pos );
+        for ( const auto& c : crossings )
+            preds.addPoint( VertId( c.x ), pts.defs[c.x] );
+        numCrossings += int( crossings.size() );
+        for ( int b = 0; b < int( pts.defs.size() ); ++b )
+            for ( int a = 0; a < b; ++a )
+                ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) ) );
+        EXPECT_FALSE( preds.failed() );
+    }
+    EXPECT_GE( numCrossings, atLeast( 40, 8 ) );
 }
 
 // Three crossings of two cuts on one line of a flat face: a face f of mesh A of a boolean cut by three triangles p[k] of mesh B and by three

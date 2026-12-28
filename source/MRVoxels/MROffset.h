@@ -44,8 +44,8 @@ struct OffsetParameters : BaseShellParameters
     float windingNumberBeta = 2;
 
     /// defines particular implementation of IFastWindingNumber interface that will compute windings;
-    /// if it is not specified, then \ref offsetMesh uses default FastWindingNumber,
-    /// and \ref mcOffsetMesh and \ref sharpOffsetMesh compute windings on CPU, for whole blocks of voxels where possible
+    /// if it is not specified, then \ref offsetMesh, \ref mcOffsetMesh and \ref sharpOffsetMesh compute windings on CPU, for whole blocks of voxels where possible
+    /// (only for a mesh region, \ref offsetMesh uses default FastWindingNumber)
     /// this only used if signDetectionMode == SignDetectionMode::HoleWindingRule, otherwise it is ignored
     /// providing this will disable memoryEfficient (as if memoryEfficient == false)
     std::shared_ptr<IFastWindingNumber> fwn;
@@ -84,8 +84,8 @@ struct SharpOffsetParameters : OffsetParameters
     int maxDeletedComponentFaces = 50;
 };
 
-/// Offsets mesh by converting it to distance field in voxels using OpenVDB library,
-/// signDetectionMode = Unsigned(from OpenVDB) | OpenVDB | HoleWindingRule,
+/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB or our implementation otherwise),
+/// signDetectionMode = Unsigned | OpenVDB | HoleWindingRule,
 /// and then converts back using OpenVDB library (dual marching cubes),
 /// so result mesh is always closed
 [[nodiscard]] MRVOXELS_API Expected<Mesh> offsetMesh( const MeshPart& mp, float offset, const OffsetParameters& params = {} );

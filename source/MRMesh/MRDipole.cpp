@@ -167,6 +167,10 @@ WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const A
         return {};
     assert( dipoles.size() == tree.numNodes() );
 
+    const float approxError = 0.1f * std::max( 1.0f, sqr( 2 / beta ) ); // selected for beta = 2, see the limitation in the header
+    if ( radius <= 0 )
+        return { .center = calcFastWindingNumber( dipoles, tree, mesh, q, beta, {} ), .maxDiff = 0, .approxError = approxError };
+
     // the change of the solid angle of a mesh part with the shift on t <= radius from q is dot( gradient( q ), t ) plus the remainder,
     // and the second derivative of the solid angle of a small triangle in any direction is at most 6 * area / r^4 at the distance r from it;
     // the integration of that gives the remainder per unit of area:
@@ -240,7 +244,7 @@ WindingNumberInBall calcFastWindingNumberInBall( const Dipoles& dipoles, const A
     {
         .center = INV_4PI * sum,
         .maxDiff = INV_4PI * ( sumGrad.length() * radius + sumRem ),
-        .approxError = 0.1f * std::max( 1.0f, sqr( 2 / beta ) ) // selected for beta = 2, see the limitation in the header
+        .approxError = approxError
     };
 }
 

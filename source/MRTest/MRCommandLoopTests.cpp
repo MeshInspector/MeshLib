@@ -72,16 +72,20 @@ TEST( MRViewer, CommandLoopTryRun )
     EXPECT_FALSE( *res );
     EXPECT_FALSE( executed );
 
+    CommandLoop::removeCommands( false ); // the timed out command is still in the queue
+
     // the loop is closed while the caller waits, and before it calls
     std::thread waiting( call, std::nullopt );
     while ( CommandLoop::empty() )
         std::this_thread::yield();
     CommandLoop::removeCommands( true );
     waiting.join();
-    EXPECT_FALSE( res );
+    ASSERT_FALSE( res );
+    EXPECT_EQ( res.error(), "Viewer command loop stopped before the command was executed" );
     res = true;
     std::thread( call, std::nullopt ).join();
-    EXPECT_FALSE( res );
+    ASSERT_FALSE( res );
+    EXPECT_EQ( res.error(), "Viewer command loop is stopped, cannot run the command" );
     EXPECT_FALSE( executed );
 
     CommandLoop::removeCommands( false );

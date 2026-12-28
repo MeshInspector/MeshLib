@@ -652,7 +652,9 @@ bool addCommonCorner( SosGuards & guards, std::initializer_list<std::span<const 
 }
 
 /// the guards of points p and q of the cut triangle tri that coincide before the perturbation: the vertices that may move one of them, while
-/// the others keep both in place however they move together (see sosFirstStage); none if those of p or q are not known
+/// the others keep both in place however they move together (see sosFirstStage); none if those of p or q are not known;
+/// a point with a common corner V (see addCommonCorner) may tend to another place, if its segment is in the plane of its triangle or its cuts
+/// are parallel, but then it is undefined while the vertices at V stay, since otherwise it would be at V
 SosGuards moverGuards( const PreciseCutPoint & p, const PreciseCutPoint & q, const std::array<PreciseVertCoords, 3> & tri )
 {
     SosGuards res;

@@ -316,7 +316,7 @@ void checkOrder( const CutTrianglePredicates& preds, const Tri& f, const CutPoin
                 stats.perturbedOnCut += common > 7 && ( common & 7 ) == 0;
                 dir = preds.directionByPerturbation( VertId( p ), VertId( q ) );
             }
-            checkDirection( preds, VertId( p ), VertId( q ), dir );
+            ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( p ), VertId( q ), dir ) );
         }
     }
     int numIntransitive = 0;
@@ -2112,7 +2112,7 @@ TEST( MRMesh, CutTrianglePredicatesCrossingRules )
     for ( int a = 3; a < 6; ++a )
         for ( int b = 3; b < 6; ++b )
             if ( a != b )
-                checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) );
+                ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) ) );
     // the three crossings make a triangle by the perturbation, whose orientation the sides of the planes decide: two of them are on a cut
     const bool c = preds.ccw( 3_v, 4_v, 5_v );
     EXPECT_EQ( preds.ccwByLines( 3_v, 4_v, 5_v ), c );
@@ -3191,7 +3191,7 @@ TEST( MRMesh, CutTrianglePredicatesCommonCorner )
         numCrossings += int( crossings.size() );
         for ( int b = 0; b < int( pts.defs.size() ); ++b )
             for ( int a = 0; a < b; ++a )
-                checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) );
+                ASSERT_NO_FATAL_FAILURE( checkDirection( preds, VertId( a ), VertId( b ), preds.directionByPerturbation( VertId( a ), VertId( b ) ) ) );
         EXPECT_FALSE( preds.failed() );
     }
     EXPECT_GE( numCrossings, atLeast( 40, 8 ) );

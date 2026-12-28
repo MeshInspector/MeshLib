@@ -161,11 +161,13 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
         const auto radius = 0.5f * mult( params.voxelSize, Vector3f( end - begin - Vector3i::diagonal( 1 ) ) ).length() + tolerance;
 
         const auto tooCloseSq = skipTooClose ? sqr( std::max( minDist - radius, 0.0f ) ) : 0.0f;
-        const auto proj = findProjection( center, mp, dist.nullOutsideMinMax ? sqr( maxDist + radius ) : FLT_MAX, nullptr, tooCloseSq );
+        const auto proj = findProjection( center, mp, dist.nullOutsideMinMax || !findSigns ? sqr( maxDist + radius ) : FLT_MAX, nullptr, tooCloseSq );
         if ( dist.nullOutsideMinMax && ( !proj || proj.distSq < tooCloseSq ) )
             return; // all voxels are too far from the mesh or too close to it
         if ( onlyIsoSurface && proj.distSq < tooCloseSq )
             return fill( begin, end, BlockState::TooClose );
+        if ( !dist.nullOutsideMinMax && !findSigns && !proj )
+            return fill( begin, end, BlockState::FarOutside );
 
         const auto centerDist = std::sqrt( proj.distSq );
         // returns the sign of all points in the ball or BlockState::Compute if they can be different
@@ -301,8 +303,9 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
 
     // in HoleWindingRule mode, the blocks save time even if no voxel can be skipped, because the winding number is not computed in each voxel
     std::shared_ptr<const BlockStates> blocks;
-    const bool onlyIsoSurface = params.onlyIsoSurface && distOp.signMode == SignDetectionMode::HoleWindingRule && !distOp.nullOutsideMinMax;
-    if ( limitedRange || distOp.signMode == SignDetectionMode::HoleWindingRule )
+    const bool onlyIsoSurface = params.onlyIsoSurface && !distOp.nullOutsideMinMax
+        && ( params.dist.signMode == SignDetectionMode::HoleWindingRule || params.dist.signMode == SignDetectionMode::Unsigned );
+    if ( limitedRange || onlyIsoSurface || distOp.signMode == SignDetectionMode::HoleWindingRule )
     {
         auto volParams = params.vol;
         volParams.cb = prepareCb;
@@ -343,7 +346,7 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPar
             const auto absDist = signedDistanceToMesh( mp, voxelCenter, signKnown || onlyIsoSurface ? unsignedOp : distOp );
             if ( !absDist )
                 return cQuietNan;
-            if ( onlyIsoSurface && !signKnown )
+            if ( onlyIsoSurface && !signKnown && distOp.signMode == SignDetectionMode::HoleWindingRule )
             {
                 if ( *absDist <= unsignedOp.minDist )
                     return unsignedOp.minDist; // all neighbor voxels are also on the same side of the iso-surface independently of the signs

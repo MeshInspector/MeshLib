@@ -364,6 +364,78 @@ VdbVolume functionVolumeToVdbVolume( const FunctionVolume& functoinVolume, Progr
     return res;
 }
 
+FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const Vector3i& minCoord, float scale, float background, const ProgressCallback& cb )
+{
+    MR_TIMER;
+    using Leaf = openvdb::FloatTree::LeafNodeType;
+    constexpr int cLeafSize = Leaf::DIM;
+    assert( minCoord.x % cLeafSize == 0 && minCoord.y % cLeafSize == 0 && minCoord.z % cLeafSize == 0 );
+    const VolumeIndexer leafIndexer( ( volume.dims + Vector3i::diagonal( cLeafSize - 1 ) ) / cLeafSize );
+    struct Block
+    {
+        std::unique_ptr<Leaf> leaf; // null if all values are the same
+        bool same = true;
+        float value = 0;
+    };
+    std::vector<Block> blocks( leafIndexer.size() );
+    if ( !ParallelFor( blocks, [&] ( size_t i )
+    {
+        const auto begin = cLeafSize * leafIndexer.toPos( VoxelId( i ) );
+        std::array<float, Leaf::SIZE> values;
+        bool same = true;
+        for ( openvdb::Index n = 0; n < Leaf::SIZE; ++n )
+        {
+            const auto local = Leaf::offsetToLocalCoord( n );
+            const Vector3i pos = begin + Vector3i( local.x(), local.y(), local.z() );
+            const bool in = pos.x < volume.dims.x && pos.y < volume.dims.y && pos.z < volume.dims.z;
+            values[n] = in ? scale * volume.data( pos ) : background;
+            same = same && values[n] == values[0];
+        }
+        blocks[i].value = values[0];
+        blocks[i].same = same;
+        if ( same )
+            return;
+        const auto org = begin + minCoord;
+        auto leaf = std::make_unique<Leaf>( openvdb::Coord( org.x, org.y, org.z ), background, true );
+        std::copy( values.begin(), values.end(), leaf->buffer().data() );
+        blocks[i].leaf = std::move( leaf );
+    }, cb ) )
+        return {};
+
+    // if two adjacent blocks have different constant values, then the iso-surface can pass between them, and it is found only near active voxels
+    const auto needLeaf = [&] ( size_t i )
+    {
+        const auto pos = leafIndexer.toPos( VoxelId( i ) );
+        for ( int axis = 0; axis < 3; ++axis )
+            for ( int delta : { -1, 1 } )
+            {
+                auto nei = pos;
+                nei[axis] += delta;
+                if ( !leafIndexer.isInDims( nei ) )
+                    continue;
+                const auto& n = blocks[leafIndexer.toVoxelId( nei )];
+                if ( n.same && n.value != blocks[i].value )
+                    return true;
+            }
+        return false;
+    };
+
+    auto grid = std::make_shared<openvdb::FloatGrid>( background );
+    for ( size_t i = 0; i < blocks.size(); ++i )
+    {
+        auto& b = blocks[i];
+        const auto org = cLeafSize * leafIndexer.toPos( VoxelId( i ) ) + minCoord;
+        const openvdb::Coord coord( org.x, org.y, org.z );
+        if ( b.leaf )
+            grid->tree().addLeaf( b.leaf.release() ); // only the grid owns the leaf now
+        else if ( needLeaf( i ) )
+            grid->tree().addLeaf( new Leaf( coord, b.value, true ) );
+        else if ( b.value != background )
+            grid->tree().addTile( 1, coord, b.value, false );
+    }
+    return MakeFloatGrid( std::move( grid ) );
+}
+
 // make VoxelsVolume (e.g. SimpleVolume or SimpleVolumeU16) from VdbVolume
 // if VoxelsVolume values type is integral, performs mapping from the sourceScale to
 // nonnegative range of target type

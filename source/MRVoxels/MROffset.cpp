@@ -30,6 +30,47 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
     return std::cbrt( vol / approxNumVoxels );
 }
 
+namespace
+{
+
+/// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
+/// supports only SignDetectionMode::Unsigned and SignDetectionMode::HoleWindingRule
+Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, const ProgressCallback& cb )
+{
+    MR_TIMER;
+    const auto voxelSize = params.voxelSize;
+    const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
+    Vector3i minCoord, maxCoord;
+    for ( int i = 0; i < 3; ++i )
+    {
+        minCoord[i] = 8 * int( std::floor( box.min[i] / ( 8 * voxelSize ) ) );
+        maxCoord[i] = int( std::ceil( box.max[i] / voxelSize ) );
+    }
+
+    MeshToDistanceVolumeParams volParams;
+    // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
+    volParams.vol.origin = voxelSize * ( Vector3f( minCoord ) - Vector3f::diagonal( 0.5f ) );
+    volParams.vol.voxelSize = Vector3f::diagonal( voxelSize );
+    volParams.vol.dimensions = maxCoord - minCoord + Vector3i::diagonal( 1 );
+    volParams.dist.minDist = offset - 1.001f * voxelSize;
+    volParams.dist.maxDist = offset + 1.001f * voxelSize;
+    volParams.dist.nullOutsideMinMax = false;
+    volParams.dist.windingNumberThreshold = params.windingNumberThreshold;
+    volParams.dist.windingNumberBeta = params.windingNumberBeta;
+    volParams.dist.signMode = params.signDetectionMode;
+    volParams.onlyIsoSurface = true;
+
+    const auto volume = meshToDistanceFunctionVolumeWithProgress( mp, volParams, subprogress( cb, 0.0f, 0.2f ) );
+    if ( !volume )
+        return unexpected( volume.error() );
+    auto grid = functionVolumeToSparseGrid( *volume, minCoord, 1 / voxelSize, std::sqrt( volParams.dist.maxDistSq() ) / voxelSize, subprogress( cb, 0.2f, 1.0f ) );
+    if ( !grid )
+        return unexpectedOperationCanceled();
+    return grid;
+}
+
+} // anonymous namespace
+
 Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParameters& params /*= {} */ )
 {
     MR_TIMER;
@@ -45,7 +86,8 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
 
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
-    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule;
+    // the winding numbers from params.fwn are computed for all voxels after the distances
+    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule && ( params.fwn || mp.region );
 
     if ( useShell )
         offset = std::abs( offset );
@@ -55,7 +97,15 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    if ( !useShell && !signPostprocess )
+    if ( params.signDetectionMode != SignDetectionMode::OpenVDB && !signPostprocess )
+    {
+        auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
+        if ( !maybeGrid )
+            return unexpected( std::move( maybeGrid.error() ) );
+        grid = std::move( *maybeGrid );
+        setLevelSetType( grid ); // to flip mesh normals
+    }
+    else if ( !signPostprocess )
     {
         // Compute signed distance grid
         grid = meshToLevelSet( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
@@ -65,7 +115,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     {
         // Compute unsigned distance grid
         grid = meshToDistanceField( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
-                        subprogress( params.callBack, 0.0f, signPostprocess ? 0.33f : 0.5f ) );
+                        subprogress( params.callBack, 0.0f, 0.33f ) );
         setLevelSetType( grid ); // to flip mesh normals
     }
 

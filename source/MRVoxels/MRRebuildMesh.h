@@ -41,11 +41,6 @@ struct RebuildMeshSettings
     /// determines the precision of fast approximation: the more the better, minimum value is 1
     float windingNumberBeta = 2;
 
-    /// the implementation of IFastWindingNumber interface, which was constructed for the input mesh and therefore gets no benefit from \ref preSubdivide;
-    /// at most one of \ref fwn and \ref fwnFactory can be set
-    /// \deprecated use \ref fwnFactory; no [[deprecated]] attribute here, because GCC then warns on every aggregate initialization of this struct
-    std::shared_ptr<IFastWindingNumber> fwn;
-
     /// makes the implementation of IFastWindingNumber interface that will compute windings for the mesh actually converted in voxels,
     /// which is the subdivided copy of the input mesh if \ref preSubdivide is on; it is called only if the windings are required.
     /// If it is not specified, then default FastWindingNumber is used in OffsetMode::Smooth,

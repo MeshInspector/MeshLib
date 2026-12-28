@@ -2,6 +2,7 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshBuilder.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRCylinder.h>
 #include <MRMesh/MRMakePlane.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MREdgeIterator.h>
@@ -143,6 +144,18 @@ TEST(MRMesh, SubdivideMeshOnlyNearNotFlippableOpposite)
             EXPECT_LT( mesh.edgeLength( e ), settings.maxEdgeLen );
         }
     }
+}
+
+TEST( MRMesh, CopySubdividePackMeshVolume )
+{
+    // the facets of this cylinder are much longer than the maximum edge length after subdivision
+    const Mesh cyl = makeCylinder( 10.f, 100.f, 64 );
+    const auto sub = copySubdividePackMesh( cyl, 0.4f );
+    ASSERT_TRUE( sub.has_value() );
+    EXPECT_GT( sub->topology.numValidFaces(), 10 * cyl.topology.numValidFaces() );
+    // edge flips during subdivision must not move the surface between the facets
+    const auto volume = cyl.volume();
+    EXPECT_NEAR( sub->volume(), volume, 1e-6 * volume );
 }
 
 } //namespace MR

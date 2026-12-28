@@ -9,7 +9,6 @@
 #include "MRLog.h"
 #include "MRPrecisePredicates3.h"
 #include "MRRingIterator.h"
-#include "MRMeshCollide.h"
 #include "MRMeshBuilder.h"
 #include "MRParallelFor.h"
 #include "MRBitSetParallelFor.h"

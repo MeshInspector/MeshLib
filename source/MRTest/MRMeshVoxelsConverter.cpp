@@ -584,15 +584,18 @@ TEST( MRMesh, SmoothOffsetNotSupportedModes )
     mesh.addMesh( other );
     OffsetParameters params;
     params.voxelSize = 0.1f;
-    params.signDetectionMode = SignDetectionMode::OpenVDB;
-    const auto expected = offsetMesh( mesh, 0.2f, params );
-    ASSERT_TRUE( expected.has_value() );
-    for ( auto mode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings } )
+    for ( float offset : { 0.15f, 0.35f } ) // OpenVDB mode works differently for the offsets larger than 2 voxels
     {
-        params.signDetectionMode = mode;
-        const auto res = offsetMesh( mesh, 0.2f, params );
-        ASSERT_TRUE( res.has_value() );
-        EXPECT_TRUE( *res == *expected );
+        params.signDetectionMode = SignDetectionMode::OpenVDB;
+        const auto expected = offsetMesh( mesh, offset, params );
+        ASSERT_TRUE( expected.has_value() );
+        for ( auto mode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings } )
+        {
+            params.signDetectionMode = mode;
+            const auto res = offsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_TRUE( *res == *expected );
+        }
     }
 }
 #endif

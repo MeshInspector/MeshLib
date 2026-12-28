@@ -34,8 +34,9 @@ namespace
 {
 
 /// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
+/// signMode is used instead of params.signDetectionMode;
 /// supports only SignDetectionMode::Unsigned, SignDetectionMode::HoleWindingRule, and (for offset > 2 voxels) SignDetectionMode::OpenVDB
-Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, const ProgressCallback& cb )
+Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, SignDetectionMode signMode, const ProgressCallback& cb )
 {
     MR_TIMER;
     const auto voxelSize = params.voxelSize;
@@ -57,11 +58,11 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     volParams.dist.nullOutsideMinMax = false;
     volParams.dist.windingNumberThreshold = params.windingNumberThreshold;
     volParams.dist.windingNumberBeta = params.windingNumberBeta;
-    volParams.dist.signMode = params.signDetectionMode;
+    volParams.dist.signMode = signMode;
     volParams.onlyIsoSurface = true;
 
     std::function<bool( const Vector3i&, int )> sameInBlock;
-    const float prepared = params.signDetectionMode == SignDetectionMode::OpenVDB ? 0.6f : 0.2f;
+    const float prepared = signMode == SignDetectionMode::OpenVDB ? 0.6f : 0.2f;
     const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, prepared ), sameInBlock );
     if ( !volume )
         return unexpected( volume.error() );
@@ -110,10 +111,11 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    const bool signsFromVdb = params.signDetectionMode == SignDetectionMode::OpenVDB && offset > 2 * voxelSize;
-    if ( ( useShell || signsFromVdb || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
+    // the modes not supported here are processed as OpenVDB
+    const auto signMode = useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ? params.signDetectionMode : SignDetectionMode::OpenVDB;
+    if ( !signPostprocess && ( signMode != SignDetectionMode::OpenVDB || offset > 2 * voxelSize ) )
     {
-        auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
+        auto maybeGrid = makeOffsetGrid( mp, offset, params, signMode, subprogress( params.callBack, 0.0f, 0.5f ) );
         if ( !maybeGrid )
             return unexpected( std::move( maybeGrid.error() ) );
         grid = std::move( *maybeGrid );
@@ -121,7 +123,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     }
     else if ( !signPostprocess )
     {
-        // Compute signed distance grid, also for the modes not supported here
+        // Compute signed distance grid
         grid = meshToLevelSet( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
             subprogress( params.callBack, 0.0f, 0.5f ) );
     }

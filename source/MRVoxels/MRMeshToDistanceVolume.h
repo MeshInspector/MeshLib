@@ -18,6 +18,13 @@ struct MeshToDistanceVolumeParams
     /// only for SignDetectionMode::HoleWindingRule in meshToDistanceVolume: computes the whole volume (e.g. on GPU);
     /// if not specified, then the volume is computed on CPU, which is faster than to pass FastWindingNumber here
     std::shared_ptr<IFastWindingNumber> fwn;
+
+    /// only for SignDetectionMode::HoleWindingRule with dist.nullOutsideMinMax = false and without fwn:
+    /// true means that the volume will be used only to find its iso-surface, with the iso-value away from both dist.minDist and dist.maxDist
+    /// by at least the largest side of a voxel (otherwise the iso-surface will be wrong);
+    /// then in the voxels that cannot have a neighbor on the other side of the iso-surface, the distances and the signs are not computed,
+    /// and only an approximate value on the right side of the iso-surface is returned, which makes the computation several times faster
+    bool onlyIsoSurface = false;
 };
 
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings

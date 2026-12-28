@@ -204,6 +204,27 @@ TEST( MRMesh, BooleanBeyondSharpEdge )
     }
 }
 
+// getBooleanPoints must return the vertices of the mesh that boolean creates: the kept vertices of both meshes and the intersection points
+TEST( MRMesh, GetBooleanPoints )
+{
+    const Mesh meshA = makeCube();
+    const Mesh meshB = makeCube( Vector3f::diagonal( 1.f ), Vector3f( -0.2f, -0.1f, 0.05f ) );
+    const AffineXf3f xf( Matrix3f::rotation( Vector3f( 1.f, 2.f, 3.f ), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
+    for ( const AffineXf3f* rigidB2A : { (const AffineXf3f*)nullptr, &xf } )
+    {
+        const auto res = boolean( meshA, meshB, BooleanOperation::Intersection, rigidB2A );
+        ASSERT_TRUE( res.valid() );
+        const auto points = getBooleanPoints( meshA, meshB, BooleanOperation::Intersection, rigidB2A );
+        ASSERT_TRUE( points.has_value() );
+        EXPECT_FALSE( points->intersectionPoints.empty() );
+        EXPECT_EQ( points->meshAVerts.count() + points->meshBVerts.count() + points->intersectionPoints.size(),
+            size_t( res.mesh.topology.numValidVerts() ) );
+        for ( const auto& p : points->intersectionPoints )
+            EXPECT_TRUE( std::any_of( begin( res.mesh.points ), end( res.mesh.points ),
+                [&] ( const Vector3f& v ) { return ( v - p ).length() < 1e-6f; } ) );
+    }
+}
+
 TEST( MRMesh, BooleanDisjointMeshes )
 {
     expectUnionKeepsBoth(
@@ -622,6 +643,18 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     }
     // both are made of the same pieces of the same triangles, only the new vertices can be rounded differently (5e-11 here)
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
+}
+
+// segments of the contours that cross with their boxes apart: they end at mesh vertices, where the contour points are not the exact ones rounded
+TEST( MRMesh, SelfBooleanCrossingAtVertices )
+{
+    const Triangulation t{ { 6_v, 3_v, 5_v }, { 5_v, 7_v, 6_v }, { 6_v, 2_v, 0_v }, { 0_v, 3_v, 6_v }, { 6_v, 7_v, 1_v }, { 1_v, 2_v, 6_v },
+        { 4_v, 0_v, 2_v }, { 2_v, 1_v, 4_v }, { 3_v, 0_v, 4_v }, { 4_v, 5_v, 3_v }, { 4_v, 1_v, 7_v }, { 7_v, 5_v, 4_v } };
+    const auto res = selfBoolean( Mesh::fromTriangles( {
+        Vector3f{ 3, 1, 2 }, { 3, 1, 4 }, { 0, 0, 1 }, { 2, 0, 4 }, { 0, 4, 1 }, { 2, 1, 2 }, { 0, 1, 1 }, { 1, 0, 2 } }, t ) );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
 }
 
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part

@@ -15,6 +15,7 @@
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
 #include "MRMesh/MRDipole.h"
+#include "MRMesh/MRFastWindingNumber.h"
 #include "MRMesh/MRAABBTree.h"
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
@@ -323,18 +324,39 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
         stack.addMesh( next );
     }
 
+    // the winding number of a closed mesh is a whole number: from 0 to 2 for overlapping spheres, and 0 in the cavity of the hollow sphere
+    auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto overlapping = sphere;
+    auto other = sphere;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.6f } ) );
+    overlapping.addMesh( other );
+    auto hollow = sphere;
+    other = makeSphere( { .radius = 0.5f, .numMeshVertices = 500 } );
+    other.topology.flipOrientation();
+    hollow.addMesh( other );
+
     MeshToDistanceVolumeParams params;
-    params.vol.origin = Vector3f( -2.0f, -2.0f, -2.0f );
-    params.vol.voxelSize = Vector3f::diagonal( 0.13f );
-    params.vol.dimensions = Vector3i( 31, 32, 43 );
-    const VolumeIndexer indexer( params.vol.dimensions );
-    for ( const Mesh* mesh : { &part, &stack } )
+    const std::pair<const Mesh*, float> meshThresholds[] =
+    {
+        { &part, 0.5f }, { &stack, 0.5f }, { &sphere, 0.5f }, { &overlapping, 0.5f }, { &hollow, 0.5f },
+        { &hollow, 0.2f },
+        { &overlapping, 1.5f }, // only the intersection of the spheres is inside
+        { &sphere, 1.0f } // equal to the winding number inside, so the signs there depend on the errors of its approximation
+    };
+    for ( const auto& [mesh, threshold] : meshThresholds )
     for ( bool nullOutsideMinMax : { false, true } )
     for ( auto [minDist, maxDist] : { std::pair( -0.1f, 0.1f ), std::pair( 0.2f, 0.4f ), std::pair( -0.4f, -0.2f ), std::pair( -FLT_MAX, FLT_MAX ) } )
     {
+        // smaller voxels for closed meshes to have whole blocks inside
+        const bool closed = mesh->topology.isClosed();
+        params.vol.origin = Vector3f::diagonal( closed ? -1.1f : -2.0f );
+        params.vol.voxelSize = Vector3f::diagonal( closed ? 0.07f : 0.13f );
+        params.vol.dimensions = closed ? Vector3i( 23, 24, 25 ) : Vector3i( 31, 32, 43 );
+        const VolumeIndexer indexer( params.vol.dimensions );
         params.dist = {};
         params.dist.signMode = SignDetectionMode::HoleWindingRule;
         params.dist.nullOutsideMinMax = nullOutsideMinMax;
+        params.dist.windingNumberThreshold = threshold;
         params.dist.minDist = minDist;
         params.dist.maxDist = maxDist;
         const auto vol = meshToDistanceVolume( *mesh, params );
@@ -351,7 +373,10 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
             numOutside += d > 0;
         }
         EXPECT_EQ( numDiff, 0 );
-        EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        if ( threshold != 1 )
+        {
+            EXPECT_EQ( numInside > 0, !nullOutsideMinMax || minDist < 0 );
+        }
         EXPECT_EQ( numOutside > 0, !nullOutsideMinMax || maxDist > 0 );
     }
 }
@@ -444,20 +469,23 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
 // mcOffsetMesh computes only a part of the volume, but the mesh must be the same as from the whole volume
 TEST( MRMesh, McOffsetMeshHoleWindingRule )
 {
-    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    const auto closed = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto open = closed;
     FaceBitSet upper;
-    for ( auto f : mesh.topology.getValidFaces() )
-        if ( mesh.triCenter( f ).z > 0.2f )
+    for ( auto f : open.topology.getValidFaces() )
+        if ( open.triCenter( f ).z > 0.2f )
             upper.autoResizeSet( f );
-    mesh.deleteFaces( upper );
+    open.deleteFaces( upper );
 
     OffsetParameters params;
     params.voxelSize = 0.08f;
     params.signDetectionMode = SignDetectionMode::HoleWindingRule;
-    for ( float offset : { -0.2f, 0.0f, 0.3f } )
+    const std::pair<const char*, const Mesh*> meshes[] = { { "closed", &closed }, { "open", &open } };
+    for ( const auto& [meshName, mesh] : meshes )
+    for ( float offset : { -0.2f, -0.081f, 0.0f, 0.081f, 0.3f } ) // 0.081 is just enough to skip the blocks on the other side of the surface
     {
-        SCOPED_TRACE( "offset " + std::to_string( offset ) );
-        const auto box = mesh.computeBoundingBox().expanded( Vector3f::diagonal( std::abs( offset ) ) );
+        SCOPED_TRACE( std::string( meshName ) + " mesh, offset " + std::to_string( offset ) );
+        const auto box = mesh->computeBoundingBox().expanded( Vector3f::diagonal( std::abs( offset ) ) );
         const auto [origin, dimensions] = calcOriginAndDimensions( box, params.voxelSize );
         MeshToDistanceVolumeParams volParams;
         volParams.vol.origin = origin;
@@ -468,7 +496,7 @@ TEST( MRMesh, McOffsetMeshHoleWindingRule )
         // the location of the surface in the hole depends on these limits
         volParams.dist.minDist = offset - 1.001f * params.voxelSize;
         volParams.dist.maxDist = offset + 1.001f * params.voxelSize;
-        const auto volume = meshToDistanceVolume( mesh, volParams );
+        const auto volume = meshToDistanceVolume( *mesh, volParams );
         ASSERT_TRUE( volume.has_value() );
         const auto expected = marchingCubes( *volume, { .origin = origin, .iso = offset, .lessInside = true } );
         ASSERT_TRUE( expected.has_value() );
@@ -476,7 +504,7 @@ TEST( MRMesh, McOffsetMeshHoleWindingRule )
         for ( bool memoryEfficient : { false, true } )
         {
             params.memoryEfficient = memoryEfficient;
-            const auto res = mcOffsetMesh( mesh, offset, params );
+            const auto res = mcOffsetMesh( *mesh, offset, params );
             ASSERT_TRUE( res.has_value() );
             EXPECT_TRUE( res->points == expected->points );
             EXPECT_TRUE( res->topology == expected->topology );
@@ -484,15 +512,208 @@ TEST( MRMesh, McOffsetMeshHoleWindingRule )
     }
 }
 
+TEST( MRMesh, FunctionVolumeToSparseGrid )
+{
+    FunctionVolume volume;
+    volume.dims = Vector3i( 30, 16, 24 );
+    volume.voxelSize = Vector3f::diagonal( 1.0f );
+    // different constants meet at x = 16 exactly between two blocks, and one block has different values
+    volume.data = [] ( const Vector3i& p ) { return p == Vector3i( 3, 12, 5 ) ? 0.5f : p.x < 16 ? -1.0f : 1.0f; };
+    const Vector3i minCoord( -8, 16, 0 );
+    FunctionVolumeToSparseGridParams params{ .minCoord = minCoord, .scale = 2, .background = 2 };
+    const auto grid = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid );
+    const auto accessor = grid->getConstAccessor();
+    int numWrong = 0, numWrongActive = 0;
+    for ( int z = -1; z <= volume.dims.z; ++z )
+        for ( int y = -1; y <= volume.dims.y; ++y )
+            for ( int x = -1; x <= volume.dims.x; ++x )
+            {
+                const Vector3i pos( x, y, z );
+                const bool in = x >= 0 && y >= 0 && z >= 0 && x < volume.dims.x && y < volume.dims.y && z < volume.dims.z;
+                const openvdb::Coord coord( x + minCoord.x, y + minCoord.y, z + minCoord.z );
+                numWrong += accessor.getValue( coord ) != ( in ? 2 * volume.data( pos ) : 2.0f );
+                // the values with x < 16 differ from the background
+                numWrongActive += accessor.isValueOn( coord ) != ( in && x < 16 );
+            }
+    EXPECT_EQ( numWrong, 0 );
+    EXPECT_EQ( numWrongActive, 0 );
+    EXPECT_EQ( grid->tree().leafCount(), 1 );
+
+    // the iso-surface passes between two blocks and between a block and the outside
+    const auto mesh = gridToMesh( grid, { .voxelSize = volume.voxelSize } );
+    ASSERT_TRUE( mesh.has_value() );
+    EXPECT_TRUE( mesh->topology.isClosed() );
+    EXPECT_NEAR( std::abs( mesh->volume() ), 16 * 16 * 24, 100 ); // the corners and the edges are cut
+
+    // one voxel is computed in each block with the same value, and all voxels in the other blocks inside the volume
+    std::atomic<int> numCalls{ 0 };
+    volume.data = [&numCalls, data = volume.data] ( const Vector3i& p ) { ++numCalls; return data( p ); };
+    params.sameInBlock = [] ( const Vector3i& p, int size ) { return size == 8 && p != Vector3i( 0, 8, 0 ); };
+    const auto grid2 = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid2 );
+    EXPECT_EQ( numCalls, 17 + 512 + 6 * ( 6 * 8 * 8 ) ); // 17 blocks, 1 block, and 6 blocks not completely inside
+    EXPECT_TRUE( grid2->tree().hasSameTopology( grid->tree() ) );
+
+    // large blocks: only one of two is equal to the background
+    volume.dims = Vector3i( 64, 32, 32 );
+    volume.data = [&numCalls] ( const Vector3i& p ) { ++numCalls; return p.x < 32 ? 1.0f : -1.0f; };
+    params.sameInBlock = [] ( const Vector3i&, int ) { return true; };
+    numCalls = 0;
+    const auto grid3 = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid3 );
+    EXPECT_EQ( numCalls, 2 + 64 );
+    EXPECT_EQ( grid3->activeVoxelCount(), 32 * 32 * 32 );
+    EXPECT_EQ( grid3->tree().leafCount(), 0 );
+
+    volume.dims = Vector3i( 30, 0, 24 );
+    const auto emptyGrid = functionVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( emptyGrid );
+    EXPECT_TRUE( emptyGrid->empty() );
+}
+
+#ifdef NDEBUG // there is an assert against these modes
+TEST( MRMesh, SmoothOffsetNotSupportedModes )
+{
+    // two overlapping spheres
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto other = mesh;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.1f } ) );
+    mesh.addMesh( other );
+    OffsetParameters params;
+    params.voxelSize = 0.1f;
+    params.signDetectionMode = SignDetectionMode::OpenVDB;
+    const auto expected = offsetMesh( mesh, 0.2f, params );
+    ASSERT_TRUE( expected.has_value() );
+    for ( auto mode : { SignDetectionMode::ProjectionNormal, SignDetectionMode::OddCrossings } )
+    {
+        params.signDetectionMode = mode;
+        const auto res = offsetMesh( mesh, 0.2f, params );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_TRUE( *res == *expected );
+    }
+}
+#endif
+
+TEST( MRMesh, SmoothOffsetEmptyMesh )
+{
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 100 } );
+    const FaceBitSet noFaces;
+    const Mesh empty;
+    OffsetParameters params;
+    params.voxelSize = 0.1f;
+    for ( auto mode : { SignDetectionMode::Unsigned, SignDetectionMode::OpenVDB, SignDetectionMode::HoleWindingRule } )
+    {
+        params.signDetectionMode = mode;
+        for ( const auto& mp : { MeshPart( empty ), MeshPart( sphere, &noFaces ) } )
+        {
+            const auto res = offsetMesh( mp, 0.2f, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_EQ( res->topology.numValidFaces(), 0 );
+        }
+    }
+}
+
+// with a small threshold, the inside of an open mesh continues through the hole up to the boundary of the volume, and must be closed there
+TEST( MRMesh, SmoothOffsetSmallThreshold )
+{
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    params.windingNumberThreshold = 0.1f;
+    for ( int axis = 0; axis < 3; ++axis )
+        for ( float side : { -1.0f, 1.0f } )
+        {
+            auto mesh = sphere;
+            FaceBitSet cap;
+            for ( auto f : mesh.topology.getValidFaces() )
+                if ( side * mesh.triCenter( f )[axis] > 0.1f )
+                    cap.autoResizeSet( f );
+            mesh.deleteFaces( cap );
+            for ( float offset : { -0.12f, 0.0f, 0.12f } )
+            {
+                const auto res = offsetMesh( mesh, offset, params );
+                ASSERT_TRUE( res.has_value() );
+                EXPECT_GT( res->topology.numValidFaces(), 0 );
+                EXPECT_TRUE( res->topology.isClosed() );
+            }
+        }
+}
+
+// the offset of an open mesh must be closed for any location of the hole relative to the blocks of voxels
+TEST( MRMesh, SmoothOffsetOpenMesh )
+{
+    constexpr float cVoxelSize = 0.05f;
+    for ( int shift = 0; shift < 8; ++shift )
+    {
+        auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+        FaceBitSet upper;
+        for ( auto f : mesh.topology.getValidFaces() )
+            if ( mesh.triCenter( f ).z > 0.1f )
+                upper.autoResizeSet( f );
+        mesh.deleteFaces( upper );
+        // to make the border flat
+        for ( auto v : mesh.topology.findBdVerts() )
+            mesh.points[v].z = 0.1f;
+        mesh.transform( AffineXf3f::translation( { 0, 0, shift * cVoxelSize } ) );
+
+        OffsetParameters params;
+        params.voxelSize = cVoxelSize;
+        for ( float offset : { -0.12f, 0.0f, 0.12f } )
+        {
+            params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+            params.fwn = {};
+            const auto res = offsetMesh( mesh, offset, params );
+            ASSERT_TRUE( res.has_value() );
+            EXPECT_TRUE( res->topology.isClosed() );
+            // with given fwn, the signs are computed for all voxels
+            params.fwn = std::make_shared<FastWindingNumber>( mesh );
+            const auto expected = offsetMesh( mesh, offset, params );
+            ASSERT_TRUE( expected.has_value() );
+            // the surface in the hole can be shifted within a voxel, because the distances far from the mesh are not computed
+            EXPECT_NEAR( res->volume(), expected->volume(), 0.01 * expected->volume() );
+        }
+
+        params.signDetectionMode = SignDetectionMode::Unsigned;
+        params.fwn = {};
+        const auto shell = offsetMesh( mesh, 0.12f, params );
+        const auto expectedShell = mcOffsetMesh( mesh, 0.12f, params );
+        ASSERT_TRUE( shell.has_value() && expectedShell.has_value() );
+        EXPECT_TRUE( shell->topology.isClosed() );
+        EXPECT_NEAR( shell->volume(), expectedShell->volume(), 0.01 * expectedShell->volume() );
+    }
+}
+
 // small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels
 TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
 {
-    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 3000 } );
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 3000 } );
+    auto open = sphere;
     FaceBitSet upper;
-    for ( auto f : mesh.topology.getValidFaces() )
-        if ( mesh.triCenter( f ).z > 0.2f )
+    for ( auto f : open.topology.getValidFaces() )
+        if ( open.triCenter( f ).z > 0.2f )
             upper.autoResizeSet( f );
-    mesh.deleteFaces( upper );
+    open.deleteFaces( upper );
+    const auto makeClosedLayers = [&] ( int num )
+    {
+        auto res = sphere;
+        for ( int i = 1; i < num; ++i )
+        {
+            auto next = sphere;
+            next.transform( AffineXf3f::translation( { 0, 0, 0.01f * i } ) );
+            res.addMesh( next );
+        }
+        return res;
+    };
+    const auto closed2 = makeClosedLayers( 2 );
+    const auto closed8 = makeClosedLayers( 8 );
+    // the errors of winding numbers grow with the number of layers, so for 8 layers and beta = 1 even the signs in separate voxels are wrong
+    const std::pair<const Mesh*, float> meshBetas[] =
+    {
+        { &open, 0.25f }, { &open, 1.0f }, { &open, 1.5f },
+        { &closed2, 1.0f }, { &closed2, 1.5f }, { &closed8, 1.5f }
+    };
 
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -1.1f, -1.1f, -1.1f );
@@ -503,8 +724,10 @@ TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
     params.dist.minDist = -0.1f;
     params.dist.maxDist = 0.1f;
     const VolumeIndexer indexer( params.vol.dimensions );
-    for ( float beta : { 0.25f, 1.0f, 1.5f } )
+    for ( const auto& [mesh, beta] : meshBetas )
     {
+        const bool closed = mesh->topology.isClosed();
+        SCOPED_TRACE( std::string( closed ? "closed" : "open" ) + " mesh, beta " + std::to_string( beta ) );
         params.dist.windingNumberBeta = beta;
 
         // the winding numbers are too imprecise for 0.25 to find the sign of any block, but not for 1 and 1.5;
@@ -517,8 +740,8 @@ TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
         for ( int x = 0; x + blockSize <= params.vol.dimensions.x; x += blockSize )
         {
             const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( Vector3i( x, y, z ) ) + Vector3f::diagonal( 0.5f * blockSize ) );
-            const auto dist = std::sqrt( findProjection( center, mesh ).distSq );
-            if ( dist > 2 * radius && calcFastWindingNumberInBall( mesh.getDipoles(), mesh.getAABBTree(), mesh, center, radius, dist, beta )
+            const auto dist = std::sqrt( findProjection( center, *mesh ).distSq );
+            if ( dist > ( closed ? 1 : 2 ) * radius && calcFastWindingNumberInBall( mesh->getDipoles(), mesh->getAABBTree(), *mesh, center, closed ? 0 : radius, dist, beta )
                 .isSameSide( params.dist.windingNumberThreshold ) )
                 ++numSigned;
         }
@@ -528,20 +751,20 @@ TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
         }
         else
         {
-            EXPECT_GT( numSigned, 100 ) << "beta = " << beta;
+            EXPECT_GT( numSigned, 100 );
         }
 
-        const auto vol = meshToDistanceVolume( mesh, params );
+        const auto vol = meshToDistanceVolume( *mesh, params );
         ASSERT_TRUE( vol.has_value() );
         int numDiff = 0;
         for ( auto i = 0_vox; i < indexer.endId(); ++i )
         {
             const auto center = params.vol.origin + mult( params.vol.voxelSize, Vector3f( indexer.toPos( i ) ) + Vector3f::diagonal( 0.5f ) );
-            const auto expected = signedDistanceToMesh( mesh, center, params.dist );
+            const auto expected = signedDistanceToMesh( *mesh, center, params.dist );
             ASSERT_TRUE( expected.has_value() );
             numDiff += *expected != vol->data[i];
         }
-        EXPECT_EQ( numDiff, 0 ) << "beta = " << beta;
+        EXPECT_EQ( numDiff, 0 );
     }
 }
 

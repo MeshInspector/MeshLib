@@ -83,9 +83,9 @@ void PinnedIsoVolumePart::pinBits( const Vector3i& dims )
 
 bool isPinningFaster( size_t partSize, size_t totalSize )
 {
-    // measured: pinning takes as much time as it saves on 6 parts of any size, and 1 GB more saves about 0.05 s
-    constexpr size_t cVoxelsPerByte = 4; // two bits per voxel
-    return partSize >= cVoxelsPerByte << 25 && totalSize >= 6 * partSize + ( cVoxelsPerByte << 30 );
+    // measured in whole runs: pinning takes as much time as it saves on two parts of any size
+    constexpr size_t cMinPartSize = 1 << 27; // 32 MB, less data are copied fast anyway
+    return partSize >= cMinPartSize && totalSize > 2 * partSize;
 }
 
 } // namespace MR::Cuda

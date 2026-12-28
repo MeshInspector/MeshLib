@@ -226,7 +226,10 @@ TEST( MRMesh, GetBooleanPoints )
                 const auto op = BooleanOperation( i );
                 const auto res = boolean( meshA, meshB, op, rigidB2A );
                 ASSERT_TRUE( res.valid() );
+                MR_SUPPRESS_WARNING_PUSH
+                MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
                 const auto points = getBooleanPoints( meshA, meshB, op, rigidB2A );
+                MR_SUPPRESS_WARNING_POP
                 ASSERT_TRUE( points.has_value() );
                 EXPECT_FALSE( points->intersectionPoints.empty() );
                 EXPECT_EQ( points->meshAVerts.count() + points->meshBVerts.count() + points->intersectionPoints.size(),

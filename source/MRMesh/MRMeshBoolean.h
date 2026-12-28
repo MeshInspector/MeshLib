@@ -197,6 +197,7 @@ struct BooleanResultPoints
  * \param operation Boolean operation to perform
  * \param rigidB2A Transform from mesh `B` space to mesh `A` space
  */
+ [[deprecated( "Use boolean() with BooleanResultMapper" )]]
  MRMESH_API Expected<BooleanResultPoints,std::string> getBooleanPoints( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation,
                                                                const AffineXf3f* rigidB2A = nullptr );
 

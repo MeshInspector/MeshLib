@@ -79,7 +79,12 @@
 #include "MRMesh/MRCube.h"
 #include "MRViewerConfigConstants.h"
 
+#include <chrono>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 
 #ifndef __EMSCRIPTEN__
 #endif
@@ -179,9 +184,43 @@ void glfw_mouse_press( GLFWwindow* /*window*/, int button, int action, int modif
     } );
 }
 
+// ImGui queries all monitors in every frame, so an unavailable display produces the same errors each frame;
+// each distinct error is logged at most once per minute, with the number of repetitions skipped before it
 static void glfw_error_callback( int /*error*/, const char* description )
 {
-    spdlog::error( "glfw_error_callback: {}", description );
+    using Clock = std::chrono::steady_clock;
+    struct Record
+    {
+        Clock::time_point lastLogged;
+        size_t numSkipped = 0;
+    };
+    constexpr auto cMinInterval = std::chrono::minutes( 1 );
+    constexpr size_t cMaxRecords = 64; // some descriptions include variable parts
+
+    static std::mutex mutex; // GLFW calls this function in the thread where the error occurred
+    static std::unordered_map<std::string, Record> records;
+
+    const auto now = Clock::now();
+    size_t numSkipped = 0;
+    {
+        std::lock_guard lock( mutex );
+        if ( records.size() >= cMaxRecords && !records.contains( description ) )
+            records.clear();
+        auto [it, inserted] = records.try_emplace( description );
+        auto& record = it->second;
+        if ( !inserted && now - record.lastLogged < cMinInterval )
+        {
+            ++record.numSkipped;
+            return;
+        }
+        record.lastLogged = now;
+        numSkipped = std::exchange( record.numSkipped, 0 );
+    }
+
+    if ( numSkipped > 0 )
+        spdlog::error( "glfw_error_callback: {} (repeated {} more times since last logged)", description, numSkipped );
+    else
+        spdlog::error( "glfw_error_callback: {}", description );
 }
 
 static void glfw_char_mods_callback( GLFWwindow* /*window*/, unsigned int codepoint )
@@ -1879,10 +1918,12 @@ bool Viewer::tryCreateWindow_( bool fullscreen, int& width, int& height, const s
     MR_TIMER;
     glfwWindowHint( GLFW_CONTEXT_VERSION_MAJOR, major );
     glfwWindowHint( GLFW_CONTEXT_VERSION_MINOR, minor );
-    if ( fullscreen )
+    GLFWmonitor* monitor = fullscreen ? glfwGetPrimaryMonitor() : nullptr;
+    const GLFWvidmode* mode = monitor ? glfwGetVideoMode( monitor ) : nullptr;
+    if ( fullscreen && !mode )
+        spdlog::warn( "Cannot get video mode of the primary monitor, creating a regular window instead of fullscreen" );
+    if ( mode )
     {
-        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-        const GLFWvidmode* mode = glfwGetVideoMode( monitor );
         window = glfwCreateWindow( mode->width, mode->height, name.c_str(), monitor, nullptr );
         width = mode->width;
         height = mode->height;

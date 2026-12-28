@@ -75,6 +75,10 @@ public:
     // Returns cuda implementation of IFastWindingNumber
     [[nodiscard]] MRVIEWER_API static std::unique_ptr<IFastWindingNumber> getCudaFastWindingNumber( const Mesh& mesh );
 
+    /// Returns the function making cuda implementation of IFastWindingNumber for the mesh passed in it (e.g. to set in RebuildMeshSettings::fwnFactory),
+    /// or empty function if CUDA is not available
+    [[nodiscard]] MRVIEWER_API static std::function<std::shared_ptr<IFastWindingNumber>( const Mesh& )> getCudaFastWindingNumberFactory();
+
     // Returns cuda implementation of IPointsToMeshProjector
     [[nodiscard]] MRVIEWER_API static std::unique_ptr<IPointsToMeshProjector> getCudaPointsToMeshProjector();
 

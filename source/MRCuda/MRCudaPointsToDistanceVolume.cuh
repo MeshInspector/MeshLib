@@ -1,6 +1,7 @@
 #include "MRCudaBasic.cuh"
 #include "MRCudaMath.cuh"
 #include "MRCudaPointCloud.cuh"
+#include "MRCudaFastWindingNumber.cuh" // for GridPart and VoxelBlockState
 
 namespace MR
 {
@@ -31,6 +32,10 @@ namespace Cuda
         bool sqrtAngleWeight{ false };
     };
     
-    void pointsToDistanceVolumeKernel( PointCloudData pc, float* volume, PointsToDistanceVolumeParams params, size_t chunkSize, size_t chunkOffset );
+    /// finds the state of each block in the part: Compute if there is a point close enough to influence some voxel of the block, otherwise Skip
+    void findVoxelBlocksNearPoints( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, VoxelBlockState* states );
+
+    /// computes the distances in all voxels of the part given the states of its blocks
+    void pointsToDistanceVolumeKernel( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume );
 }
 }

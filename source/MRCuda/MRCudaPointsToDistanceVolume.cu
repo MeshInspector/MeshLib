@@ -1,58 +1,37 @@
 #include "MRCudaPointsToDistanceVolume.cuh"
 #include "MRCudaInplaceStack.cuh"
 
+#include <limits>
+
 namespace MR
 {
 namespace Cuda
 {
-    __global__ void kernel( PointCloudData pc, float* volume, PointsToDistanceVolumeParams params, size_t chunkSize, size_t chunkOffset )
+    constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
+
+    /// returns the location of the point given in voxels
+    __device__ float3 gridToWorld( const PointsToDistanceVolumeParams& params, const float3& p )
     {
-        const size_t gridSize = size_t( params.dimensions.x ) * params.dimensions.y * params.dimensions.z;
-        if ( gridSize == 0 )
-        {
-            assert( false );
-            return;
-        }
+        float3 res = params.origin;
+        res.x += params.voxelSize.x * p.x;
+        res.y += params.voxelSize.y * p.y;
+        res.z += params.voxelSize.z * p.z;
+        return res;
+    }
 
-        const size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
-        if ( index >= chunkSize )
-            return;
-
-        size_t gridIndex = index + chunkOffset;
-        if ( gridIndex >= gridSize )
-            return;
-
-        const unsigned char quietNan[4] = { 0x00 , 0x00, 0xc0, 0x7f };
-        volume[index] = *( float* ) quietNan;
-
-        const size_t sizeXY = size_t( params.dimensions.x ) * params.dimensions.y;
-        float3 coord;
-        coord.z = int( gridIndex / sizeXY ) + 0.5f;
-        int sumZ = int( gridIndex % sizeXY );
-        coord.y = sumZ / params.dimensions.x + 0.5f;
-        coord.x = sumZ % params.dimensions.x + 0.5f;
-
-        float3 voxelCenter = params.origin;
-        voxelCenter.x += params.voxelSize.x * coord.x;
-        voxelCenter.y += params.voxelSize.y * coord.y;
-        voxelCenter.z += params.voxelSize.z * coord.z;
-
-        float sumDist = 0;
-        float sumWeight = 0;
-
-        const float radius = 3 * params.sigma;
-        const float radiusSq = radius * radius;
-
+    /// calls the callback with every point in the ball and its squared distance to the center, until the callback returns false
+    template <typename F>
+    __device__ void findPointsInBall( const PointCloudData& pc, const float3& center, float radiusSq, F&& callback )
+    {
         // every level adds at most 3 tasks
         InplaceStack<int, 49> subtasks;
         auto inBall = [&] ( const Box3 & box )
         {
-            return lengthSq( box.getBoxClosestPointTo( voxelCenter ) - voxelCenter ) <= radiusSq;
+            return lengthSq( box.getBoxClosestPointTo( center ) - center ) <= radiusSq;
         };
         if ( inBall( pc.rootBox ) )
             subtasks.push( pc.rootRef );
 
-        const auto inv2SgSq = -params.invSigmaModifier / ( params.sigma * params.sigma );
         while ( !subtasks.empty() )
         {
             const auto ref = subtasks.top();
@@ -63,18 +42,9 @@ namespace Cuda
                 const auto range = pc.leafPointRange( ~ref );
                 for ( int i = range.x; i < range.y; ++i )
                 {
-                    auto coord = pc.points[i].coord;
-                    if ( lengthSq( coord - voxelCenter ) <= radiusSq )
-                    {
-                        const auto distSq =  lengthSq(voxelCenter - coord );
-                        const auto w = exp( distSq * inv2SgSq );
-                        sumWeight += w;
-                        const auto dt = dot( pc.normals[pc.points[i].id], voxelCenter - coord );
-                        if ( !params.sqrtAngleWeight )
-                            sumDist += dt * w;
-                        else
-                            sumDist += copysignf( sqrt( abs( dt ) ), dt ) * w;
-                    }
+                    const auto distSq = lengthSq( pc.points[i].coord - center );
+                    if ( distSq <= radiusSq && !callback( pc.points[i], distSq ) )
+                        return;
                 }
                 continue;
             }
@@ -85,17 +55,78 @@ namespace Cuda
                 if ( node.child[i] && inBall( node.childBox( i ) ) )
                     subtasks.push( node.child[i] );
         }
+    }
+
+    __global__ void findVoxelBlocksNearPointsKernel( GridPart part, PointCloudData pc, PointsToDistanceVolumeParams params, VoxelBlockState* __restrict__ states )
+    {
+        const size_t block = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
+        if ( block >= part.numBlocks() )
+            return;
+
+        const auto begin = part.blockBegin( block );
+        constexpr float cHalf = 0.5f * cVoxelBlockSize;
+        const auto center = gridToWorld( params, { begin.x + cHalf, begin.y + cHalf, begin.z + cHalf } );
+        const float radius = 3 * params.sigma + part.blockRadius;
+
+        auto state = VoxelBlockState::Skip;
+        findPointsInBall( pc, center, radius * radius, [&] ( const OrderedPoint&, float )
+        {
+            state = VoxelBlockState::Compute;
+            return false;
+        } );
+        states[block] = state;
+    }
+
+    // the voxels of one block are computed by one group of threads: they are close to each other, so they visit almost the same nodes of the tree
+    constexpr int cVoxelsInBlock = cVoxelBlockSize * cVoxelBlockSize * cVoxelBlockSize;
+
+    __global__ void kernel( GridPart part, PointCloudData pc, PointsToDistanceVolumeParams params, const VoxelBlockState* __restrict__ states, float* __restrict__ volume )
+    {
+        const int block = blockIdx.x;
+        const int t = threadIdx.x;
+        int3 voxel = part.blockBegin( block );
+        voxel.x += t % cVoxelBlockSize;
+        voxel.y += t / cVoxelBlockSize % cVoxelBlockSize;
+        voxel.z += t / ( cVoxelBlockSize * cVoxelBlockSize );
+        if ( voxel.x >= part.dims.x || voxel.y >= part.dims.y || voxel.z < part.zBegin || voxel.z >= part.zEnd )
+            return;
+
+        const size_t index = voxel.x + size_t( part.dims.x ) * ( voxel.y + size_t( part.dims.y ) * ( voxel.z - part.zBegin ) );
+        volume[index] = cQuietNan;
+        if ( states[block] == VoxelBlockState::Skip )
+            return;
+
+        const auto voxelCenter = gridToWorld( params, { voxel.x + 0.5f, voxel.y + 0.5f, voxel.z + 0.5f } );
+        const float radius = 3 * params.sigma;
+        const auto inv2SgSq = -params.invSigmaModifier / ( params.sigma * params.sigma );
+        float sumDist = 0;
+        float sumWeight = 0;
+        findPointsInBall( pc, voxelCenter, radius * radius, [&] ( const OrderedPoint& point, float distSq )
+        {
+            const auto w = exp( distSq * inv2SgSq );
+            sumWeight += w;
+            const auto dt = dot( pc.normals[point.id], voxelCenter - point.coord );
+            if ( !params.sqrtAngleWeight )
+                sumDist += dt * w;
+            else
+                sumDist += copysignf( sqrt( abs( dt ) ), dt ) * w;
+            return true;
+        } );
 
         if ( sumWeight >= params.minWeight )
             volume[index] = sumDist / sumWeight;
     }
 
-    void pointsToDistanceVolumeKernel( PointCloudData pc, float* volume, PointsToDistanceVolumeParams params, size_t chunkSize, size_t chunkOffset )
+    void findVoxelBlocksNearPoints( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, VoxelBlockState* states )
     {
-        constexpr int maxThreadsPerBlock = 640;
+        constexpr int maxThreadsPerBlock = 32;
+        const int numGroups = int( ( part.numBlocks() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
+        findVoxelBlocksNearPointsKernel<<< numGroups, maxThreadsPerBlock >>>( part, pc, params, states );
+    }
 
-        auto numBlocks = (unsigned int)( ( chunkSize + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-        kernel <<< numBlocks, maxThreadsPerBlock >>> ( pc, volume, params, chunkSize, chunkOffset );
+    void pointsToDistanceVolumeKernel( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume )
+    {
+        kernel<<< int( part.numBlocks() ), cVoxelsInBlock >>>( part, pc, params, states, volume );
     }
 } // namespace Cuda
 } // namespace MR

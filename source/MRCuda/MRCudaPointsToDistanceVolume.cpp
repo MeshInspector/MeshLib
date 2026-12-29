@@ -22,15 +22,11 @@ namespace MR
 namespace Cuda
 {
 
-Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params )
+/// computes the distances in the voxels of given chunk, which must consist of whole layers
+static Expected<void> computeDistances( float* volume, const PointCloudData& cloud, const MR::PointsToDistanceVolumeParams& params, Chunk chunk,
+    DynamicArray<VoxelBlockState>& states )
 {
-    MR_TIMER;
-
-    auto cudaCloud = copyDataFrom( cloud, true, params.ptNormals );
-    if ( !cudaCloud )
-        return unexpected( std::move( cudaCloud.error() ) );
-
-    PointsToDistanceVolumeParams cudaParams
+    const PointsToDistanceVolumeParams cudaParams
     {
         .origin = fromVec( params.origin ),
         .voxelSize = fromVec( params.voxelSize ),
@@ -40,6 +36,34 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
         .invSigmaModifier = params.invSigmaModifier,
         .sqrtAngleWeight = params.sqrtAngleWeight
     };
+
+    const auto layerSize = (size_t)params.dimensions.x * params.dimensions.y;
+    assert( chunk.offset % layerSize == 0 && chunk.size % layerSize == 0 );
+    GridPart part;
+    part.dims = cudaParams.dimensions;
+    part.zBegin = int( chunk.offset / layerSize );
+    part.zEnd = int( ( chunk.offset + chunk.size ) / layerSize );
+    const auto gridEnd = params.origin + mult( params.voxelSize, Vector3f( params.dimensions ) );
+    part.blockRadius = 1.001f * 0.5f * ( cVoxelBlockSize - 1 ) * params.voxelSize.length()
+        + 1e-6f * ( std::max( params.origin.length(), gridEnd.length() ) + 3 * params.sigma ); // to compensate rounding errors in voxel centers and in distances
+
+    // the number of blocks changes from part to part, and it is slow to allocate GPU memory again in each of them
+    if ( states.size() < part.numBlocks() )
+        CUDA_LOGE_RETURN_UNEXPECTED( states.resize( part.numBlocks() ) );
+    findVoxelBlocksNearPoints( part, cloud, cudaParams, states.data() );
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+    pointsToDistanceVolumeKernel( part, cloud, cudaParams, states.data(), volume );
+    CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+    return {};
+}
+
+Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params )
+{
+    MR_TIMER;
+
+    auto cudaCloud = copyDataFrom( cloud, true, params.ptNormals );
+    if ( !cudaCloud )
+        return unexpected( std::move( cudaCloud.error() ) );
 
     const auto totalSize = (size_t)params.dimensions.x * params.dimensions.y * params.dimensions.z;
     const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), params.dimensions, sizeof( float ) );
@@ -54,12 +78,13 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
     res.min = -res.max;
     res.data.resize( totalSize );
 
-    for ( const auto [offset, size] : splitByChunks( totalSize, bufferSize ) )
+    DynamicArray<VoxelBlockState> blockStates;
+    for ( const auto chunk : splitByChunks( totalSize, bufferSize ) )
     {
-        pointsToDistanceVolumeKernel( ( *cudaCloud )->data(), cudaVolume.data(), cudaParams, size, offset );
-        CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+        if ( auto ok = computeDistances( cudaVolume.data(), ( *cudaCloud )->data(), params, chunk, blockStates ); !ok )
+            return unexpected( std::move( ok.error() ) );
 
-        CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.copyTo( res.data.data() + offset, size ) );
+        CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.copyTo( res.data.data() + chunk.offset, chunk.size ) );
     }
 
     return res;
@@ -77,17 +102,6 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
     if ( !cudaCloud )
         return unexpected( std::move( cudaCloud.error() ) );
 
-    PointsToDistanceVolumeParams cudaParams
-    {
-        .origin = fromVec( params.origin ),
-        .voxelSize = fromVec( params.voxelSize ),
-        .dimensions = fromVec( params.dimensions ),
-        .sigma = params.sigma,
-        .minWeight = params.minWeight,
-        .invSigmaModifier = params.invSigmaModifier, 
-        .sqrtAngleWeight = params.sqrtAngleWeight
-    };
-
     const auto layerSize = (size_t)params.dimensions.x * params.dimensions.y;
     const auto totalSize = layerSize * params.dimensions.z;
     const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), params.dimensions, sizeof( float ) );
@@ -104,13 +118,13 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
 
     DynamicArrayF cudaVolume;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.resize( bufferSize ) );
+    DynamicArray<VoxelBlockState> blockStates;
 
     const auto [begin, end] = splitByChunks( totalSize, bufferSize, layerSize * layerOverlap );
     return cudaPipeline( Part{}, begin, end,
         [&] ( Part& part, Chunk chunk ) -> Expected<void>
         {
-            pointsToDistanceVolumeKernel( ( *cudaCloud )->data(), cudaVolume.data(), cudaParams, chunk.size, chunk.offset );
-            CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
+            MR_RETURN_IF_UNEXPECTED( computeDistances( cudaVolume.data(), ( *cudaCloud )->data(), params, chunk, blockStates ) )
 
             return toHost( part, cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ) );
         },

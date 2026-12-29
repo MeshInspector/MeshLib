@@ -682,6 +682,15 @@ TEST( MRMesh, IsoVolumeToSparseGrid )
                 numWrong += lowerAccessor.getValue( { x + minCoord.x, y + minCoord.y, z + minCoord.z } ) != expected;
             }
     EXPECT_EQ( numWrong, 0 );
+    const auto lowerMesh = gridToMesh( lowerGrid, { .voxelSize = Vector3f::diagonal( 1.0f ) } );
+    ASSERT_TRUE( lowerMesh.has_value() );
+    EXPECT_TRUE( lowerMesh->topology.isClosed() );
+    // the surface is in the middle between the last voxels of the volume and the voxels outside of it
+    const auto lowerSize = lowerMesh->computeBoundingBox().size();
+    for ( int i = 0; i < 3; ++i )
+    {
+        EXPECT_NEAR( lowerSize[i], float( volume.dims[i] ), 1e-4f );
+    }
 }
 
 #ifdef NDEBUG // there is an assert against these modes

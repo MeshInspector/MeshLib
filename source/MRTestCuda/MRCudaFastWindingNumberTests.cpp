@@ -4,6 +4,7 @@
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
+#include <MRMesh/MRExpected.h>
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -419,7 +420,10 @@ TEST( MRCuda, SmoothOffsetByWindingNumber )
         EXPECT_TRUE( byParts->topology == gpuMesh->topology );
     }
 
+    params.fwn = std::make_shared<Cuda::FastWindingNumber>( closedTorus );
     params.callBack = [] ( float v ) { return v < 0.45f; };
-    EXPECT_FALSE( offsetMesh( closedTorus, 0.2f, params ) );
+    const auto canceled = offsetMesh( closedTorus, 0.2f, params );
+    ASSERT_FALSE( canceled );
+    EXPECT_EQ( canceled.error(), stringOperationCanceled() );
 }
 #endif

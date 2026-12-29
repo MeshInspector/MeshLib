@@ -61,7 +61,7 @@ void appendIsoPart( IsoVolumePart& volume, const IsoVolumePart& part )
     while ( !crossings.empty() && crossings.back().voxel >= VoxelId( voxelOffset ) )
         crossings.pop_back();
     const auto oldSize = crossings.size();
-    crossings.resizeNoInit( oldSize + part.crossings.size() );
+    crossings.resizeNoInit( oldSize + part.crossings.size(), ReserveMode::Grow );
     ParallelFor( part.crossings, [&] ( size_t i )
     {
         auto& c = crossings[oldSize + i];

@@ -19,7 +19,8 @@ def test_numpy_voxels():
         int(dimensionsF.x), int(dimensionsF.y), int(dimensionsF.z)
     ) + mrmesh.Vector3i.diagonal(1)
     params.dist.signMode = mrmesh.SignDetectionMode.HoleWindingRule
-    params.dist.maxDistSq = 3 * voxelSize
+    params.dist.minDist = -3 * voxelSize
+    params.dist.maxDist = 3 * voxelSize
     volume = mrmesh.meshToDistanceVolume(sphere, params)
     npArray = mrmeshnumpy.getNumpy3Darray(volume)
     assert npArray.shape[0] == params.vol.dimensions.x

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <optional>
+#include <bit>
 
 namespace MR
 {
@@ -556,40 +557,36 @@ std::vector<EdgeTri> findSelfCollidingEdgeTrisPrecise( const MeshPart& mp, Conve
         const auto & rt = tree.leafTris()[ri];
         const FaceId lTri = lt.face;
         const FaceId rTri = rt.face;
+
+        int sameVerts = 0; // bit 3 * i + j is set if vertex i of the first triangle is vertex j of the second one; no branches here for speed
+        for ( int i = 0; i < 3; ++i )
+            for ( int j = 0; j < 3; ++j )
+                sameVerts |= int( lt.verts[i] == rt.verts[j] ) << ( 3 * i + j );
+        // the triangles with two shared vertices (connected by a shared edge or by multiple edges) can meet only along the segment between them
+        if ( sameVerts & ( sameVerts - 1 ) ) // two or more bits
+            return;
+        std::pair<int, int> sharedVerts{ -1, -1 };
+        if ( sameVerts )
+        {
+            const int bit = std::countr_zero( unsigned( sameVerts ) );
+            sharedVerts = { bit / 3, bit % 3 };
+            // the boxes of triangles with one shared vertex always intersect, but only the edges opposite to it can cross the other triangle
+            auto oppositeEdgeMayCross = [&] ( const AABBTree::LeafTri & tri, int sharedVert, int otherSlot )
+            {
+                Box3f edgeBox;
+                for ( int k = 1; k < 3; ++k )
+                    edgeBox.include( mp.mesh.points[tri.verts[( sharedVert + k ) % 3]].transformed( rigidB2A ) );
+                return preciseBoxesIntersect( edgeBox, rigidB2A ? xfLeafBoxes[otherSlot] : tree.leafBox( otherSlot ), conv, minGap );
+            };
+            if ( !oppositeEdgeMayCross( lt, sharedVerts.first, ri ) && !oppositeEdgeMayCross( rt, sharedVerts.second, li ) )
+                return;
+        }
+
         PreciseVertCoords lvc[3], rvc[3];
         for ( int j = 0; j < 3; ++j )
         {
-            lvc[j].id = lt.verts[j];
-            rvc[j].id = rt.verts[j];
-        }
-
-        // the triangles with two shared vertices (connected by a shared edge or by multiple edges) can meet only along the segment between them,
-        // so they are skipped; otherwise find the indices of the shared vertex in both triangles
-        std::pair<int, int> sharedVerts{ -1, -1 };
-        int numSharedVerts = 0;
-        for ( int i = 0; i < 3; ++i )
-        {
-            for ( int j = 0; j < 3; ++j )
-            {
-                if ( lvc[i].id == rvc[j].id )
-                {
-                    sharedVerts = { i, j };
-                    ++numSharedVerts;
-                }
-            }
-        }
-        if ( numSharedVerts >= 2 )
-            return;
-
-        for ( int j = 0; j < 3; ++j )
-        {
-            const auto lf = mp.mesh.points[lt.verts[j]];
-            lvc[j].pt = conv( rigidB2A ? ( *rigidB2A )( lf ) : lf );
-            lvc[j].id += aVertsSize;
-
-            const auto rf = mp.mesh.points[rt.verts[j]];
-            rvc[j].pt = conv( rigidB2A ? ( *rigidB2A )( rf ) : rf );
-            rvc[j].id += aVertsSize;
+            lvc[j] = { lt.verts[j] + aVertsSize, conv( mp.mesh.points[lt.verts[j]].transformed( rigidB2A ) ) };
+            rvc[j] = { rt.verts[j] + aVertsSize, conv( mp.mesh.points[rt.verts[j]].transformed( rigidB2A ) ) };
         }
 
         // check edges from A

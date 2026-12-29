@@ -4,6 +4,8 @@
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRMeshDistance.h"
+#include "MRPch/MRBindingMacros.h"
+#include <functional>
 #include <memory>
 
 namespace MR
@@ -15,14 +17,34 @@ struct MeshToDistanceVolumeParams
 
     SignedDistanceToMeshOptions dist;
 
+    /// only for SignDetectionMode::HoleWindingRule in meshToDistanceVolume: computes the whole volume (e.g. on GPU);
+    /// if not specified, then the volume is computed on CPU, which is faster than to pass FastWindingNumber here
     std::shared_ptr<IFastWindingNumber> fwn;
+
+    /// only for SignDetectionMode::HoleWindingRule (without fwn) and SignDetectionMode::Unsigned, both with dist.nullOutsideMinMax = false:
+    /// true means that the volume will be used only to find its iso-surface, with the iso-value away from both dist.minDist and dist.maxDist
+    /// by at least the largest side of a voxel (otherwise the iso-surface will be wrong);
+    /// then in the voxels that cannot have a neighbor on the other side of the iso-surface, the distances and the signs are not computed,
+    /// and only an approximate value on the right side of the iso-surface is returned, which makes the computation several times faster
+    bool onlyIsoSurface = false;
 };
 
 /// makes SimpleVolume filled with (signed or unsigned) distances from Mesh with given settings
 MRVOXELS_API Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
 
-/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings
+/// makes FunctionVolume representing (signed or unsigned) distances from Mesh with given settings;
+/// params.vol.cb is ignored: the preparation before return reports no progress and cannot be canceled
 MRVOXELS_API FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params );
+
+/// same as \ref meshToDistanceFunctionVolume, but the preparation before return reports its progress in \p prepareCb (not called if there is nothing to report) and can be canceled by it
+MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb );
+
+/// same as \ref meshToDistanceFunctionVolumeWithProgress, but also outputs the function that quickly tells about the parts of the volume with constant values
+/// \param outSameInBlock receives the function returning true if all voxels in the cubic block with given minimal corner and size (32 or 8, the corner is divisible by it)
+/// certainly have the same value; the block must be completely inside the volume; the function is empty if nothing is known
+MR_BIND_IGNORE MRVOXELS_API Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb, std::function<bool( const Vector3i&, int )>& outSameInBlock );
 
 struct CloseToMeshVolumeParams
 {

@@ -11,7 +11,7 @@ enum class SignDetectionMode
     /// unsigned distance, useful for bidirectional `Shell` offset
     Unsigned,
 
-    /// sign detection from OpenVDB library, which is good and fast if input geometry is closed
+    /// sign detection from OpenVDB library, only for closed input geometry; triangle orientation is ignored, and internal cavities are considered inside
     OpenVDB,
 
     /// the sign is determined based on pseudonormal in closest mesh point (unsafe in case of self-intersections)
@@ -25,7 +25,8 @@ enum class SignDetectionMode
     WindingRule [[deprecated( "use OddCrossings instead" )]] = OddCrossings, ///< old name of OddCrossings
 
     /// computes robust winding number generalization with support of holes and self-intersections in mesh,
-    /// it is the slowest sign detection mode, but it CAN be accelerated with CUDA if this mode activated e.g. in OffsetParameters.fwn
+    /// it is the slowest mode for finding the sign in one point, but in offsets the signs of whole blocks of voxels are found at once, which is much faster;
+    /// it CAN be accelerated with CUDA if this mode activated e.g. in OffsetParameters.fwn
     HoleWindingRule
 };
 

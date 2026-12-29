@@ -52,5 +52,6 @@ A number of these operations also run interactively in the browser: see the [liv
  - \ref ExamplePlotly
  - \ref ExampleNumpy
  - \ref ExampleNumpyTriangulation
+ - \ref ExampleNumpyStructVector
  - \ref ExampleCudaOffset
  - \ref ExampleDicomFiles

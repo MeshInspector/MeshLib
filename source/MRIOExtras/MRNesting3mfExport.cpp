@@ -8,12 +8,14 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRPlane3.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRMeshDecimate.h"
 #include "MRMesh/MRExtractIsolines.h"
 #include "MRMesh/MRPolylineDecimate.h"
 #include "MRMesh/MRPolyline.h"
 #include "MRMesh/MRZip.h"
 #include "MRMesh/MRImage.h"
 #include "MRMesh/MRImageSave.h"
+#include "MRMesh/MRSaveSettings.h"
 #include "MRPch/MRFmt.h"
 #include "MRPch/MRTBB.h"
 #include "MRMesh/MR2to3.h"
@@ -34,6 +36,20 @@ std::string generateUUID()
     boost::uuids::uuid u = generator();
     return boost::uuids::to_string( u );
 }
+
+// prints text nodes as is, without escaping, to insert already formatted XML in a document
+class RawTextPrinter : public tinyxml2::XMLPrinter
+{
+public:
+    using XMLPrinter::XMLPrinter;
+    using XMLPrinter::Visit;
+    bool Visit( const tinyxml2::XMLText& text ) override
+    {
+        SealElementIfJustOpened();
+        Write( text.Value() );
+        return true;
+    }
+};
 }
 
 namespace MR::Nesting
@@ -102,15 +118,55 @@ static Slices2D prepareSlices( const MeshXf& mesh, const Box3f& worldBox, float 
     return res;
 }
 
+// text nodes are written without escaping, see RawTextPrinter
 static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem::path& file )
 {
     // tinyxml2 opens a file by narrow name, which does not support Unicode names on Windows
     File fp( file, "w" );
     if ( !fp )
         return unexpected( fmt::format( "Cannot open file for writing {}", utf8string( file ) ) );
-    if ( tinyxml2::XML_SUCCESS != doc.SaveFile( fp ) )
-        return unexpected( fmt::format( "Cannot save {}: {}", utf8string( file.filename() ), doc.ErrorStr() ) );
+    RawTextPrinter printer( fp );
+    doc.Print( &printer );
+    if ( std::fflush( fp ) != 0 || std::ferror( fp ) ) // the printer ignores failed writes
+        return unexpected( fmt::format( "Cannot write file {}", utf8string( file ) ) );
     return {};
+}
+
+// formats the content of <mesh> element: the mesh in world space, shifted by -origin;
+// the mesh is decimated before if maxError > 0
+static std::string formatMesh( MeshXf meshXf, float maxError, const Vector3f& origin )
+{
+    if ( !meshXf.mesh )
+        return "<vertices/><triangles/>";
+    Mesh decimated;
+    if ( maxError > 0 )
+    {
+        decimated = *meshXf.mesh;
+        decimateMesh( decimated, { .maxError = maxError, .subdivideParts = 64, .partsMode = DecimatePartsMode::AABBTree } );
+        meshXf.mesh = &decimated;
+    }
+
+    const auto& mesh = *meshXf.mesh;
+    const auto& validVerts = mesh.topology.getValidVerts();
+    const VertRenumber vertRenumber( validVerts, true );
+    std::string res = "\n<vertices>\n";
+    auto out = std::back_inserter( res );
+    for ( auto v : validVerts )
+    {
+        const auto pos = meshXf.xf( mesh.points[v] ) - origin;
+        fmt::format_to( out, "<vertex x=\"{:.3f}\" y=\"{:.3f}\" z=\"{:.3f}\"/>\n", pos.x, pos.y, pos.z );
+    }
+    res += "</vertices>\n<triangles>\n";
+    const bool mirrored = meshXf.xf.A.det() < 0; // the triangles must stay outward after a mirroring transform
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        auto vs = mesh.topology.getTriVerts( f );
+        if ( mirrored )
+            std::swap( vs[1], vs[2] );
+        fmt::format_to( out, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>\n", vertRenumber( vs[0] ), vertRenumber( vs[1] ), vertRenumber( vs[2] ) );
+    }
+    res += "</triangles>";
+    return res;
 }
 
 static Expected<void> save2dModelFile( const std::filesystem::path& path, const Slices2D& slices )
@@ -280,7 +336,8 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
         }
     }
 
-    // 2D
+    // 2D and the meshes for 3D
+    Vector<std::string, ObjId> meshTexts( params.fullMeshes ? params.meshes.size() : 0 );
     {
         // task_group_context cannot be combined with the progress callback, so the first
         // failed worker wins the hadError CAS and publishes its error; others see it and skip
@@ -291,7 +348,10 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             if ( hadError.load( std::memory_order_relaxed ) )
                 return;
             auto slices = prepareSlices( params.meshes[i], worldBoxes[i], params.zStep, params.decimateMaxError );
-            if ( auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices ); !res )
+            auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices );
+            if ( res && params.fullMeshes )
+                meshTexts[i] = formatMesh( params.meshes[i], params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min );
+            if ( !res )
             {
                 bool expected = false;
                 if ( hadError.compare_exchange_strong( expected, true, std::memory_order_acq_rel ) )
@@ -343,6 +403,12 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             object->SetAttribute( "thumbnail", thumbnail.c_str() );
             object->SetAttribute( "s:slicestackid", int( i + 1 ) );
             object->SetAttribute( "p:UUID", uuids[i].c_str() );
+            if ( params.fullMeshes )
+            {
+                const auto text = std::move( meshTexts[i] ); // to free it after copying in the document
+                object->InsertNewChildElement( "mesh" )->InsertNewText( text.c_str() );
+                continue;
+            }
             auto mesh = object->InsertNewChildElement( "mesh" );
             auto vertices = mesh->InsertNewChildElement( "vertices" );
             constexpr uint8_t cOrder[8] = { 0,2,3,1,4,6,7,5 };

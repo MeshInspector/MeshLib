@@ -7,6 +7,7 @@
 #include "MRVector2.h"
 #include "MRVector4.h"
 #include "MRAffineXf3.h"
+#include "MRPlane3.h"
 #include <functional>
 #include <typeindex>
 #include <memory>
@@ -39,10 +40,12 @@ struct BaseRenderParams
 
 /// Common rendering parameters for meshes (both for primary rendering and for the picker;
 /// the picker uses this as is while the primary rendering adds more fields).
+/// To keep precision far from world origin, Viewport gives viewMatrix, modelMatrix and clipPlane relative to a point near the camera target:
+/// viewMatrix * modelMatrix is always model to camera space, but modelMatrix alone can differ from object's worldXf() in translation.
 struct ModelBaseRenderParams : BaseRenderParams
 {
     const Matrix4f& modelMatrix;
-    const Plane3f& clipPlane;    // viewport clip plane (it is not applied while object does not have clipping flag set)
+    Plane3f clipPlane;           // viewport clip plane (it is not applied while object does not have clipping flag set)
     DepthFunction depthFunction = DepthFunction::Default;
 };
 

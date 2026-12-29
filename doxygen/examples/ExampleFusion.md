@@ -1,4 +1,4 @@
-# Fusion Example {#ExampleFusion}
+# Fusion {#ExampleFusion}
 
 Example of Fusion.
 

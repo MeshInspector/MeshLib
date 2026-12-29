@@ -1,7 +1,7 @@
 name: Install macOS thirdparty libs
 description: >
   Resolve the Homebrew prefix, cache the thirdparty build outputs
-  (./lib and ./include), install brew requirements, and build the
+  (./installed), install brew requirements, and build the
   thirdparty libs on a cache miss. Shared between build-test-macos.yml
   and pip-build.yml so both reuse the same cache.
 
@@ -69,11 +69,10 @@ runs:
     #   different paths (e.g. `/Users/runner/.homebrew` vs `/opt/homebrew`);
     #   the prefix is baked into mrbind's rpath.
     # - thirdparty-hash: unified hash of everything that influences the
-    #   thirdparty ./lib + ./include outputs -- brew prefix (baked into the
-    #   rpaths of the produced .dylibs), submodule SHAs pinned in HEAD (the
-    #   source we compile), and the build-relevant scripts + CMakeLists +
-    #   brew-requirements list. `git ls-tree` reads gitlink entries from the
-    #   index, so it works whether or not the submodules are checked out.
+    #   thirdparty ./installed outputs -- brew prefix (baked into the
+    #   rpaths of the produced .dylibs), thirdparty/cpm (package pins,
+    #   patches and stage CMakeLists), and the build-relevant scripts +
+    #   brew-requirements list.
     - name: Compute cache key inputs
       id: cache-keys
       shell: bash
@@ -83,26 +82,14 @@ runs:
         echo "brew-hash=$(printf %s "$BREW_PREFIX" | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
         echo "thirdparty-hash=$( {
           printf '%s\n' "$BREW_PREFIX"
-          git ls-tree HEAD \
-            thirdparty/OpenCTM-git \
-            thirdparty/libE57Format \
-            thirdparty/glad \
-            thirdparty/tinygltf \
-            thirdparty/laz-perf \
-            thirdparty/draco \
-            thirdparty/clip \
-            thirdparty/fastmcpp
+          git ls-tree -r HEAD thirdparty/cpm
           shasum -a 256 \
-            scripts/build_thirdparty.sh \
+            scripts/build_cpm_thirdparty.sh \
             scripts/install_brew_requirements.sh \
-            scripts/thirdparty/clip.sh \
-            scripts/thirdparty/fastmcpp.sh \
-            thirdparty/CMakeLists.txt \
             requirements/macos.txt
         } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-    # Cache only the final outputs (./lib + ./include + ./share, e.g. Draco's
-    # share/cmake/draco config). Intermediates like
+    # Cache only the final outputs (./installed). Intermediates like
     # ./thirdparty_build (which holds *.o, CMake metadata, etc.) are NOT
     # cached -- they get rebuilt on a miss and discarded on a hit.
     # Bump the `cache-prefix` input to manually invalidate.
@@ -110,10 +97,7 @@ runs:
       id: thirdparty-cache
       uses: actions/cache@v5
       with:
-        path: |
-          lib
-          include
-          share
+        path: installed
         key: ${{ inputs.cache-prefix }}-${{ inputs.cache-instance }}-${{ inputs.cache-compiler }}-${{ steps.cache-keys.outputs.thirdparty-hash }}
 
     # Always run: cached thirdparty .dylibs link against brew libs at runtime,
@@ -134,11 +118,11 @@ runs:
       if: ${{ steps.thirdparty-cache.outputs.cache-hit != 'true' }}
       shell: bash
       env:
-        # build_thirdparty.sh reruns install_brew_requirements.sh: without these,
+        # build_cpm_thirdparty.sh reruns install_brew_requirements.sh: without these,
         # brew auto-updates and upgrades kegs mid-job (tbb -> python@3.15 source build on macOS 13)
         HOMEBREW_NO_AUTO_UPDATE: '1'
         HOMEBREW_NO_INSTALL_UPGRADE: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
         CMAKE_CXX_COMPILER: ${{ inputs.cxx-compiler }}
         CMAKE_C_COMPILER: ${{ inputs.c-compiler }}
-      run: ./scripts/build_thirdparty.sh
+      run: ./scripts/build_cpm_thirdparty.sh

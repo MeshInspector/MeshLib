@@ -112,7 +112,9 @@ struct BooleanParameters
     /// Optional precut output of meshB, if present - does not perform boolean and just return them
     BooleanPreCutResult* outPreCutB = nullptr;
     
-    /// Optional output cut edges of booleaned meshes 
+    /// Optional output cut edges of booleaned meshes;
+    /// if collapseZeroLengthEdges is set, then a loop can pass one edge there and back after the collapse,
+    /// and the loops with all edges deleted by the collapse are not returned
     std::vector<EdgeLoop>* outCutEdges = nullptr;
     
     /// By default produce valid operation on disconnected components
@@ -129,6 +131,12 @@ struct BooleanParameters
     /// so a chain of booleans with the same converters does not move the vertices already rounded by the previous booleans;
     /// returns an error if a mesh is out of the integer range of the converters
     const CoordinateConverters* converters = nullptr;
+
+    /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
+    /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
+    /// only the edges at the cuts are checked (all edges if forceCut is set), so zero-length edges can remain elsewhere;
+    /// if false, no edges are collapsed, and the next boolean with the result can fail because of them
+    bool collapseZeroLengthEdges = true;
 
     ProgressCallback cb = {};
 };
@@ -161,13 +169,14 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
 /// all parts without volume of two triangles with the same vertices glued along two edges (fins) or all three are eliminated first,
 /// also those that cross nothing (see eliminateDoubleTris), and fins with no faces beyond both third edges are deleted whole;
 /// then all edges but one of every multiple edge are split at their middles (see fixMultipleEdges).
+/// If none of these fixes is needed, the AABB tree of the mesh is constructed (if not cached yet) and stays cached in it for later calls.
 /// This function is experimental and likely to change signature and/or behavior in future 
 /// \param new2Old optional output, set on success: for every valid face of the result, the face of the input mesh that it is or is a part of;
 /// the faces with new ids (not less than the face size of the input mesh) are the parts of the cut input faces,
 /// or of those split at the multiple edges, which keep their ids for one part
 MRMESH_API Expected<Mesh> selfBoolean( const Mesh& mesh, FaceMap* new2Old = nullptr );
 
-/// returns intersection contours of given meshes
+/// returns intersection contours of given meshes; can return none for crossing meshes if one of them has a face that is not a triangle
 MRMESH_API Contours3f findIntersectionContours( const Mesh& meshA, const Mesh& meshB, const AffineXf3f* rigidB2A = nullptr );
 
 /// vertices and points representing mesh intersection result
@@ -182,12 +191,14 @@ struct BooleanResultPoints
  *
  * \ingroup BooleanGroup
  * Returns vertices and intersection points of mesh that is result of boolean operation of mesh `A` and mesh `B`.
- * Can be used as fast alternative for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
+ * Calls boolean() and returns only the points, for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
+ * If boolean() merges several input vertices in one (see BooleanParameters::collapseZeroLengthEdges), all of them are returned
  * \param meshA Input mesh `A`
  * \param meshB Input mesh `B`
  * \param operation Boolean operation to perform
  * \param rigidB2A Transform from mesh `B` space to mesh `A` space
  */
+ [[deprecated( "Use boolean() with BooleanResultMapper" )]]
  MRMESH_API Expected<BooleanResultPoints,std::string> getBooleanPoints( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation,
                                                                const AffineXf3f* rigidB2A = nullptr );
 

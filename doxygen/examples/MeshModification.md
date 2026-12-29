@@ -1,4 +1,4 @@
-# Mesh modification {#ExampleMeshModification}
+# Mesh Modification {#ExampleMeshModification}
 
 Some examples of mesh modification are presented here
 

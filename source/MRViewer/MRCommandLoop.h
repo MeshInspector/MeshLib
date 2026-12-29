@@ -48,8 +48,8 @@ public:
     // throws std::runtime_error if no loop can ever run the command: the queue is closed, it was never
     // started, or removeCommands dropped the command while the caller was waiting;
     // an exception thrown by func itself propagates to the caller as well;
-    // call it only where an exception is already the error channel - python bindings and MCP tools -
-    // and not from other C++ code, which must be exception-free: use appendCommand there
+    // call it only where an exception is already the error channel - python bindings - and not from other C++ code,
+    // which must be exception-free: use appendCommand or tryRunCommandFromGUIThread there
     // if `startTimeout` is given and the main thread does not start the command within it (e.g. it is busy
     // with a long computation), the command is dropped without being executed and StartTimeout is thrown;
     // a command that has started is always waited for
@@ -60,6 +60,11 @@ public:
     {
         using std::runtime_error::runtime_error;
     };
+
+    // same as runCommandFromGUIThread, but returns an error if no loop can ever run the command,
+    // and false if the command was dropped because of `startTimeout`, otherwise true;
+    // only an exception thrown by func itself propagates to the caller
+    MRVIEWER_API static Expected<bool> tryRunCommandFromGUIThread( CommandFunc func, std::optional<std::chrono::milliseconds> startTimeout = {} );
 
     // Executes all commands whose start position is reached, including the ones appended meanwhile
     MRVIEWER_API static void processCommands();
@@ -122,7 +127,7 @@ private:
 // Push a handful of empty commands onto the main thread so the Viewer advances a few frames,
 // ensuring any UI state touched by a recent input (click, write, transform) is reflected before
 // the caller's next observation.
-// throws like runCommandFromGUIThread, so it has the same callers-only-from-python-and-MCP restriction
+// throws like runCommandFromGUIThread, so it has the same callers-only-from-python restriction
 MRVIEWER_API void skipFramesAfterInput();
 
 }

@@ -580,19 +580,16 @@ void rayMeshIntersectAll_( const VertCoords & points, const AABBTree & tree, con
     // every level adds at most MaxChildren - 1 nodes, and the tree has at most MaxDepth levels
     InplaceStack<int, 64> subtasks;
     subtasks.push( tree.rootRef() );
-    Vector3d dP, eP;
     [[maybe_unused]] double invDirLenSq = 0;
     std::array<PreciseVertCoords, 5> pvc;
 
     if constexpr ( std::is_same_v<T, double> )
     {
         // the ends are rounded to integers directly from double: rounding them to float first could move them by many integer steps
-        dP = line( s );
-        eP = line( e );
-        pvc[3].pt = convToInt( dP );
+        pvc[3].pt = convToInt( line( s ) );
         // the ends of the segment get the ids after all vertices: simulation-of-simplicity only compares the ids
         pvc[3].id = VertId( points.size() ); // after all vertices
-        pvc[4].pt = convToInt( eP );
+        pvc[4].pt = convToInt( line( e ) );
         pvc[4].id = pvc[3].id + 1;
         invDirLenSq = 1 / line.d.lengthSq();
     }
@@ -635,9 +632,7 @@ void rayMeshIntersectAll_( const VertCoords & points, const AABBTree & tree, con
                     {
                         MeshIntersectionResult found;
                         found.proj.face = face;
-                        const auto ip = findTriangleSegmentIntersectionPreciseInt( pvc[0].pt, pvc[1].pt, pvc[2].pt, pvc[3].pt, pvc[4].pt );
-                        // no intersection point only if the segment lies in the plane of the triangle without crossing its sides
-                        found.proj.point = ip ? convToFloat( *ip ) : Vector3f( ( dP + eP ) * 0.5 );
+                        found.proj.point = convToFloat( findTriangleSegmentIntersectionPreciseInt( pvc ) );
                         // the segment is already limited by [rayStart, rayEnd], so the hit is reported without checking its distance,
                         // which is computed from the rounded point and can be slightly outside of the range
                         found.distanceAlongLine = float( dot( Vector3d( found.proj.point ) - line.p, line.d ) * invDirLenSq );

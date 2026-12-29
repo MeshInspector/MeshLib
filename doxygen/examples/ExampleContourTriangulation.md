@@ -1,4 +1,4 @@
-# Contour Triangulation Example {#ExampleContourTriangulation}
+# Contour Triangulation {#ExampleContourTriangulation}
 
 Example of generating a triangulation from a contour.
 

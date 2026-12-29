@@ -107,7 +107,7 @@ jobs:
         # The one step with a live external dependency (Unity CDN); a hung
         # download should fail fast, not eat the job budget.
         timeout-minutes: 25
-        uses: buildalon/unity-setup@cca24ba26c8813cf8ea13549e34d1489843954ad # v3.0.9
+        uses: buildalon/unity-setup@aa713c5f8402a33d3cc8a51d421f2e829e6bbadd # v3.0.10
         with:
           version-file: ${{ env.UNITY_PROJECT }}/ProjectSettings/ProjectVersion.txt
           build-targets: ${{ matrix.webgl && 'WebGL' || '' }}

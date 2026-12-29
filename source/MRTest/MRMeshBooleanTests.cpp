@@ -29,6 +29,7 @@
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <random>
 #include <tuple>
 
 namespace MR
@@ -201,6 +202,43 @@ TEST( MRMesh, BooleanBeyondSharpEdge )
         const Vector3f c = 2.f * Vector3f( std::cos( angle ), 0.f, std::sin( angle ) );
         expectUnionKeepsBoth( makeBox( c - Vector3f::diagonal( 0.05f ), c + Vector3f::diagonal( 0.05f ) ), wedge );
     }
+}
+
+// getBooleanPoints must return the vertices of the mesh that boolean creates: the kept vertices of both meshes and the intersection points
+TEST( MRMesh, GetBooleanPoints )
+{
+    const Mesh meshA = makeCube();
+    // each cube has one corner inside the other one, and all triangles around it are cut
+    const Mesh sameCube = makeCube( Vector3f::diagonal( 1.f ), Vector3f( -0.2f, -0.1f, 0.05f ) );
+    // only one corner of meshA is outside
+    Mesh bigCube = makeCube( Vector3f::diagonal( 4.f ), Vector3f( -3.4f, -1.f, -2.f ) );
+    bigCube.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusX(), Vector3f::diagonal( 1.f ) ) ) );
+
+    const AffineXf3f xf( Matrix3f::rotation( Vector3f( 1.f, 2.f, 3.f ), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
+    for ( const Mesh& cube : { sameCube, bigCube } )
+        for ( const AffineXf3f* rigidB2A : { (const AffineXf3f*)nullptr, &xf } )
+        {
+            Mesh meshB = cube;
+            if ( rigidB2A )
+                meshB.transform( xf.inverse() ); // the same position of the meshes
+            for ( int i = 0; i < int( BooleanOperation::Count ); ++i )
+            {
+                const auto op = BooleanOperation( i );
+                const auto res = boolean( meshA, meshB, op, rigidB2A );
+                ASSERT_TRUE( res.valid() );
+                MR_SUPPRESS_WARNING_PUSH
+                MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
+                const auto points = getBooleanPoints( meshA, meshB, op, rigidB2A );
+                MR_SUPPRESS_WARNING_POP
+                ASSERT_TRUE( points.has_value() );
+                EXPECT_FALSE( points->intersectionPoints.empty() );
+                EXPECT_EQ( points->meshAVerts.count() + points->meshBVerts.count() + points->intersectionPoints.size(),
+                    size_t( res.mesh.topology.numValidVerts() ) ) << i;
+                for ( const auto& p : points->intersectionPoints )
+                    EXPECT_TRUE( std::any_of( begin( res.mesh.points ), end( res.mesh.points ),
+                        [&] ( const Vector3f& v ) { return ( v - p ).length() < 1e-6f; } ) );
+            }
+        }
 }
 
 TEST( MRMesh, BooleanDisjointMeshes )
@@ -483,9 +521,11 @@ TEST( MRMesh, SelfBooleanLoneContour )
     sphere.transform( AffineXf3f::translation( Vector3f( 1.f, -0.4f, 2.f ) ) );
     const double volume = mesh.volume() + sphere.volume();
     mesh.addMesh( sphere );
+    ASSERT_FALSE( mesh.getAABBTreeNotCreate() );
 
     FaceMap new2Old;
     const auto res = selfBoolean( mesh, &new2Old );
+    EXPECT_TRUE( mesh.getAABBTreeNotCreate() );
     ASSERT_TRUE( res.has_value() ) << res.error();
     EXPECT_TRUE( res->topology.checkValidity() );
     EXPECT_EQ( res->topology.findNumHoles(), 0 );
@@ -619,6 +659,18 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     }
     // both are made of the same pieces of the same triangles, only the new vertices can be rounded differently (5e-11 here)
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
+}
+
+// segments of the contours that cross with their boxes apart: they end at mesh vertices, where the contour points are not the exact ones rounded
+TEST( MRMesh, SelfBooleanCrossingAtVertices )
+{
+    const Triangulation t{ { 6_v, 3_v, 5_v }, { 5_v, 7_v, 6_v }, { 6_v, 2_v, 0_v }, { 0_v, 3_v, 6_v }, { 6_v, 7_v, 1_v }, { 1_v, 2_v, 6_v },
+        { 4_v, 0_v, 2_v }, { 2_v, 1_v, 4_v }, { 3_v, 0_v, 4_v }, { 4_v, 5_v, 3_v }, { 4_v, 1_v, 7_v }, { 7_v, 5_v, 4_v } };
+    const auto res = selfBoolean( Mesh::fromTriangles( {
+        Vector3f{ 3, 1, 2 }, { 3, 1, 4 }, { 0, 0, 1 }, { 2, 0, 4 }, { 0, 4, 1 }, { 2, 1, 2 }, { 0, 1, 1 }, { 1, 0, 2 } }, t ) );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
 }
 
 // a cube with two triangles of the same vertices and opposite orientations glued along all their edges through it, a closed part
@@ -764,10 +816,19 @@ TEST( MRMesh, BooleanMultipleEdgeThroughLoneFace )
 
     Mesh both = cube;
     both.addMesh( lens );
-    const auto res = selfBoolean( both );
-    ASSERT_TRUE( res.has_value() ) << res.error();
-    EXPECT_TRUE( res->topology.checkValidity() );
-    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    // a side of the box crosses the contour of the lens next to its double triangles: the cut must sort by the mesh without them
+    Mesh withBox = both;
+    withBox.addMesh( makeCube( Vector3f( 3.f, 30.f, 21.f ), Vector3f( -1.4f, 1.1f, -9.f ) ) );
+    for ( const Mesh& mesh : { both, withBox } )
+    {
+        FaceMap new2Old;
+        const auto res = selfBoolean( mesh, &new2Old );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+        EXPECT_NEAR( res->volume(), mesh.volume(), 1e-6 * mesh.volume() );
+        expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    }
 }
 
 // two tetrahedra on the segment 0_v-1_v, joined crosswise along it into one closed sheet: each of its two edges there has a face of both,
@@ -782,7 +843,10 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     ASSERT_EQ( findMultipleEdges( tetrahedra.topology )->size(), 1 );
     Mesh pierced = tetrahedra;
     pierced.addMesh( makeCube( Vector3f( 2.f, 2.f, 0.2f ), Vector3f( -1.f, -1.f, 0.6f ) ) );
-    for ( const Mesh& mesh : { tetrahedra, pierced } )
+    Mesh withLens = makeMeshWithMultipleEdge(); // needs both fixes: its double triangles are eliminated, and the double edge is split
+    withLens.transform( AffineXf3f::translation( Vector3f( 5.f, 0.f, 0.f ) ) );
+    withLens.addMesh( tetrahedra );
+    for ( const Mesh& mesh : { tetrahedra, pierced, withLens } )
     {
         FaceMap new2Old;
         const auto res = selfBoolean( mesh, &new2Old );
@@ -801,6 +865,25 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     ASSERT_EQ( volumes.size(), 2 );
     EXPECT_NEAR( volumes[0], 0.03 * std::sin( 40 * PI / 180 ), 1e-6 );
     EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
+
+    EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
+}
+
+// two crossing cones with apexes 8_v and 9_v at one position, where the cuts of their faces cross: only the perturbation of the apexes tells
+// these crossings apart; expanding that of the other vertices first gives the same mesh, but in 20 seconds in Debug instead of milliseconds
+TEST( MRMesh, SelfBooleanConesWithCommonApex )
+{
+    const Mesh mesh = Mesh::fromTriangles( { { 4, 4, 3 }, { 4, 4, 1 }, { 2, 1, 4 }, { 0, 4, 1 }, { 0, 3, 0 }, { 2, 1, 2 }, { 1, 0, 1 }, { 3, 3, 2 }, { 3, 1, 0 }, { 3, 1, 0 } },
+        { { 8_v, 3_v, 1_v }, { 8_v, 0_v, 3_v }, { 8_v, 6_v, 0_v }, { 8_v, 1_v, 6_v }, { 1_v, 3_v, 0_v }, { 1_v, 0_v, 6_v },
+          { 9_v, 7_v, 5_v }, { 9_v, 2_v, 7_v }, { 9_v, 4_v, 2_v }, { 9_v, 5_v, 4_v }, { 5_v, 7_v, 2_v }, { 5_v, 2_v, 4_v } } );
+    FaceMap new2Old;
+    const auto res = selfBoolean( mesh, &new2Old );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    EXPECT_GT( res->topology.numValidFaces(), mesh.topology.numValidFaces() );
+    EXPECT_NEAR( res->volume(), mesh.volume(), 1e-5 ); // the parts are only reconnected
+    expectSelfBooleanFaceMap( mesh, *res, new2Old );
 }
 
 // the tip at 0_v of two triangles with the same vertices (see makeMeshWithMultipleEdge) pokes through a big triangle of the cube:
@@ -970,6 +1053,33 @@ TEST( MRMesh, EmbedStructureLoneTerrainContour )
     EXPECT_GT( numTerrainFaces, 0 );
 }
 
+// checks that findSelfCollidingEdgeTrisPrecise finds all crossings of an edge and a triangle without common vertices, and returns their number
+static size_t checkSelfCrossings( const Mesh& mesh, const AffineXf3f* xf = nullptr )
+{
+    const auto toInt = getVectorConverters( mesh, mesh, xf ).toInt;
+    auto pvc = [&]( VertId v ) { return PreciseVertCoords{ v, toInt( mesh.points[v].transformed( xf ) ) }; };
+    Vector<std::pair<EdgeId, FaceId>> expected, found;
+    for ( auto ue : undirectedEdges( mesh.topology ) )
+    {
+        const EdgeId e = ue;
+        const auto o = mesh.topology.org( e ), d = mesh.topology.dest( e );
+        for ( auto f : mesh.topology.getValidFaces() )
+        {
+            if ( mesh.topology.isTriVert( f, o ) || mesh.topology.isTriVert( f, d ) )
+                continue;
+            const auto t = mesh.topology.getTriVerts( f );
+            if ( auto isect = doTriangleSegmentIntersect( { pvc( t[0] ), pvc( t[1] ), pvc( t[2] ), pvc( o ), pvc( d ) } ) )
+                expected.emplace_back( isect.dIsLeftFromABC ? e : e.sym(), f );
+        }
+    }
+    for ( const auto & et : findSelfCollidingEdgeTrisPrecise( mesh, toInt, false, xf ) )
+        found.emplace_back( et.edge, et.tri );
+    std::sort( expected.begin(), expected.end() );
+    std::sort( found.begin(), found.end() );
+    EXPECT_EQ( found, expected );
+    return expected.size();
+}
+
 // two triangles sharing two vertices but not the edge between them (multiple edges connect the vertices) can meet only along
 // the segment between these vertices, so findSelfCollidingEdgeTrisPrecise skips them as the triangles with a shared edge,
 // but still finds all crossings of other edges and triangles
@@ -977,28 +1087,6 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseMultipleEdges )
 {
     Mesh mesh = makeMeshWithMultipleEdge();
     ASSERT_EQ( findMultipleEdges( mesh.topology ).value().size(), 1 );
-
-    // all crossings of an edge and a triangle without common vertices, with the edge directed as in findSelfCollidingEdgeTrisPrecise
-    auto findAllCrossings = [&mesh]( const ConvertToIntVector & toInt )
-    {
-        std::vector<std::pair<EdgeId, FaceId>> res;
-        auto pvc = [&]( VertId v ) { return PreciseVertCoords{ v, toInt( mesh.points[v] ) }; };
-        for ( auto ue : undirectedEdges( mesh.topology ) )
-        {
-            const EdgeId e = ue;
-            const auto o = mesh.topology.org( e ), d = mesh.topology.dest( e );
-            for ( auto f : mesh.topology.getValidFaces() )
-            {
-                if ( mesh.topology.isTriVert( f, o ) || mesh.topology.isTriVert( f, d ) )
-                    continue;
-                const auto t = mesh.topology.getTriVerts( f );
-                if ( auto isect = doTriangleSegmentIntersect( { pvc( t[0] ), pvc( t[1] ), pvc( t[2] ), pvc( o ), pvc( d ) } ) )
-                    res.emplace_back( isect.dIsLeftFromABC ? e : e.sym(), f );
-            }
-        }
-        std::sort( res.begin(), res.end() );
-        return res;
-    };
 
     // first the closed mesh without self-intersections; then apex 6_v of the second part is moved through the first part,
     // and triangle 1_v, 2_v, 3_v with the multiple edge gets two crossings: its edge 2_v-3_v crosses triangle 5_v, 6_v, 4_v,
@@ -1010,24 +1098,170 @@ TEST( MRMesh, SelfCollidingEdgeTrisPreciseMultipleEdges )
             mesh.points[6_v] = { 1.0f, 1.0f, 0.5f };
             mesh.invalidateCaches();
         }
-        const auto toInt = getVectorConverters( mesh ).toInt;
-        const auto expected = findAllCrossings( toInt );
-        EXPECT_EQ( expected.size(), crossing ? 2 : 0 );
-
-        std::vector<std::pair<EdgeId, FaceId>> found;
-        for ( const auto & et : findSelfCollidingEdgeTrisPrecise( mesh, toInt ) )
-            found.emplace_back( et.edge, et.tri );
-        std::sort( found.begin(), found.end() );
-        EXPECT_EQ( found, expected );
+        EXPECT_EQ( checkSelfCrossings( mesh ), crossing ? 2 : 0 );
     }
 }
 
-// two intersections with the same next one, which only inconsistent intersections give (as those of a face that is not a triangle, tested
-// as the triangle of its first three vertices): the contour that enters the first triangle from the second one goes on between
-// the intersections of two of its edges, which follow each other in a loop without the start of the contour;
-// no contours are returned then instead of following that loop forever; Debug asserts there
+// a sphere with its vertices moved by about the length of an edge, so that many triangles cross their neighbors with one common vertex
+TEST( MRMesh, SelfCollidingEdgeTrisPreciseSharedVertex )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 300 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.2f, 0.2f );
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x += shift( gen );
+    mesh.invalidateCaches();
+    EXPECT_GT( checkSelfCrossings( mesh ), 50 );
+    const AffineXf3f xf( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.5f ), Vector3f( 0.1f, 0.2f, 0.3f ) );
+    EXPECT_GT( checkSelfCrossings( mesh, &xf ), 50 );
+
+    // the same on a coarse grid, where many neighbors touch, some of them only after the conversion to integers
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+        {
+            x = std::round( x * 2 ) / 2;
+            if ( x == 0 )
+                x = 1e-9f * shift( gen ); // different floats of the same integer
+        }
+    mesh.invalidateCaches();
+    EXPECT_GT( checkSelfCrossings( mesh ), 50 );
+}
+
+// a crumpled mesh with holes: neighbors in a contour are intersections of the same two triangles,
+// and a contour ends only on a hole or in a common vertex of two triangles
+TEST( MRMesh, OrderSelfIntersectionContours )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 3000 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.08f, 0.08f );
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x += shift( gen );
+    FaceBitSet del( mesh.topology.faceSize() );
+    for ( auto f = 0_f; f < mesh.topology.faceSize(); f += 50 )
+        del.set( f );
+    mesh.deleteFaces( del );
+    const auto& topology = mesh.topology;
+
+    const auto intersections = findSelfCollidingEdgeTrisPrecise( mesh, getVectorConverters( mesh ).toInt );
+    const auto contours = orderSelfIntersectionContours( topology, intersections );
+    ASSERT_EQ( contours.size() % 2, 0 );
+    auto ahead = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.left( x.edge ), x.tri() } ); };
+    auto behind = [&]( const VarEdgeTri & x ) { return std::minmax( { topology.right( x.edge ), x.tri() } ); };
+    auto canEnd = [&]( const std::pair<FaceId, FaceId> & fs ) { return !fs.first || topology.sharedVertInOrg( fs.first, fs.second ); };
+    std::vector<std::pair<EdgeId, FaceId>> ordered, expected;
+    int numOpen = 0, numClosed = 0;
+    for ( size_t i = 0; i < contours.size(); i += 2 )
+    {
+        const auto & c = contours[i];
+        const auto & back = contours[i + 1];
+        const bool closed = isClosed( c );
+        ASSERT_EQ( c.size(), back.size() );
+        for ( size_t j = 0; j < c.size(); ++j )
+        {
+            EXPECT_EQ( back[c.size() - 1 - j], VarEdgeTri( !c[j].isEdgeATriB(), c[j].edge.sym(), c[j].tri() ) );
+            if ( j > 0 )
+            {
+                EXPECT_EQ( ahead( c[j - 1] ), behind( c[j] ) );
+            }
+            if ( j > 0 || !closed )
+                ordered.emplace_back( c[j].isEdgeATriB() ? c[j].edge : c[j].edge.sym(), c[j].tri() );
+        }
+        ++( closed ? numClosed : numOpen );
+        EXPECT_TRUE( closed ? c.front().isEdgeATriB() : canEnd( behind( c.front() ) ) && canEnd( ahead( c.back() ) ) );
+    }
+    EXPECT_GT( numOpen, 10 );
+    EXPECT_GT( numClosed, 10 );
+    for ( const auto & x : intersections )
+        expected.emplace_back( x.edge, x.tri );
+    std::sort( ordered.begin(), ordered.end() );
+    std::sort( expected.begin(), expected.end() );
+    EXPECT_EQ( ordered, expected );
+}
+
+// the points of self-intersection contours are the same as computed for every element of every contour alone; the mesh is crumpled on a coarse
+// grid, where many triangles have zero area and lie on one line with the edges crossing them
+TEST( MRMesh, SelfIntersectionContourPoints )
+{
+    Mesh mesh = makeSphere( { .radius = 1.0f, .numMeshVertices = 600 } );
+    std::mt19937 gen( 1 );
+    std::uniform_real_distribution<float> shift( -0.2f, 0.2f );
+    for ( auto & p : mesh.points )
+        for ( auto & x : p )
+            x = std::round( ( x + shift( gen ) ) * 4 ) / 4;
+    const auto xf = AffineXf3f::translation( Vector3f( 0.125f, 0.f, 0.f ) );
+    const auto conv = getVectorConverters( mesh, mesh, &xf );
+    auto findContours = [&]( const AffineXf3f * rigidB2A )
+    {
+        return orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, conv.toInt, false, rigidB2A ) );
+    };
+    for ( const AffineXf3f * rigidB2A : { (const AffineXf3f *)nullptr, &xf } )
+    {
+        const auto contours = findContours( rigidB2A );
+        auto preciseVert = [&]( VertId v ) { return PreciseVertCoords{ v, conv.toInt( mesh.points[v].transformed( rigidB2A ) ) }; };
+        const auto res = getOneMeshSelfIntersectionContours( mesh, contours, conv, rigidB2A );
+        ASSERT_EQ( res.size(), contours.size() );
+        int numOnLine = 0;
+        for ( size_t i = 0; i < contours.size(); ++i )
+        {
+            EXPECT_EQ( res[i].closed, isClosed( contours[i] ) );
+            ASSERT_EQ( res[i].intersections.size(), contours[i].size() );
+            for ( size_t j = 0; j < contours[i].size(); ++j )
+            {
+                const auto & x = contours[i][j];
+                const auto & y = res.intersection( i, j );
+                const auto vs = mesh.topology.getTriVerts( x.tri() );
+                const auto vd = mesh.topology.org( x.edge );
+                const auto ve = mesh.topology.dest( x.edge );
+                const auto a = mesh.points[vs[0]], b = mesh.points[vs[1]], c = mesh.points[vs[2]], d = mesh.points[vd], e = mesh.points[ve];
+                numOnLine += cross( b - a, c - a ) == Vector3f() && cross( a - d, e - d ) == Vector3f() && cross( b - d, e - d ) == Vector3f();
+                const auto p = conv.toFloat( findTriangleSegmentIntersectionPreciseInt(
+                    { preciseVert( vs[0] ), preciseVert( vs[1] ), preciseVert( vs[2] ), preciseVert( vd ), preciseVert( ve ) } ) );
+                EXPECT_EQ( y.coordinate, rigidB2A ? rigidB2A->inverse()( p ) : p );
+                const bool onEdge = x.isEdgeATriB() == !rigidB2A;
+                EXPECT_EQ( y.edge(), onEdge ? x.edge : EdgeId{} );
+                EXPECT_EQ( y.face(), onEdge ? FaceId{} : x.tri() );
+            }
+        }
+        EXPECT_GT( numOnLine, 10 );
+    }
+    // the same points if the mesh is given as two meshes
+    const auto contours = findContours( nullptr );
+    Contours3f twoMeshes;
+    getOneMeshIntersectionContours( mesh, mesh, contours, nullptr, nullptr, conv, nullptr, &twoMeshes );
+    EXPECT_EQ( twoMeshes, extractMeshContours( getOneMeshSelfIntersectionContours( mesh, contours, conv ) ) );
 #ifdef NDEBUG
-TEST( MRMesh, OrderSelfIntersectionContoursCommonNext )
+    // no contours are returned if any of them has no pair of the same length; Debug asserts there
+    auto unpaired = contours;
+    unpaired.pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+    unpaired = contours;
+    unpaired.back().pop_back();
+    EXPECT_TRUE( getOneMeshSelfIntersectionContours( mesh, unpaired, conv ).empty() );
+#endif
+}
+
+// where an edge lies in the plane of the triangle it crosses, the contour has the point chosen by the precise predicates,
+// otherwise the cut faces overlap there
+TEST( MRMesh, SelfBooleanEdgeInTrianglePlane )
+{
+    const Triangulation t{
+        { 7_v, 5_v, 4_v }, { 4_v, 3_v, 7_v }, { 7_v, 0_v, 6_v }, { 6_v, 5_v, 7_v }, { 7_v, 3_v, 1_v }, { 1_v, 0_v, 7_v },
+        { 2_v, 6_v, 0_v }, { 0_v, 1_v, 2_v }, { 5_v, 6_v, 2_v }, { 2_v, 4_v, 5_v }, { 2_v, 1_v, 3_v }, { 3_v, 4_v, 2_v } };
+    const Mesh mesh = Mesh::fromTriangles( {
+        Vector3f{ 3, 0, 3 }, { 2, 1, 3 }, { 3, 0, 2 }, { 4, 1, 4 }, { 3, 0, 4 }, { 0, 3, 3 }, { 2, 1, 3 }, { 3, 0, 0 } }, t );
+    const auto res = selfBoolean( mesh );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_NEAR( res->area(), mesh.area(), 1e-5 );
+    const auto selfColliding = findSelfCollidingTriangles( *res );
+    ASSERT_TRUE( selfColliding.has_value() );
+    EXPECT_TRUE( selfColliding->empty() );
+}
+
+// a contour enters triangles 0_f and 2_f at both of their common intersections, which only a face that is not a triangle can give; Debug asserts there
+#ifdef NDEBUG
+TEST( MRMesh, OrderSelfIntersectionContoursInconsistent )
 {
     const auto topology = MeshBuilder::fromTriangles( { { 0_v, 1_v, 2_v }, { 1_v, 0_v, 3_v }, { 4_v, 5_v, 6_v } } );
     // each edge has the triangle that the contour enters on its left: 1_f, then 0_f twice
@@ -1351,6 +1585,121 @@ TEST( MRMesh, UniteManyMeshesOneGrid )
     }
     EXPECT_GT( numFar, 3000 );
     EXPECT_EQ( numMoved, 0 );
+}
+
+
+// a cut through the pole of a sphere, where many of its vertices are, rounds several cut vertices to one point:
+// boolean collapses the edges between them, so the next boolean does not break the ties of these vertices by other ids
+TEST( MRMesh, BooleanNoZeroLengthEdges )
+{
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    const auto wedge = makeCube( Vector3f( 2, 2, 3 ), Vector3f( 0, -2, -1.5f ) ); // two faces through the poles
+    BooleanResultMapper mapper;
+    std::vector<EdgeLoop> cut;
+    const auto res = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .mapper = &mapper, .outCutEdges = &cut } );
+    ASSERT_TRUE( res.valid() ) << res.errorString;
+    const auto& topology = res.mesh.topology;
+    EXPECT_TRUE( topology.checkValidity() );
+    EXPECT_EQ( topology.findNumHoles(), 0 );
+    for ( auto ue : undirectedEdges( topology ) )
+    {
+        EXPECT_NE( res.mesh.orgPnt( ue ), res.mesh.destPnt( ue ) );
+    }
+
+    // zero-length edges remain if their collapse is turned off
+    const auto resOff = boolean( sphere, wedge, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = false } );
+    ASSERT_TRUE( resOff.valid() ) << resOff.errorString;
+    int numZeroEdges = 0;
+    for ( auto ue : undirectedEdges( resOff.mesh.topology ) )
+        numZeroEdges += resOff.mesh.orgPnt( ue ) == resOff.mesh.destPnt( ue );
+    EXPECT_GT( numZeroEdges, 0 );
+    EXPECT_GT( resOff.mesh.topology.numValidVerts(), topology.numValidVerts() );
+
+    for ( const auto& m : mapper.maps )
+    {
+        for ( auto f : m.cut2newFaces )
+        {
+            if ( f )
+            {
+                EXPECT_TRUE( topology.hasFace( f ) );
+            }
+        }
+        for ( auto e : m.old2newEdges )
+        {
+            if ( e )
+            {
+                EXPECT_TRUE( topology.hasEdge( e ) );
+            }
+        }
+        for ( auto v : m.old2newVerts )
+        {
+            if ( v )
+            {
+                EXPECT_TRUE( topology.hasVert( v ) );
+            }
+        }
+    }
+    ASSERT_FALSE( cut.empty() );
+    for ( const auto& loop : cut )
+    {
+        ASSERT_FALSE( loop.empty() );
+        for ( size_t i = 0; i < loop.size(); ++i )
+        {
+            EXPECT_TRUE( topology.hasEdge( loop[i] ) );
+            EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
+        }
+    }
+}
+
+// if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty
+TEST( MRMesh, BooleanNoEmptyCutLoops )
+{
+    const auto a = makeCube();
+    int numLoops = 0;
+    for ( int code = 0; code < 125; ++code )
+    {
+        auto b = makeCube();
+        b.transform( AffineXf3f::translation( 0.5f * Vector3f( float( code % 5 - 2 ), float( code / 5 % 5 - 2 ), float( code / 25 - 2 ) ) ) );
+        for ( auto op : { BooleanOperation::Union, BooleanOperation::Intersection, BooleanOperation::DifferenceAB } )
+        {
+            std::vector<EdgeLoop> cut;
+            const auto res = boolean( a, b, op, { .outCutEdges = &cut } );
+            EXPECT_TRUE( res.valid() ) << res.errorString;
+            for ( const auto& loop : cut )
+            {
+                EXPECT_FALSE( loop.empty() );
+            }
+            numLoops += int( cut.size() );
+        }
+    }
+    EXPECT_GT( numLoops, 0 );
+}
+
+// chains of boxes cut a sphere through its poles; one chain is no stable test, so the passed chains are counted
+TEST( MRMesh, BooleanChainThroughPole )
+{
+    int numPassed[2] = {}; // without and with the collapse of zero-length edges
+    for ( bool collapse : { false, true } )
+    {
+        for ( float width : { 0.1f, 0.15f, 0.25f, 0.5f, 2.f } )
+        {
+            for ( float angle0 : { 0.f, 0.06f, 0.1f, 0.2f } )
+            {
+                auto mesh = makeUVSphere( 1, 32, 32 );
+                bool passed = true;
+                for ( int i = 0; passed && i < 8; ++i )
+                {
+                    auto box = makeCube( Vector3f( 2, width, 3 ), Vector3f( 0, 0, -1.5f ) );
+                    box.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), angle0 + float( i ) ) ) );
+                    auto res = boolean( mesh, box, BooleanOperation::DifferenceAB, { .collapseZeroLengthEdges = collapse } );
+                    passed = res.valid();
+                    mesh = std::move( res.mesh );
+                }
+                numPassed[collapse] += passed;
+            }
+        }
+    }
+    EXPECT_GT( numPassed[1], numPassed[0] );
 }
 
 } //namespace MR

@@ -15,7 +15,7 @@ Before installing MeshLib SDK for JavaScript, ensure you have the following:
 ### Runtime
 MeshLib runs in Node.js or in a modern browser.
  - **Node.js 21 or newer** (24 or newer for the `using` declarations the examples use).
- - In the browser, the current versions of Chrome, Firefox, Safari and Edge.
+ - In the browser, the current versions of Chrome, Firefox, Safari and Edge. The `using` declarations need Chrome or Edge 134, Firefox 141, Safari 27.3 or newer; for older ones see [Older Runtimes](\ref JsOlderRuntimes).
 
 [Download Node.js](https://nodejs.org/en/download).
 
@@ -45,7 +45,7 @@ The packages up to 3.1.x shipped a hand-written Embind module with a part of the
  - The default export (`import createMeshLib`, `const ml = await createMeshLib()`) became a namespace import and an `init()` call: `import * as ml from "@meshinspector/meshlib"; await ml.init();`.
  - On the CDN the entry point is `index.mjs` instead of `meshlib.mjs`.
  - The classes, functions and fields follow the C++ API one to one (see [How the API Maps to C++](#MeshLibJsApiMapping) below), so the helpers of the old module have no direct counterparts: look up the C++ function instead.
- - Objects are still freed with `.delete()` (or `using`), and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
+ - Objects are freed with `using` (recommended) or, as before, with `.delete()`, and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
 
 ### Use from CDN
 In the browser you can skip npm entirely and import the module directly:
@@ -135,8 +135,8 @@ So on a page that is not cross-origin isolated you have three options: send the 
 ## Getting Started: Your First Example
 Import the package as a namespace and call `init()` once: it downloads and instantiates the wasm, after which the whole MeshLib API is there, the classes and functions of the `MR` namespace at the top level and the nested namespaces (`MeshLoad`, `MeshSave`, `MeshBuilder`, ...) as namespace objects:
 
-> [!NOTE]
-> The `using` declaration requires Node.js 24+ or a current browser. On older runtimes, call `.delete()` on each object instead (see the **Memory Management** section below).
+> [!TIP]
+> Declare MeshLib objects with `using` instead of `const`, as below: their WebAssembly memory is then freed automatically at the end of the scope, with no `.delete()` calls. `using` requires Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3 or newer, and is a syntax error in older versions; if you support those, see [Older Runtimes](\ref JsOlderRuntimes).
 
 ```js
 import * as ml from '@meshinspector/meshlib';
@@ -169,7 +169,7 @@ The bindings follow the C++ API: the same classes, functions, parameters and def
  - **Fields are properties**: `settings.maxError = 0.05`, `mesh.topology`, `box.min.x`. The math types (`Vector3f`, `Matrix3f`, `AffineXf3f`, `Box3f`, the ids) are small structs with accessor properties over wasm memory.
  - **Overloads** keep their names and are resolved by the argument types at runtime. The few overloads that JavaScript can't tell apart (`int` vs `float` parameters) are exported under the names of their C bindings as well, e.g. `foo_float`.
  - **Default arguments**: trailing parameters with defaults can be omitted, any parameter with a default takes `null` to use it.
- - **Return values**: `std::string` results are strings, `Expected` results are unwrapped and an error throws `UnexpectedResultException` with the message, C++ exceptions throw `CppException`. Functions returning references give you references that keep their owner alive.
+ - **Return values**: `std::string` results are strings, `Expected` results are unwrapped and an error throws `UnexpectedResultException` with the message, C++ exceptions throw `CppException`. Functions returning references give you references that protect their owner from the garbage collector, but not from `using` or `.delete()` (see [References](\ref JsReferences)).
  - **Callbacks**: `std::function` parameters (progress callbacks and such) take a plain JavaScript function. In `@meshinspector/meshlib-mt` the function can only run on the thread that called `init()`, so a callback that MeshLib calls from its worker threads aborts the module, e.g. `preCollapse` and `adjustCollapse` of `DecimateSettings` with `subdivideParts > 1` (keep it at 1 when passing them) or the `data` of a `FunctionVolume` in `marchingCubes()` (use `@meshinspector/meshlib` for that); progress callbacks are safe, MeshLib reports progress only from the calling thread.
  - **Containers**: `VertCoords`, `Triangulation`, `std::vector`s and the other contiguous containers have `toArray()` (a typed array copy), `view()` (a typed array over the wasm memory, valid until the next allocation), `setFromArray()` and `static fromArray()`.
  - **Mesh parts**: the functions taking `MeshPart` in C++ take a `new ml.MeshPart(mesh)` (optionally with a face region). The part doesn't keep the mesh alive (an object storing a reference doesn't keep its target alive): declare the mesh and the region with `using`, or `.delete()` them after the last use of the part, rather than passing temporaries like `new ml.MeshPart(ml.makeCube(...))`, which the garbage collector can free under the part.
@@ -181,40 +181,65 @@ The package ships type definitions for the whole API, with the doc comments of t
 import * as ml from '@meshinspector/meshlib';
 
 await ml.init();
-const mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
-const settings = new ml.DecimateSettings();
+using mesh: ml.Mesh = ml.makeUVSphere(1, 32, 32);
+using settings = new ml.DecimateSettings();
 settings.maxError = 0.05;
-const result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
-mesh.delete();
+using result: ml.DecimateResult = ml.decimateMesh(mesh, settings);
 ```
+
+The `using` declarations require TypeScript 5.2 or newer, with `ESNext` (or `ESNext.Disposable`) in the `lib` compiler option. With any `target` below `ESNext`, the compiler rewrites them for [older runtimes](\ref JsOlderRuntimes).
 
 ## Memory Management {#JsMemoryManagement}
-Values returned from the API (meshes, bit sets, settings, result objects, and so on) hold WebAssembly memory. They are released when the JavaScript garbage collector collects them, but it does so late and unpredictably, so free the large ones explicitly.
-
-The preferred way is JavaScript's explicit resource management: declare a handle with [`using`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using) and it is freed automatically when its scope ends, even if an exception is thrown.
+**Declare MeshLib objects with `using`, and you don't have to free them by hand:**
 ```js
-using mesh = ml.Mesh.fromTriangles(coords, tris);
-// ... use mesh; it is freed at the end of this scope
+{
+  using mesh = ml.Mesh.fromTriangles(coords, tris);
+  // ... use mesh
+} // mesh is freed here, even if an exception is thrown
 ```
 
-When the number of handles is dynamic (for example built in a loop), collect them in a [`DisposableStack`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack), which frees everything it holds, in reverse order, at the end of the scope:
+Values returned from the API (meshes, bit sets, settings, result objects, and so on) hold WebAssembly memory. They are released when the JavaScript garbage collector collects them, but it does so late and unpredictably, so don't rely on it for the large ones. A [`using`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using) declaration frees the object as soon as its scope ends. Use `const` only for an object that must outlive the scope, such as one you return or store, and free it later with `.delete()`.
+
+### Many Objects: DisposableStack
+A `using` declaration in a loop body frees its object at the end of each iteration. When the objects created in a loop are needed after it, collect them in a [`DisposableStack`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack), which frees everything it holds, in reverse order, at the end of its own scope:
 ```js
-using stack = new DisposableStack();
-for (const path of inputPaths) {
-  const cloud = stack.use(ml.PointsLoad.fromAnySupportedFormat(path));
-  // ... use cloud
-}
-// every handle passed to stack.use(...) is freed here
+{
+  using stack = new DisposableStack();
+  const clouds = [];
+  for (const path of inputPaths)
+    clouds.push(stack.use(ml.PointsLoad.fromAnySupportedFormat(path)));
+  // ... use all the clouds together, e.g. align them with each other
+} // every object passed to stack.use(...) is freed here
 ```
 
-`using` and `DisposableStack` are part of JavaScript's Explicit Resource Management, available in Node.js 24+ and current browsers. On older runtimes and browsers, call `.delete()` on each object when you are done instead:
+### Older Runtimes: .delete() {#JsOlderRuntimes}
+`using` and `DisposableStack` are part of JavaScript's Explicit Resource Management, available since Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3 (on iOS, other browsers normally need iOS 27.3 too). In older versions `using` is a syntax error, so the whole script or module containing it fails to load. Safari got it later than the other browsers, so check which versions your users have. MeshLib itself doesn't need it: call `.delete()` on each object when you are done instead:
 ```js
 const mesh = ml.Mesh.fromTriangles(coords, tris);
 // ... use mesh
 mesh.delete();
 ```
 
-References into other objects (`mesh.points`, `mesh.topology`, the elements returned by `index()`) own nothing and need no freeing; they keep their owner alive while they exist.
+Alternatively, keep `using` in your sources and let a compiler rewrite it, e.g. TypeScript with any `target` below `ESNext`. The result still needs `Symbol.dispose`, and MeshLib adds its dispose methods only if that symbol exists when the package is loaded, so define it in a separate module imported before MeshLib:
+```js
+// dispose-polyfill.js
+Symbol.dispose ??= Symbol('Symbol.dispose');
+```
+In TypeScript, where `Symbol.dispose` is declared read-only:
+```ts
+// dispose-polyfill.ts
+(Symbol as any).dispose ??= Symbol('Symbol.dispose');
+```
+The import is the same in both cases:
+```js
+import './dispose-polyfill.js'; // must be the first import
+import * as ml from '@meshinspector/meshlib';
+```
+
+This doesn't provide `DisposableStack`, which needs a polyfill of its own.
+
+### References Need No Freeing {#JsReferences}
+References into other objects (`mesh.points`, `mesh.topology`, `result.mesh` of a `BooleanResult`, the elements returned by `index()`) own nothing and need no freeing. They protect their owner from the garbage collector, but not from `using` or `.delete()`: don't use them after the owner is freed. To keep such a part longer, copy it: `new ml.Mesh(result.mesh)`, or `.copy()` for a small struct such as `Vector3f`.
 
 ## Files in the Browser
 In Node.js, `init()` picks the build of the module with access to the real file system, so `MeshLoad`, `MeshSave` and the other file functions take paths. In the browser the module has an in-memory file system (`ml.ffi.M.FS`): write the bytes you fetched into it, then load from that path, and read the saved files back from it.

@@ -1,4 +1,4 @@
-# Loading and saving mesh files {#ExampleMeshLoadSave}
+# Mesh Load and Save {#ExampleMeshLoadSave}
 
 Following code presents example of loading and saving mesh file
 

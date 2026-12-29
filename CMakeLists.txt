@@ -106,7 +106,11 @@ ENDIF()
 
 set(MESHLIB_THIRDPARTY_DIR "${PROJECT_SOURCE_DIR}/thirdparty")
 
-set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+IF(EXISTS "${PROJECT_SOURCE_DIR}/installed")
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}/installed" CACHE PATH "Thirdparty library location")
+ELSE()
+  set(MESHLIB_THIRDPARTY_ROOT_DIR "${PROJECT_SOURCE_DIR}" CACHE PATH "Thirdparty library location")
+ENDIF()
 IF(NOT APPLE)
   # FIXME: the line below breaks building Python modules on macOS
   list(APPEND CMAKE_FIND_ROOT_PATH ${MESHLIB_THIRDPARTY_ROOT_DIR})
@@ -381,6 +385,7 @@ IF(BUILD_TESTING)
 ENDIF()
 
 include(CMakePackageConfigHelpers)
+include(GNUInstallDirs)
 configure_package_config_file(meshlib-config.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/meshlib-config.cmake
   INSTALL_DESTINATION ${MR_CONFIG_DIR}
   PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR MR_INCLUDE_DIR MR_MAIN_LIB_DIR MR_RESOURCES_DIR

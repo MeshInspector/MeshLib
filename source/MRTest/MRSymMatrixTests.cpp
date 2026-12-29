@@ -260,6 +260,35 @@ TEST( MRMesh, SymMatrix4Operators )
     EXPECT_EQ( mi, SymMatrix4i::diagonal( 2 ) );
 }
 
+// all 16 elements take part in multiplication and division by a scalar
+TEST( MRMesh, Matrix4ScalarOperators )
+{
+    auto check = []( auto one )
+    {
+        using T = decltype( one );
+        Matrix4<T> m, m2;
+        for ( int i = 0; i < 4; ++i )
+        {
+            for ( int j = 0; j < 4; ++j )
+            {
+                m[i][j] = T( 4 * i + j + 1 );
+                m2[i][j] = 2 * m[i][j];
+            }
+        }
+        EXPECT_EQ( m * T( 2 ), m2 );
+        EXPECT_EQ( T( 2 ) * m, m2 );
+        EXPECT_EQ( m2 / T( 2 ), m );
+        auto n = m;
+        n *= T( 2 );
+        EXPECT_EQ( n, m2 );
+        n /= T( 2 );
+        EXPECT_EQ( n, m );
+    };
+    check( 1 );
+    check( 1.0f );
+    check( 1.0 );
+}
+
 TEST( MRMesh, SymMatrix4Eigens )
 {
     auto check = []( const SymMatrix4d & m, double scale )

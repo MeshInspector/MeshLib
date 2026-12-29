@@ -56,6 +56,7 @@ public:
         std::span<VisualObject* const> renderVector;       // objects to pick
         BaseRenderParams baseRenderParams;                    // parameters for rendering pick object
         Plane3f clippingPlane;                                // viewport clip plane (it is not applied while object does not have clipping flag set)
+        Vector3f origin;                                      // world point, relative to which baseRenderParams.viewMatrix and clippingPlane are given
     };
     struct BasePickResult
     {

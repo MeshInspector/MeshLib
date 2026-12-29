@@ -1,4 +1,4 @@
-# Mesh export {#ExampleMeshExport}
+# Export Raw Triangles {#ExampleMeshExport}
 
 Export example of points and triangles from mesh (e.g. for rendering)
 
@@ -8,7 +8,8 @@ Export example of points and triangles from mesh (e.g. for rendering)
 \include MeshExport.dox.cpp
  
 - <b class="tab-title">Python</b>
-See a more relevant example: \ref ExampleNumpy
+\include MeshExport.dox.py
+See also: \ref ExampleNumpy
  
 - <b class="tab-title">C</b>
 \include MeshExport.dox.c

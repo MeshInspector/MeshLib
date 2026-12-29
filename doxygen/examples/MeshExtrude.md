@@ -1,4 +1,4 @@
-# Mesh extrude {#ExampleMeshExtrude}
+# Mesh Extrude {#ExampleMeshExtrude}
 
 Example of extrude faces on mesh
 

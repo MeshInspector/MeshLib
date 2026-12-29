@@ -156,7 +156,9 @@ struct DecimateSettings
     /**
      * \brief  If not null, then vertex quadratic forms are stored there;
      * if on input the vector is not empty then initialization is skipped in favor of values from there;
-     * on output: quadratic form for each remaining vertex is returned there
+     * on output: quadratic form for each remaining vertex is returned there.
+     * If null, then the forms may be not computed if only zero-length edges are collapsed without moving vertices
+     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, optimizeVertexPos = false, no adjustCollapse), since they do not affect the result
      */
     Vector<QuadraticForm3f, VertId> * vertForms = nullptr;
 

@@ -52,6 +52,14 @@ char32_t caseFold( char32_t ch )
     return ( it != end && it->first == ch ) ? it->second : ch;
 }
 
+std::u32string foldToUtf32( const std::string& str )
+{
+    auto res = utf8ToUtf32( str );
+    for ( auto& cp : res )
+        cp = caseFold( cp );
+    return res;
+}
+
 size_t findSubstringCaseInsensitive( const std::string& string, const std::string& substring )
 {
     auto iter = std::search( string.begin(), string.end(),

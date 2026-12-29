@@ -123,10 +123,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Checkout third-party submodules
-        if: ${{ matrix.distro == 'emscripten' }}
-        run: scripts/clone_submodules_emscripten_thirdparty.sh
-
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -240,9 +236,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Checkout third-party submodules
-        run: scripts/clone_submodules_emscripten_thirdparty.sh
 
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

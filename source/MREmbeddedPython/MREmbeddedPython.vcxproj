@@ -139,13 +139,13 @@
       <CopyFileToFolders Include="$(VcpkgCurrentInstalledDir)\tools\python3\DLLs\*.dll" />
     </ItemGroup>
   </Target>
-  <!-- The pure-Python standard library, python3XY.zip, built from the CPython sources of vcpkg's python3 port
-       by that port's own python.exe; rebuilt only when the script or that Python changes -->
+  <!-- The pure-Python standard library, python3XY.zip, built from the Lib of vcpkg's python3
+       by its own python.exe; rebuilt only when the script or that Python changes -->
   <Target Name="BuildPythonZip" AfterTargets="Build"
           Condition="Exists('$(VcpkgCurrentInstalledDir)\tools\python3\python.exe')"
           Inputs="$(ProjectDir)..\..\scripts\update_python_zip.py;$(VcpkgCurrentInstalledDir)\tools\python3\python.exe"
           Outputs="$(OutDir)python$(PythonVersion).zip">
-    <Exec Command="&quot;$(VcpkgCurrentInstalledDir)\tools\python3\python.exe&quot; &quot;$(ProjectDir)..\..\scripts\update_python_zip.py&quot; --output &quot;$(OutDir)python$(PythonVersion).zip&quot;" />
+    <Exec Command="&quot;$(VcpkgCurrentInstalledDir)\tools\python3\python.exe&quot; &quot;$(ProjectDir)..\..\scripts\update_python_zip.py&quot; --lib-dir &quot;$(VcpkgCurrentInstalledDir)\tools\python3\Lib&quot; --output &quot;$(OutDir)python$(PythonVersion).zip&quot;" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

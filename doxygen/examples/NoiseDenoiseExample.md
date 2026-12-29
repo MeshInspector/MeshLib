@@ -1,4 +1,4 @@
-# Adding and removing noise Example {#ExampleNoiseDenoise}
+# Mesh Denoise {#ExampleNoiseDenoise}
 
 
 

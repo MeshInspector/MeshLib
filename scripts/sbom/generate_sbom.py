@@ -40,6 +40,8 @@ def parse_args():
     ap.add_argument("--installed", required=True, type=Path,
                     help="vcpkg installed root, the parent of <triplet>/ and vcpkg/")
     ap.add_argument("--triplet", required=True)
+    ap.add_argument("--platform",
+                    help="platform in the document name, when the triplet's name is not it; default: the triplet")
     ap.add_argument("--version", required=True, help="MeshLib version")
     top = ap.add_mutually_exclusive_group(required=True)
     top.add_argument("--requirements", type=Path, help="port list of a classic-mode install")
@@ -116,6 +118,7 @@ def in_tree_package(comp, urls):
 def main():
     args = parse_args()
     triplet_dir = args.installed / args.triplet
+    platform = args.platform or args.triplet
     share = triplet_dir / "share"
 
     components = json.loads(MANIFEST.read_text(encoding="utf-8"))["components"]
@@ -221,8 +224,8 @@ def main():
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
-        "name": f"MeshLib-{args.version}-{args.triplet}",
-        "documentNamespace": f"https://meshlib.io/spdx/MeshLib-{args.version}-{args.triplet}-{uuid.uuid4()}",
+        "name": f"MeshLib-{args.version}-{platform}",
+        "documentNamespace": f"https://meshlib.io/spdx/MeshLib-{args.version}-{platform}-{uuid.uuid4()}",
         "creationInfo": {
             "created": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "creators": ["Tool: MeshLib-generate_sbom.py"],

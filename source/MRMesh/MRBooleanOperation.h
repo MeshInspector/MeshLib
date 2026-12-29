@@ -90,9 +90,11 @@ struct BooleanResultMapper
         FaceMap cut2origin;
         /// "after cut" faces to "after stitch" faces (1-1)
         FaceMap cut2newFaces;
-        /// "origin" edges to "after stitch" edges (1-1)
+        /// "origin" edges to "after stitch" edges
+        /// this map is 1-1, but N-1 after the collapse of zero-length edges: two edges of a deleted triangle map to one edge
         WholeEdgeMap old2newEdges;
-        /// "origin" vertices to "after stitch" vertices (1-1)
+        /// "origin" vertices to "after stitch" vertices
+        /// this map is 1-1, but N-1 after the collapse of zero-length edges: a merged vertex maps to the remaining one
         VertMap old2newVerts;
     };
     std::array<Maps, size_t( MapObject::Count )> maps;

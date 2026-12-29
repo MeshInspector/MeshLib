@@ -1,4 +1,4 @@
-# Terrain Triangulation Example {#ExampleTerrainTriangulation}
+# Terrain Triangulation {#ExampleTerrainTriangulation}
 
 Example of generating a triangulation from a terrain scan (specific pointcloud).
 

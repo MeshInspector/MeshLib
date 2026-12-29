@@ -14,11 +14,15 @@
       "arch": "x64",
       "config": "Release",
       "lib-source": "vcpkg",
-      "compiler": "AppleClang",
+      "compiler": "brew-llvm22",
       "llvm-keg-version": "22.1.8_2",
-      "runner": "macos-15-intel",
-      "instance": "macos-15-intel",
-      "xcode-version": "16.4"
+      "cxx-compiler-template": "LLVM_PREFIX/bin/clang++",
+      "c-compiler-template": "LLVM_PREFIX/bin/clang",
+      "runner": "macos-15",
+      "instance": "macos-15",
+      "xcode-version": "16.4",
+      "cross-osx-arch": "x86_64",
+      "vcpkg-triplet": "x64-cross-osx-meshlib"
     },
     {
       "arch": "arm64",

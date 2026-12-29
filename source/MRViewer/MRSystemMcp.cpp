@@ -21,7 +21,7 @@
 namespace MR::Mcp
 {
 
-static nlohmann::json mcpSystemLog( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpSystemLog( const nlohmann::json& args )
 {
     size_t maxLines = args.value( "maxLines", uint64_t( 100 ) );
     maxLines = std::min<size_t>( maxLines, 1000 );
@@ -56,19 +56,20 @@ static nlohmann::json mcpSystemLog( const nlohmann::json& args )
     return nlohmann::json::object( { { "result", std::move( lines ) } } );
 }
 
-static nlohmann::json mcpSystemInfo( const nlohmann::json& )
+static Expected<nlohmann::json> mcpSystemInfo( const nlohmann::json& )
 {
-    nlohmann::json out;
-    runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         const Json::Value sys = MR::GetSystemInfoJson();
         Json::StreamWriterBuilder builder;
         std::unique_ptr<Json::StreamWriter> writer{ builder.newStreamWriter() };
         std::ostringstream oss;
         writer->write( sys, &oss );
-        out = nlohmann::json::parse( oss.str() );
+        auto out = nlohmann::json::parse( oss.str(), nullptr, /* allow_exceptions */ false );
+        if ( out.is_discarded() )
+            return unexpected( "Cannot parse the system information." );
+        return out;
     } );
-    return out;
 }
 
 MR_ON_INIT{
@@ -84,7 +85,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{}.addMemberOpt( "maxLines", Schema::Number{} ),
         /*output_schema*/Schema::Array( Schema::String{} ),
         /*func*/mcpSystemLog,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
@@ -97,7 +98,7 @@ MR_ON_INIT{
         /*input_schema*/Schema::Object{},
         /*output_schema*/Schema::Object{},
         /*func*/mcpSystemInfo,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 }; // MR_ON_INIT
 

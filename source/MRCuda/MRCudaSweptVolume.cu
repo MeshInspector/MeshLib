@@ -80,7 +80,7 @@ __device__ float sqrtSgn( float v )
 template <typename PosToDistFunc>
 __device__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer indexer, Polyline3Data toolpath, float toolRadius, float toolMinHeight, float toolMaxHeight, float padding, PosToDistFunc posToDistFunc )
 {
-    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t index = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( index >= size )
         return;
 
@@ -92,7 +92,7 @@ __device__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer i
     const auto getToolDistance = [&] ( const float2 toolPos )
     {
         distSgnSq = min( distSgnSq, posToDistFunc( toolPos ) );
-        return distSgnSq < -paddingSq;
+        return distSgnSq <= -paddingSq;
     };
     findEdgesInTool( toolpath, point, toolRadius, toolMinHeight, toolMaxHeight, getToolDistance );
 
@@ -103,7 +103,8 @@ __global__ void kernel( float* __restrict__ output, size_t size, VolumeIndexer i
 {
     return kernel( output, size, indexer, toolpath, toolRadius, toolMinHeight, toolMaxHeight, padding, [&] ( const float2 toolPos )
     {
-        const auto toolDistSq = findProjectionOnPolyline2( toolPos, toolPolyline, sqr( toolPos.x ), 0.f ).distSq;
+        // larger distances do not affect the surface
+        const auto toolDistSq = findProjectionOnPolyline2( toolPos, toolPolyline, sqr( padding ), 0.f ).distSq;
         const auto toolDistSgn = isPointInsidePolyline( toolPos, toolPolyline ) ? -1.f : +1.f;
         return toolDistSgn * toolDistSq;
     } );

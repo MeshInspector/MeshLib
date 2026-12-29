@@ -78,6 +78,14 @@ namespace Schema
                 { "items", std::move( elemSchema ).asJson() },
             } ) )
         {}
+
+        /// An array with a limited number of elements, e.g. `Array( Number{}, 3, 3 )` for a 3D vector.
+        Array( Base elemSchema, std::size_t minSize, std::size_t maxSize )
+            : Array( std::move( elemSchema ) )
+        {
+            json["minItems"] = minSize;
+            json["maxItems"] = maxSize;
+        }
     };
 
     /// A schema matching any of the given schemas, e.g. a number or an array of numbers.
@@ -134,6 +142,16 @@ namespace Schema
     };
 } // namespace Schema
 
+/// What a tool may do to the scene, the application and the files of the user.
+/// Clients get it as the `readOnlyHint` or `destructiveHint` annotation, so they may e.g. run read-only calls concurrently,
+/// or ask the user before a destructive one.
+enum class ToolEffect
+{
+    ReadOnly,       ///< changes nothing
+    NonDestructive, ///< only adds data, or changes the view or the state of the UI
+    Destructive,    ///< may modify or delete the user's data, or start any action that does
+};
+
 /// Owns a HTTP MCP server (using the SSE protocol).
 class Server
 {
@@ -155,8 +173,10 @@ public:
     MRMCP_API Server& operator=( Server&& );
     MRMCP_API ~Server();
 
-    /// Those functions are allowed to throw, that's how you report errors to the MCP.
-    using ToolFunc = std::function<nlohmann::json( const nlohmann::json& args )>;
+    /// The arguments are already checked against the input schema of the tool, so the tool itself needs to check only what the schema
+    /// does not express, e.g. that an optional argument is present before reading it.
+    /// Report errors by returning `unexpected( "message" )`. Tools should not throw, but exceptions are turned into errors too.
+    using ToolFunc = std::function<Expected<nlohmann::json>( const nlohmann::json& args )>;
 
     /// Registers a new tool.
     /// @param id An arbitrary function name, e.g. `foo.bar`.
@@ -164,14 +184,13 @@ public:
     /// @param desc A human/ai-readable explanation of what the tool does.
     /// @param inputSchema Describes the arguments. Normally it should be `Schema::Object{}` with some fields added.
     /// @param outputSchema Describes the returned JSON.
-    /// @param readOnly The tool does not change the application's state; clients get it as the `readOnlyHint` annotation,
-    ///     so they may e.g. run such calls concurrently or approve them more easily.
+    /// @param effect What the tool may do with any arguments, e.g. `Destructive` if it can write its result to a given file.
     /// Fails if the tool with this `id` already exists.
     /// Must be called early, before `setRunning(true)` is called for the first time, otherwise fails.
     /// Returns true on success. Asserts when returning false, so you don't have to check the return value.
     /// NOTE: Consult `docs/testing_mcp.md` for how to test your tool.
     MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
-        bool readOnly = false );
+        ToolEffect effect = ToolEffect::Destructive );
 
     [[nodiscard]] MRMCP_API const Params& getParams() const;
 
@@ -190,7 +209,7 @@ public:
     MRMCP_API void shutdown();
 
     /// Returns the list of currently-registered tools as a JSON array of MCP `tool` entries
-    /// (`name`, optional `title`/`description`, `inputSchema`, `outputSchema`).
+    /// (`name`, optional `title`/`description`, `inputSchema`, `outputSchema`, `annotations`).
     /// Suitable for splicing into a `tools/list` response or persisting to a cache file.
     [[nodiscard]] MRMCP_API nlohmann::json dumpToolsAsJson() const;
 

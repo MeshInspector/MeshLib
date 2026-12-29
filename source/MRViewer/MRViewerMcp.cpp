@@ -39,7 +39,6 @@
 #include <fstream>
 #include <future>
 #include <optional>
-#include <stdexcept>
 #include <thread>
 
 namespace MR::Mcp
@@ -49,41 +48,46 @@ namespace
 {
 
 template <typename V>
-V readVec( const nlohmann::json& j, std::string_view field )
+Schema::Array vecSchema()
 {
-    if ( !j.is_array() || j.size() != V::elements )
-        throw std::runtime_error( fmt::format( "`{}` must be a {}-element array", field, V::elements ) );
+    return { Schema::Number{}, V::elements, V::elements };
+}
+
+// reads an argument already checked against `vecSchema`
+template <typename V>
+Expected<V> readVec( const nlohmann::json& j, std::string_view field )
+{
     V v;
     for ( int i = 0; i < V::elements; ++i )
         if ( !std::isfinite( v[i] = j[i].get<float>() ) )
-            throw std::runtime_error( fmt::format( "`{}` contains non-finite value", field ) );
+            return unexpected( fmt::format( "`{}` contains non-finite value", field ) );
     return v;
 }
 
-float readAnimationSeconds( const nlohmann::json& args )
+Expected<float> readAnimationSeconds( const nlohmann::json& args )
 {
     const float seconds = args.value( "animationSeconds", 0.f );
     if ( !( seconds >= 0 && seconds <= 10 ) )
-        throw std::runtime_error( "`animationSeconds` must be in [0, 10]." );
+        return unexpected( "`animationSeconds` must be in [0, 10]." );
     return seconds;
 }
 
 // waits until the camera of the viewport is not animated: the animation has ended, was stopped or was never started (no GL);
 // at most seconds + 1 s, in case others keep starting new animations
-void waitCameraAnimation( ViewportId vid, float seconds )
+Expected<void> waitCameraAnimation( ViewportId vid, float seconds )
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( int( ( seconds + 1 ) * 1000 ) );
     for ( ;; )
     {
         bool animated = false;
-        runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } );
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } ) )
         if ( !animated || std::chrono::steady_clock::now() > deadline )
-            return;
+            return {};
         std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
     }
 }
 
-int parseModifiers( const nlohmann::json& args )
+Expected<int> parseModifiers( const nlohmann::json& args )
 {
     int mods = 0;
     if ( !args.contains( "modifiers" ) )
@@ -94,27 +98,24 @@ int parseModifiers( const nlohmann::json& args )
         if ( auto mod = ShortcutManager::parseModifier( m ) )
             mods |= *mod;
         else
-            throw std::runtime_error( fmt::format( "Unknown modifier `{}` (expected `ctrl`/`shift`/`alt`/`super`/`primary`/`secondary`)", m ) );
+            return unexpected( fmt::format( "Unknown modifier `{}` (expected `ctrl`/`shift`/`alt`/`super`/`primary`/`secondary`)", m ) );
     }
     return mods;
 }
 
 MouseButton parseMouseButton( const std::string& b )
 {
-    if ( b == "left" )   return MouseButton::Left;
-    if ( b == "right" )  return MouseButton::Right;
-    if ( b == "middle" ) return MouseButton::Middle;
-    throw std::runtime_error( fmt::format( "Unknown mouse button `{}` (expected `left`/`right`/`middle`)", b ) );
+    return b == "left" ? MouseButton::Left : b == "right" ? MouseButton::Right : MouseButton::Middle;
 }
 
-int parseKey( const std::string& s )
+Expected<int> parseKey( const std::string& s )
 {
     if ( auto key = ShortcutManager::parseKey( s ) )
         return *key;
     if ( auto mod = ShortcutManager::parseModifier( s ) ) // the left key of a modifier
         return *mod == GLFW_MOD_CONTROL ? GLFW_KEY_LEFT_CONTROL : *mod == GLFW_MOD_SHIFT ? GLFW_KEY_LEFT_SHIFT
             : *mod == GLFW_MOD_ALT ? GLFW_KEY_LEFT_ALT : GLFW_KEY_LEFT_SUPER;
-    throw std::runtime_error( fmt::format( "Unknown key `{}` (use a single printable char or a name like `Escape`, `Enter`, `ArrowUp`, `F5`, `Num7`, `Delete`, `ForwardDelete`, `Ctrl`, `Shift`)", s ) );
+    return unexpected( fmt::format( "Unknown key `{}` (use a single printable char or a name like `Escape`, `Enter`, `ArrowUp`, `F5`, `Num7`, `Delete`, `ForwardDelete`, `Ctrl`, `Shift`)", s ) );
 }
 
 // modifier keys (GLFW_MOD_* bits) held down by `viewer_sendKeyboardEvent`; main thread only
@@ -128,20 +129,21 @@ void setImGuiModifiers( int mods )
 }
 
 // the UI gets mouse and keyboard input, and screenshots are rendered, only with OpenGL, which -noWindow mode lacks
-void requireOpenGL( const char* toolId )
+Expected<void> requireOpenGL( const char* toolId )
 {
     if ( !getViewerInstance().isGLInitialized() )
-        throw std::runtime_error( fmt::format( "`{}` needs a window with OpenGL, it is not available in -noWindow mode.", toolId ) );
+        return unexpected( fmt::format( "`{}` needs a window with OpenGL, it is not available in -noWindow mode.", toolId ) );
+    return {};
 }
 
 } // namespace
 
-static nlohmann::json mcpViewerFit( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerFit( const nlohmann::json& args )
 {
     const float factor = args.value( "factor", 1.0f );
-    const float seconds = readAnimationSeconds( args );
+    MR_TRY_ASSIGN( seconds, readAnimationSeconds( args ) );
 
-    // Collect ids / points outside the GUI thread so parse errors throw before the main loop blocks.
+    // Collect ids / points outside the GUI thread so parse errors are found before the main loop blocks.
     std::vector<uint64_t> ids;
     if ( args.contains( "objectIds" ) )
         for ( const auto& j : args["objectIds"] )
@@ -150,49 +152,52 @@ static nlohmann::json mcpViewerFit( const nlohmann::json& args )
     std::vector<Vector3f> points;
     if ( args.contains( "points" ) )
         for ( const auto& p : args["points"] )
-            points.push_back( readVec<Vector3f>( p, "points[i]" ) );
+        {
+            MR_TRY_ASSIGN( point, readVec<Vector3f>( p, "points[i]" ) );
+            points.push_back( point );
+        }
 
     ViewportId vid;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]() -> Expected<void>
     {
         auto& vp = getViewerInstance().viewport();
         vid = vp.id;
         Box3f box;
         for ( uint64_t id : ids )
         {
-            auto objEx = resolveId( id );
-            if ( !objEx )
-                throw std::runtime_error( objEx.error() );
-            box.include( ( *objEx )->getWorldBox() );
+            MR_TRY_ASSIGN( obj, resolveId( id ) );
+            box.include( obj->getWorldBox() );
         }
         for ( const Vector3f& pt : points )
             box.include( pt );
         if ( ( !ids.empty() || !points.empty() ) && !box.valid() )
-            throw std::runtime_error( "viewer_fit: the given objects and points contribute no bounding volume." );
+            return unexpected( "viewer_fit: the given objects and points contribute no bounding volume." );
         // preciseFit...ToScreenBorder, animated unless seconds = 0; during an animation, from its target
         const auto camera = vp.getCameraAnimationTarget() ? *vp.getCameraAnimationTarget() : vp.getParameters();
         Box3f sceneBox;
         vp.animateCamera( box.valid() ? vp.calcPreciseFitBoxParameters( camera, { box, factor }, &sceneBox )
             : vp.calcPreciseFitDataParameters( camera, { factor }, &sceneBox ), seconds, sceneBox );
+        return {};
     } );
-    waitCameraAnimation( vid, seconds );
+    MR_RETURN_IF_UNEXPECTED( done )
+    MR_RETURN_IF_UNEXPECTED( waitCameraAnimation( vid, seconds ) )
     return nlohmann::json::object();
 }
 
-static nlohmann::json mcpViewerSetupCamera( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSetupCamera( const nlohmann::json& args )
 {
-    const Vector3f forward = readVec<Vector3f>( args.at( "forwardDir" ), "forwardDir" );
-    const Vector3f upRaw = readVec<Vector3f>( args.at( "upDir" ), "upDir" );
+    MR_TRY_ASSIGN( forward, readVec<Vector3f>( args.at( "forwardDir" ), "forwardDir" ) );
+    MR_TRY_ASSIGN( upRaw, readVec<Vector3f>( args.at( "upDir" ), "upDir" ) );
 
     if ( forward.lengthSq() < 1e-12f )
-        throw std::runtime_error( "`forwardDir` must be non-zero." );
+        return unexpected( "`forwardDir` must be non-zero." );
     const Vector3f fwdN = forward.normalized();
 
     // Orthogonalize upDir against forwardDir (Gram-Schmidt). cameraLookAlong asserts they are
     // perpendicular, so callers shouldn't have to compute it exactly.
     Vector3f up = upRaw - fwdN * dot( fwdN, upRaw );
     if ( up.lengthSq() < 1e-12f )
-        throw std::runtime_error( "`upDir` is parallel to `forwardDir`; provide a non-parallel up vector." );
+        return unexpected( "`upDir` is parallel to `forwardDir`; provide a non-parallel up vector." );
     up = up.normalized();
 
     const std::string fit = args.value( "fit", std::string( "visible" ) );
@@ -201,13 +206,11 @@ static nlohmann::json mcpViewerSetupCamera( const nlohmann::json& args )
         fitMode = FitMode::Visible;
     else if ( fit == "selected" )
         fitMode = FitMode::SelectedObjects;
-    else if ( fit != "none" )
-        throw std::runtime_error( fmt::format( "Unknown `fit` `{}` (expected `visible`/`selected`/`none`).", fit ) );
     const float factor = args.value( "factor", 1.0f );
-    const float seconds = readAnimationSeconds( args );
+    MR_TRY_ASSIGN( seconds, readAnimationSeconds( args ) );
 
     ViewportId vid;
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         auto& vp = getViewerInstance().viewport();
         vid = vp.id;
@@ -220,15 +223,16 @@ static nlohmann::json mcpViewerSetupCamera( const nlohmann::json& args )
             camera = vp.calcPreciseFitDataParameters( camera, { factor, false, *fitMode }, &sceneBox );
         vp.animateCamera( camera, seconds, sceneBox );
     } );
-    waitCameraAnimation( vid, seconds );
+    MR_RETURN_IF_UNEXPECTED( done )
+    MR_RETURN_IF_UNEXPECTED( waitCameraAnimation( vid, seconds ) )
     return nlohmann::json::object();
 }
 
-static nlohmann::json mcpViewerSetBackground( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& args )
 {
     std::optional<Color> color;
     if ( args.contains( "color" ) )
-        color = parseColor( args["color"], "color" );
+        color = parseColor( args["color"] );
 
     // the image is loaded outside the GUI thread; empty optional removes it
     std::optional<std::optional<Viewport::BackgroundTexture>> texture;
@@ -237,28 +241,29 @@ static nlohmann::json mcpViewerSetBackground( const nlohmann::json& args )
         auto& bg = texture.emplace().emplace();
         const auto mode = args.value( "stretchMode", std::string( "fill" ) );
         constexpr std::array<std::string_view, 4> modes{ "none", "stretch", "fit", "fill" }; // StretchMode order
-        const auto it = std::find( modes.begin(), modes.end(), mode );
-        if ( it == modes.end() )
-            throw std::runtime_error( fmt::format( "Unknown `stretchMode` `{}` (expected `none`/`stretch`/`fit`/`fill`).", mode ) );
-        bg.stretchMode = Viewport::BackgroundTexture::StretchMode( it - modes.begin() );
+        bg.stretchMode = Viewport::BackgroundTexture::StretchMode( std::find( modes.begin(), modes.end(), mode ) - modes.begin() );
         if ( args.contains( "startPos" ) )
-            bg.startPos = readVec<Vector2f>( args["startPos"], "startPos" );
+        {
+            MR_TRY_ASSIGN( startPos, readVec<Vector2f>( args["startPos"], "startPos" ) );
+            bg.startPos = startPos;
+        }
         if ( args.contains( "scaling" ) )
-            bg.scaling = readVec<Vector2f>( args["scaling"], "scaling" );
+        {
+            MR_TRY_ASSIGN( scaling, readVec<Vector2f>( args["scaling"], "scaling" ) );
+            bg.scaling = scaling;
+        }
         if ( !( bg.scaling.x > 0 && bg.scaling.y > 0 ) )
-            throw std::runtime_error( "`scaling` must be positive." );
-        auto image = ImageLoad::fromAnySupportedFormat( pathFromUtf8( path ) );
-        if ( !image )
-            throw std::runtime_error( image.error() );
-        static_cast<Image&>( bg.texture ) = std::move( *image );
+            return unexpected( "`scaling` must be positive." );
+        MR_TRY_ASSIGN( image, ImageLoad::fromAnySupportedFormat( pathFromUtf8( path ) ) );
+        static_cast<Image&>( bg.texture ) = std::move( image );
         bg.texture.filter = FilterType::Linear;
     }
     else if ( args.contains( "stretchMode" ) || args.contains( "startPos" ) || args.contains( "scaling" ) )
-        throw std::runtime_error( "`stretchMode`, `startPos` and `scaling` need a non-empty `imagePath`." );
+        return unexpected( "`stretchMode`, `startPos` and `scaling` need a non-empty `imagePath`." );
     else if ( args.contains( "imagePath" ) )
         texture.emplace();
 
-    runOnMainThread( [&]
+    auto done = runOnMainThread( [&]
     {
         auto& viewer = getViewerInstance();
         auto rest = viewer.getPresentViewports();
@@ -271,18 +276,18 @@ static nlohmann::json mcpViewerSetBackground( const nlohmann::json& args )
                 viewer.viewport( vid ).setBackgroundTexture( rest.empty() ? std::move( *texture ) : *texture );
         }
     } );
+    MR_RETURN_IF_UNEXPECTED( done )
     return nlohmann::json::object();
 }
 
-static nlohmann::json mcpViewerGetCamera( const nlohmann::json& )
+static Expected<nlohmann::json> mcpViewerGetCamera( const nlohmann::json& )
 {
-    nlohmann::json out;
-    runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         const auto& vp = getViewerInstance().viewport();
         const auto vec = []( const Vector3f& v ) { return nlohmann::json::array( { v.x, v.y, v.z } ); };
         const auto& params = vp.getParameters();
-        out = nlohmann::json::object( {
+        return nlohmann::json::object( {
             { "forwardDir",   vec( -vp.getBackwardDirection() ) },
             { "upDir",        vec( vp.getUpDirection() ) },
             { "position",     vec( vp.getCameraPoint() ) },
@@ -292,62 +297,61 @@ static nlohmann::json mcpViewerGetCamera( const nlohmann::json& )
             { "viewAngle",    params.cameraViewAngle },
         } );
     } );
-    return out;
 }
 
-static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
+// the common part of `viewer_captureScreenshot` and `viewer_saveScreenshot`
+static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_captureScreenshot" );
+    MR_RETURN_IF_UNEXPECTED( requireOpenGL( toolId ) )
     const bool includeUi = args.value( "includeUi", true );
     const int width = args.value( "width", 0 );
     const int height = args.value( "height", 0 );
     if ( width < 0 || height < 0 )
-        throw std::runtime_error( "`width` and `height` must be non-negative." );
+        return unexpected( "`width` and `height` must be non-negative." );
     const bool transparentBg = args.value( "transparentBg", false );
 
-    Image img;
     if ( includeUi )
     {
         // captureUIScreenShot is async — it queues onto the GUI thread and fires the callback after
         // the next frame. Block the MCP handler thread on a future until that happens.
         auto promise = std::make_shared<std::promise<Image>>(); // outlives this call if the main thread is busy
         auto future = promise->get_future();
-        getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } );
+        // queued from the main thread, so it runs in the same pass; a closed command loop drops it silently otherwise
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } ); } ) )
         if ( future.wait_for( cMainThreadTimeout ) != std::future_status::ready )
-            throw busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) );
-        img = future.get();
+            return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
+        return future.get();
     }
-    else
-    {
-        runOnMainThread( [&]
-        {
-            img = getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg );
-        } );
-    }
+    return runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } );
+}
 
-    nlohmann::json structured = nlohmann::json::object();
-    structured["width"]  = img.resolution.x;
-    structured["height"] = img.resolution.y;
+static Expected<nlohmann::json> mcpViewerSaveScreenshot( const nlohmann::json& args )
+{
+    const auto path = pathFromUtf8( args.at( "filePath" ).get<std::string>() );
+    MR_TRY_ASSIGN( img, takeScreenshot( "viewer_saveScreenshot", args ) );
+    MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
+    return nlohmann::json::object( {
+        { "path",   utf8string( path ) },
+        { "width",  img.resolution.x },
+        { "height", img.resolution.y },
+    } );
+}
 
-    if ( args.contains( "filePath" ) )
-    {
-        const auto path = pathFromUtf8( args["filePath"].get<std::string>() );
-        auto saved = ImageSave::toAnySupportedFormat( img, path );
-        if ( !saved )
-            throw std::runtime_error( saved.error() );
-        structured["path"] = utf8string( path );
-        return structured;
-    }
+static Expected<nlohmann::json> mcpViewerCaptureScreenshot( const nlohmann::json& args )
+{
+    if ( args.contains( "filePath" ) ) // this tool accepted it before
+        return unexpected( "`viewer_captureScreenshot` does not write files, pass `filePath` to `viewer_saveScreenshot`." );
+    MR_TRY_ASSIGN( img, takeScreenshot( "viewer_captureScreenshot", args ) );
 
     UniqueTemporaryFolder tmp{};
+    if ( !tmp )
+        return unexpected( "Cannot create temporary folder" );
     const std::filesystem::path path = tmp / "screenshot.png";
-    auto saved = ImageSave::toAnySupportedFormat( img, path );
-    if ( !saved )
-        throw std::runtime_error( saved.error() );
+    MR_RETURN_IF_UNEXPECTED( ImageSave::toAnySupportedFormat( img, path ) )
     std::ifstream in( path, std::ios::binary );
     const auto bytes = readCharBuffer( in );
     if ( !bytes )
-        throw std::runtime_error( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
+        return unexpected( fmt::format( "Could not read back temp file {}", utf8string( path ) ) );
 
     // MCP image content block + structured {width, height}.
     return nlohmann::json{
@@ -358,15 +362,15 @@ static nlohmann::json mcpViewerCaptureScreenshot( const nlohmann::json& args )
                 { "mimeType", "image/png" },
             },
         } ) },
-        { "structuredContent", structured },
+        { "structuredContent", { { "width", img.resolution.x }, { "height", img.resolution.y } } },
     };
 }
 
-static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_sendMouseEvent" );
+    MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendMouseEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
-    const int mods = parseModifiers( args );
+    MR_TRY_ASSIGN( mods, parseModifiers( args ) );
     auto& v = getViewerInstance();
 
     // the events of `path` and of scroll `steps` are sent `interval` seconds apart, so a drag or a zoom looks smooth
@@ -374,21 +378,23 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
     if ( args.contains( "path" ) )
         for ( const auto& p : args["path"] )
         {
-            const auto f = readVec<Vector2f>( p, "path[i]" );
+            MR_TRY_ASSIGN( f, readVec<Vector2f>( p, "path[i]" ) );
             path.emplace_back( int( std::lround( f.x ) ), int( std::lround( f.y ) ) );
         }
     const int steps = args.value( "steps", 1 );
     if ( steps < 1 )
-        throw std::runtime_error( "`steps` must be at least 1." );
+        return unexpected( "`steps` must be at least 1." );
     const float interval = args.value( "interval", 1 / 60.f );
     if ( !( interval >= 0 && interval <= 1 ) )
-        throw std::runtime_error( "`interval` must be in [0, 1] seconds." );
+        return unexpected( "`interval` must be in [0, 1] seconds." );
     if ( float( path.size() + steps - 1 ) * interval > 30 )
-        throw std::runtime_error( "The events would take more than 30 seconds: send fewer `path` points or `steps`, or a shorter `interval`." );
+        return unexpected( "The events would take more than 30 seconds: send fewer `path` points or `steps`, or a shorter `interval`." );
     if ( !path.empty() && type != "move" && type != "drag" )
-        throw std::runtime_error( "`path` is accepted only with `move` and `drag`." );
+        return unexpected( "`path` is accepted only with `move` and `drag`." );
     if ( steps > 1 && type != "scroll" )
-        throw std::runtime_error( "`steps` is accepted only with `scroll`." );
+        return unexpected( "`steps` is accepted only with `scroll`." );
+    if ( type != "move" && type != "scroll" && !args.contains( "button" ) )
+        return unexpected( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
     auto pause = [interval]
     {
         if ( interval > 0 )
@@ -407,10 +413,10 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
             v.emplaceEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
     };
     // the events are queued in order even if the main thread gets busy, then only waiting for it stops
-    std::string busy;
+    Expected<std::string> busy;
     auto waitFrames = [&busy]
     {
-        if ( busy.empty() )
+        if ( busy && busy->empty() )
             busy = waitFramesAfterInput();
     };
     auto postMove = [&v] ( Vector2i p )
@@ -432,12 +438,6 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
         postMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
         waitFrames();
     };
-    auto readButton = [&]
-    {
-        if ( !args.contains( "button" ) )
-            throw std::runtime_error( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
-        return parseMouseButton( args["button"].get<std::string>() );
-    };
     auto postButton = [&] ( bool down, MouseButton btn )
     {
         if ( down )
@@ -454,12 +454,12 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
         else if ( hasXY )
             doMove();
         else
-            throw std::runtime_error( "`move` requires `x` and `y`, or `path`." );
+            return unexpected( "`move` requires `x` and `y`, or `path`." );
     }
     else if ( type == "scroll" )
     {
         if ( !args.contains( "scrollDelta" ) )
-            throw std::runtime_error( "`scroll` requires `scrollDelta` (positive = scroll up)." );
+            return unexpected( "`scroll` requires `scrollDelta` (positive = scroll up)." );
         const float delta = args["scrollDelta"].get<float>();
         for ( int i = 0; i < steps; ++i )
         {
@@ -472,17 +472,17 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
     else if ( type == "drag" )
     {
         if ( path.size() < 2 )
-            throw std::runtime_error( "`drag` requires `path` with at least 2 points." );
-        const MouseButton btn = readButton();
+            return unexpected( "`drag` requires `path` with at least 2 points." );
+        const auto btn = parseMouseButton( args["button"].get<std::string>() );
         postMove( path.front() );
         waitFrames();
         postButton( true, btn );
         postMoves( 1 );
         postButton( false, btn );
     }
-    else if ( type == "down" || type == "up" || type == "click" )
+    else // `down`, `up` or `click`
     {
-        const MouseButton btn = readButton();
+        const auto btn = parseMouseButton( args["button"].get<std::string>() );
         if ( hasXY )
             doMove();
         if ( type == "down" || type == "click" )
@@ -490,19 +490,15 @@ static nlohmann::json mcpViewerSendMouseEvent( const nlohmann::json& args )
         if ( type == "up" || type == "click" )
             postButton( false, btn );
     }
-    else
-    {
-        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`click`/`move`/`drag`/`scroll`).", type ) );
-    }
     return inputResult( std::move( busy ) );
 }
 
-static nlohmann::json mcpViewerSendKeyboardEvent( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSendKeyboardEvent( const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_sendKeyboardEvent" );
+    MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendKeyboardEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
     const std::string keyStr = args.at( "key" ).get<std::string>();
-    const int mods = parseModifiers( args );
+    MR_TRY_ASSIGN( mods, parseModifiers( args ) );
     auto& v = getViewerInstance();
 
     if ( type == "press" )
@@ -510,13 +506,13 @@ static nlohmann::json mcpViewerSendKeyboardEvent( const nlohmann::json& args )
         // keyPressed takes a unicode codepoint (text-input semantics). Require a single-char string;
         // decoding full UTF-8 is out of scope for v1.
         if ( keyStr.size() != 1 || !std::isprint( static_cast<unsigned char>( keyStr[0] ) ) )
-            throw std::runtime_error( "`press` requires a single printable ASCII character as `key` (for text input)." );
+            return unexpected( "`press` requires a single printable ASCII character as `key` (for text input)." );
         const unsigned int unicode = static_cast<unsigned char>( keyStr[0] );
         v.emplaceEvent( "mcp keyPressed", [&v, unicode, mods]{ v.keyPressed( unicode, mods | gKeyboardMods ); } );
     }
-    else if ( type == "down" || type == "up" || type == "repeat" )
+    else // `down`, `up` or `repeat`
     {
-        const int glfwKey = parseKey( keyStr );
+        MR_TRY_ASSIGN( glfwKey, parseKey( keyStr ) );
         // a modifier key stays held, also for ImGui widgets and later mouse and key events, until its `up`
         if ( const auto mod = ShortcutManager::parseModifier( keyStr ); mod && type != "repeat" )
             v.emplaceEvent( "mcp key modifiers", [mod = *mod, down = type == "down"]
@@ -528,22 +524,18 @@ static nlohmann::json mcpViewerSendKeyboardEvent( const nlohmann::json& args )
         else
             v.emplaceEvent( "mcp keyRepeat", [&v, glfwKey, mods]{ v.keyRepeat( glfwKey, mods | gKeyboardMods ); } );
     }
-    else
-    {
-        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `down`/`up`/`press`/`repeat`).", type ) );
-    }
     return inputResult( waitFramesAfterInput() );
 }
 
-static nlohmann::json mcpViewerSendDragDropEvent( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSendDragDropEvent( const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_sendDragDropEvent" );
+    MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendDragDropEvent" ) )
     const std::string type = args.at( "type" ).get<std::string>();
     const bool hasXY = args.contains( "x" ) && args.contains( "y" );
-    if ( type != "enter" && type != "over" && type != "leave" && type != "drop" )
-        throw std::runtime_error( fmt::format( "Unknown `type` `{}` (expected `enter`/`over`/`leave`/`drop`).", type ) );
     if ( type == "over" && !hasXY )
-        throw std::runtime_error( "`over` requires `x` and `y`." );
+        return unexpected( "`over` requires `x` and `y`." );
+    if ( type == "drop" && !args.contains( "paths" ) )
+        return unexpected( "`drop` requires `paths`." );
     std::vector<std::filesystem::path> paths;
     if ( type == "drop" )
         for ( const auto& p : args.at( "paths" ) )
@@ -563,14 +555,12 @@ static nlohmann::json mcpViewerSendDragDropEvent( const nlohmann::json& args )
     return inputResult( waitFramesAfterInput() );
 }
 
-static nlohmann::json mcpViewerSendTouchpadEvent( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerSendTouchpadEvent( const nlohmann::json& args )
 {
-    requireOpenGL( "viewer_sendTouchpadEvent" );
+    MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendTouchpadEvent" ) )
     const std::string gesture = args.at( "gesture" ).get<std::string>();
     const std::string phase = args.at( "phase" ).get<std::string>();
-    const int i = phase == "begin" ? 0 : phase == "update" ? 1 : phase == "end" ? 2 : -1;
-    if ( i < 0 )
-        throw std::runtime_error( fmt::format( "Unknown `phase` `{}` (expected `begin`/`update`/`end`).", phase ) );
+    const int i = phase == "begin" ? 0 : phase == "update" ? 1 : 2;
     const float angle = args.value( "angle", 0.f ), dx = args.value( "dx", 0.f ), dy = args.value( "dy", 0.f ), scale = args.value( "scale", 1.f );
     const bool kinetic = args.value( "kinetic", false );
 
@@ -580,37 +570,51 @@ static nlohmann::json mcpViewerSendTouchpadEvent( const nlohmann::json& args )
         events = { [&v] { v.touchpadRotateGestureBegin(); }, [&v, angle] { v.touchpadRotateGestureUpdate( angle ); }, [&v] { v.touchpadRotateGestureEnd(); } };
     else if ( gesture == "swipe" )
         events = { [&v] { v.touchpadSwipeGestureBegin(); }, [&v, dx, dy, kinetic] { v.touchpadSwipeGestureUpdate( dx, dy, kinetic ); }, [&v] { v.touchpadSwipeGestureEnd(); } };
-    else if ( gesture == "zoom" )
+    else // `zoom`
         events = { [&v] { v.touchpadZoomGestureBegin(); }, [&v, scale, kinetic] { v.touchpadZoomGestureUpdate( scale, kinetic ); }, [&v] { v.touchpadZoomGestureEnd(); } };
-    else
-        throw std::runtime_error( fmt::format( "Unknown `gesture` `{}` (expected `rotate`/`swipe`/`zoom`).", gesture ) );
     v.emplaceEvent( "mcp touchpad " + gesture + " " + phase, std::move( events[i] ) );
     return inputResult( waitFramesAfterInput() );
 }
 
-static nlohmann::json mcpViewerShutdown( const nlohmann::json& args )
+static Expected<nlohmann::json> mcpViewerShutdown( const nlohmann::json& args )
 {
     const auto savePath = pathFromUtf8( args.at( "saveScenePath" ).get<std::string>() );
-    runOnMainThread( [&]
+    return runOnMainThread( [&]() -> Expected<nlohmann::json>
     {
         // a running operation may still use the scene objects
         if ( ProgressBar::isOrdered() )
-            throw std::runtime_error( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
+            return unexpected( "viewer_shutdown: an operation is in progress, see `ui_progressStatus`" );
         if ( !savePath.empty() )
         {
-            auto saved = ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
-                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } );
-            if ( !saved )
-                throw std::runtime_error( saved.error() );
+            MR_RETURN_IF_UNEXPECTED( ObjectSave::toAnySupportedSceneFormat( SceneRoot::get(), savePath,
+                { { .lengthUnit = UnitSettings::getActualModelLengthUnit() } } ) )
         }
         // not interruptible: no save prompt for MCP
         MR::getViewerInstance().stopEventLoop( 0, false );
+        return nlohmann::json::object();
     } );
-    return nlohmann::json::object();
 }
+
+static constexpr std::string_view kScreenshotOptions =
+    "Default (`includeUi: true`) captures the whole window including panels, ribbon, and dialogs; set "
+    "`includeUi: false` to capture only the 3D viewport. "
+    "For the 3D-only mode, optional `width`/`height` request a specific resolution (zero or missing = "
+    "current viewport size) and `transparentBg` (default false) omits the background — these options "
+    "are ignored when `includeUi` is true (window capture always uses the current framebuffer with its "
+    "normal background). "
+    "Not available in -noWindow mode.";
 
 MR_ON_INIT{
     Server& server = getDefaultServer();
+
+    static const auto screenshotInputSchema = []
+    {
+        return Schema::Object{}
+            .addMemberOpt( "includeUi",     Schema::Bool{} )
+            .addMemberOpt( "width",         Schema::Number{} )
+            .addMemberOpt( "height",        Schema::Number{} )
+            .addMemberOpt( "transparentBg", Schema::Bool{} );
+    };
 
     server.addTool(
         /*id*/  "viewer_fit",
@@ -624,11 +628,12 @@ MR_ON_INIT{
                 "the call returns when it has arrived.",
         /*input_schema*/Schema::Object{}
             .addMemberOpt( "objectIds", Schema::Array( Schema::Number{} ) )
-            .addMemberOpt( "points",    Schema::Array( Schema::Base( Schema::Array( Schema::Number{} ) ) ) )
+            .addMemberOpt( "points",    Schema::Array( Schema::Base( vecSchema<Vector3f>() ) ) )
             .addMemberOpt( "factor",    Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerFit
+        /*func*/mcpViewerFit,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -646,13 +651,14 @@ MR_ON_INIT{
                 "`animationSeconds` (default 0, at most 10) turns and moves the camera smoothly to the new view during that time; "
                 "the call returns when it has arrived.",
         /*input_schema*/Schema::Object{}
-            .addMember(    "forwardDir", Schema::Array( Schema::Number{} ) )
-            .addMember(    "upDir",      Schema::Array( Schema::Number{} ) )
+            .addMember(    "forwardDir", vecSchema<Vector3f>() )
+            .addMember(    "upDir",      vecSchema<Vector3f>() )
             .addMemberOpt( "fit",        Schema::String( std::vector<std::string>{ "visible", "selected", "none" } ) )
             .addMemberOpt( "factor",     Schema::Number{} )
             .addMemberOpt( "animationSeconds", Schema::Number{} ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetupCamera
+        /*func*/mcpViewerSetupCamera,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -667,13 +673,14 @@ MR_ON_INIT{
                 "from the viewport's upper-left corner, Y down, and `scaling` `[sx, sy]` (default `[1, 1]`, positive) is the size "
                 "of an image pixel in framebuffer pixels. The image is not saved anywhere.",
         /*input_schema*/Schema::Object{}
-            .addMemberOpt( "color",       Schema::Array( Schema::Number{} ) )
+            .addMemberOpt( "color",       colorSchema() )
             .addMemberOpt( "imagePath",   Schema::String{} )
             .addMemberOpt( "stretchMode", Schema::String( std::vector<std::string>{ "fill", "fit", "stretch", "none" } ) )
-            .addMemberOpt( "startPos",    Schema::Array( Schema::Number{} ) )
-            .addMemberOpt( "scaling",     Schema::Array( Schema::Number{} ) ),
+            .addMemberOpt( "startPos",    vecSchema<Vector2f>() )
+            .addMemberOpt( "scaling",     vecSchema<Vector2f>() ),
         /*output_schema*/Schema::Object{},
-        /*func*/mcpViewerSetBackground
+        /*func*/mcpViewerSetBackground,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(
@@ -687,41 +694,41 @@ MR_ON_INIT{
                 "`zoom` is the camera zoom factor and `viewAngle` the vertical field of view in degrees.",
         /*input_schema*/Schema::Object{},
         /*output_schema*/Schema::Object{}
-            .addMember( "forwardDir",   Schema::Array( Schema::Number{} ) )
-            .addMember( "upDir",        Schema::Array( Schema::Number{} ) )
-            .addMember( "position",     Schema::Array( Schema::Number{} ) )
-            .addMember( "target",       Schema::Array( Schema::Number{} ) )
+            .addMember( "forwardDir",   vecSchema<Vector3f>() )
+            .addMember( "upDir",        vecSchema<Vector3f>() )
+            .addMember( "position",     vecSchema<Vector3f>() )
+            .addMember( "target",       vecSchema<Vector3f>() )
             .addMember( "orthographic", Schema::Bool{} )
             .addMember( "zoom",         Schema::Number{} )
             .addMember( "viewAngle",    Schema::Number{} ),
         /*func*/mcpViewerGetCamera,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
     );
 
     server.addTool(
         /*id*/  "viewer_captureScreenshot",
         /*name*/"Capture viewport screenshot",
-        /*desc*/"Render the viewer to a PNG. Default (`includeUi: true`) captures the whole window including panels, ribbon, and dialogs; set "
-                "`includeUi: false` to capture only the 3D viewport. "
-                "For the 3D-only mode, optional `width`/`height` request a specific resolution (zero or missing = "
-                "current viewport size) and `transparentBg` (default false) omits the background — these options "
-                "are ignored when `includeUi` is true (window capture always uses the current framebuffer with its "
-                "normal background). "
-                "Pass `filePath` to save server-side; response is `{path, width, height}`. Omit `filePath` to "
-                "receive the PNG inline as an MCP image content block; `structuredContent` carries `{width, height}`. "
-                "Not available in -noWindow mode.",
-        /*input_schema*/Schema::Object{}
-            .addMemberOpt( "includeUi",     Schema::Bool{} )
-            .addMemberOpt( "width",         Schema::Number{} )
-            .addMemberOpt( "height",        Schema::Number{} )
-            .addMemberOpt( "transparentBg", Schema::Bool{} )
-            .addMemberOpt( "filePath",      Schema::String{} ),
+        /*desc*/"Render the viewer to a PNG, returned inline as an MCP image content block; `structuredContent` carries "
+                "`{width, height}`. To write a file instead, use `viewer_saveScreenshot`. " + std::string( kScreenshotOptions ),
+        /*input_schema*/screenshotInputSchema(),
         /*output_schema*/Schema::Object{}
-            .addMemberOpt( "path",   Schema::String{} )
-            .addMember(    "width",  Schema::Number{} )
-            .addMember(    "height", Schema::Number{} ),
+            .addMember( "width",  Schema::Number{} )
+            .addMember( "height", Schema::Number{} ),
         /*func*/mcpViewerCaptureScreenshot,
-        /*readOnly*/true
+        /*effect*/ToolEffect::ReadOnly
+    );
+
+    server.addTool(
+        /*id*/  "viewer_saveScreenshot",
+        /*name*/"Save viewport screenshot to file",
+        /*desc*/"Render the viewer to an image file at `filePath` (server-side path; format selected by extension, e.g. `.png`; "
+                "an existing file is overwritten). Returns `{path, width, height}`. " + std::string( kScreenshotOptions ),
+        /*input_schema*/screenshotInputSchema().addMember( "filePath", Schema::String{} ),
+        /*output_schema*/Schema::Object{}
+            .addMember( "path",   Schema::String{} )
+            .addMember( "width",  Schema::Number{} )
+            .addMember( "height", Schema::Number{} ),
+        /*func*/mcpViewerSaveScreenshot
     );
 
     server.addTool(
@@ -743,12 +750,12 @@ MR_ON_INIT{
                 "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
                 "Not available in -noWindow mode.",
         /*input_schema*/Schema::Object{}
-            .addMember(    "type",        Schema::String{} )
-            .addMemberOpt( "button",      Schema::String{} )
+            .addMember(    "type",        Schema::String( std::vector<std::string>{ "down", "up", "click", "move", "drag", "scroll" } ) )
+            .addMemberOpt( "button",      Schema::String( std::vector<std::string>{ "left", "right", "middle" } ) )
             .addMemberOpt( "x",           Schema::Number{} )
             .addMemberOpt( "y",           Schema::Number{} )
             .addMemberOpt( "scrollDelta", Schema::Number{} )
-            .addMemberOpt( "path",        Schema::Array( Schema::Base( Schema::Array( Schema::Number{} ) ) ) )
+            .addMemberOpt( "path",        Schema::Array( Schema::Base( vecSchema<Vector2f>() ) ) )
             .addMemberOpt( "steps",       Schema::Number{} )
             .addMemberOpt( "interval",    Schema::Number{} )
             .addMemberOpt( "modifiers",   Schema::Array( Schema::String{} ) ),
@@ -772,7 +779,7 @@ MR_ON_INIT{
                 "MeshInspector busy longer, returns `busy` with an explanation, see `ui_progressStatus`. "
                 "Not available in -noWindow mode.",
         /*input_schema*/Schema::Object{}
-            .addMember(    "type",      Schema::String{} )
+            .addMember(    "type",      Schema::String( std::vector<std::string>{ "down", "up", "press", "repeat" } ) )
             .addMember(    "key",       Schema::String{} )
             .addMemberOpt( "modifiers", Schema::Array( Schema::String{} ) ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
@@ -823,7 +830,8 @@ MR_ON_INIT{
             .addMemberOpt( "scale",   Schema::Number{} )
             .addMemberOpt( "kinetic", Schema::Bool{} ),
         /*output_schema*/Schema::Object{}.addMemberOpt( "busy", Schema::String{} ),
-        /*func*/mcpViewerSendTouchpadEvent
+        /*func*/mcpViewerSendTouchpadEvent,
+        /*effect*/ToolEffect::NonDestructive
     );
 
     server.addTool(

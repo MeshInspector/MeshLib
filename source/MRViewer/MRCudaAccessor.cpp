@@ -111,6 +111,14 @@ std::unique_ptr<IFastWindingNumber> CudaAccessor::getCudaFastWindingNumber( cons
     return inst.fwnCtor_( mesh );
 }
 
+std::function<std::shared_ptr<IFastWindingNumber>( const Mesh& )> CudaAccessor::getCudaFastWindingNumberFactory()
+{
+    auto& inst = instance_();
+    if ( !inst.isCudaAvailable_ || !inst.fwnCtor_ )
+        return {};
+    return [ctor = inst.fwnCtor_] ( const Mesh& mesh ) { return std::shared_ptr<IFastWindingNumber>( ctor( mesh ) ); };
+}
+
 std::unique_ptr<IPointsToMeshProjector> CudaAccessor::getCudaPointsToMeshProjector()
 {
     auto& inst = instance_();

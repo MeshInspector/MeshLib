@@ -3,6 +3,7 @@
 #include "MRVDBFloatGrid.h"
 #include "MRMesh/MRIsNaN.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRDipole.h"
 #include "MRMesh/MRTimer.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRFastWindingNumber.h"
@@ -13,9 +14,13 @@
 #include "MRMesh/MRMeshIntersect.h"
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRLine.h"
+#include "MRMesh/MRMeshProject.h"
+#include "MRMesh/MRBox.h"
 #include "MRPch/MROpenVDB.h"
 #include "MRPch/MRTBB.h"
 #include <algorithm>
+#include <array>
+#include <optional>
 #include <tuple>
 
 namespace MR
@@ -88,36 +93,187 @@ bool findVoxelsInside( const MeshPart& mp, const DistanceVolumeParams& params, I
     }, params.cb );
 }
 
-} // anonymous namespace
+/// the volume is divided on cubic blocks with this number of voxels along each side
+constexpr int cBlockSize = 4;
 
-Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& cParams /*= {} */ )
+/// the size of the largest blocks, which are subdivided only if necessary
+constexpr int cTopBlockSize = 8 * cBlockSize;
+
+/// what is known about all voxels of a block
+enum class BlockState : char
+{
+    Skip,       ///< no voxel has the distance to mesh in the requested range
+    TooClose,   ///< all voxels are closer to the mesh than the minimal distance, and their signs are not important
+    Compute,    ///< nothing, both distance and sign must be found for each voxel
+    Outside,    ///< all voxels are outside of the mesh
+    Inside,     ///< all voxels are inside the mesh
+    FarOutside, ///< all voxels are outside of the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
+    FarInside   ///< all voxels are inside the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
+};
+
+/// most of top blocks have the same state everywhere, so the memory for the states of small blocks is allocated only in the others
+struct BlockStates
+{
+    struct TopBlock
+    {
+        BlockState state = BlockState::Skip; ///< of the whole top block if parts is null
+        std::unique_ptr<std::array<BlockState, 512>> parts;
+    };
+    VolumeIndexer indexer; ///< of top blocks
+    Vector<TopBlock, VoxelId> tops;
+
+    /// the index of the small block with given voxel in TopBlock::parts
+    static int partIndex( const Vector3i& voxelPos )
+    {
+        const auto part = [] ( int c ) { return c % cTopBlockSize / cBlockSize; };
+        return part( voxelPos.x ) + 8 * ( part( voxelPos.y ) + 8 * part( voxelPos.z ) );
+    }
+
+    const TopBlock& getTop( const Vector3i& voxelPos ) const { return tops[indexer.toVoxelId( voxelPos / cTopBlockSize )]; }
+
+    BlockState get( const Vector3i& voxelPos ) const
+    {
+        const auto& top = getTop( voxelPos );
+        return top.parts ? ( *top.parts )[partIndex( voxelPos )] : top.state;
+    }
+};
+
+/// starts from large blocks, and subdivides only those where voxels can be in different states;
+/// the signs of blocks are found only in SignDetectionMode::HoleWindingRule;
+/// \param onlyIsoSurface see MeshToDistanceVolumeParams
+/// \return std::nullopt if the operation was canceled by params.cb
+std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVolumeParams& params, const SignedDistanceToMeshOptions& dist, bool onlyIsoSurface )
 {
     MR_TIMER;
-    if ( cParams.dist.signMode == SignDetectionMode::OpenVDB )
+    const auto& dims = params.dimensions;
+    if ( dims.x <= 0 || dims.y <= 0 || dims.z <= 0 )
+        return BlockStates{ .indexer = VolumeIndexer( Vector3i() ), .tops = {} };
+
+    BlockStates res{ .indexer = VolumeIndexer( ( dims + Vector3i::diagonal( cTopBlockSize - 1 ) ) / cTopBlockSize ), .tops = {} };
+    res.tops.resize( res.indexer.size() );
+
+    const float minDist = std::sqrt( dist.minDistSq() );
+    const float maxDist = std::sqrt( dist.maxDistSq() );
+    const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
+    const bool closedMesh = findSigns && mp.mesh.topology.isClosed();
+    const bool skipTooClose = dist.nullOutsideMinMax || onlyIsoSurface;
+    const float maxVoxelSide = std::max( { params.voxelSize.x, params.voxelSize.y, params.voxelSize.z } );
+
+    // to compensate rounding errors in voxel centers and in distances
+    const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
+    const float tolerance = 1e-3f * params.voxelSize.length() + 1e-6f * std::max( box.min.length(), box.max.length() );
+
+    // different top blocks are filled in different threads
+    const auto fill = [&] ( const Vector3i& begin, int size, BlockState state )
+    {
+        auto& top = res.tops[res.indexer.toVoxelId( begin / cTopBlockSize )];
+        if ( size == cTopBlockSize )
+        {
+            top.state = state;
+            return;
+        }
+        if ( !top.parts )
+        {
+            top.parts = std::make_unique<std::array<BlockState, 512>>();
+            top.parts->fill( BlockState::Skip );
+        }
+        for ( int z = 0; z < size; z += cBlockSize )
+            for ( int y = 0; y < size; y += cBlockSize )
+                for ( int x = 0; x < size; x += cBlockSize )
+                    ( *top.parts )[BlockStates::partIndex( begin + Vector3i( x, y, z ) )] = state;
+    };
+
+    const auto processBlock = [&] ( const auto& self, const Vector3i& begin, int size, BlockState sign ) -> void
+    {
+        if ( begin.x >= dims.x || begin.y >= dims.y || begin.z >= dims.z )
+            return;
+        // the ball containing the centers of all voxels of the block
+        const Vector3i end( std::min( begin.x + size, dims.x ), std::min( begin.y + size, dims.y ), std::min( begin.z + size, dims.z ) );
+        const auto center = params.origin + mult( params.voxelSize, 0.5f * Vector3f( begin + end ) );
+        const auto radius = 0.5f * mult( params.voxelSize, Vector3f( end - begin - Vector3i::diagonal( 1 ) ) ).length() + tolerance;
+
+        const auto tooCloseSq = skipTooClose ? sqr( std::max( minDist - radius, 0.0f ) ) : 0.0f;
+        const auto proj = findProjection( center, mp, dist.nullOutsideMinMax || !findSigns ? sqr( maxDist + radius ) : FLT_MAX, nullptr, tooCloseSq );
+        if ( dist.nullOutsideMinMax && ( !proj || proj.distSq < tooCloseSq ) )
+            return; // all voxels are too far from the mesh or too close to it
+        if ( onlyIsoSurface && proj.distSq < tooCloseSq )
+            return fill( begin, size, BlockState::TooClose );
+        if ( !dist.nullOutsideMinMax && !findSigns && !proj )
+            return fill( begin, size, BlockState::FarOutside );
+
+        const auto centerDist = std::sqrt( proj.distSq );
+        // returns the sign of all points in the ball or BlockState::Compute if they can be different
+        const auto findSign = [&] ( float ballRadius )
+        {
+            if ( centerDist <= ( closedMesh ? 1 : 2 ) * ballRadius ) // closer to an open mesh the winding number usually changes too much
+                return BlockState::Compute;
+            const auto w = calcFastWindingNumberInBall( mp.mesh.getDipoles(), mp.mesh.getAABBTree(), mp.mesh,
+                center, closedMesh ? 0 : ballRadius, centerDist, dist.windingNumberBeta );
+            if ( !w.isSameSide( dist.windingNumberThreshold ) )
+                return BlockState::Compute;
+            return w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
+        };
+        if ( findSigns && sign == BlockState::Compute )
+            sign = findSign( radius );
+        if ( sign != BlockState::Compute )
+        {
+            const bool inside = sign == BlockState::Inside;
+            const bool wrongSide = inside ? dist.minDist > 0 : dist.maxDist < 0; // all distances with this sign are out of range
+            if ( dist.nullOutsideMinMax && wrongSide )
+                return;
+            if ( !dist.nullOutsideMinMax && ( centerDist >= maxDist + radius
+                // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
+                // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
+                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == sign ) ) ) )
+                return fill( begin, size, inside ? BlockState::FarInside : BlockState::FarOutside );
+        }
+
+        if ( size == cBlockSize )
+            return fill( begin, size, sign );
+        const int half = size / 2;
+        for ( int i = 0; i < 8; ++i )
+            self( self, begin + half * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ), half, sign );
+    };
+
+    if ( !ParallelFor( 0_vox, res.indexer.endId(), [&] ( VoxelId i )
+    {
+        processBlock( processBlock, cTopBlockSize * res.indexer.toPos( i ), cTopBlockSize, BlockState::Compute );
+    }, params.cb, 1 ) )
+        return std::nullopt;
+    return res;
+}
+
+} // anonymous namespace
+
+Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
+{
+    MR_TIMER;
+    if ( params.dist.signMode == SignDetectionMode::OpenVDB )
     {
         MeshToVolumeParams m2vPrams
         {
             .type = MeshToVolumeParams::Type::Signed,
-            .voxelSize = cParams.vol.voxelSize,
+            .voxelSize = params.vol.voxelSize,
             // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
-            .worldXf = AffineXf3f::translation( -cParams.vol.origin - 0.5f * cParams.vol.voxelSize ),
-            .cb = subprogress( cParams.vol.cb, 0.0f, 0.8f )
+            .worldXf = AffineXf3f::translation( -params.vol.origin - 0.5f * params.vol.voxelSize ),
+            .cb = subprogress( params.vol.cb, 0.0f, 0.8f )
         };
-        assert( cParams.dist.maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
-        if ( cParams.dist.maxDistSq < FLT_MAX )
+        const auto maxDistSq = params.dist.maxDistSq();
+        assert( maxDistSq < FLT_MAX ); // the amount of work is proportional to maximal distance
+        if ( maxDistSq < FLT_MAX )
         {
-            m2vPrams.surfaceOffset = std::sqrt( cParams.dist.maxDistSq )
-                / std::min( { cParams.vol.voxelSize.x, cParams.vol.voxelSize.y, cParams.vol.voxelSize.z } );
+            m2vPrams.surfaceOffset = std::sqrt( maxDistSq )
+                / std::min( { params.vol.voxelSize.x, params.vol.voxelSize.y, params.vol.voxelSize.z } );
         }
         return meshToDistanceVdbVolume( mp, m2vPrams ).and_then(
-            [&cParams]( VdbVolume && vdbVolume )
+            [&params]( VdbVolume && vdbVolume )
             {
-                return vdbVolumeToSimpleVolume( vdbVolume, Box3i{ Vector3i( 0, 0, 0 ), cParams.vol.dimensions }, subprogress( cParams.vol.cb, 0.8f, 1.0f ) );
+                return vdbVolumeToSimpleVolume( vdbVolume, Box3i{ Vector3i( 0, 0, 0 ), params.vol.dimensions }, subprogress( params.vol.cb, 0.8f, 1.0f ) );
             } );
     }
 
-    auto params = cParams;
-    if ( params.dist.signMode == SignDetectionMode::HoleWindingRule )
+    if ( params.dist.signMode == SignDetectionMode::HoleWindingRule && params.fwn )
     {
         SimpleVolumeMinMax res;
         res.voxelSize = params.vol.voxelSize;
@@ -125,8 +281,6 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
         VolumeIndexer indexer( res.dims );
         res.data.resize( indexer.size() );
 
-        if ( !params.fwn )
-            params.fwn = std::make_shared<FastWindingNumber>( mp.mesh );
         assert( !mp.region ); // only whole mesh is supported for now
         auto basis = AffineXf3f( Matrix3f::scale( params.vol.voxelSize ), params.vol.origin + 0.5f * params.vol.voxelSize );
         if ( auto d = params.fwn->calcFromGridWithDistances( res.data, res.dims, basis, params.dist, params.vol.cb ); !d )
@@ -137,24 +291,46 @@ Expected<SimpleVolumeMinMax> meshToDistanceVolume( const MeshPart& mp, const Mes
         return res;
     }
 
-    const auto func = meshToDistanceFunctionVolume( mp, params );
-    return functionVolumeToSimpleVolume( func, params.vol.cb );
-
+    float prepared = 0; // stays zero if the preparation has nothing to report
+    const auto prepareCb = subprogress( params.vol.cb, [&prepared] ( float v ) { return prepared = 0.2f * v; } );
+    const auto func = meshToDistanceFunctionVolumeWithProgress( mp, params, prepareCb );
+    if ( !func )
+        return unexpected( func.error() );
+    return functionVolumeToSimpleVolume( *func, subprogress( params.vol.cb, prepared, 1.0f ) );
 }
 
 FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDistanceVolumeParams& params )
 {
+    return *meshToDistanceFunctionVolumeWithProgress( mp, params, {} ); // cannot fail without callback
+}
+
+Expected<FunctionVolume> meshToDistanceFunctionVolumeWithProgress( const MeshPart& mp, const MeshToDistanceVolumeParams& params, const ProgressCallback& prepareCb )
+{
+    std::function<bool( const Vector3i&, int )> sameInBlock;
+    return meshToDistanceFunctionVolumeWithBlocks( mp, params, prepareCb, sameInBlock );
+}
+
+Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart& mp, const MeshToDistanceVolumeParams& params,
+    const ProgressCallback& prepareCb, std::function<bool( const Vector3i&, int )>& outSameInBlock )
+{
+    outSameInBlock = {};
     MR_TIMER;
     assert( params.dist.signMode != SignDetectionMode::OpenVDB );
 
     // prepare all trees before returned function will be called from parallel threads
     mp.mesh.getAABBTree();
     if ( params.dist.signMode == SignDetectionMode::HoleWindingRule )
+    {
+        assert( !mp.region ); // only whole mesh is supported for now
         mp.mesh.getDipoles();
+    }
 
     // in OddCrossings mode, the signs of all voxels are found first by one ray per row of voxels, and then only unsigned distances are computed
     std::shared_ptr<VoxelBitSet> insideVoxels;
     auto distOp = params.dist;
+    if ( distOp.signMode == SignDetectionMode::Unsigned )
+        distOp.minDist = std::max( distOp.minDist, 0.0f ); // as in signedDistanceToMesh
+    const bool limitedRange = distOp.nullOutsideMinMax && ( distOp.minDistSq() > 0 || distOp.maxDistSq() < FLT_MAX );
     if ( distOp.signMode == SignDetectionMode::OddCrossings )
     {
         insideVoxels = std::make_shared<VoxelBitSet>();
@@ -162,24 +338,83 @@ FunctionVolume meshToDistanceFunctionVolume( const MeshPart& mp, const MeshToDis
         volParams.cb = {}; // the rays take little time compared to the distances, so they report no progress and cannot be canceled
         findVoxelsInside( mp, volParams, InsideMeshRule::OddCrossings, *insideVoxels );
         distOp.signMode = SignDetectionMode::Unsigned;
+        distOp.minDist = std::sqrt( params.dist.minDistSq() );
+        distOp.maxDist = std::sqrt( params.dist.maxDistSq() );
     }
+
+    // in HoleWindingRule mode, the blocks save time even if no voxel can be skipped, because the winding number is not computed in each voxel
+    std::shared_ptr<const BlockStates> blocks;
+    const bool onlyIsoSurface = params.onlyIsoSurface && !distOp.nullOutsideMinMax
+        && ( params.dist.signMode == SignDetectionMode::HoleWindingRule || params.dist.signMode == SignDetectionMode::Unsigned );
+    // otherwise no iso-value is far enough from both limits
+    assert( !onlyIsoSurface || params.dist.maxDist - params.dist.minDist >= 2 * std::max( { params.vol.voxelSize.x, params.vol.voxelSize.y, params.vol.voxelSize.z } ) );
+    if ( limitedRange || onlyIsoSurface || distOp.signMode == SignDetectionMode::HoleWindingRule )
+    {
+        auto volParams = params.vol;
+        volParams.cb = prepareCb;
+        auto states = findBlockStates( mp, volParams, distOp, onlyIsoSurface );
+        if ( !states )
+            return unexpectedOperationCanceled();
+        blocks = std::make_shared<BlockStates>( std::move( *states ) );
+        outSameInBlock = [blocks] ( const Vector3i& minPos, int size )
+        {
+            static_assert( cTopBlockSize == 32 && 2 * cBlockSize == 8 );
+            assert( size == 32 || size == 8 );
+            const auto state = blocks->get( minPos );
+            if ( state != BlockState::TooClose && state != BlockState::FarOutside && state != BlockState::FarInside )
+                return false;
+            if ( !blocks->getTop( minPos ).parts )
+                return true;
+            if ( size == cTopBlockSize )
+                return false;
+            for ( int i = 1; i < 8; ++i )
+                if ( blocks->get( minPos + cBlockSize * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ) ) != state )
+                    return false;
+            return true;
+        };
+    }
+
+    // to compute only the distances of the voxels with known signs
+    auto unsignedOp = distOp;
+    unsignedOp.signMode = SignDetectionMode::Unsigned;
+    unsignedOp.minDist = std::sqrt( distOp.minDistSq() );
+    unsignedOp.maxDist = std::sqrt( distOp.maxDistSq() );
 
     return FunctionVolume
     {
-        .data = [params, distOp, mp, insideVoxels, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
+        .data = [params, distOp, unsignedOp, mp, insideVoxels, blocks, onlyIsoSurface, indexer = VolumeIndexer( params.vol.dimensions )] ( const Vector3i& pos ) -> float
         {
+            assert( !insideVoxels || indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
+            const auto state = blocks && indexer.isInDims( pos ) ? blocks->get( pos ) : BlockState::Compute;
+            if ( state == BlockState::Skip )
+                return cQuietNan;
+            if ( state == BlockState::TooClose )
+                return unsignedOp.minDist;
+            if ( state == BlockState::FarOutside )
+                return unsignedOp.maxDist;
+            if ( state == BlockState::FarInside )
+                return -unsignedOp.maxDist;
+            const bool signKnown = insideVoxels || state != BlockState::Compute;
+            const bool inside = insideVoxels ? insideVoxels->test( indexer.toVoxelId( pos ) ) : state == BlockState::Inside;
+            const auto& range = params.dist;
+            if ( signKnown && range.nullOutsideMinMax && ( inside ? range.minDist > 0 : range.maxDist < 0 ) )
+                return cQuietNan; // all distances with this sign are out of range
+
             const auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             const auto voxelCenter = params.vol.origin + mult( params.vol.voxelSize, coord );
-            auto dist = signedDistanceToMesh( mp, voxelCenter, distOp );
-            if ( !dist )
+            const auto absDist = signedDistanceToMesh( mp, voxelCenter, signKnown || onlyIsoSurface ? unsignedOp : distOp );
+            if ( !absDist )
                 return cQuietNan;
-            if ( insideVoxels )
+            if ( onlyIsoSurface && !signKnown && distOp.signMode == SignDetectionMode::HoleWindingRule )
             {
-                assert( indexer.isInDims( pos ) ); // the signs are found only for the voxels of the volume
-                if ( insideVoxels->test( indexer.toVoxelId( pos ) ) )
-                    return -*dist;
+                if ( *absDist <= unsignedOp.minDist )
+                    return unsignedOp.minDist; // all neighbor voxels are also on the same side of the iso-surface independently of the signs
+                return mp.mesh.isOutside( voxelCenter, distOp.windingNumberThreshold, distOp.windingNumberBeta ) ? *absDist : -*absDist;
             }
-            return *dist;
+            const auto dist = inside ? -*absDist : *absDist;
+            if ( signKnown && range.nullOutsideMinMax && ( dist < range.minDist || dist > range.maxDist ) )
+                return cQuietNan;
+            return dist;
         },
         .dims = params.vol.dimensions,
         .voxelSize = params.vol.voxelSize

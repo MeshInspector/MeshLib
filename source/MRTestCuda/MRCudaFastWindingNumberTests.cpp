@@ -1,16 +1,30 @@
+#include <MRCuda/config.h>
+#include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
 #include <MRMesh/MRFastWindingNumber.h>
+#include <MRMesh/MRFinally.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRTorus.h>
+#include <MRMesh/MRUVSphere.h>
 #include <MRMesh/MRVector.h>
+#ifndef MRCUDA_NO_VOXELS
+#include <MRMesh/MRTriMesh.h>
+#include <MRVoxels/MRMarchingCubes.h>
+#include <MRVoxels/MROffset.h>
+#include <MRVoxels/MRVoxelsVolume.h>
+#endif
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
+#include <vector>
 
 using namespace MR;
 
@@ -47,20 +61,280 @@ TEST( MRCuda, FastWindingNumberFromGrid )
     for ( size_t i = 0; i < numVoxels; ++i )
         ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
 
-    DistanceToMeshOptions opts;
-    opts.maxDistSq = 0.2f * 0.2f;
-    VoxelScalars cpuDist, gpuDist;
-    ASSERT_TRUE( cpu.calcFromGridWithDistances( cpuDist, dims, xf, opts, {} ) );
-    r = gpu.calcFromGridWithDistances( gpuDist, dims, xf, opts, {} );
-    ASSERT_TRUE( r ) << r.error();
-    ASSERT_EQ( gpuDist.size(), numVoxels );
-    for ( size_t i = 0; i < numVoxels; ++i )
+    VoxelScalars parts;
+    r = gpu.calcFromGridByParts( [&] ( VoxelScalars&& data, const Vector3i&, int zOffset ) -> Expected<void>
     {
-        const float g = gpuDist.vec[i], c = cpuDist.vec[i];
-        ASSERT_EQ( std::isnan( g ), std::isnan( c ) ) << "voxel " << i;
-        if ( !std::isnan( c ) )
+        EXPECT_EQ( parts.size(), size_t( dims.x ) * dims.y * zOffset );
+        parts.vec.insert( parts.vec.end(), data.begin(), data.end() );
+        return {};
+    }, dims, xf, 2, 0, {} );
+    ASSERT_TRUE( r ) << r.error();
+    ASSERT_EQ( parts.size(), numVoxels );
+    for ( size_t i = 0; i < numVoxels; ++i )
+        ASSERT_EQ( parts.vec[i], gpuWn[i] ) << "voxel " << i;
+
+    r = gpu.calcFromGridByParts( [] ( VoxelScalars&&, const Vector3i&, int ) -> Expected<void> { ADD_FAILURE(); return {}; },
+        dims, xf, 2, 0, [] ( float v ) { return v < 0.7f; } ); // canceled right after the first part is computed
+    EXPECT_FALSE( r );
+
+    for ( auto [minDist, maxDist] : { std::pair( -0.2f, 0.2f ), std::pair( 0.05f, 0.2f ), std::pair( -0.2f, -0.05f ) } )
+    {
+        DistanceToMeshOptions opts;
+        opts.minDist = minDist;
+        opts.maxDist = maxDist;
+        VoxelScalars cpuDist, gpuDist;
+        ASSERT_TRUE( cpu.calcFromGridWithDistances( cpuDist, dims, xf, opts, {} ) );
+        r = gpu.calcFromGridWithDistances( gpuDist, dims, xf, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( gpuDist.size(), numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
         {
-            ASSERT_NEAR( g, c, 1e-5f ) << "voxel " << i;
+            const float g = gpuDist.vec[i], c = cpuDist.vec[i];
+            ASSERT_EQ( std::isnan( g ), std::isnan( c ) ) << "voxel " << i;
+            if ( !std::isnan( c ) )
+            {
+                ASSERT_NEAR( g, c, 1e-5f ) << "voxel " << i;
+            }
         }
     }
 }
+
+// the distances are computed by blocks of voxels, many of which get their signs or values at once;
+// the result must be the same as if each voxel was computed separately
+TEST( MRCuda, SignedDistancesByVoxelBlocks )
+{
+    auto mesh = makeTorus( 1.0f, 0.7f, 32, 16 );
+    FaceBitSet toDelete;
+    for ( auto f : mesh.topology.getValidFaces() )
+        if ( mesh.triCenter( f ).x > 0.2f )
+            toDelete.autoResizeSet( f );
+    mesh.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
+    ASSERT_FALSE( mesh.topology.isClosed() );
+
+    const Vector3i dims{ 61, 58, 31 }; // not divisible by the size of a block
+    const auto voxelSize = Vector3f( 0.05f, 0.055f, 0.045f );
+    const auto rot = Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.4f );
+    const auto center = 0.5f * mult( voxelSize, Vector3f( dims ) );
+    const AffineXf3f simpleXf( Matrix3f::scale( voxelSize ), -center );
+    const AffineXf3f rotXf( rot * Matrix3f::scale( voxelSize ), -( rot * center ) );
+    const auto numVoxels = size_t( dims.x ) * dims.y * dims.z;
+
+    Cuda::FastWindingNumber gpu( mesh );
+    for ( const auto & xf : { simpleXf, rotXf } )
+    {
+        std::vector<float> wn;
+        auto r = gpu.calcFromGrid( wn, dims, xf, 2, {} );
+        ASSERT_TRUE( r ) << r.error();
+
+        std::vector<float> dists( numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
+        {
+            const Vector3i pos( int( i % dims.x ), int( i / dims.x % dims.y ), int( i / dims.x / dims.y ) );
+            dists[i] = std::sqrt( findProjection( xf( Vector3f( pos ) ), mesh ).distSq );
+        }
+        for ( auto [minDist, maxDist] : { std::pair( -0.05f, 0.05f ), std::pair( 0.15f, 0.25f ), std::pair( -0.2f, -0.1f ), std::pair( -FLT_MAX, FLT_MAX ) } )
+        {
+            for ( bool nullOutside : { false, true } )
+            {
+                DistanceToMeshOptions opts;
+                opts.minDist = minDist;
+                opts.maxDist = maxDist;
+                opts.nullOutsideMinMax = nullOutside;
+                VoxelScalars res;
+                r = gpu.calcFromGridWithDistances( res, dims, xf, opts, {} );
+                ASSERT_TRUE( r ) << r.error();
+                ASSERT_EQ( res.size(), numVoxels );
+                const auto absMin = std::sqrt( opts.minDistSq() );
+                const auto absMax = std::sqrt( opts.maxDistSq() );
+                int numValid = 0;
+                for ( size_t i = 0; i < numVoxels; ++i )
+                {
+                    const auto g = res.vec[i];
+                    const auto d = dists[i];
+                    const bool inside = wn[i] > opts.windingNumberThreshold;
+                    if ( nullOutside )
+                    {
+                        const auto sd = inside ? -d : d;
+                        if ( std::abs( sd - minDist ) < 1e-5f || std::abs( sd - maxDist ) < 1e-5f )
+                            continue; // rounding errors decide
+                        ASSERT_EQ( std::isnan( g ), sd < minDist || sd > maxDist ) << "voxel " << i;
+                    }
+                    if ( std::isnan( g ) )
+                    {
+                        ASSERT_TRUE( nullOutside );
+                        continue;
+                    }
+                    ++numValid;
+                    ASSERT_EQ( std::signbit( g ), inside ) << "voxel " << i;
+                    if ( d > absMin ) // otherwise the distance is approximate
+                    {
+                        ASSERT_NEAR( std::abs( g ), std::min( d, absMax ), 1e-5f ) << "voxel " << i;
+                    }
+                }
+                ASSERT_GT( numValid, 100 );
+            }
+        }
+    }
+}
+
+// the parts of the grid may start and end inside the blocks of voxels, which must not change the distances
+TEST( MRCuda, SignedDistancesByPartsNotAlignedToBlocks )
+{
+    const auto torus = makeTorus( 1.0f, 0.7f, 32, 16 );
+    const Vector3i dims{ 61, 58, 31 };
+    const auto layerSize = size_t( dims.x ) * dims.y;
+    const auto voxelSize = Vector3f::diagonal( 0.06f );
+    const AffineXf3f xf( Matrix3f::scale( voxelSize ), -0.5f * mult( voxelSize, Vector3f( dims ) ) );
+    Cuda::FastWindingNumber gpu( torus );
+    // in the wide range, some blocks get their signs at once for both values of nullOutside
+    for ( auto [minDist, maxDist] : { std::pair( -0.15f, 0.1f ), std::pair( -0.6f, 0.5f ) } )
+    {
+        for ( bool nullOutside : { false, true } )
+        {
+            DistanceToMeshOptions opts;
+            opts.minDist = minDist;
+            opts.maxDist = maxDist;
+            opts.nullOutsideMinMax = nullOutside;
+            VoxelScalars whole;
+            auto r = gpu.calcFromGridWithDistances( whole, dims, xf, opts, {} );
+            ASSERT_TRUE( r ) << r.error();
+
+            const auto sameAsWhole = [&] ( const VoxelScalars& part, size_t offset )
+            {
+                for ( size_t i = 0; i < part.size(); ++i )
+                {
+                    const auto a = part.vec[i], b = whole.vec[offset + i];
+                    if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
+                        return false;
+                }
+                return true;
+            };
+
+            // about 7 layers fit in the memory
+            const auto oldLimit = Cuda::setCudaMemoryLimit( layerSize * sizeof( float ) * 15 / 2 );
+            MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+
+            VoxelScalars res;
+            r = gpu.calcFromGridWithDistances( res, dims, xf, opts, {} );
+            ASSERT_TRUE( r ) << r.error();
+            ASSERT_EQ( res.size(), whole.size() );
+            EXPECT_TRUE( sameAsWhole( res, 0 ) );
+
+            for ( int overlap : { 0, 1, 2 } )
+            {
+                int numNotAligned = 0, zEnd = 0;
+                r = gpu.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& part, const Vector3i& partDims, int zOffset ) -> Expected<void>
+                {
+                    numNotAligned += zOffset % 4 != 0;
+                    zEnd = zOffset + partDims.z;
+                    EXPECT_TRUE( sameAsWhole( part, layerSize * zOffset ) ) << "layer " << zOffset;
+                    return {};
+                }, dims, xf, opts, overlap, {} );
+                ASSERT_TRUE( r ) << r.error();
+                EXPECT_EQ( zEnd, dims.z );
+                EXPECT_GT( numNotAligned, 1 );
+            }
+        }
+    }
+}
+
+TEST( MRCuda, FastWindingNumberNotEnoughMemory )
+{
+    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
+    const Vector3i dims{ 24, 24, 12 };
+    const auto xf = gridToMesh( torus.computeBoundingBox(), dims );
+    Cuda::FastWindingNumber gpu( torus );
+
+    const auto oldLimit = Cuda::setCudaMemoryLimit( dims.x * dims.y * sizeof( float ) / 2 ); // a half of one layer
+    MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+
+    std::vector<float> wn;
+    EXPECT_FALSE( gpu.calcFromGrid( wn, dims, xf, 2, {} ) );
+    VoxelScalars dist;
+    EXPECT_FALSE( gpu.calcFromGridWithDistances( dist, dims, xf, {}, {} ) );
+    const auto noPart = [] ( VoxelScalars&&, const Vector3i&, int ) -> Expected<void> { ADD_FAILURE(); return {}; };
+    EXPECT_FALSE( gpu.calcFromGridByParts( noPart, dims, xf, 2, 0, {} ) );
+    EXPECT_FALSE( gpu.calcFromGridWithDistancesByParts( noPart, dims, xf, {}, 0, {} ) );
+}
+
+#ifndef MRCUDA_NO_VOXELS
+// the parts reduced on GPU, where only the voxels near the iso-surface have exact distances, must give the same mesh as the parts with all distances
+TEST( MRCuda, SignedDistancesByIsoParts )
+{
+    const auto closedTorus = makeTorus( 1.0f, 0.5f, 32, 16 );
+    auto openTorus = closedTorus;
+    FaceBitSet toDelete;
+    for ( auto f : openTorus.topology.getValidFaces() )
+        if ( openTorus.triCenter( f ).x > 0.2f )
+            toDelete.autoResizeSet( f );
+    openTorus.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
+    const auto sphere = makeUVSphere( 1.0f, 32, 32 );
+    struct Case
+    {
+        const Mesh& mesh;
+        Vector3f voxelSize;
+        float iso = 0;
+        float range = 0; // the distances from iso - range to iso + range are requested
+    };
+    std::vector<Case> cases;
+    for ( float iso : { 0.0f, 0.1f, 0.4f, -0.2f, -0.4f } )
+    {
+        cases.push_back( { closedTorus, Vector3f::diagonal( 0.05f ), iso, 0.06f } );
+        cases.push_back( { openTorus, Vector3f::diagonal( 0.05f ), iso, 0.06f } );
+    }
+    cases.push_back( { sphere, Vector3f::diagonal( 0.03f ), 0.4f, 0.04f } ); // large enough to have whole blocks inside at the requested distance
+    cases.push_back( { closedTorus, Vector3f::diagonal( 0.05f ), 0.1f, 0.03f } ); // the range is too narrow to skip any computations
+    cases.push_back( { closedTorus, Vector3f( 0.04f, 0.05f, 0.08f ), 0.1f, 0.06f } ); // the range is too narrow only for the largest side of a voxel
+    cases.push_back( { closedTorus, Vector3f( 0.04f, 0.05f, 0.08f ), 0.1f, 0.09f } );
+
+    for ( const auto& c : cases )
+    for ( bool nullOutside : { false, true } )
+    for ( bool manyParts : { false, true } )
+    {
+        const auto& voxelSize = c.voxelSize;
+        const auto box = c.mesh.computeBoundingBox().expanded( Vector3f::diagonal( std::max( c.iso, 0.0f ) ) + 2.0f * voxelSize );
+        const Vector3i dims( div( box.size(), voxelSize ) + Vector3f::diagonal( 1 ) );
+        const auto layerSize = size_t( dims.x ) * dims.y;
+        const MarchingCubesParams mcParams{ .origin = box.min, .iso = c.iso, .lessInside = true };
+        const AffineXf3f xf( Matrix3f::scale( voxelSize ), mcParams.origin + 0.5f * voxelSize );
+        const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? layerSize * sizeof( float ) * 15 / 2 : SIZE_MAX );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+        Cuda::FastWindingNumber fwn( c.mesh );
+        DistanceToMeshOptions opts;
+        opts.minDist = c.iso - c.range;
+        opts.maxDist = c.iso + c.range;
+        opts.nullOutsideMinMax = nullOutside;
+        MarchingCubesByParts mesher( dims, mcParams ), isoMesher( dims, mcParams );
+        ASSERT_TRUE( fwn.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& data, const Vector3i& partDims, int )
+        {
+            return mesher.addPart( { .data = std::move( data ), .dims = partDims, .voxelSize = voxelSize } );
+        }, dims, xf, opts, 1, {} ) );
+        ASSERT_TRUE( fwn.calcFromGridWithDistancesByIsoParts( [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); },
+            mcParams.iso, voxelSize, dims, xf, opts, {} ) );
+        const auto mesh = mesher.finalize();
+        const auto isoMesh = isoMesher.finalize();
+        ASSERT_TRUE( mesh && isoMesh );
+        EXPECT_GT( mesh->tris.size(), 0 );
+        EXPECT_TRUE( mesh->tris == isoMesh->tris );
+        ASSERT_EQ( mesh->points.size(), isoMesh->points.size() );
+        for ( auto v = 0_v; v < mesh->points.size(); ++v )
+            ASSERT_NEAR( distance( mesh->points[v], isoMesh->points[v] ), 0.f, 1e-5f );
+    }
+}
+
+TEST( MRCuda, OffsetByWindingNumber )
+{
+    const auto torus = makeTorus( 1.0f, 0.3f, 32, 16 );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    const auto cpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( cpuMesh ) << cpuMesh.error();
+    params.fwn = std::make_shared<Cuda::FastWindingNumber>( torus );
+    const auto gpuMesh = mcOffsetMesh( torus, 0.1f, params );
+    ASSERT_TRUE( gpuMesh ) << gpuMesh.error();
+
+    EXPECT_GT( cpuMesh->volume(), torus.volume() );
+    EXPECT_NEAR( gpuMesh->volume(), cpuMesh->volume(), 1e-3 );
+}
+#endif

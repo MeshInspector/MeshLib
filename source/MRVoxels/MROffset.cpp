@@ -201,6 +201,9 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
         return unexpected( "invalid voxelSize value" );
     }
 
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+        return Mesh{}; // no triangles
+
     if ( shouldOffsetRegionCopy( mp, params ) )
     {
         const auto regionMesh = mp.mesh.cloneRegion( *mp.region );

@@ -720,7 +720,8 @@ TEST( MRMesh, UnsignedOffsetOfRegion )
         FaceBitSet empty;
         const auto emptyRes = mode == OffsetMode::Smooth ? offsetMesh( { sphere, &empty }, offset, params )
             : mcOffsetMesh( { sphere, &empty }, offset, params );
-        EXPECT_TRUE( !emptyRes || emptyRes->topology.numValidFaces() == 0 );
+        ASSERT_TRUE( emptyRes.has_value() );
+        EXPECT_EQ( emptyRes->topology.numValidFaces(), 0 );
     }
 }
 

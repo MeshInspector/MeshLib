@@ -25,36 +25,47 @@ namespace MR
 namespace
 {
 
-// the faces of `body` looking backwards during `move`, but those parallel to it up to the relative `rounding` of their points
-FaceBitSet findBackFaces( const Mesh& body, const Vector3d& move, double rounding )
+// the faces of convex `body` looking backwards during `move`; in a move along a flat end of a tilted body, the rounding of the points decides which triangles
+// of the end look backwards, so the faces parallel to the move up to rounding are left out, but only where their border would sweep a strip facing inwards:
+// moving the border elsewhere makes the sweeps of adjacent moves cross each other
+FaceBitSet findBackFaces( const Mesh& body, const Vector3d& move )
 {
+    constexpr double cRounding = 8 * FLT_EPSILON;
     FaceBitSet res( body.topology.faceSize() );
+    FaceBitSet parallel( body.topology.faceSize() );
     for ( auto f : body.topology.getValidFaces() )
     {
         const auto [a, b, c] = body.getTriPoints( f );
-        const auto normal = cross( Vector3d( b - a ), Vector3d( c - a ) );
-        const auto normalError = rounding * ( a.length() * ( b - c ).length() + b.length() * ( c - a ).length() + c.length() * ( a - b ).length() );
-        if ( dot( normal, move ) < -normalError * move.length() )
-            res.set( f );
+        const auto along = dot( cross( Vector3d( b - a ), Vector3d( c - a ) ), move );
+        if ( along >= 0 )
+            continue;
+        res.set( f );
+        const auto normalError = cRounding * ( a.length() * ( b - c ).length() + b.length() * ( c - a ).length() + c.length() * ( a - b ).length() );
+        if ( along >= -normalError * move.length() )
+            parallel.set( f );
+    }
+
+    const Vector3d center( body.findCenterFromPoints() );
+    const auto isFolded = [&] ( EdgeId e )
+    {
+        const Vector3d org( body.orgPnt( e ) );
+        const auto edge = org - Vector3d( body.destPnt( e ) );
+        return mixed( edge, move, org - center ) <= cRounding * edge.length() * move.length() * ( org - center ).length();
+    };
+    for ( bool changed = true; changed; )
+    {
+        changed = false;
+        for ( auto f : parallel )
+            for ( auto e : leftRing( body.topology, f ) )
+                if ( !res.test( body.topology.right( e ) ) && isFolded( e ) )
+                {
+                    res.reset( f );
+                    parallel.reset( f );
+                    changed = true;
+                    break;
+                }
     }
     return res;
-}
-
-// whether the border of the faces `back` of convex `body` has an edge that sweeps a strip facing inwards or, up to the relative `rounding`, no strip
-bool isBorderFolded( const Mesh& body, const FaceBitSet& back, const Vector3d& move, double rounding )
-{
-    const Vector3d center( body.findCenterFromPoints() );
-    for ( auto f : back )
-        for ( auto e : leftRing( body.topology, f ) )
-        {
-            if ( back.test( body.topology.right( e ) ) )
-                continue;
-            const Vector3d org( body.orgPnt( e ) );
-            const auto edge = org - Vector3d( body.destPnt( e ) );
-            if ( mixed( edge, move, org - center ) <= rounding * edge.length() * move.length() * ( org - center ).length() )
-                return true;
-        }
-    return false;
 }
 
 // convex `body` moved from `from` to `to`: cut along the single border of its faces looking backwards, which stay at `from`,
@@ -68,12 +79,7 @@ Mesh sweepAlongSegment( const Mesh& body, const Vector3f& from, const Vector3f& 
         return res;
     }
     const Vector3d move( to - from );
-    // on a tilted body, the rounding of the points decides which triangles of a flat end look backwards in a move along it, and the border
-    // zigzagging between them folds the sweep; the other bodies need the exact border: moving it makes the sweeps of adjacent moves cross each other
-    constexpr double cRounding = 8 * FLT_EPSILON;
-    auto back = findBackFaces( res, move, 0 );
-    if ( isBorderFolded( res, back, move, cRounding ) )
-        back = findBackFaces( res, move, cRounding );
+    const auto back = findBackFaces( res, move );
     makeDegenerateBandAroundRegion( res, back );
     const auto backVerts = getIncidentVerts( res.topology, back );
     for ( auto v : res.topology.getValidVerts() )

@@ -999,8 +999,8 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
     EXPECT_EQ( mesh, mesh3 );
 }
 
-// preFlip is called before every flip; and selectBetterEnd = false keeps the limits
-TEST( MRMesh, MeshDecimatePreFlip )
+// canFlip can prohibit flips, and preFlip is called before every flip; and selectBetterEnd = false keeps the limits
+TEST( MRMesh, MeshDecimateFlipCallbacks )
 {
     auto mesh = makeUVSphere( 1, 32, 32 );
     const auto topology0 = mesh.topology;
@@ -1019,12 +1019,10 @@ TEST( MRMesh, MeshDecimatePreFlip )
             EXPECT_TRUE( pos == mesh.orgPnt( e ) ); // one of the ends remains
             return true;
         },
-        .preFlip = [&] ( EdgeId e )
+        .preFlip = [&] ( UndirectedEdgeId ue )
         {
-            EXPECT_TRUE( mesh.topology.left( e ).valid() );
-            EXPECT_TRUE( mesh.topology.right( e ).valid() );
-            flipped.set( e.undirected() );
-            return true;
+            EXPECT_TRUE( mesh.topology.isInnerEdge( ue ) );
+            flipped.set( ue );
         }
     };
     const auto res = decimateMesh( mesh, settings );
@@ -1047,16 +1045,25 @@ TEST( MRMesh, MeshDecimatePreFlip )
         }
     }
 
-    // a prohibited flip is asked only once, and nothing changes if all flips and collapses are prohibited
+    // only permitted edges are flipped
     mesh = makeUVSphere( 1, 32, 32 );
     flipped.reset();
-    settings.preFlip = [&] ( EdgeId e )
-    {
-        EXPECT_FALSE( flipped.test_set( e.undirected() ) );
-        return false;
-    };
+    settings.canFlip = [] ( UndirectedEdgeId ue ) { return ue % 2 == 0; };
     decimateMesh( mesh, settings );
     EXPECT_TRUE( flipped.any() );
+    for ( auto ue : flipped )
+    {
+        EXPECT_EQ( ue % 2, 0 );
+    }
+
+    // nothing changes if all flips and collapses are prohibited
+    mesh = makeUVSphere( 1, 32, 32 );
+    flipped.reset();
+    std::atomic<int> numAsked{ 0 };
+    settings.canFlip = [&] ( UndirectedEdgeId ) { ++numAsked; return false; };
+    decimateMesh( mesh, settings );
+    EXPECT_GT( numAsked, 0 );
+    EXPECT_TRUE( flipped.none() );
     EXPECT_EQ( mesh.topology, topology0 );
 }
 

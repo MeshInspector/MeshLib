@@ -147,9 +147,10 @@ private:
     void addInQueue_( UndirectedEdgeId ue, EdgeOp op );
 
     void flipEdge_( UndirectedEdgeId ue );
-    /// asks settings_.preFlip about the flip of given edge and its twin (if valid); if it is prohibited, remembers that and returns false
-    bool preFlip_( UndirectedEdgeId ue, UndirectedEdgeId twin );
-    UndirectedEdgeBitSet flipProhibited_; // by settings_.preFlip, empty if there are none
+    /// returns the twin of given edge, or invalid id if there is none
+    UndirectedEdgeId twin_( UndirectedEdgeId ue ) const { return settings_.twinMap ? getAt( *settings_.twinMap, ue ) : UndirectedEdgeId{}; }
+    /// whether settings_.canFlip permits the flip of given edge and of its twin
+    bool userCanFlip_( UndirectedEdgeId ue ) const;
 
     enum class CollapseStatus
     {
@@ -677,8 +678,6 @@ bool MeshDecimator::mayFlip_( UndirectedEdgeId ue ) const
 {
     if ( maxRemainingFlips_ <= 0 || ( settings_.notFlippable && settings_.notFlippable->atomicTest( ue ) ) )
         return false;
-    if ( !flipProhibited_.empty() && flipProhibited_.test( ue ) )
-        return false;
     if ( !parallelPart_ )
         return true;
     const EdgeId e = ue;
@@ -723,7 +722,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         {
             float deviationSqAfterFlip = FLT_MAX;
             if ( !checkDeloneQuadrangleInMesh( mesh_, ue, deloneSettings_, &deviationSqAfterFlip )
-                && deviationSqAfterFlip < errSq )
+                && deviationSqAfterFlip < errSq && userCanFlip_( ue ) )
             {
                 edgeOp = EdgeOp::Flip;
                 errSq = deviationSqAfterFlip;
@@ -837,19 +836,20 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
     }
 }
 
-bool MeshDecimator::preFlip_( UndirectedEdgeId ue, UndirectedEdgeId twin )
+bool MeshDecimator::userCanFlip_( UndirectedEdgeId ue ) const
 {
-    if ( !settings_.preFlip || ( settings_.preFlip( ue ) && ( !twin || settings_.preFlip( twin ) ) ) )
+    if ( !settings_.canFlip )
         return true;
-    flipProhibited_.resize( mesh_.topology.undirectedEdgeSize() );
-    flipProhibited_.set( ue );
-    if ( twin )
-        flipProhibited_.set( twin );
-    return false;
+    if ( !settings_.canFlip( ue ) )
+        return false;
+    const auto twin = twin_( ue );
+    return !twin || settings_.canFlip( twin );
 }
 
 void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
 {
+    if ( settings_.preFlip )
+        settings_.preFlip( ue );
     EdgeId e = ue;
     mesh_.topology.flipEdge( e );
     assert( mesh_.topology.left( e ) );
@@ -1408,14 +1408,8 @@ DecimateResult MeshDecimator::run()
 
         if ( qe->edgeOp() == EdgeOp::Flip )
         {
-            const auto twin = settings_.twinMap ? getAt( *settings_.twinMap, ue ) : UndirectedEdgeId{};
-            if ( !preFlip_( ue, twin ) )
-            {
-                addInQueueIfMissing_( ue ); // it still can be collapsed
-                continue;
-            }
             flipEdge_( ue );
-            if ( twin )
+            if ( auto twin = twin_( ue ) )
                 flipEdge_( twin );
         }
         else

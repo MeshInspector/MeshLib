@@ -159,11 +159,17 @@ struct DecimateSettings
     /// if valid (rem) is given then dest(del) = dest(rem) and their origins are in different ends of collapsing edge, (rem) shall take the place of (del)
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel;
 
+    /// if this function returns false, then the edge is not flipped in the current state of the mesh, but it still can be collapsed;
+    /// it is called only for the edges satisfying all other conditions of flipping, and can be called many times for each edge;
+    /// it can be called from many threads in parallel and must be thread-safe;
+    /// if twinMap is given, then twin edges are flipped only if the function permits both
+    std::function<bool( UndirectedEdgeId ue )> canFlip;
+
     /// this function is called immediately before each flip of an edge, when its left and right triangles are not changed yet;
     /// the flip keeps the ids of the edge and of both triangles;
-    /// if the callback returns false, then this flip and all later flips of the edge are prohibited, but it still can be collapsed;
-    /// if twinMap is given, then the callback is called for both twin edges, and they are flipped only if it permits both
-    std::function<bool( EdgeId e )> preFlip;
+    /// if twinMap is given, then the function is called for both twin edges;
+    /// if subdivideParts > 1, then it can be called from many threads in parallel
+    std::function<void( UndirectedEdgeId ue )> preFlip;
 
     /**
      * \brief  If not null, then vertex quadratic forms are stored there;

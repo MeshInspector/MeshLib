@@ -198,6 +198,11 @@ void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<E
     {
         return mesh.leftDirDblArea( longest ).lengthSq() <= maxLenSq * mesh.edgeLengthSq( longest );
     };
+    // orients given edge to have its smaller triangle to the left
+    const auto withSmallerLeft = [&] ( EdgeId e )
+    {
+        return mesh.dblArea( topology.left( e ) ) > mesh.dblArea( topology.right( e ) ) ? e.sym() : e;
+    };
 
     UndirectedEdgeBitSet badEdges( topology.undirectedEdgeSize() ); // the edges to collapse and the longest edges of needles
     // checks given edge and its left triangle
@@ -272,20 +277,21 @@ void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<E
             return true;
         },
         .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { deletedEdges[del.undirected()] = { del, rem, ++time }; },
-        .preFlip = [&] ( EdgeId e )
+        .canFlip = [&] ( UndirectedEdgeId ue )
         {
-            if ( mesh.dblArea( topology.left( e ) ) > mesh.dblArea( topology.right( e ) ) )
-                e = e.sym();
-            // only if one triangle is a needle and (e) is its longest edge, both triangles after the flip are the parts of the other triangle;
+            // only if one triangle is a needle and the edge is its longest one, both triangles after the flip are the parts of the other triangle;
             // otherwise they can be the parts of different original triangles
-            if ( mesh.edgeLengthSq( longestEdge( e ) ) > mesh.edgeLengthSq( e ) || !isNeedle( e ) )
-                return false;
-            flippedEdges[e.undirected()] = ++time;
+            const auto e = withSmallerLeft( ue );
+            return mesh.edgeLengthSq( longestEdge( e ) ) <= mesh.edgeLengthSq( e ) && isNeedle( e );
+        },
+        .preFlip = [&] ( UndirectedEdgeId ue )
+        {
+            flippedEdges[ue] = ++time;
+            const auto e = withSmallerLeft( ue );
             const auto needle = topology.left( e ), other = topology.right( e );
             const auto it = faceSources.find( other );
             const auto source = it != faceSources.end() ? it->second : other;
             faceSources[needle] = source;
-            return true;
         }
     } );
     if ( time == 0 )

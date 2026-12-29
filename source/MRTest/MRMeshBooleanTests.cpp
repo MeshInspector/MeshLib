@@ -26,6 +26,8 @@
 #include <MRMesh/MRUniteManyMeshes.h>
 #include <MRMesh/MRMovementBuildBody.h>
 #include <MRMesh/MRFixSelfIntersections.h>
+#include <MRMesh/MRClosestPointInTriangle.h>
+#include <MRMesh/MRLineSegm.h>
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -1314,6 +1316,32 @@ TEST( MRMesh, BooleanResultMapper )
     EXPECT_EQ( mapsB.cut2origin.size(), 320 );
 }
 
+TEST( MRMesh, BooleanResultMapperNewFaces )
+{
+    BooleanResultMapper mapper;
+    auto& maps = mapper.maps[int( BooleanResultMapper::MapObject::A )];
+    // faces 2 and 3 have the origin 0, but face 0 is not changed: possible with forceCut
+    for ( int origin : { 0, 1, 0, 0 } )
+    {
+        maps.cut2newFaces.push_back( FaceId( maps.cut2origin.size() ) );
+        maps.cut2origin.push_back( FaceId( origin ) );
+    }
+    FaceBitSet expected( 4 );
+    expected.set( 2_f );
+    expected.set( 3_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // no other face has the origin 1
+    maps.flippedFaces.autoResizeSet( 1_f );
+    expected.set( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // deleted after the flip
+    maps.cut2newFaces[1_f] = {};
+    expected.reset( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+}
+
 // the tests of the functions deprecated since cutMesh connects lone contours itself
 MR_SUPPRESS_WARNING_PUSH
 MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
@@ -1649,6 +1677,140 @@ TEST( MRMesh, BooleanNoZeroLengthEdges )
             EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
         }
     }
+}
+
+// a ball without rotation cuts a box many times, so the new cuts pass almost exactly via the vertices and edges of the old ones;
+// the short edges and needle triangles there must not make the next cuts fail, and the elements of the result must be on the elements they are mapped from
+TEST( MRMesh, BooleanChainMilling )
+{
+    struct Setup
+    {
+        int numBallVerts = 0;
+        float step = 0;
+        int numCuts = 0;
+    };
+    bool flipped = false;
+    for ( const auto& [numBallVerts, step, numCuts] : { Setup{ 200, 0.3f, 60 }, Setup{ 500, 0.8f, 46 }, Setup{ 80, 0.8f, 64 } } )
+    {
+        const auto ball = makeSphere( { .radius = 1, .numMeshVertices = numBallVerts } );
+        const int nx = int( 12 / step + 1e-3f ) + 1;
+        auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+        for ( int i = 0; i < numCuts; ++i )
+        {
+            const int iy = i / nx;
+            const int ix = iy % 2 ? nx - 1 - i % nx : i % nx; // zigzag
+            const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * step, 2 + float( iy ) * step, 10.7f ) );
+            BooleanResultMapper mapper;
+            std::vector<EdgeLoop> cut;
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut,
+                .fixTinyDegeneracies = true } );
+            ASSERT_TRUE( res.valid() ) << numBallVerts << " vertices, cut " << i << ": " << res.errorString;
+            const auto& mesh = res.mesh;
+            const auto& topology = mesh.topology;
+            ASSERT_TRUE( topology.checkValidity() );
+            EXPECT_EQ( topology.findNumHoles(), 0 );
+
+            constexpr double eps = 1e-4;
+            FaceBitSet mappedFaces( topology.faceSize() );
+            const auto newFaces = mapper.newFaces();
+            for ( auto obj : { BooleanResultMapper::MapObject::A, BooleanResultMapper::MapObject::B } )
+            {
+                const bool isA = obj == BooleanResultMapper::MapObject::A;
+                const auto& old = isA ? stock : ball;
+                auto oldPnt = [&] ( VertId v ) { return Vector3d( isA ? old.points[v] : xf( old.points[v] ) ); };
+
+                const auto new2old = mapper.getNew2OldFaceMap( obj );
+                for ( auto f : topology.getValidFaces() )
+                {
+                    const auto of = f < new2old.size() ? new2old[f] : FaceId{};
+                    if ( !of )
+                        continue;
+                    EXPECT_FALSE( mappedFaces.test_set( f ) );
+                    const auto vs = old.topology.getTriVerts( of );
+                    const Vector3d center( mesh.triCenter( f ) );
+                    const auto a = oldPnt( vs[0] ), b = oldPnt( vs[1] ), c = oldPnt( vs[2] );
+                    EXPECT_LT( ( closestPointInTriangle( center, a, b, c ).first - center ).length(), eps );
+                    if ( newFaces.test( f ) )
+                        continue;
+                    // not new face is the same triangle as before
+                    const auto nvs = topology.getTriVerts( f );
+                    for ( const auto& p : { a, b, c } )
+                    {
+                        EXPECT_TRUE( std::any_of( nvs.begin(), nvs.end(), [&] ( VertId v ) { return ( Vector3d( mesh.points[v] ) - p ).length() < eps; } ) );
+                    }
+                }
+
+                const auto& maps = mapper.getMaps( obj );
+                flipped = flipped || maps.flippedFaces.any();
+                for ( auto ue : undirectedEdges( old.topology ) )
+                {
+                    const auto e = ue < maps.old2newEdges.size() ? maps.old2newEdges[ue] : EdgeId{};
+                    if ( !e )
+                        continue;
+                    ASSERT_TRUE( topology.hasEdge( e ) );
+                    const LineSegm3d segm( oldPnt( old.topology.org( ue ) ), oldPnt( old.topology.dest( ue ) ) );
+                    for ( auto v : { topology.org( e ), topology.dest( e ) } )
+                    {
+                        const Vector3d p( mesh.points[v] );
+                        EXPECT_LT( ( closestPointOnLineSegm( p, segm ) - p ).length(), eps );
+                    }
+                }
+                for ( auto v : old.topology.getValidVerts() )
+                {
+                    const auto nv = v < maps.old2newVerts.size() ? maps.old2newVerts[v] : VertId{};
+                    if ( !nv )
+                        continue;
+                    ASSERT_TRUE( topology.hasVert( nv ) );
+                    EXPECT_LT( ( Vector3d( mesh.points[nv] ) - oldPnt( v ) ).length(), eps );
+                }
+            }
+            EXPECT_EQ( mappedFaces.count(), topology.numValidFaces() );
+
+            for ( const auto& loop : cut )
+            {
+                for ( size_t j = 0; j < loop.size(); ++j )
+                {
+                    ASSERT_TRUE( topology.hasEdge( loop[j] ) );
+                    EXPECT_EQ( topology.dest( loop[j] ), topology.org( loop[( j + 1 ) % loop.size()] ) );
+                }
+            }
+            stock = std::move( res.mesh );
+        }
+    }
+    EXPECT_TRUE( flipped );
+}
+
+// fixTinyDegeneracies does not need collapseZeroLengthEdges
+TEST( MRMesh, BooleanDegeneracyOptions )
+{
+    const auto ball = makeSphere( { .radius = 1, .numMeshVertices = 80 } );
+    auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+    int numZeroCollapsed = 0, numTinyCollapsed = 0;
+    for ( int i = 0; i < 40; ++i )
+    {
+        const int iy = i / 16;
+        const int ix = iy % 2 ? 15 - i % 16 : i % 16; // zigzag
+        const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * 0.8f, 2 + float( iy ) * 0.8f, 10.7f ) );
+        auto cut = [&] ( bool zero, bool tiny )
+        {
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB,
+                { .rigidB2A = &xf, .collapseZeroLengthEdges = zero, .fixTinyDegeneracies = tiny } );
+            EXPECT_TRUE( res.valid() ) << "cut " << i << ": " << res.errorString;
+            EXPECT_TRUE( res.mesh.topology.checkValidity() );
+            return std::move( res.mesh );
+        };
+        const auto none = cut( false, false );
+        const auto zero = cut( true, false );
+        const auto tiny = cut( false, true );
+        const int numVerts = none.topology.numValidVerts();
+        numZeroCollapsed += numVerts - zero.topology.numValidVerts();
+        numTinyCollapsed += numVerts - tiny.topology.numValidVerts();
+        EXPECT_LE( tiny.topology.numValidVerts(), zero.topology.numValidVerts() );
+
+        stock = cut( true, true );
+        EXPECT_EQ( stock, tiny );
+    }
+    EXPECT_GT( numTinyCollapsed, numZeroCollapsed );
 }
 
 // if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty

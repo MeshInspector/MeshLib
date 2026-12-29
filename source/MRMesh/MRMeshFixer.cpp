@@ -297,7 +297,7 @@ static Expected<void> fixDegeneracies( Mesh& mesh, ObjectMeshData* data, const F
         .criticalTriAspectRatio = maxSteps > 1 ? FLT_MAX : params.criticalTriAspectRatio, // no need to bypass checks in decimation if subdivision is on
         .tinyEdgeLength = params.tinyEdgeLength,
         .stabilizer = params.stabilizer,
-        .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
+        .collapsePosition = CollapsePosition::BetterEnd, // this decreases probability of normal inversion near mesh degenerations
         .region = &*regRes,
         .maxAngleChange = params.maxAngleChange,
         .progressCallback = subprogress( sbd, 0.25f,  1.0f )

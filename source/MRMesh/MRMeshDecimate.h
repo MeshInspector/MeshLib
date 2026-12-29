@@ -34,6 +34,20 @@ enum class DecimatePartsMode
     AABBTree
 };
 
+/// Defines where the vertex remaining after an edge collapse is located
+enum class CollapsePosition
+{
+    /// in the point minimizing local shape change
+    Optimized,
+    /// in the end of the edge with the smaller error, so the remaining vertices do not move
+    BetterEnd,
+    /// in any end of the edge, so the remaining vertices do not move as well; then quadratic forms are not computed for the whole mesh,
+    /// which is much faster if only few edges are to be collapsed;
+    /// it is the same as BetterEnd if the forms are necessary for another reason: strategy is not ShortestEdgeFirst,
+    /// or any of adjustCollapse, vertForms, finite maxError is given
+    AnyEnd
+};
+
 /**
  * \struct MR::DecimateSettings
  * \brief Parameters structure for MR::decimateMesh
@@ -82,15 +96,8 @@ struct DecimateSettings
     /// if true, then the sum is weighted, and the weight is equal to the angle of adjacent triangle at the vertex divided on PI (to get one after summing all 3 vertices of the triangle)
     bool angleWeightedDistToPlane = false;
 
-    /// if true then after each edge collapse the position of remaining vertex is optimized to
-    /// minimize local shape change, if false then the edge is collapsed in one of its vertices, which keeps its position
-    bool optimizeVertexPos = true;
-
-    /// if true, an edge collapsed without optimization of vertex position is collapsed in the end with the smaller error;
-    /// if false, it can be collapsed in any end, then quadratic forms are not computed for the whole mesh, which is much faster if only few edges are to be collapsed;
-    /// false is ignored if the forms are necessary for another reason: strategy is not ShortestEdgeFirst, or optimizeVertexPos = true,
-    /// or any of adjustCollapse, vertForms, finite maxError is given
-    bool selectBetterEnd = true;
+    /// where the vertex remaining after an edge collapse is located
+    CollapsePosition collapsePosition = CollapsePosition::Optimized;
 
     /// Limit on the number of deleted vertices
     int maxDeletedVertices = INT_MAX;
@@ -176,8 +183,8 @@ struct DecimateSettings
      * if on input the vector is not empty then initialization is skipped in favor of values from there;
      * on output: quadratic form for each remaining vertex is returned there.
      * If null, then the forms may be not computed if only zero-length edges are collapsed without moving vertices
-     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, optimizeVertexPos = false, no adjustCollapse), since they do not affect the result;
-     * see also selectBetterEnd
+     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, not CollapsePosition::Optimized, no adjustCollapse), since they do not affect the result;
+     * see also CollapsePosition::AnyEnd
      */
     Vector<QuadraticForm3f, VertId> * vertForms = nullptr;
 

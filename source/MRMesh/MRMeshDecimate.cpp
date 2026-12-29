@@ -102,7 +102,7 @@ private:
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good
-    /// and the error is zero (within any maxError), or if the user accepts any end (selectBetterEnd = false) and any error;
+    /// and the error is zero (within any maxError), or if the user accepts any end (CollapsePosition::AnyEnd) and any error;
     /// then the forms are not computed for the whole mesh and are considered zero
     const bool useVertForms_;
     Vector<QuadraticForm3f, VertId> myVertForms_;
@@ -305,10 +305,10 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxErrorSq_( sqr( settings.maxError ) )
     , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
-    , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
-    , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse
+    , firstOp_( settings.collapsePosition == CollapsePosition::Optimized ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
+    , useVertForms_( settings.vertForms || settings.collapsePosition == CollapsePosition::Optimized || settings.adjustCollapse
         || settings.strategy != DecimateStrategy::ShortestEdgeFirst
-        || ( settings.maxCollapsibleEdgeLen != 0 && ( settings.selectBetterEnd || settings.maxError < FLT_MAX ) ) )
+        || ( settings.maxCollapsibleEdgeLen != 0 && ( settings.collapsePosition != CollapsePosition::AnyEnd || settings.maxError < FLT_MAX ) ) )
     , initialEdges_( initialEdges )
     , minOutdatedPercent_( minOutdatedPercent )
     , parallelPart_( parallelPart )
@@ -394,7 +394,7 @@ bool resolveMeshDegenerations( Mesh & mesh, const ResolveMeshDegenSettings & set
         .criticalTriAspectRatio = settings.criticalAspectRatio,
         .tinyEdgeLength = settings.tinyEdgeLength,
         .stabilizer = settings.stabilizer,
-        .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
+        .collapsePosition = CollapsePosition::BetterEnd, // this decreases probability of normal inversion near mesh degenerations
         .region = settings.region,
         .maxAngleChange = settings.maxAngleChange
     };

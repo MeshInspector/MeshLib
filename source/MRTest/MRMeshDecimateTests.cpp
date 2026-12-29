@@ -80,7 +80,7 @@ TEST( MRMesh, MeshDecimateParallel )
 }
 
 // the queue is updated in parallel if it has at least 2^22 elements: here it has more of them at the first update;
-// without optimizeVertexPos all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
+// with CollapsePosition::BetterEnd all queue elements have not-zero operation CollapseEnd, and a vertex moved from its original position
 // reveals an operation lost in the update; too slow for Debug
 #ifdef NDEBUG
 TEST( MRMesh, MeshDecimateLargeQueue )
@@ -89,7 +89,7 @@ TEST( MRMesh, MeshDecimateLargeQueue )
     const int cNumDeleted = 600000;
     auto mesh = makeSphere( { .numMeshVertices = cNumVerts } );
     const auto points = mesh.points;
-    const auto res = decimateMesh( mesh, { .maxError = 1000000, .optimizeVertexPos = false, .maxDeletedVertices = cNumDeleted } );
+    const auto res = decimateMesh( mesh, { .maxError = 1000000, .collapsePosition = CollapsePosition::BetterEnd, .maxDeletedVertices = cNumDeleted } );
     EXPECT_EQ( res.vertsDeleted, cNumDeleted );
     EXPECT_EQ( res.facesDeleted, 2 * cNumDeleted );
     // 1.085e-5 on x64, the tolerance is for other floating-point arithmetic
@@ -417,7 +417,7 @@ TEST( MRMesh, MeshDecimateMultipleEdgeResolve )
         .maxEdgeLenAfterCollapse = 0.1f,
         .criticalTriAspectRatio = 1e4f,
         .tinyEdgeLength = 0.025f,
-        .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
+        .collapsePosition = CollapsePosition::BetterEnd, // this decreases probability of normal inversion near mesh degenerations
         .maxAngleChange = PI_F / 3
     };
     // only allow collapsing 46 edge
@@ -458,7 +458,7 @@ static void testResolveDegen( const char * offMesh, float maxError, int vertsDel
         .criticalTriAspectRatio = 1000,
         .tinyEdgeLength = 0.1f * maxError,
         .stabilizer = 1e-6f,
-        .optimizeVertexPos = false,
+        .collapsePosition = CollapsePosition::BetterEnd,
         .maxAngleChange = PI_F / 3
     };
 
@@ -780,7 +780,7 @@ TEST( MRMesh, DecimateTinyEdgeFixedVertex )
         settings.strategy = DecimateStrategy::ShortestEdgeFirst;
         settings.maxCollapsibleEdgeLen = 0.05f;
         settings.tinyEdgeLength = 0.02f;
-        settings.optimizeVertexPos = false;
+        settings.collapsePosition = CollapsePosition::BetterEnd;
         decimateMesh( mesh, settings );
         return mesh.topology.hasVert( 2_v );
     };
@@ -918,7 +918,7 @@ TEST( MRMesh, MeshDecimateNoFold )
     {
         .maxError = 0.05f, // allows moving b onto a, but not a onto b
         .maxTriangleAspectRatio = FLT_MAX,
-        .optimizeVertexPos = false,
+        .collapsePosition = CollapsePosition::BetterEnd,
         .edgesToCollapse = &edgesToCollapse
     };
     decimateMesh( mesh, settings );
@@ -973,7 +973,7 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
         .maxCollapsibleEdgeLen = 0,
         .maxTriangleAspectRatio = FLT_MAX,
         .preventNormalFlips = false,
-        .optimizeVertexPos = false
+        .collapsePosition = CollapsePosition::BetterEnd
     };
     auto mesh1 = mesh;
     auto mesh2 = mesh;
@@ -999,7 +999,7 @@ TEST( MRMesh, MeshDecimateZeroLengthEdges )
     EXPECT_EQ( mesh, mesh3 );
 }
 
-// canFlip can prohibit flips, and preFlip is called before every flip; and selectBetterEnd = false keeps the limits
+// canFlip can prohibit flips, and preFlip is called before every flip; and CollapsePosition::AnyEnd keeps the limits
 TEST( MRMesh, MeshDecimateFlipCallbacks )
 {
     auto mesh = makeUVSphere( 1, 32, 32 );
@@ -1010,8 +1010,7 @@ TEST( MRMesh, MeshDecimateFlipCallbacks )
     {
         .strategy = DecimateStrategy::ShortestEdgeFirst,
         .maxCollapsibleEdgeLen = maxLen,
-        .optimizeVertexPos = false,
-        .selectBetterEnd = false,
+        .collapsePosition = CollapsePosition::AnyEnd,
         .maxAngleChange = PI_F / 3,
         .preCollapse = [&] ( EdgeId e, const Vector3f& pos )
         {

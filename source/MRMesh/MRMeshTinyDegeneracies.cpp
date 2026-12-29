@@ -114,8 +114,7 @@ TinyDegeneraciesResult eliminateTinyDegeneracies( Mesh& mesh, const TinyDegenera
         .maxTriangleAspectRatio = FLT_MAX,
         .criticalTriAspectRatio = maxLen > 0 ? 1e4f : FLT_MAX, // to flip the longest edges of needles, and to collapse tiny edges near them
         .preventNormalFlips = false, // no point moves, or too short edges to spoil a good triangle
-        .optimizeVertexPos = false,
-        .selectBetterEnd = false,
+        .collapsePosition = CollapsePosition::AnyEnd,
         .notFlippable = notFlippable.empty() ? nullptr : &notFlippable,
         .collapseNearNotFlippable = true,
         .edgesToCollapse = &badEdges,

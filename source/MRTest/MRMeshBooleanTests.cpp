@@ -1689,6 +1689,7 @@ TEST( MRMesh, BooleanChainMilling )
         float step = 0;
         int numCuts = 0;
     };
+    bool flipped = false;
     for ( const auto& [numBallVerts, step, numCuts] : { Setup{ 200, 0.3f, 60 }, Setup{ 500, 0.8f, 46 }, Setup{ 80, 0.8f, 64 } } )
     {
         const auto ball = makeSphere( { .radius = 1, .numMeshVertices = numBallVerts } );
@@ -1740,6 +1741,7 @@ TEST( MRMesh, BooleanChainMilling )
                 }
 
                 const auto& maps = mapper.getMaps( obj );
+                flipped = flipped || maps.flippedFaces.any();
                 for ( auto ue : undirectedEdges( old.topology ) )
                 {
                     const auto e = ue < maps.old2newEdges.size() ? maps.old2newEdges[ue] : EdgeId{};
@@ -1775,6 +1777,7 @@ TEST( MRMesh, BooleanChainMilling )
             stock = std::move( res.mesh );
         }
     }
+    EXPECT_TRUE( flipped );
 }
 
 // fixTinyDegeneracies does not need collapseZeroLengthEdges

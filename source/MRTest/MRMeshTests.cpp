@@ -31,6 +31,16 @@ TEST(MRMesh, FindSharpEdges)
     EXPECT_EQ( mesh.findCreaseEdges( 2.0f ).count(), 0 );
 }
 
+TEST( MRMesh, AddOwnPoint )
+{
+    Mesh mesh;
+    mesh.topology.vertResize( 100000 );
+    mesh.points.resize( 100000, Vector3f( 1, 2, 3 ) );
+    mesh.points.vec.shrink_to_fit(); // so the new point moves all others
+    const auto v = mesh.addPoint( mesh.points[5_v] );
+    EXPECT_EQ( mesh.points[v], Vector3f( 1, 2, 3 ) );
+}
+
 TEST(MRMesh, Pack)
 {
     Triangulation t{

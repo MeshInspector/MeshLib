@@ -257,7 +257,8 @@ void Mesh::transform( const AffineXf3f& xf, const VertBitSet* region )
 VertId Mesh::addPoint( const Vector3f & pos )
 {
     VertId v = topology.addVertId();
-    points.autoResizeAt( v ) = pos;
+    const auto p = pos; // pos can be one of the points, which can move below
+    points.autoResizeAt( v ) = p;
     return v;
 }
 

@@ -99,6 +99,16 @@ struct WindingNumberInBall
 __device__ WindingNumberInBall processBall( const float3& q, float radius, float distToMesh, const Dipole* dipoles,
     const MeshTree3 tree, const float3* __restrict__ meshPoints, float beta )
 {
+    const float betaSq = beta * beta;
+    const float approxError = 0.1f * fmaxf( 1.0f, 4 / betaSq );
+    if ( radius <= 0 )
+    {
+        WindingNumberInBall res;
+        processPoint( q, res.center, dipoles, tree, meshPoints, beta );
+        res.approxError = approxError;
+        return res;
+    }
+
     const auto remainder = [radius] ( float r )
     {
         return 1 / ( ( r - radius ) * ( r - radius ) ) - 1 / ( r * r ) - 2 * radius / ( r * r * r );
@@ -106,7 +116,6 @@ __device__ WindingNumberInBall processBall( const float3& q, float radius, float
     const float x = radius / distToMesh;
     const float maxTriRemainder = 2 * PI_F * ( x / ( 1 - x ) - logf( 1 - x ) - 2 * x );
 
-    const float betaSq = beta * beta;
     float sum = 0;                // of solid angles
     float3 sumGrad{ 0, 0, 0 };    // of their gradients
     float sumRem = 0;             // of their remainders
@@ -164,7 +173,7 @@ __device__ WindingNumberInBall processBall( const float3& q, float radius, float
     WindingNumberInBall res;
     res.center = INV_4PI * sum;
     res.maxDiff = INV_4PI * ( length( sumGrad ) * radius + sumRem );
-    res.approxError = 0.1f * fmaxf( 1.0f, 4 / betaSq );
+    res.approxError = approxError;
     return res;
 }
 

@@ -19,6 +19,7 @@
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
 #include "MRMesh/MRParallelFor.h"
+#include <algorithm>
 #include <optional>
 
 namespace MR
@@ -35,7 +36,8 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
 namespace
 {
 
-/// appends the next part to the volume, which last z-layer is repeated in the part
+/// appends the next part to the volume, which last z-layer is repeated in the part;
+/// invalid voxels are not supported, and volume.invalids remains empty to save memory
 void appendIsoPart( IsoVolumePart& volume, const IsoVolumePart& part )
 {
     MR_TIMER;
@@ -45,13 +47,9 @@ void appendIsoPart( IsoVolumePart& volume, const IsoVolumePart& part )
     const auto voxelOffset = layerSize * zOffset;
     volume.dims = part.dims + Vector3i( 0, 0, zOffset );
     volume.voxelSize = part.voxelSize;
-    const auto appendBits = [&] ( BitSet::Blocks& to, const BitSet::Blocks& from )
-    {
-        to.resize( layerWords * zOffset );
-        to.insert( to.end(), from.begin(), from.end() );
-    };
-    appendBits( volume.invalids, part.invalids );
-    appendBits( volume.lowerIso, part.lowerIso );
+    assert( std::all_of( part.invalids.begin(), part.invalids.end(), [] ( auto word ) { return word == 0; } ) );
+    volume.lowerIso.resize( layerWords * zOffset );
+    volume.lowerIso.insert( volume.lowerIso.end(), part.lowerIso.begin(), part.lowerIso.end() );
 
     // the part knows more crossings of the repeated layer
     auto& crossings = volume.crossings;

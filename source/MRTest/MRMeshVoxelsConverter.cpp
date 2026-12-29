@@ -660,6 +660,24 @@ TEST( MRMesh, IsoVolumeToSparseGrid )
     const auto emptyGrid = isoVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( emptyGrid );
     EXPECT_TRUE( emptyGrid->empty() );
+
+    // all voxels are lower than iso-value, and only one block is completely inside the volume
+    volume.dims = Vector3i( 12, 10, 13 );
+    volume.lowerIso.assign( 2 * volume.dims.z, ~uint64_t( 0 ) );
+    const auto lowerGrid = isoVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( lowerGrid );
+    EXPECT_EQ( lowerGrid->tree().leafCount(), 7 );
+    const auto lowerAccessor = lowerGrid->getConstAccessor();
+    const VolumeIndexer lowerIndexer( volume.dims );
+    numWrong = 0;
+    for ( int z = -1; z <= 16; ++z )
+        for ( int y = -1; y <= 16; ++y )
+            for ( int x = -1; x <= 16; ++x )
+            {
+                const float expected = lowerIndexer.isInDims( Vector3i( x, y, z ) ) ? params.lower : params.upper;
+                numWrong += lowerAccessor.getValue( { x + minCoord.x, y + minCoord.y, z + minCoord.z } ) != expected;
+            }
+    EXPECT_EQ( numWrong, 0 );
 }
 
 #ifdef NDEBUG // there is an assert against these modes

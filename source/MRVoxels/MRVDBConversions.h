@@ -165,7 +165,7 @@ struct IsoVolumeToSparseGridParams
 };
 
 /// makes a grid from the volume reduced to the data necessary for extraction of one iso-surface, which must have no invalid voxels;
-/// every block of 8x8x8 voxels far from the iso-surface is stored as one tile, which is not active if its value is params.upper
+/// every block of 8x8x8 voxels far from the iso-surface and completely inside the volume is stored as one tile, which is not active if its value is params.upper
 /// \return empty pointer if the operation was canceled by params.cb
 MR_BIND_IGNORE MRVOXELS_API FloatGrid isoVolumeToSparseGrid( const IsoVolumePart& volume, const IsoVolumeToSparseGridParams& params );
 

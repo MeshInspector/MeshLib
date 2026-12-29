@@ -498,25 +498,30 @@ FloatGrid isoVolumeToSparseGrid( const IsoVolumePart& volume, const IsoVolumeToS
             return openvdb::Coord( minCoord.x + cLeafSize * leafX, minCoord.y + cLeafSize * leafY, minCoord.z + zBegin );
         };
 
-        // only the leaves with the values near the iso-surface are created
+        // makes a leaf with the voxels outside of the volume equal to params.upper
+        const auto makeLeaf = [&] ( int leafX, int leafY )
+        {
+            auto leaf = std::make_unique<Leaf>( getOrigin( leafX, leafY ), params.upper, true );
+            const int xBegin = cLeafSize * leafX, yBegin = cLeafSize * leafY;
+            for ( int z = zBegin; z < zEnd; ++z )
+                for ( int y = yBegin; y < std::min( yBegin + cLeafSize, dims.y ); ++y )
+                {
+                    int x = xBegin;
+                    for ( auto bits = getLowerIso( xBegin, y, z ); bits; bits >>= 1, ++x )
+                        if ( bits & 1 )
+                            leaf->setValueOnly( openvdb::Coord( x, y, z ), params.lower );
+                }
+            return leaf;
+        };
+
+        // only the leaves with the values near the iso-surface are created here
         std::vector<std::unique_ptr<Leaf>> leaves( size_t( leafDims.x ) * leafDims.y );
         const auto setValue = [&] ( const Vector3i& pos, float value )
         {
             const int leafX = pos.x / cLeafSize, leafY = pos.y / cLeafSize;
             auto& leaf = leaves[leafX + size_t( leafDims.x ) * leafY];
             if ( !leaf )
-            {
-                leaf = std::make_unique<Leaf>( getOrigin( leafX, leafY ), params.upper, true );
-                const int xBegin = cLeafSize * leafX, yBegin = cLeafSize * leafY;
-                for ( int z = zBegin; z < zEnd; ++z )
-                    for ( int y = yBegin; y < std::min( yBegin + cLeafSize, dims.y ); ++y )
-                    {
-                        int x = xBegin;
-                        for ( auto bits = getLowerIso( xBegin, y, z ); bits; bits >>= 1, ++x )
-                            if ( bits & 1 )
-                                leaf->setValueOnly( openvdb::Coord( x, y, z ), params.lower );
-                    }
-            }
+                leaf = makeLeaf( leafX, leafY );
             leaf->setValueOnly( openvdb::Coord( pos.x, pos.y, pos.z ), params.scale * value );
         };
 
@@ -544,7 +549,13 @@ FloatGrid isoVolumeToSparseGrid( const IsoVolumePart& volume, const IsoVolumeToS
                 if ( auto& leaf = leaves[leafX + size_t( leafDims.x ) * leafY] )
                     resLeaves.push_back( std::move( leaf ) );
                 else if ( getLowerIso( cLeafSize * leafX, cLeafSize * leafY, zBegin ) & 1 ) // all its voxels are on the same side
-                    lowerTiles.push_back( getOrigin( leafX, leafY ) );
+                {
+                    const bool insideVolume = cLeafSize * ( leafX + 1 ) <= dims.x && cLeafSize * ( leafY + 1 ) <= dims.y && zBegin + cLeafSize <= dims.z;
+                    if ( insideVolume )
+                        lowerTiles.push_back( getOrigin( leafX, leafY ) );
+                    else
+                        resLeaves.push_back( makeLeaf( leafX, leafY ) );
+                }
             }
     }, params.cb, 1 ) )
         return {};

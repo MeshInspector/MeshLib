@@ -663,11 +663,6 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
     if ( numChanged <= 0 )
         return numChanged;
 
-    // united vertices and their neighbors: all their triangles will be in the region, which is necessary to duplicate them correctly
-    VertBitSet fullFanVerts;
-    if ( params.duplicateNonManifold )
-        fullFanVerts = getIncidentVerts( mesh.topology, getIncidentFaces( mesh.topology, findCloseVertices( vertOldToNew ) ) );
-
     auto lastValidVert = mesh.topology.lastValidVert(); // need to take it before removing faces
     Triangulation t( mesh.topology.faceSize() );
     FaceBitSet region( mesh.topology.faceSize() );
@@ -678,26 +673,30 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
         for ( int i = 0; i < 3; ++i )
             newt[i] = vertOldToNew[oldt[i]];
         if ( oldt != newt )
+        {
             mesh.topology.deleteFace( f );
-        else if ( !fullFanVerts.test( newt[0] ) && !fullFanVerts.test( newt[1] ) && !fullFanVerts.test( newt[2] ) )
-            continue;
-        t[f] = newt;
-        region.set( f );
+            t[f] = newt;
+            region.set( f );
+        }
     }
     if ( params.duplicateNonManifold )
     {
-        std::vector<MeshBuilder::VertDuplication> localDups;
-        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert, {}, &fullFanVerts );
-        // unchanged triangles are in the region only to make the fans full; add again only those with a duplicated vertex
+        VertBitSet dupCandidates( mesh.topology.vertSize() );
         for ( auto f : region )
-        {
-            if ( !mesh.topology.hasFace( f ) )
-                continue;
-            if ( mesh.topology.getTriVerts( f ) == t[f] )
-                region.reset( f );
-            else
+            for ( auto v : t[f] )
+                dupCandidates.set( v );
+        const auto unchangedFaces = getIncidentFaces( mesh.topology, dupCandidates ); // the changed ones are already deleted
+        for ( auto f : unchangedFaces )
+            t[f] = mesh.topology.getTriVerts( f );
+        auto candidateFaces = region | unchangedFaces;
+        std::vector<MeshBuilder::VertDuplication> localDups;
+        duplicateNonManifoldVertices( t, &candidateFaces, &localDups, lastValidVert, {}, &dupCandidates );
+        for ( auto f : unchangedFaces )
+            if ( t[f] != mesh.topology.getTriVerts( f ) ) // a vertex was duplicated
+            {
                 mesh.topology.deleteFace( f );
-        }
+                region.set( f );
+            }
         if ( !localDups.empty() )
         {
             mesh.points.resizeNoInit( localDups.back().dupVert + 1 );

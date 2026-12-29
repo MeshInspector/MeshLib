@@ -11,7 +11,6 @@ else()
   foreach(component EXTRA_IO_FORMATS MCP MESHCONV MESHVIEWER MRCUDA MRVIEWER SYMBOLMESH VOXELS)
     set(MESHLIB_BUILD_${component} OFF)
   endforeach()
-  include(GNUInstallDirs) # meshlib-config.cmake.in needs CMAKE_INSTALL_*DIR
   add_subdirectory(../../.. MeshLib)
   include_directories(../../../source)
   link_libraries(MRMesh)

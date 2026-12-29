@@ -4,17 +4,17 @@
 #include "MRBitSet.h"
 #include "MRBox.h"
 #include "MRConvexHull.h"
-#include "MRFixSelfIntersections.h"
 #include "MRMatrix3.h"
 #include "MRMeshExtrude.h"
 #include "MRMeshFillHole.h"
-#include "MRMeshFixer.h"
 #include "MRParallelFor.h"
 #include "MRRegionBoundary.h"
 #include "MRRingIterator.h"
 #include "MRTimer.h"
 #include "MRUniteManyMeshes.h"
 #include <algorithm>
+#include <cassert>
+#include <cfloat>
 #include <cmath>
 #include <span>
 #include <tuple>
@@ -24,6 +24,38 @@ namespace MR
 
 namespace
 {
+
+// the faces of `body` looking backwards during `move`, but those parallel to it up to the relative `rounding` of their points
+FaceBitSet findBackFaces( const Mesh& body, const Vector3d& move, double rounding )
+{
+    FaceBitSet res( body.topology.faceSize() );
+    for ( auto f : body.topology.getValidFaces() )
+    {
+        const auto [a, b, c] = body.getTriPoints( f );
+        const auto normal = cross( Vector3d( b - a ), Vector3d( c - a ) );
+        const auto normalError = rounding * ( a.length() * ( b - c ).length() + b.length() * ( c - a ).length() + c.length() * ( a - b ).length() );
+        if ( dot( normal, move ) < -normalError * move.length() )
+            res.set( f );
+    }
+    return res;
+}
+
+// whether the border of the faces `back` of convex `body` has an edge that sweeps a strip facing inwards or, up to the relative `rounding`, no strip
+bool isBorderFolded( const Mesh& body, const FaceBitSet& back, const Vector3d& move, double rounding )
+{
+    const Vector3d center( body.findCenterFromPoints() );
+    for ( auto f : back )
+        for ( auto e : leftRing( body.topology, f ) )
+        {
+            if ( back.test( body.topology.right( e ) ) )
+                continue;
+            const Vector3d org( body.orgPnt( e ) );
+            const auto edge = org - Vector3d( body.destPnt( e ) );
+            if ( mixed( edge, move, org - center ) <= rounding * edge.length() * move.length() * ( org - center ).length() )
+                return true;
+        }
+    return false;
+}
 
 // convex `body` moved from `from` to `to`: cut along the single border of its faces looking backwards, which stay at `from`,
 // while the rest moves to `to`, and the gap stitched
@@ -36,13 +68,12 @@ Mesh sweepAlongSegment( const Mesh& body, const Vector3f& from, const Vector3f& 
         return res;
     }
     const Vector3d move( to - from );
-    FaceBitSet back( res.topology.faceSize() );
-    for ( auto f : res.topology.getValidFaces() )
-    {
-        const auto [a, b, c] = res.getTriPoints( f );
-        if ( dot( cross( Vector3d( b - a ), Vector3d( c - a ) ), move ) < 0 )
-            back.set( f );
-    }
+    // on a tilted body, the rounding of the points decides which triangles of a flat end look backwards in a move along it, and the border
+    // zigzagging between them folds the sweep; the other bodies need the exact border: moving it makes the sweeps of adjacent moves cross each other
+    constexpr double cRounding = 8 * FLT_EPSILON;
+    auto back = findBackFaces( res, move, 0 );
+    if ( isBorderFolded( res, back, move, cRounding ) )
+        back = findBackFaces( res, move, cRounding );
     makeDegenerateBandAroundRegion( res, back );
     const auto backVerts = getIncidentVerts( res.topology, back );
     for ( auto v : res.topology.getValidVerts() )
@@ -57,6 +88,7 @@ Mesh sweepTurnedAlongSegment( const Mesh& body, const Matrix3f& rot, const Vecto
     const auto move = Matrix3d( rot ).transposed() * Vector3d( to - from );
     if ( move == Vector3d{} )
     {
+        res.invalidateCaches();
         for ( auto v : res.topology.getValidVerts() )
             res.points[v] = from + rot * res.points[v];
         return res;
@@ -133,6 +165,7 @@ Mesh hullOfTwoPoses( const Vector<Vector3f, size_t>& corners, const Vector3f& a,
 // appends the extreme positions of the body on every straight run of `points`
 void addStraightRuns( std::span<const Vector3f> points, float tolerance, Vector<std::pair<Vector3f, Vector3f>, size_t>& runs )
 {
+    assert( !points.empty() );
     auto start = points.front();
     auto lo = start;
     auto hi = start;
@@ -176,23 +209,19 @@ Expected<Mesh> uniteSweeps( const Vector<Mesh, size_t>& sweeps, const SweepConve
     for ( const auto& sweep : sweeps )
         meshes.push_back( &sweep );
     // no random shifts: shifted copies of exactly coplanar faces, like flat bottoms at one height, cross each other after rounding
-    auto united = uniteManyMeshes( meshes, {
+    UniteManyMeshesParams uniteParams{
         .fixDegenerations = true,
         .maxAllowedError = params.tolerance,
         .progressCb = subprogress( params.cb, 0.5f, 0.75f ),
-    } );
+    };
+    auto united = uniteManyMeshes( meshes, uniteParams );
     if ( united || united.error() == stringOperationCanceled() )
         return united;
 
-    Mesh merged;
-    for ( const auto& sweep : sweeps )
-        merged.addMesh( sweep );
-    MR_RETURN_IF_UNEXPECTED( SelfIntersections::fix( merged, {
-        .method = SelfIntersections::Settings::Method::SelfBoolean,
-        .callback = subprogress( params.cb, 0.75f, 1.f ),
-    } ) );
-    MR_RETURN_IF_UNEXPECTED( fixMeshDegeneracies( merged, { .maxDeviation = params.tolerance, .mode = FixMeshDegeneraciesParams::Mode::Decimate } ) );
-    return merged;
+    // SelfIntersections::fix with SelfBoolean would fill the cores enclosed by the moves
+    uniteParams.forceCut = true;
+    uniteParams.progressCb = subprogress( params.cb, 0.75f, 1.f );
+    return uniteManyMeshes( meshes, uniteParams );
 }
 
 } // anonymous namespace
@@ -201,6 +230,7 @@ void sharpenFlatEnds( Mesh& body, float height )
 {
     MR_TIMER;
     const auto box = body.computeBoundingBox();
+    const auto rounding = 1e-6f * box.diagonal();
     // `flat` covers only the current faces, which is enough for both passes: the faces fillHoleTrivially adds in the first pass never lie in the plane of the second one
     FaceBitSet flat( body.topology.faceSize() );
     for ( const auto& [z, lift] : { std::pair{ box.min.z, -height }, std::pair{ box.max.z, height } } )
@@ -209,7 +239,7 @@ void sharpenFlatEnds( Mesh& body, float height )
         for ( auto f : body.topology.getValidFaces() )
         {
             const auto [a, b, c] = body.getTriPoints( f );
-            if ( a.z == z && b.z == z && c.z == z )
+            if ( std::max( { std::abs( a.z - z ), std::abs( b.z - z ), std::abs( c.z - z ) } ) <= rounding )
                 flat.set( f );
         }
         if ( flat.none() )
@@ -242,6 +272,7 @@ Expected<Mesh> sweepTurningConvexBody( const Mesh& body, const Vector3f& bodyAxi
     const SweepConvexBodyParams& params )
 {
     MR_TIMER;
+    assert( trajectory.size() == trajectoryNormals.size() );
 
     float radius = 0;
     for ( auto v : body.topology.getValidVerts() )
@@ -263,6 +294,7 @@ Expected<Mesh> sweepTurningConvexBody( const Mesh& body, const Vector3f& bodyAxi
     {
         const auto& points = trajectory[c];
         const auto& normals = trajectoryNormals[c];
+        assert( !points.empty() && points.size() == normals.size() );
         const auto addRuns = [&] ( size_t begin, size_t end )
         {
             Vector<std::pair<Vector3f, Vector3f>, size_t> runs;

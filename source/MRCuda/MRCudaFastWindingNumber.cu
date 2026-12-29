@@ -99,6 +99,16 @@ struct WindingNumberInBall
 __device__ WindingNumberInBall processBall( const float3& q, float radius, float distToMesh, const Dipole* dipoles,
     const MeshTree3 tree, const float3* __restrict__ meshPoints, float beta )
 {
+    const float betaSq = beta * beta;
+    const float approxError = 0.1f * fmaxf( 1.0f, 4 / betaSq );
+    if ( radius <= 0 )
+    {
+        WindingNumberInBall res;
+        processPoint( q, res.center, dipoles, tree, meshPoints, beta );
+        res.approxError = approxError;
+        return res;
+    }
+
     const auto remainder = [radius] ( float r )
     {
         return 1 / ( ( r - radius ) * ( r - radius ) ) - 1 / ( r * r ) - 2 * radius / ( r * r * r );
@@ -106,7 +116,6 @@ __device__ WindingNumberInBall processBall( const float3& q, float radius, float
     const float x = radius / distToMesh;
     const float maxTriRemainder = 2 * PI_F * ( x / ( 1 - x ) - logf( 1 - x ) - 2 * x );
 
-    const float betaSq = beta * beta;
     float sum = 0;                // of solid angles
     float3 sumGrad{ 0, 0, 0 };    // of their gradients
     float sumRem = 0;             // of their remainders
@@ -164,7 +173,7 @@ __device__ WindingNumberInBall processBall( const float3& q, float radius, float
     WindingNumberInBall res;
     res.center = INV_4PI * sum;
     res.maxDiff = INV_4PI * ( length( sumGrad ) * radius + sumRem );
-    res.approxError = 0.1f * fmaxf( 1.0f, 4 / betaSq );
+    res.approxError = approxError;
     return res;
 }
 
@@ -315,7 +324,7 @@ static constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
 __global__ void findVoxelBlockStatesKernel( GridPart part,
     const Dipole* __restrict__ dipoles, const MeshTree3 tree, const float3* __restrict__ meshPoints,
-    VoxelBlockState* states, DistanceToMeshOptions options, float minDist, float maxDist ) // pass options by value to avoid reference on CPU memory
+    bool closedMesh, VoxelBlockState* states, DistanceToMeshOptions options, float minDist, float maxDist ) // pass options by value to avoid reference on CPU memory
 {
     const size_t block = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( block >= part.numBlocks() )
@@ -334,10 +343,10 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
         const float tooClose = fmaxf( minDist - radius, 0.0f );
         tooCloseSq = tooClose * tooClose;
     }
-    if ( !options.nullOutsideMinMax )
+    // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere)
+    if ( !options.nullOutsideMinMax && !closedMesh )
     {
-        // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere);
-        // but too small lower bound of the distance does not allow processBall to find the sign
+        // too small lower bound of the distance does not allow processBall to find the sign near an open mesh
         constexpr float cMinSearchRadii = 4;
         tooFarSq = fmaxf( farSq, cMinSearchRadii * cMinSearchRadii * radius * radius );
     }
@@ -355,12 +364,13 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
     }
 
     const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
-    // returns the sign of all points in the ball or VoxelBlockState::Compute if they can be different
+    // returns the sign of all points in the ball or VoxelBlockState::Compute if they can be different;
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
     const auto findSign = [&] ( float ballRadius )
     {
-        if ( dist <= 2 * ballRadius ) // closer to the mesh the winding number usually changes too much
+        if ( dist <= ( closedMesh ? 1 : 2 ) * ballRadius ) // closer to an open mesh the winding number usually changes too much
             return VoxelBlockState::Compute;
-        const auto w = processBall( center, ballRadius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
+        const auto w = processBall( center, closedMesh ? 0.0f : ballRadius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
         if ( !w.isSameSide( options.windingNumberThreshold ) )
             return VoxelBlockState::Compute;
         return w.center > options.windingNumberThreshold ? VoxelBlockState::Inside : VoxelBlockState::Outside;
@@ -373,8 +383,9 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
         if ( options.nullOutsideMinMax && wrongSide )
             state = VoxelBlockState::Skip;
         else if ( !options.nullOutsideMinMax && ( distSq >= farSq
-            // the voxels adjacent to the block must be on the same side of the iso-surface as well
-            || ( part.onlyIsoSurface && wrongSide && findSign( radius + part.maxVoxelSide ) == state ) ) )
+            // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
+            // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
+            || ( part.onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + part.maxVoxelSide ) == state ) ) ) )
             state = inside ? VoxelBlockState::FarInside : VoxelBlockState::FarOutside;
     }
     states[block] = state;
@@ -474,7 +485,7 @@ void fastWindingNumberFromGrid( int3 dims, Matrix4 gridToMeshXf,
 void findVoxelBlockStates( const GridPart& part, FastWindingNumberData data, VoxelBlockState* states, const DistanceToMeshOptions& options )
 {
     const int numGroups = int( ( part.numBlocks() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    findVoxelBlockStatesKernel<<< numGroups, maxThreadsPerBlock >>>( part, data.dipoles, data.tree, data.meshPoints, states,
+    findVoxelBlockStatesKernel<<< numGroups, maxThreadsPerBlock >>>( part, data.dipoles, data.tree, data.meshPoints, data.closedMesh, states,
         options, std::sqrt( options.minDistSq() ), std::sqrt( options.maxDistSq() ) );
 }
 

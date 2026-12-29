@@ -4,13 +4,13 @@ vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO MeshInspector/MeshLib
-    REF bb701f7b3bf758a058b6ae6994503ef2efe1f2f1
-    SHA512 ff40df06d8b06f447ede1f3f58efc0aa7378ede789a5425777c7ba020983a9f3d3888d44043b026e09e0d0de9311a99b631900ce376d30680431566f42348909
+    REF 13ae9cc6875696c2585f1d77b0b8d9eb404355e8
+    SHA512 300b8f8f8877b0760b1aa9fda86fd6451d79805fd00d076402826b2872193cde58c72d927621afb591a9be457962eb8433b1900f03546c6ea26de0b56846bc3f
     HEAD_REF master
 )
 
 # MeshLib takes the version of its CMake package from the environment
-set(ENV{MR_VERSION} 3.2.0)
+set(ENV{MR_VERSION} 3.2.1)
 
 # Only MRMesh is built. Its precompiled header stays on, as in every Windows build of MeshLib;
 # it includes gtest/gtest.h, hence the gtest dependency.
@@ -25,8 +25,6 @@ vcpkg_cmake_configure(
         -DMESHLIB_WARNINGS_AS_ERRORS=OFF
         # lib/ instead of lib/MeshLib/
         -DMESHLIB_LIB_SUBDIR=
-        # MeshLib's package config needs it, but with the vcpkg layout only FindOpenVDB.cmake of the voxels defines it
-        -DCMAKE_INSTALL_INCLUDEDIR=include
         -DBUILD_TESTING=OFF
         -DMESHLIB_BUILD_EXTRA_IO_FORMATS=OFF
         -DMESHLIB_BUILD_MCP=OFF

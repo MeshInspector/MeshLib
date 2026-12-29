@@ -8,6 +8,7 @@
 #include "MRMesh/MRParallelFor.h"
 #include "MRMesh/MRPlane3.h"
 #include "MRMesh/MRMesh.h"
+#include "MRMesh/MRMatrix3Decompose.h"
 #include "MRMesh/MRMeshDecimate.h"
 #include "MRMesh/MRExtractIsolines.h"
 #include "MRMesh/MRPolylineDecimate.h"
@@ -132,12 +133,21 @@ static Expected<void> saveXml( tinyxml2::XMLDocument& doc, const std::filesystem
     return {};
 }
 
-// formats the content of <mesh> element: the mesh in world space, shifted by -origin;
-// the mesh is decimated before if maxError > 0
-static std::string formatMesh( MeshXf meshXf, float maxError, const Vector3f& origin )
+// formats the content of <mesh> element: the mesh in world space, shifted by -origin, which is the min corner of its box;
+// the mesh is decimated before if maxError > 0, and the scale of its transform is removed if unscale
+static std::string formatMesh( MeshXf meshXf, float maxError, Vector3f origin, bool unscale )
 {
     if ( !meshXf.mesh )
         return "<vertices/><triangles/>";
+    if ( unscale )
+    {
+        // the rows are orthogonalized from the last one: A = U * rotation with upper-triangular U, so the slices are horizontal sections of the saved mesh
+        const auto& A = meshXf.xf.A;
+        Matrix3f rot, scale;
+        decomposeMatrix3( Matrix3f::fromColumns( A.z, A.y, A.x ), rot, scale );
+        meshXf.xf = AffineXf3f::linear( { rot.col( 2 ), rot.col( 1 ), rot.col( 0 ) } );
+        origin = meshXf.mesh->computeBoundingBox( &meshXf.xf ).min;
+    }
     Mesh decimated;
     if ( maxError > 0 )
     {
@@ -350,7 +360,7 @@ Expected<void> exportNesting3mf( const std::filesystem::path& path, const Nestin
             auto slices = prepareSlices( params.meshes[i], worldBoxes[i], params.zStep, params.decimateMaxError );
             auto res = save2dModelFile( dir2d / ( uuids[i] + ".model" ), slices );
             if ( res && params.fullMeshes )
-                meshTexts[i] = formatMesh( params.meshes[i], params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min );
+                meshTexts[i] = formatMesh( params.meshes[i], params.decimateFullMeshes ? params.decimateMaxError : 0, worldBoxes[i].min, params.unscaleFullMeshes );
             if ( !res )
             {
                 bool expected = false;

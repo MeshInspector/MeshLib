@@ -11,6 +11,7 @@
 #include "MRVoxels/MRVoxelsVolume.h"
 #include "MRVoxels/MRVoxelsLoad.h"
 #include "MRVoxels/MRVoxelsSave.h"
+#include "MRMesh/MRCube.h"
 #include "MRMesh/MRMakeSphereMesh.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRMeshDistance.h"
@@ -927,6 +928,14 @@ TEST( MRMesh, OffsetAllDistancesFromOpenVDB )
     auto secondCylinder = cylinder;
     secondCylinder.transform( AffineXf3f::translation( Vector3f::diagonal( 10 ) ) );
     farCylinders.addMesh( secondCylinder );
+    // most of the area is in the cube, but not most of the offset surface near narrow triangles
+    auto cubeAndPins = makeCube();
+    for ( int i = 0; i < 3; ++i )
+    {
+        auto pin = makeCylinder( 0.01f, 1, 256 );
+        pin.transform( AffineXf3f( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.7f ), Vector3f( 1.5f, 0.5f * i, 0 ) ) );
+        cubeAndPins.addMesh( pin );
+    }
 
     const auto sphere = makeUVSphere( 1, 32, 32 );
     FaceBitSet region( sphere.topology.faceSize() );
@@ -940,7 +949,7 @@ TEST( MRMesh, OffsetAllDistancesFromOpenVDB )
     const float offset = 0.2f, offsetInVoxels = offset / params.voxelSize;
     const auto voxelSize = Vector3f::diagonal( params.voxelSize );
 
-    for ( const MeshPart& mp : { MeshPart( cylinder ), MeshPart( farCylinders ), MeshPart( sphere, &region ) } )
+    for ( const MeshPart& mp : { MeshPart( cylinder ), MeshPart( farCylinders ), MeshPart( cubeAndPins ), MeshPart( sphere, &region ) } )
     {
         const auto grid = meshToLevelSet( mp, AffineXf3f(), voxelSize, offsetInVoxels + 2 );
         const auto expectedSmooth = gridToMesh( grid, { .voxelSize = voxelSize, .isoValue = offsetInVoxels } );
@@ -958,6 +967,12 @@ TEST( MRMesh, OffsetAllDistancesFromOpenVDB )
         ASSERT_TRUE( res.has_value() );
         EXPECT_GT( res->points.size(), 0 );
         EXPECT_TRUE( res->points == expected->points );
+    }
+
+    for ( const auto& empty : { offsetMesh( Mesh{}, offset, params ), mcOffsetMesh( Mesh{}, offset, params ) } )
+    {
+        ASSERT_TRUE( empty.has_value() );
+        EXPECT_EQ( empty->topology.numValidFaces(), 0 );
     }
 }
 

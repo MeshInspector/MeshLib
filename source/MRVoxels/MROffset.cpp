@@ -46,13 +46,18 @@ namespace
 float findAvgCloseNarrowTriangles( const Mesh& mesh, float offset )
 {
     MR_TIMER;
-    // take the points uniformly distributed over mesh area
+    // take the points approximately uniformly distributed over the area of the offset surface
     constexpr int cNumSamples = 256;
     Vector<double, FaceId> areas( mesh.topology.faceSize(), 0.0 );
     ParallelFor( areas, [&] ( FaceId f )
     {
-        if ( mesh.topology.hasFace( f ) )
-            areas[f] = mesh.dblArea( f );
+        if ( !mesh.topology.hasFace( f ) )
+            return;
+        double area = mesh.dblArea( f );
+        // the offset surface around a convex edge is a part of a cylinder, half of it is for each of two triangles
+        for ( auto e : leftRing( mesh.topology, f ) )
+            area += double( offset ) * mesh.edgeLength( e ) * std::max( mesh.dihedralAngle( e ), 0.0f );
+        areas[f] = area;
     } );
     const double step = std::accumulate( begin( areas ), end( areas ), 0.0 ) / cNumSamples;
     if ( !( step > 0 ) )
@@ -81,13 +86,15 @@ float findAvgCloseNarrowTriangles( const Mesh& mesh, float offset )
     ParallelFor( samples, [&] ( size_t i )
     {
         int numVisited = 0;
-        findBoxedTrisInBall( mesh, Ball3f( samples[i], findProjection( samples[i], mesh ).distSq ), [&] ( FaceId f, Ball3f& )
+        // the ball is slightly increased to have all boxes touching it, e.g. of the triangles in one plane parallel to coordinate axes
+        const Ball3f ball( samples[i], 1.00002f * findProjection( samples[i], mesh ).distSq );
+        findBoxedTrisInBall( mesh, ball, [&] ( FaceId f, Ball3f& )
         {
             const auto t = mesh.getTriPoints( f );
             const auto maxEdgeSq = std::max( { ( t[1] - t[0] ).lengthSq(), ( t[2] - t[1] ).lengthSq(), ( t[0] - t[2] ).lengthSq() } );
             if ( maxEdgeSq > 8 * mesh.dblArea( f ) ) // the height is less than 1/8 of the longest edge
                 ++counts[i];
-            return ++numVisited < 1000 ? Processing::Continue : Processing::Stop; // to limit the time
+            return ++numVisited < 10000 ? Processing::Continue : Processing::Stop; // to limit the time
         } );
     } );
     return std::accumulate( counts.begin(), counts.end(), 0 ) / float( cNumSamples );
@@ -262,6 +269,9 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
         assert( false );
         return unexpected( "invalid voxelSize value" );
     }
+
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+        return Mesh{}; // no triangles
 
     const bool isOpenVDB = params.signDetectionMode == SignDetectionMode::OpenVDB;
     if ( isOpenVDB && !useOpenVDBOnlyForSigns( mp, offset, params.voxelSize ) )

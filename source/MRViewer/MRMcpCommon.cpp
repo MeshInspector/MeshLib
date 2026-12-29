@@ -11,6 +11,8 @@
 #include "MRViewer/MRViewer.h"
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 
 namespace MR::Mcp
 {
@@ -62,36 +64,64 @@ Expected<void> runOnMainThread( const std::function<void()>& func )
     return {};
 }
 
-Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after )
+static nlohmann::json emptyResult()
 {
+    return nlohmann::json::object();
+}
+
+Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohmann::json>()> getResult )
+{
+    if ( !getResult )
+        getResult = emptyResult;
+    const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
-    auto run = [&] ( const std::function<void()>& func )
+    Expected<nlohmann::json> res;
+    Expected<bool> started = true;
+    for ( int i = 0; started && *started && i <= iterations; ++i )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
-        return CommandLoop::tryRunCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
-    };
-    Expected<bool> started = true;
-    for ( int i = 0; started && *started && i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
-        started = run( [] {} );
-    Expected<void> afterRes;
-    if ( after && started && *started )
-        started = run( [&] { afterRes = after(); } );
-    MR_RETURN_IF_UNEXPECTED( started )
-    if ( !*started )
-        return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
+        started = CommandLoop::tryRunCommandFromGUIThread( [&, last = i == iterations] { if ( last ) res = getResult(); },
+            std::max( left, std::chrono::milliseconds( 0 ) ) );
+    }
+    if ( !started )
+        res = unexpected( std::move( started.error() ) );
+    else if ( !*started )
+        res = nlohmann::json::object( { { "busy", fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
             "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
             "before the next call.",
-            cMainThreadTimeout.count() );
-    MR_RETURN_IF_UNEXPECTED( afterRes )
+            cMainThreadTimeout.count() ) } } );
+    onDone( std::move( res ) );
     return {};
 }
 
-Expected<nlohmann::json> inputResult( Expected<std::string> busy )
+Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone )
 {
-    MR_RETURN_IF_UNEXPECTED( busy )
-    if ( busy->empty() )
-        return nlohmann::json::object();
-    return nlohmann::json::object( { { "busy", std::move( *busy ) } } );
+    return callAfterInput( [res = std::move( res ), onDone = std::move( onDone )] ( Expected<nlohmann::json> ready )
+    {
+        if ( ready )
+            onDone( res );
+        else
+            onDone( std::move( ready ) );
+    } );
+}
+
+Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, OnToolDone onDone,
+    std::function<Expected<nlohmann::json>()> getResult )
+{
+    if ( !getResult )
+        getResult = emptyResult;
+    auto done = std::make_shared<std::atomic<bool>>( false ); // outlives this call if the main thread is busy
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { *done = true; } ); } ) )
+    const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
+    while ( !*done )
+    {
+        if ( std::chrono::steady_clock::now() > deadline )
+            return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", cMainThreadTimeout.count() ) ) );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [] {} ) ) // an error if the application quits
+    }
+    onDone( getResult() );
+    return {};
 }
 
 } // namespace MR::Mcp

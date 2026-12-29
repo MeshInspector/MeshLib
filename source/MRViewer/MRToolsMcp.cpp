@@ -15,6 +15,7 @@
 #include "MRViewer/MRViewer.h"
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace MR::Mcp
 {
 
 // Defined in MRUiMcp.cpp — drains TestEngine status messages and surfaces them as a tool error; call on the GUI thread.
-Expected<void> surfaceTestEngineStatusMessages();
+Expected<nlohmann::json> surfaceTestEngineStatusMessages();
 
 // Public type label for a ribbon item. State plugins split by `blocking()` (default: true);
 // plain RibbonMenuItem subclasses are one-shot buttons.
@@ -129,7 +130,7 @@ static Expected<nlohmann::json> mcpToolsGetInfo( const nlohmann::json& args )
     } );
 }
 
-static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
+static Expected<void> mcpToolsAction( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto id = args.at( "id" ).get<std::string>();
     std::shared_ptr<RibbonMenuItem> item;
@@ -147,7 +148,7 @@ static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
             if ( !reason.empty() )
                 return unexpected( fmt::format( "tools_action {}: {}", id, reason ) );
         }
-        // not here: a long action must not keep this call waiting, see waitFramesAfterInput
+        // not here: a long action must not keep this call waiting, see `callAfterInput`
         getViewerInstance().emplaceEvent( "mcp tools_action", [item]
         {
             // Mark the frame as TE-driven so any TE-gated hook the action triggers
@@ -160,14 +161,14 @@ static Expected<nlohmann::json> mcpToolsAction( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    nlohmann::json res = nlohmann::json::object();
-    MR_TRY_ASSIGN( busy, waitFramesAfterInput( [&] { res["active"] = item->isActive(); return surfaceTestEngineStatusMessages(); } ) );
-    if ( !busy.empty() )
-        res["busy"] = std::move( busy );
-    return res;
+    return callAfterInput( std::move( onDone ), [item]() -> Expected<nlohmann::json>
+    {
+        MR_RETURN_IF_UNEXPECTED( surfaceTestEngineStatusMessages() )
+        return nlohmann::json::object( { { "active", item->isActive() } } );
+    } );
 }
 
-static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
+static Expected<void> mcpToolsReset( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto id = args.at( "id" ).get<std::string>();
     auto done = runOnMainThread( [&]() -> Expected<void>
@@ -180,8 +181,7 @@ static Expected<nlohmann::json> mcpToolsReset( const nlohmann::json& args )
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
-    return nlohmann::json::object();
+    return finishAfterFrames( nlohmann::json::object(), std::move( onDone ) );
 }
 
 MR_ON_INIT{

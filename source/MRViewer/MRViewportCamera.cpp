@@ -915,7 +915,7 @@ Vector3f turnVector( const Quaternionf& a, const Quaternionf& b )
 
 }
 
-void Viewport::animateCamera( const Parameters& target, float seconds, const Box3f& sceneBox )
+void Viewport::animateCamera( const Parameters& target, float seconds, const Box3f& sceneBox, std::function<void()> onEnd )
 {
     // a call during another animation continues from the moment of its last step, which set the current camera,
     // and keeps its rotation speed toward the new target
@@ -931,6 +931,8 @@ void Viewport::animateCamera( const Parameters& target, float seconds, const Box
             startSpeed = std::clamp( easeCubicSpeed( oldT, old.startSpeed ) * ( seconds / old.seconds )
                 * dot( turnVector( old.start.cameraTrackballAngle, old.target.cameraTrackballAngle ), turn ) / turnSq, 0.f, 3.f );
     }
+    // called at the end, since it may start another animation
+    auto oldOnEnd = cameraAnimation_ ? std::move( cameraAnimation_->onEnd ) : std::function<void()>{};
     cameraAnimation_.reset();
     if ( sceneBox.valid() )
         sceneBox_ = sceneBox;
@@ -940,12 +942,26 @@ void Viewport::animateCamera( const Parameters& target, float seconds, const Box
     if ( seconds <= 0 || !getViewerInstance().isGLInitialized() ) // without GL frames are not drawn, so the animation would never finish
     {
         setParameters( target );
+        if ( oldOnEnd )
+            oldOnEnd();
+        if ( onEnd )
+            onEnd();
         return;
     }
     auto params = target;
     copyAnimatedCamera( params_, params );
     setParameters( params ); // parameters other than the animated camera are set at once
-    cameraAnimation_ = CameraAnimation{ .start = params_, .target = target, .current = params_, .startTime = startTime, .stepTime = startTime, .seconds = seconds, .startSpeed = startSpeed };
+    cameraAnimation_ = CameraAnimation{ .start = params_, .target = target, .current = params_, .startTime = startTime, .stepTime = startTime, .seconds = seconds, .startSpeed = startSpeed, .onEnd = std::move( onEnd ) };
+    if ( oldOnEnd )
+        oldOnEnd();
+}
+
+void Viewport::endCameraAnimation_()
+{
+    const auto onEnd = std::move( cameraAnimation_->onEnd );
+    cameraAnimation_.reset();
+    if ( onEnd )
+        onEnd();
 }
 
 void Viewport::updateCameraAnimation_()
@@ -955,7 +971,7 @@ void Viewport::updateCameraAnimation_()
     auto& anim = *cameraAnimation_;
     if ( !sameAnimatedCamera( params_, anim.current ) )
     {
-        cameraAnimation_.reset(); // somebody else has changed the camera
+        endCameraAnimation_(); // somebody else has changed the camera
         return;
     }
 
@@ -965,7 +981,7 @@ void Viewport::updateCameraAnimation_()
     if ( t >= 1 )
     {
         copyAnimatedCamera( anim.target, params_ );
-        cameraAnimation_.reset();
+        endCameraAnimation_();
         return;
     }
     const float s = easeCubic( t, anim.startSpeed );

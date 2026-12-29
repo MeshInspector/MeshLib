@@ -55,13 +55,20 @@ template <typename F>
     return out;
 }
 
-// `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;
-// returns the error of `after` or of a closed command loop, or a message for the agent if the main thread is still busy, likely with the action the input started
-// (then `after` did not run); a tool whose input cannot start a long action may ignore this message, the next call reports it
-[[nodiscard]] Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after = {} );
+// The functions below end a tool that has to wait. They block until `onDone` is called
 
-// The result of a tool that sends an input: `{}`, or `{busy: <message>}` from `waitFramesAfterInput`
-Expected<nlohmann::json> inputResult( Expected<std::string> busy );
+// Once the UI has processed the input, passes to `onDone` what `getResult` returns on the main thread (`{}` without `getResult`),
+// or `{busy: <message for the agent>}` if the main thread is busy longer than `cMainThreadTimeout`, likely with the action the input started.
+// Always calls `onDone`, also with an error, and returns no error
+Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohmann::json>()> getResult = {} );
+
+// Passes `res` to `onDone` once the UI has processed the changes; for a tool that cannot start a long action: if the main thread is busy, the next call reports it
+Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone );
+
+// Calls `start` on the main thread, which returns an error or makes sure that `done` is called there once, now or later;
+// passes to `onDone` what `getResult` returns after that (`{}` without `getResult`)
+Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, OnToolDone onDone,
+    std::function<Expected<nlohmann::json>()> getResult = {} );
 
 } // namespace Mcp
 

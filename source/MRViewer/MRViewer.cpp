@@ -2615,7 +2615,7 @@ bool Viewer::erase_viewport( const size_t index )
         // Cannot remove last viewport
         return false;
     }
-    viewport_list[index].shut(); // does nothing
+    viewport_list[index].shut();
     presentViewportsMask_ &= ~ViewportMask( viewport_list[index].id );
     viewport_list.erase( viewport_list.begin() + index );
     if ( selected_viewport_index >= index && selected_viewport_index > 0 )

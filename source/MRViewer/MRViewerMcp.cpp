@@ -316,7 +316,8 @@ static Expected<Image> takeScreenshot( const char* toolId, const nlohmann::json&
         // the next frame. Block the MCP handler thread on a future until that happens.
         auto promise = std::make_shared<std::promise<Image>>(); // outlives this call if the main thread is busy
         auto future = promise->get_future();
-        getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } );
+        // queued from the main thread, so it runs in the same pass; a closed command loop drops it silently otherwise
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { getViewerInstance().captureUIScreenShot( [promise]( const Image& i ) { promise->set_value( i ); } ); } ) )
         if ( future.wait_for( cMainThreadTimeout ) != std::future_status::ready )
             return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
         return future.get();

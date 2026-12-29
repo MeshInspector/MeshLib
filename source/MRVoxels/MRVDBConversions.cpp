@@ -10,6 +10,7 @@
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRRegionBoundary.h"
 #include "MRMesh/MRParallelFor.h"
+#include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRTriMesh.h"
 #include "MRVDBProgressInterrupter.h"
 #include "MRVoxelsVolumeAccess.h"
@@ -364,6 +365,92 @@ VdbVolume functionVolumeToVdbVolume( const FunctionVolume& functoinVolume, Progr
     return res;
 }
 
+FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const FunctionVolumeToSparseGridParams& params )
+{
+    MR_TIMER;
+    const auto minCoord = params.minCoord;
+    const auto background = params.background;
+    using Leaf = openvdb::FloatTree::LeafNodeType;
+    constexpr int cLeafSize = Leaf::DIM;
+    assert( minCoord.x % cLeafSize == 0 && minCoord.y % cLeafSize == 0 && minCoord.z % cLeafSize == 0 );
+    auto grid = std::make_shared<openvdb::FloatGrid>( background );
+    if ( volume.dims.x <= 0 || volume.dims.y <= 0 || volume.dims.z <= 0 )
+        return MakeFloatGrid( std::move( grid ) );
+    // the volume is processed by large blocks, because most of them have the same value in all voxels if the surface is sparse
+    constexpr int cLargeSize = 4 * cLeafSize;
+    const VolumeIndexer largeIndexer( ( volume.dims + Vector3i::diagonal( cLargeSize - 1 ) ) / cLargeSize );
+    const auto isInside = [&volume] ( const Vector3i& begin, int size )
+    {
+        return begin.x + size <= volume.dims.x && begin.y + size <= volume.dims.y && begin.z + size <= volume.dims.z;
+    };
+    struct Blocks
+    {
+        std::vector<std::unique_ptr<Leaf>> leaves;
+        std::vector<std::pair<openvdb::Coord, float>> tiles; // the blocks with the same value in all voxels
+    };
+    tbb::enumerable_thread_specific<Blocks> blocksPerThread;
+    const auto processLeaf = [&] ( const Vector3i& begin, Blocks& blocks )
+    {
+        const bool allIn = isInside( begin, cLeafSize );
+        const openvdb::Coord org( begin.x + minCoord.x, begin.y + minCoord.y, begin.z + minCoord.z );
+        const auto addTile = [&] ( float value )
+        {
+            if ( value != background )
+                blocks.tiles.emplace_back( org, value );
+        };
+        if ( allIn && params.sameInBlock && params.sameInBlock( begin, cLeafSize ) )
+            return addTile( params.scale * volume.data( begin ) );
+
+        std::array<float, Leaf::SIZE> values;
+        bool same = true;
+        for ( openvdb::Index n = 0; n < Leaf::SIZE; ++n )
+        {
+            const auto local = Leaf::offsetToLocalCoord( n );
+            const Vector3i pos = begin + Vector3i( local.x(), local.y(), local.z() );
+            const bool in = allIn || ( pos.x < volume.dims.x && pos.y < volume.dims.y && pos.z < volume.dims.z );
+            values[n] = in ? params.scale * volume.data( pos ) : background;
+            same = same && values[n] == values[0];
+        }
+        if ( same )
+            return addTile( values[0] );
+        auto leaf = std::make_unique<Leaf>( org, background, true );
+        std::copy( values.begin(), values.end(), leaf->buffer().data() );
+        blocks.leaves.push_back( std::move( leaf ) );
+    };
+
+    VoxelBitSet notBackground( largeIndexer.size(), true );
+    if ( params.sameInBlock )
+        BitSetParallelForAll( notBackground, [&] ( VoxelId i )
+        {
+            const auto begin = cLargeSize * largeIndexer.toPos( i );
+            if ( isInside( begin, cLargeSize ) && params.sameInBlock( begin, cLargeSize ) && params.scale * volume.data( begin ) == background )
+                notBackground.reset( i );
+        } );
+    std::vector<Vector3i> largeBlocks;
+    largeBlocks.reserve( notBackground.count() );
+    for ( auto i : notBackground )
+        largeBlocks.push_back( cLargeSize * largeIndexer.toPos( i ) );
+
+    // the time of large blocks is very different, so the work is divided among the threads by leaves
+    if ( !ParallelFor( size_t( 0 ), 64 * largeBlocks.size(), blocksPerThread, [&] ( size_t i, Blocks& blocks )
+    {
+        const auto begin = largeBlocks[i / 64] + cLeafSize * Vector3i( int( i % 4 ), int( i / 4 % 4 ), int( i / 16 % 4 ) );
+        if ( begin.x < volume.dims.x && begin.y < volume.dims.y && begin.z < volume.dims.z )
+            processLeaf( begin, blocks );
+    }, params.cb ) )
+        return {};
+
+    for ( auto& blocks : blocksPerThread )
+    {
+        for ( auto& leaf : blocks.leaves )
+            grid->tree().addLeaf( leaf.release() ); // only the grid owns the leaf now
+        // the tiles must be active, because OpenVDB finds the iso-surface between two tiles only if at least one of them is active
+        for ( const auto& [org, value] : blocks.tiles )
+            grid->tree().addTile( 1, org, value, true );
+    }
+    return MakeFloatGrid( std::move( grid ) );
+}
+
 // make VoxelsVolume (e.g. SimpleVolume or SimpleVolumeU16) from VdbVolume
 // if VoxelsVolume values type is integral, performs mapping from the sourceScale to
 // nonnegative range of target type
@@ -488,8 +575,8 @@ Expected<void> makeSignedByWindingNumber( FloatGrid& grid, const Vector3f& voxel
     // make dense topology tree to copy its nodes topology to original grid
     std::unique_ptr<openvdb::TopologyTree> topologyTree = std::make_unique<openvdb::TopologyTree>();
     // make it dense
-    topologyTree->denseFill( activeBox, {} );
-    grid->tree().topologyUnion( *topologyTree ); // after this all voxels should be active and trivial parallelism is ok
+    topologyTree->denseFill( activeBox, true ); // the value of a mask tree is the active state, so false would leave voxels of border leaves inactive
+    grid->tree().topologyUnion( *topologyTree ); // after this all voxels in activeBox are active, so parallel modifyValue does not change the activity bits shared by threads
     // free topology tree
     topologyTree.reset();
 

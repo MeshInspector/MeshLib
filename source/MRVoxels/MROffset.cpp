@@ -30,6 +30,56 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
     return std::cbrt( vol / approxNumVoxels );
 }
 
+namespace
+{
+
+/// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
+/// supports only SignDetectionMode::Unsigned and SignDetectionMode::HoleWindingRule
+Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, const ProgressCallback& cb )
+{
+    MR_TIMER;
+    const auto voxelSize = params.voxelSize;
+    const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
+    Vector3i minCoord, maxCoord;
+    for ( int i = 0; i < 3; ++i )
+    {
+        minCoord[i] = 8 * int( std::floor( box.min[i] / ( 8 * voxelSize ) ) );
+        maxCoord[i] = int( std::ceil( box.max[i] / voxelSize ) );
+    }
+
+    MeshToDistanceVolumeParams volParams;
+    // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
+    volParams.vol.origin = voxelSize * ( Vector3f( minCoord ) - Vector3f::diagonal( 0.5f ) );
+    volParams.vol.voxelSize = Vector3f::diagonal( voxelSize );
+    volParams.vol.dimensions = maxCoord - minCoord + Vector3i::diagonal( 1 );
+    volParams.dist.minDist = offset - 1.001f * voxelSize;
+    volParams.dist.maxDist = offset + 1.001f * voxelSize;
+    volParams.dist.nullOutsideMinMax = false;
+    volParams.dist.windingNumberThreshold = params.windingNumberThreshold;
+    volParams.dist.windingNumberBeta = params.windingNumberBeta;
+    volParams.dist.signMode = params.signDetectionMode;
+    volParams.onlyIsoSurface = true;
+
+    std::function<bool( const Vector3i&, int )> sameInBlock;
+    const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, 0.2f ), sameInBlock );
+    if ( !volume )
+        return unexpected( volume.error() );
+    const auto scale = 1 / voxelSize;
+    auto grid = functionVolumeToSparseGrid( *volume,
+    {
+        .minCoord = minCoord,
+        .scale = scale,
+        .background = scale * std::sqrt( volParams.dist.maxDistSq() ), // exactly equal to the values far outside
+        .sameInBlock = sameInBlock,
+        .cb = subprogress( cb, 0.2f, 1.0f )
+    } );
+    if ( !grid )
+        return unexpectedOperationCanceled();
+    return grid;
+}
+
+} // anonymous namespace
+
 Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParameters& params /*= {} */ )
 {
     MR_TIMER;
@@ -43,9 +93,13 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
         return unexpected( "invalid voxelSize value" );
     }
 
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+        return Mesh{}; // no triangles, and OpenVDB does not support that in all its functions
+
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
-    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule;
+    // the winding numbers from params.fwn are computed for all voxels after the distances
+    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule && ( params.fwn || mp.region );
 
     if ( useShell )
         offset = std::abs( offset );
@@ -55,9 +109,17 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    if ( !useShell && !signPostprocess )
+    if ( ( useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
     {
-        // Compute signed distance grid
+        auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
+        if ( !maybeGrid )
+            return unexpected( std::move( maybeGrid.error() ) );
+        grid = std::move( *maybeGrid );
+        setLevelSetType( grid ); // to flip mesh normals
+    }
+    else if ( !signPostprocess )
+    {
+        // Compute signed distance grid, also for the modes not supported here
         grid = meshToLevelSet( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
             subprogress( params.callBack, 0.0f, 0.5f ) );
     }
@@ -65,7 +127,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     {
         // Compute unsigned distance grid
         grid = meshToDistanceField( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
-                        subprogress( params.callBack, 0.0f, signPostprocess ? 0.33f : 0.5f ) );
+                        subprogress( params.callBack, 0.0f, 0.33f ) );
         setLevelSetType( grid ); // to flip mesh normals
     }
 
@@ -175,8 +237,8 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
 
     DistanceToMeshOptions dist {
         // we multiply by 1.001f to be sure not to have rounding errors (which may lead to unexpected NaN values )
-        .minDistSq = sqr( std::max( absOffset - 1.001f * params.voxelSize, 0.0f ) ),
-        .maxDistSq = sqr( absOffset + 1.001f * params.voxelSize ),
+        .minDist = offset - 1.001f * params.voxelSize,
+        .maxDist = offset + 1.001f * params.voxelSize,
         .nullOutsideMinMax = !isHoleWindingRule || !params.closeHolesInHoleWindingNumber,
         .windingNumberThreshold = params.windingNumberThreshold,
         .windingNumberBeta = params.windingNumberBeta,
@@ -215,25 +277,31 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             data = std::move( res.data ); // give the buffer back to be reused for next parts
             return maybe;
         };
-        return
-            fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb )
-            .and_then( [&mesher]
-            {
-                return mesher.finalize();
-            } )
+        const auto addIsoPart = [&mesher] ( const IsoVolumePart& part ) { return mesher.addIsoPart( part ); };
+        const auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn );
+        const auto partsAdded = fwnByIsoParts
+            ? fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addIsoPart, vmParams.iso, vol.voxelSize, vol.dimensions, basis, dist, vol.cb )
+            : fwnByParts->calcFromGridWithDistancesByParts( addPart, vol.dimensions, basis, dist, 1, vol.cb );
+        return partsAdded
+            .and_then( [&mesher] { return mesher.finalize(); } )
             .transform( [&] ( TriMesh&& mesh )
             {
                 return Mesh::fromTriMesh( std::move( mesh ), {}, subprogress( params.callBack, 0.90f, 1.00f ) );
             } );
     }
 
-    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn };
+    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn, /*onlyIsoSurface=*/true };
 
     if ( isFuncVolume )
     {
         msParams.vol.cb = {};
-        vmParams.cb = params.callBack;
-        return marchingCubes( meshToDistanceFunctionVolume( mp, msParams ), vmParams );
+        float prepared = 0; // stays zero if the preparation has nothing to report
+        const auto prepareCb = subprogress( params.callBack, [&prepared] ( float v ) { return prepared = 0.1f * v; } );
+        return meshToDistanceFunctionVolumeWithProgress( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
+        {
+            vmParams.cb = subprogress( params.callBack, prepared, 1.0f );
+            return marchingCubes( volume, vmParams );
+        } );
     }
 
     return meshToDistanceVolume( mp, msParams ).and_then( [&vmParams] ( SimpleVolumeMinMax&& volume )

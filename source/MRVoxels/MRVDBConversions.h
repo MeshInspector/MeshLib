@@ -122,6 +122,31 @@ struct GridToMeshSettings
 /// converts OpenVDB Grid into mesh using Dual Marching Cubes algorithm
 MRVOXELS_API Expected<Mesh> gridToMesh( const FloatGrid& grid, const GridToMeshSettings & settings );
 
+struct FunctionVolumeToSparseGridParams
+{
+    /// location of volume's zero voxel in the grid, every coordinate must be divisible by 8
+    Vector3i minCoord;
+
+    /// the multiplier of all volume's values
+    float scale = 1;
+
+    /// the value outside of the volume (not multiplied by scale)
+    float background = 0;
+
+    /// optional function returning true if all voxels in the cubic block with given minimal corner and size (32 or 8, the corner is divisible by it)
+    /// certainly have the same value, then only one of them is computed;
+    /// it is called only for the blocks completely inside the volume, see \ref meshToDistanceFunctionVolumeWithBlocks
+    std::function<bool( const Vector3i&, int )> sameInBlock;
+
+    /// to receive progress and request cancellation
+    ProgressCallback cb;
+};
+
+/// computes the values of the volume in parallel, and makes a grid from them, where every block of 8x8x8 voxels with the same value
+/// is stored as one tile, which is not active if that value is equal to the background
+/// \return empty pointer if the operation was canceled by params.cb
+MRVOXELS_API FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const FunctionVolumeToSparseGridParams& params );
+
 /// converts OpenVDB Grid into mesh using Dual Marching Cubes algorithm;
 /// deletes grid in the middle to reduce peak memory consumption
 MRVOXELS_API Expected<Mesh> gridToMesh( FloatGrid&& grid, const GridToMeshSettings & settings );

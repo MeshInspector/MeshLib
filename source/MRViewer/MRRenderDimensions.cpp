@@ -74,18 +74,20 @@ static void endPassFailTextStyle( ImGuiMeasurementIndicators::Text& text )
     text.add( ImGuiMeasurementIndicators::TextColor{} );
 }
 
+// the point is given in local space of the viewport
 [[nodiscard]] static ImVec2 toScreenCoords( const Viewport& viewport, const Vector3f& point )
 {
     auto rect = viewport.getViewportRect();
-    Vector3f result = viewport.projectToViewportSpace( point );
+    Vector3f result = viewport.projectLocalToViewportSpace( point );
     return ImGuiMV::Window2ScreenSpaceImVec2( ImVec2( result.x, result.y ) ) + ImVec2( rect.min.x, ImGui::GetIO().DisplaySize.y - rect.max.y );
 }
 
 PointTask::PointTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Color color, const PointParams& params )
     : viewport_( &getViewerInstance().viewport( uiParams.viewportId ) ), color_( color ), params_( params )
 {
+    localPoint_ = viewport_->getLocalXf( xf )( params_.point );
     params_.point = xf( params_.point );
-    renderTaskDepth = viewport_->projectToViewportSpace( params_.point ).z;
+    renderTaskDepth = viewport_->projectLocalToViewportSpace( localPoint_ ).z;
 }
 
 void PointTask::renderPass()
@@ -201,7 +203,7 @@ void PointTask::renderPass()
     ImGuiMeasurementIndicators::Params indicatorParams;
     indicatorParams.colorMain = color_;
 
-    ImVec2 screenPoint = toScreenCoords( *viewport_, params_.point );
+    ImVec2 screenPoint = toScreenCoords( *viewport_, localPoint_ );
     text.update();
     ImVec2 screenTextPos = screenPoint + ( std::min( text.computedSize.x, text.computedSize.y ) + ImVec2( 24, 24 ) * UI::scale() ) * params_.align;
 
@@ -233,14 +235,14 @@ void PointTask::onClick()
 RadiusTask::RadiusTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Color color, const RadiusParams& params )
     : viewport_( &getViewerInstance().viewport( uiParams.viewportId ) ), color_( color ), params_( params )
 {
-    params_.center = xf( params_.center );
+    params_.center = viewport_->getLocalXf( xf )( params_.center );
     params_.radiusAsVector = xf.A * params_.radiusAsVector;
     params_.normal = ( xf.A * params_.normal ).normalized();
 
     Vector3f depthRefPoint = params_.center;
     if ( !params_.drawAsDiameter )
         depthRefPoint += params_.radiusAsVector * ( 1 + params_.visualLengthMultiplier );
-    renderTaskDepth = viewport_->projectToViewportSpace( depthRefPoint ).z;
+    renderTaskDepth = viewport_->projectLocalToViewportSpace( depthRefPoint ).z;
 }
 
 void RadiusTask::renderPass()
@@ -328,7 +330,7 @@ void RadiusTask::onClick()
 AngleTask::AngleTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Color color, const AngleParams& params )
     : viewport_( &getViewerInstance().viewport( uiParams.viewportId ) ), color_( color ),params_( params )
 {
-    params_.center = xf( params_.center );
+    params_.center = viewport_->getLocalXf( xf )( params_.center );
     for ( std::size_t i = 0; i < 2; i++ )
         params_.rays[i] = xf.A * params_.rays[i];
 
@@ -343,7 +345,7 @@ AngleTask::AngleTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Colo
     }
     depthRefPoint *= std::min( rayLengths[0], rayLengths[1] );
     depthRefPoint += params_.center;
-    renderTaskDepth = viewport_->projectToViewportSpace( depthRefPoint ).z;
+    renderTaskDepth = viewport_->projectLocalToViewportSpace( depthRefPoint ).z;
 }
 
 void AngleTask::renderPass()
@@ -389,9 +391,9 @@ void AngleTask::renderPass()
             rotationAxis = matrix * rotationAxis;
         }
 
-        Vector3f worldCenterPoint = params_.center;
+        Vector3f centerPoint = params_.center;
 
-        ImVec2 screenCenterPoint = toScreenCoords( *viewport_, worldCenterPoint );
+        ImVec2 screenCenterPoint = toScreenCoords( *viewport_, centerPoint );
 
         // Make the two vectors have the same length, the shorter of the two.
         float referenceVectorLength = 0;
@@ -437,7 +439,7 @@ void AngleTask::renderPass()
 
         auto getCurvePoint = [&]( const Vector3f& vector ) -> ImVec2
         {
-            return toScreenCoords( *viewport_, worldCenterPoint + vector );
+            return toScreenCoords( *viewport_, centerPoint + vector );
         };
 
         auto bisectVectorLow = [&]( const Vector3f& a, const Vector3f& b, int depth ) -> Vector3f
@@ -634,11 +636,13 @@ Vector3f LengthTask::computeCornerPoint()
 LengthTask::LengthTask( const UiRenderParams& uiParams, const AffineXf3f& xf, Color color, const LengthParams& params )
     : viewport_( &getViewerInstance().viewport( uiParams.viewportId ) ), color_( color ), params_( params )
 {
-    for ( std::size_t i = 0; i < 2; i++ )
-        params_.points[i] = xf( params_.points[i] );
+    // before the shift to local space, otherwise the shown length would slightly change together with the camera
+    worldDelta_ = xf.A * ( params.delta ? *params.delta : params.points[1] - params.points[0] );
+    params_.points[0] = viewport_->getLocalXf( xf )( params.points[0] );
+    params_.points[1] = params_.points[0] + worldDelta_;
 
     Vector3f depthRefPoint = params_.points[0] + ( ( params_.onlyOneAxis ? computeCornerPoint() : params_.points[1] ) - params_.points[0] ) / 2.f;
-    renderTaskDepth = viewport_->projectToViewportSpace( depthRefPoint ).z;
+    renderTaskDepth = viewport_->projectLocalToViewportSpace( depthRefPoint ).z;
 }
 
 void LengthTask::renderPass()
@@ -650,9 +654,9 @@ void LengthTask::renderPass()
 
     float distanceValue = 0;
     if ( params_.onlyOneAxis )
-        distanceValue = std::abs( params_.points[1][*params_.onlyOneAxis] - params_.points[0][*params_.onlyOneAxis] );
+        distanceValue = std::abs( worldDelta_[*params_.onlyOneAxis] );
     else
-        distanceValue = ( params_.points[1] - params_.points[0] ).length();
+        distanceValue = worldDelta_.length();
     distanceValue *= ( params_.drawAsNegative ? -1.f : 1.f );
 
     ImGuiMeasurementIndicators::Params indicatorParams;
@@ -710,8 +714,7 @@ void LengthTask::renderPass()
 
     if ( params_.onlyOneAxis )
     {
-        Vector3f cornerPointWorld = computeCornerPoint();
-        ImVec2 cornerPointScreen = toScreenCoords( *viewport_, cornerPointWorld );
+        ImVec2 cornerPointScreen = toScreenCoords( *viewport_, computeCornerPoint() );
 
         for ( auto elem : { ImGuiMeasurementIndicators::Element::outline, ImGuiMeasurementIndicators::Element::main } )
         {

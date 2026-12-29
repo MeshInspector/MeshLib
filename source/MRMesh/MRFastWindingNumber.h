@@ -3,6 +3,7 @@
 #include "MRProgressCallback.h"
 #include "MRExpected.h"
 #include "MRId.h"
+#include "MRSeparationPoint.h"
 
 namespace MR
 {
@@ -38,7 +39,7 @@ public:
     virtual Expected<void> calcFromGrid( std::vector<float>& res, const Vector3i& dims, const AffineXf3f& gridToMeshXf, float beta, const ProgressCallback& cb = {} ) = 0;
 
     /// calculates distances with the sign obtained from generalized winding number in each point from a three-dimensional grid;
-    /// if sqr(res) < minDistSq or sqr(res) >= maxDistSq, then NaN is returned for such point
+    /// if options.nullOutsideMinMax and the distance is outside [options.minDist, options.maxDist] range, then NaN is returned for such point
     /// \param res resulting signed distances, will be resized automatically
     /// \param dims dimensions of the grid
     virtual Expected<void> calcFromGridWithDistances( VoxelScalars& res, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
@@ -97,13 +98,23 @@ public:
         const AffineXf3f& gridToMeshXf, float beta, int layerOverlap, const ProgressCallback& cb ) = 0;
 
     /// calculates distances with the sign obtained from generalized winding number in each point from a three-dimensional grid;
-    /// if sqr(res) < minDistSq or sqr(res) >= maxDistSq, then NaN is returned for such point
+    /// if options.nullOutsideMinMax and the distance is outside [options.minDist, options.maxDist] range, then NaN is returned for such point
     /// \param resFunc callback that gets a block of resulting winding numbers
     /// \param dims dimensions of the grid
     /// \param gridToMeshXf transform from integer grid locations to voxel's centers in mesh reference frame
     /// \param layerOverlap overlap between two blocks of the grid, set as XY layer count
     virtual Expected<void> calcFromGridWithDistancesByParts( GridByPartsFunc resFunc, const Vector3i& dims,
         const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, int layerOverlap, const ProgressCallback& cb ) = 0;
+};
+
+/// Abstract class that complements \ref IFastWindingNumberByParts with the parts reduced to the data necessary for Marching Cubes
+class MRMESH_CLASS IFastWindingNumberByIsoParts : public IFastWindingNumberByParts
+{
+public:
+    /// same as \ref calcFromGridWithDistancesByParts with layerOverlap = 1, but every part is reduced for Marching Cubes with given iso-value
+    /// \param voxelSize is only copied in every part, the computations use gridToMeshXf
+    virtual Expected<void> calcFromGridWithDistancesByIsoParts( AddIsoPartFunc addPart, float iso, const Vector3f& voxelSize, const Vector3i& dims,
+        const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb ) = 0;
 };
 
 } // namespace MR

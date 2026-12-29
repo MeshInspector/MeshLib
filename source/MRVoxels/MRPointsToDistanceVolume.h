@@ -5,6 +5,7 @@
 #include "MRDistanceVolumeParams.h"
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRPointCloud.h"
+#include "MRMesh/MRSeparationPoint.h"
 
 #include <functional>
 
@@ -70,6 +71,15 @@ public:
     /// makes the volume by z-slabs, passing each of them in addPart with layerOverlap layers shared by neighbours
     virtual Expected<void> computeByParts( const PointCloud& cloud, const PointsToDistanceVolumeParams& params,
         AddPartFunc addPart, int layerOverlap ) const = 0;
+};
+
+/// complements \ref IComputePointsToDistanceVolumeByParts with the parts reduced to the data necessary for Marching Cubes
+class MRVOXELS_CLASS IComputePointsToDistanceVolumeByIsoParts : public IComputePointsToDistanceVolumeByParts
+{
+public:
+    /// makes the volume by z-slabs reduced with given iso-value
+    virtual Expected<void> computeByIsoParts( const PointCloud& cloud, const PointsToDistanceVolumeParams& params,
+        float iso, AddIsoPartFunc addPart ) const = 0;
 };
 
 /// complements \ref IComputePointsToDistanceVolume with a lazily evaluated volume,

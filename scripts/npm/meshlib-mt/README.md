@@ -12,7 +12,8 @@ geometry operations.
 
 ## Requirements
 
-- Node.js >= 21 (>= 24 for `using`), or a current browser on a [cross-origin isolated](#browser-cross-origin-isolation) page.
+- Node.js >= 21, or a current browser on a [cross-origin isolated](#browser-cross-origin-isolation) page.
+- For `using`: Node.js 24, Chrome or Edge 134, Firefox 141, Safari 27.3 or newer.
 
 ## Install
 
@@ -86,4 +87,4 @@ package and file names (`meshlib-light-mt.mjs`, `meshlib-light-mt.wasm`). This p
 - On the CDN the entry point is `index.mjs` instead of `meshlib-mt.mjs`.
 - The classes, functions and fields now follow the C++ API one to one (the same names, parameters and defaults as in the C++
   reference), so the hand-written helpers of the old module have no direct counterparts: look up the C++ function instead.
-- Objects are still freed with `.delete()` (or `using`), and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.
+- Objects are freed with `using` (recommended) or, as before, with `.delete()`, and the typed-array conversions are `toArray()`/`view()`/`fromArray()`.

@@ -413,20 +413,21 @@ constexpr auto cReplacements = []
 
 /// the number of points with smaller ids for every point: the degrees 27^rank order the terms of a volume and of a product of two volumes
 /// as the degrees of perturbationStages do, since the weights of a point in such a term stay below 27
-void idRanks( const std::array<PreciseVertCoords, 8> & vs, int * rank )
+template <size_t M>
+void idRanks( const std::array<PreciseVertCoords, M> & vs, int * rank )
 {
-    for ( int i = 0; i < 8; ++i )
+    for ( size_t i = 0; i < M; ++i )
     {
         int r = 0;
-        for ( int j = 0; j < 8; ++j )
+        for ( size_t j = 0; j < M; ++j )
             r += vs[j].id < vs[i].id;
         rank[i] = r;
     }
 }
 
 /// the positions of points vs[p[0..N-1]] in the order of increasing id
-template <int N>
-std::array<int, N> sortedById( const std::array<PreciseVertCoords, 8> & vs, const int * p )
+template <int N, size_t M>
+std::array<int, N> sortedById( const std::array<PreciseVertCoords, M> & vs, const int * p )
 {
     std::array<int, N> sorted;
     for ( int i = 0; i < N; ++i )
@@ -488,7 +489,8 @@ FastInt128 replacedVolume( const Vector3i * const * pt, const int * axis )
 
 /// the lowest term of the perturbed volume of points vs[p[0..3]] (the same as orient3dVolume of them, which is zero),
 /// with the degrees of the points 27^rank[n] as in perturbationStages
-LowestTerm lowestVolumeTerm( const std::array<PreciseVertCoords, 8> & vs, const int * p, const int * rank )
+template <size_t M>
+LowestTerm lowestVolumeTerm( const std::array<PreciseVertCoords, M> & vs, const int * p, const int * rank )
 {
     const auto sorted = sortedById<4>( vs, p );
     // the pairs of sorted positions with coincident points: a determinant that keeps both of them is zero
@@ -961,13 +963,15 @@ std::optional<Vector3i> findTwoSegmentsIntersection( const Vector3i& ai, const V
     {
         if ( ab == zero ) // AB is one point on the line of CD: the common point if it is on CD
             return dot( Vector3i64mul( ac ), Vector3i64mul( ad ) ) <= 0 ? std::optional( ai ) : std::nullopt;
-        const auto dAC = dot( ab, ac );
-        const auto dAD = dot( ab, ad );
+        if ( dot( Vector3i64mul( ab ), Vector3i64mul( cd ) ) < 0 ) // C must be before D in the direction of AB below
+            return findTwoSegmentsIntersection( ai, bi, di, ci );
+        const auto dAC = dot( Vector3i64mul( ab ), Vector3i64mul( ac ) );
+        const auto dAD = dot( Vector3i64mul( ab ), Vector3i64mul( ad ) );
         if ( dAC < 0 && dAD < 0 )
             return std::nullopt; // both C and D are lower than A (on the AB segment)
 
-        const auto dBC = dot( -ab, -cb );
-        const auto dBD = dot( -ab, Vector3i64{ di - bi } );
+        const auto dBC = dot( Vector3i64mul( -ab ), Vector3i64mul( -cb ) );
+        const auto dBD = dot( Vector3i64mul( -ab ), Vector3i64mul( di - bi ) );
         if ( dBC < 0 && dBD < 0 )
             return std::nullopt; // both C and D are greater than B (on the AB segment)
 
@@ -999,47 +1003,35 @@ Vector3f findTriangleSegmentIntersectionPrecise(
     const Vector3f& d, const Vector3f& e, 
     CoordinateConverters converters )
 {
-    if ( auto res = findTriangleSegmentIntersectionPreciseInt( converters.toInt( a ), converters.toInt( b ), converters.toInt( c ),
-        converters.toInt( d ), converters.toInt( e ) ) )
-        return converters.toFloat( *res );
-
-    // rare case when `numSum == 0` - segment is fully inside face
-    return Vector3f( ( Vector3d( d ) + Vector3d( e ) ) * 0.5 );
+    return converters.toFloat( findTriangleSegmentIntersectionPreciseInt( { {
+        { VertId( 0 ), converters.toInt( a ) }, { VertId( 1 ), converters.toInt( b ) }, { VertId( 2 ), converters.toInt( c ) },
+        { VertId( 3 ), converters.toInt( d ) }, { VertId( 4 ), converters.toInt( e ) } } } ) );
 }
 
-std::optional<Vector3i> findTriangleSegmentIntersectionPreciseInt(
-    const Vector3i& ai, const Vector3i& bi, const Vector3i& ci,
-    const Vector3i& di, const Vector3i& ei )
+Vector3i findTriangleSegmentIntersectionPreciseInt( const std::array<PreciseVertCoords, 5> & vs )
 {
-    auto abcd = dot( Vector3i64mul{ ai - di }, Vector3i64mul{ cross( Vector3i64{ bi - di }, Vector3i64{ ci - di } ) } );
+    auto abcd = orient3dVolume( vs[0].pt, vs[1].pt, vs[2].pt, vs[3].pt );
+    auto abce = orient3dVolume( vs[0].pt, vs[1].pt, vs[2].pt, vs[4].pt );
+    if ( abcd == 0 && abce == 0 )
+    {
+        // DE lies in the plane of the triangle, or the triangle is degenerate: the limit of the intersection point of the perturbed points,
+        // where the volume with the higher degree of its lowest term vanishes compared to the other one
+        static constexpr int cAbcd[4] = { 0, 1, 2, 3 }, cAbce[4] = { 0, 1, 2, 4 };
+        int rank[5];
+        idRanks( vs, rank );
+        const auto termD = lowestVolumeTerm( vs, cAbcd, rank );
+        const auto termE = lowestVolumeTerm( vs, cAbce, rank );
+        assert( ( termD.coeff > 0 ) != ( termE.coeff > 0 ) ); // otherwise the perturbed segment is on one side of the triangle
+        if ( termD.deg <= termE.deg )
+            abcd = termD.coeff;
+        if ( termE.deg <= termD.deg )
+            abce = termE.coeff;
+    }
     if ( abcd < 0 )
         abcd = -abcd;
-    auto abce = dot( Vector3i64mul{ ai - ei }, Vector3i64mul{ cross( Vector3i64{ bi - ei }, Vector3i64{ ci - ei } ) } );
     if ( abce < 0 )
         abce = -abce;
-    auto sum = abcd + abce;
-    if ( sum != 0 )
-        return Vector3i{ divRound( abcd * Vector3i128fast{ ei } + abce * Vector3i128fast{ di }, sum ) };
-    // rare case when `sum == 0`: DE lies in the plane of the triangle, or the triangle is degenerate; the average of the points
-    // where DE meets the sides at one point, or if there are none, of the middles of the sides that DE overlaps
-    Vector3i64 sumVec[2];
-    int numSum[2] = {};
-    const Vector3i64 de{ ei - di };
-    for ( const auto& [p, q] : { std::pair{ ai, bi }, std::pair{ bi, ci }, std::pair{ ci, ai } } )
-    {
-        const auto x = findTwoSegmentsIntersection( p, q, di, ei );
-        if ( !x )
-            continue;
-        const bool overlap = p != q && cross( Vector3i64{ q - p }, de ) == Vector3i64{} && cross( Vector3i64{ di - p }, de ) == Vector3i64{};
-        sumVec[overlap] += Vector3i64{ *x };
-        ++numSum[overlap];
-    }
-    for ( int k = 0; k < 2; ++k )
-        if ( numSum[k] > 0 )
-            return Vector3i{ Vector3d( sumVec[k] ) / double( numSum[k] ) };
-
-    // rare case when `numSum == 0` - segment is fully inside face
-    return std::nullopt;
+    return Vector3i{ divRound( abcd * Vector3i128fast{ vs[4].pt } + abce * Vector3i128fast{ vs[3].pt }, abcd + abce ) };
 }
 
 } //namespace MR

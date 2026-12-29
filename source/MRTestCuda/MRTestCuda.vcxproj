@@ -38,10 +38,12 @@
   <ItemGroup>
     <ClCompile Include="MRCudaFastWindingNumberTests.cpp" />
     <ClCompile Include="MRCudaMeshDistanceMapTests.cpp" />
+    <ClCompile Include="MRCudaNeedleTrianglesTests.cpp" />
     <ClCompile Include="MRCudaPointsProject.cpp" />
     <ClCompile Include="MRCudaPointsToDistanceVolumeTests.cpp" />
     <ClCompile Include="MRCudaSolarRadiationTests.cpp" />
     <ClCompile Include="MRCudaSweptVolumeTests.cpp" />
+    <ClCompile Include="MRCudaVolumePackerTests.cpp" />
     <ClCompile Include="MRTestCuda.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">

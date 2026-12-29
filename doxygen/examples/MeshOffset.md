@@ -1,6 +1,6 @@
 # Mesh Offset {#ExampleMeshOffset}
 
-Example of mesh offset
+Example of mesh offset. If your mesh has holes or self-intersections, see \ref OffsetSignDetection.
 
 ▶ [See it live in the browser](https://demo.meshlib.io/#offset)
 

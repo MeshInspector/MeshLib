@@ -11,7 +11,8 @@ namespace MR
 namespace Cuda
 {
 
-__device__ inline float min( float x, float y )
+template<typename T> __device__
+ T min( T x, T y )
 {
     return ( ( x < y ) ? x : y );
 }

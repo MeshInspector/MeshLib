@@ -35,6 +35,10 @@ struct Nesting3mfParams
     /// if fullMeshes, whether the saved meshes are decimated with decimateMaxError
     bool decimateFullMeshes = false;
 
+    /// if fullMeshes, whether the saved meshes are written without any scale of their transforms (e.g. material shrinkage compensation),
+    /// each keeping the min corner of its world box; the slices stay scaled
+    bool unscaleFullMeshes = false;
+
     /// optional image of all meshes in nest
     const Image* image = nullptr;
 

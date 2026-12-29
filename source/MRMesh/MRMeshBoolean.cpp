@@ -9,6 +9,9 @@
 #include "MRLog.h"
 #include "MRPrecisePredicates3.h"
 #include "MRRingIterator.h"
+#include "MRMeshComponents.h"
+#include "MRUnionFindParallel.h"
+#include "MRAABBTreeTraversal.hpp"
 #include "MRMeshBuilder.h"
 #include "MRParallelFor.h"
 #include "MRBitSetParallelFor.h"
@@ -36,6 +39,25 @@ void removeTwoPointLoops( ContinuousContours& contours )
     erase_if( contours, [] ( const ContinuousContour& c ) { return c.size() == 3 && isClosed( c ); } );
 }
 
+// splits the ring of the origin of h, which starts a hole: every other start of a hole there takes the part from the end of the previous hole
+// to a new vertex, and h keeps the rest
+template <typename StartsHole, typename AddPoint>
+void splitVertexAtHoles( Mesh& mesh, EdgeId h, const StartsHole& startsHole, const AddPoint& addPoint )
+{
+    auto& tp = mesh.topology;
+    for ( auto x = tp.next( h ); x != h; )
+    {
+        const auto next = tp.next( x );
+        if ( startsHole( x ) )
+        {
+            const auto first = tp.next( h );
+            tp.splice( h, x );
+            tp.setOrg( first, addPoint( mesh.orgPnt( h ) ) );
+        }
+        x = next;
+    }
+}
+
 // cuts the surface along the given edges as cutAlongEdgeLoop does along a loop: every edge loses its left face to a new edge next to it,
 // returned at the same index (the lone edges from firstNewEdge on, in the same order); then every vertex of the edges is split in its parts between the holes that this and earlier cuts marked in holes,
 // one vertex per part: also where several loops cross, or where earlier stitches have separated the edges of a loop at a crossing
@@ -55,26 +77,11 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
         holes.atomicTestSet( e );
         holes.atomicTestSet( t.sym() );
     }
-    // splits the ring of the origin of h, which starts a hole: every other start of a hole there takes the part from the end of the previous hole
-    // to a new vertex, and h keeps the rest
-    auto split = [&] ( EdgeId h )
-    {
-        for ( auto x = tp.next( h ); x != h; )
-        {
-            const auto next = tp.next( x );
-            if ( !tp.left( x ) && holes.atomicTest( x ) )
-            {
-                const auto first = tp.next( h );
-                tp.splice( h, x );
-                tp.setOrg( first, addPoint( mesh.orgPnt( h ) ) );
-            }
-            x = next;
-        }
-    };
+    auto startsHole = [&] ( EdgeId x ) { return !tp.left( x ) && holes.atomicTest( x ); };
     for ( auto e : edges )
-        split( e );
+        splitVertexAtHoles( mesh, e, startsHole, addPoint );
     for ( auto t : res )
-        split( t.sym() );
+        splitVertexAtHoles( mesh, t.sym(), startsHole, addPoint );
     return res;
 }
 
@@ -181,6 +188,149 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
     std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
 }
 
+/// returns the winding number of the points next to v along x, by the exact crossings of a ray from the outside with the triangles that do not have v
+int windingNumberNextTo( const Mesh& mesh, VertId v, const ConvertToIntVector& conv )
+{
+    const auto& tree = mesh.getAABBTree();
+    auto precise = [&] ( VertId u ) { return PreciseVertCoords{ u, conv( mesh.points[u] ) }; };
+    const auto from = precise( v );
+    const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { conv( tree.getBoundingBox().max ).x + 1000, from.pt.y, from.pt.z } };
+    const auto p = mesh.points[v];
+    const double gap = 2 / conv.invRange; // for rounding to integers
+    auto boxOk = [&] ( const Box3f& b )
+        { return b.max.x + gap >= p.x && b.min.y - gap <= p.y && b.max.y + gap >= p.y && b.min.z - gap <= p.z && b.max.z + gap >= p.z; };
+    auto boxesOk = [&] ( const AABBTree::SimdBoxes& b )
+        { return int( boxOk( b.get( 0 ) ) ) | int( boxOk( b.get( 1 ) ) ) << 1 | int( boxOk( b.get( 2 ) ) ) << 2 | int( boxOk( b.get( 3 ) ) ) << 3; };
+    int res = 0;
+    forWideTris( tree, WideBoxTest{ boxOk, boxesOk }, [&] ( int i )
+    {
+        const auto& vs = tree.leafTris()[i].verts;
+        if ( vs[0] != v && vs[1] != v && vs[2] != v )
+            if ( const auto x = doTriangleSegmentIntersect( { precise( vs[0] ), precise( vs[1] ), precise( vs[2] ), from, outside } ) )
+                res += x.dIsLeftFromABC ? 1 : -1;
+        return Processing::Continue;
+    } );
+    return res;
+}
+
+/// finds the faces with winding number 0 in front of them in src cut along the paths, with one face in every hole; nullopt if the numbers contradict one another
+std::optional<FaceBitSet> findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths, const VertBitSet& crossings,
+    const FaceMap& new2Old, const ConvertToIntVector& conv )
+{
+    MR_TIMER;
+    const auto& topology = cut.topology;
+    // regions of faces not separated by the paths have one winding number in front of them each
+    UndirectedEdgeBitSet pathEdges( topology.undirectedEdgeSize() );
+    for ( const auto& path : paths )
+        for ( auto e : path )
+            pathEdges.set( e );
+    auto regions = MeshComponents::getUnionFindStructureFaces( topology, nullptr, MeshComponents::PerEdge, &pathEdges );
+    const auto& roots = updateRootsParallel( regions );
+    Vector<RegionId, FaceId> rootRegion( topology.faceSize() );
+    RegionId numRegions( 0 );
+    for ( auto r : findRootsBitSet( regions, &topology.getValidFaces() ) )
+        rootRegion[r] = numRegions++;
+    auto regionOf = [&] ( FaceId f ) { return rootRegion[roots[f]]; };
+
+    // the number is greater by one to the left of a path, which is behind the other sheet, and the same on the right sides of both sheets
+    struct Link
+    {
+        RegionId to;
+        int diff;
+    };
+    Vector<Vector<Link>, RegionId> links( numRegions );
+    auto addLink = [&] ( RegionId from, RegionId to, int diff )
+    {
+        links[from].push_back( { to, diff } );
+        links[to].push_back( { from, -diff } );
+    };
+    for ( const auto& path : paths )
+        for ( size_t i = 0; i < path.size(); ++i )
+            // at another vertex, not a crossing nor a fold vertex of src, the regions are the same as at the previous edge
+            if ( const auto v = topology.org( path[i] ); i == 0 || crossings.test( v ) || v < src.topology.vertSize() )
+                addLink( regionOf( topology.right( path[i] ) ), regionOf( topology.left( path[i] ) ), 1 );
+    for ( size_t f = 0; f < paths.size(); f += 2 )
+    {
+        const auto& s = paths[f + 1];
+        if ( s.empty() )
+            continue; // dropped, or closed through fold vertices, which both sheets share
+        size_t j = 0; // the edge from the point where the first path starts, the previous one goes back along the first edge of the first path
+        while ( crossings.test( topology.org( s[j] ) ) )
+            ++j;
+        addLink( regionOf( topology.right( paths[f].front() ) ), regionOf( topology.right( s[( j + s.size() - 1 ) % s.size()] ) ), 0 );
+    }
+
+    // the numbers relative to one region in every group of linked ones
+    Vector<int, RegionId> number( numRegions ), group( numRegions, -1 );
+    int numGroups = 0;
+    std::vector<RegionId> active;
+    for ( RegionId start( 0 ); start < numRegions; ++start )
+    {
+        if ( group[start] >= 0 )
+            continue;
+        group[start] = numGroups;
+        active.push_back( start );
+        while ( !active.empty() )
+        {
+            const auto r = active.back();
+            active.pop_back();
+            for ( const auto& [to, diff] : links[r] )
+            {
+                if ( group[to] < 0 )
+                {
+                    group[to] = numGroups;
+                    number[to] = number[r] + diff;
+                    active.push_back( to );
+                }
+                else if ( number[to] != number[r] + diff )
+                    return {};
+            }
+        }
+        ++numGroups;
+    }
+
+    // the vertex of every group with the largest x, which the perturbation of the exact predicates makes the one with the smallest id among equal
+    Vector<PreciseVertCoords> outermost( numGroups );
+    for ( auto v : src.topology.getValidVerts() )
+    {
+        auto& o = outermost[group[regionOf( topology.left( topology.edgeWithOrg( v ) ) )]];
+        if ( const auto pt = conv( src.points[v] ); !o.id || pt.x > o.pt.x )
+            o = { v, pt };
+    }
+
+    Vector<int> shift( numGroups ); // to add to the relative numbers in every group
+    ParallelFor( shift, [&] ( size_t g )
+    {
+        // the region at the outermost vertex next to the points outside of its group: at the edge that goes most along x, by its face most across x
+        const auto v = outermost[g].id;
+        EdgeId edge;
+        double maxSlope = -2;
+        for ( auto e : orgRing( topology, topology.edgeWithOrg( v ) ) )
+        {
+            const auto d = Vector3d( cut.destPnt( e ) ) - Vector3d( src.points[v] );
+            if ( const auto len = d.length(); len > 0 && d.x > maxSlope * len )
+            {
+                maxSlope = d.x / len;
+                edge = e;
+            }
+        }
+        const auto l = topology.left( edge ), r = topology.right( edge );
+        const auto lx = src.normal( new2Old[l] ).x, rx = src.normal( new2Old[r] ).x;
+        const bool byLeft = std::abs( lx ) > std::abs( rx );
+        // these points are in front of the region or behind it, where the number is greater by one
+        shift[g] = windingNumberNextTo( src, v, conv ) - int( ( byLeft ? lx : rx ) <= 0 ) - number[regionOf( byLeft ? l : r )];
+    } );
+
+    FaceBitSet res( topology.faceSize() );
+    BitSetParallelFor( topology.getValidFaces(), [&] ( FaceId f )
+    {
+        const auto r = regionOf( f );
+        if ( number[r] + shift[group[r]] == 0 )
+            res.set( f );
+    } );
+    return res;
+}
+
 bool isOneThread()
 {
     return tbb::this_task_arena::max_concurrency() <= 1 || tbb::global_control::active_value( tbb::global_control::max_allowed_parallelism ) <= 1;
@@ -246,6 +396,12 @@ BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperati
 
 Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 {
+    return doSelfBoolean( inMesh, outNew2Old, false );
+}
+
+Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool onlyWindingBoundary )
+{
+    assert( !onlyWindingBoundary || inMesh.topology.isClosed() );
     auto box = Box3d( inMesh.computeBoundingBox() );
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
     std::optional<Mesh> fixedMesh;
@@ -401,22 +557,44 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
-    // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
-    auto cutRes = cutMesh( mesh, intContours, { .sortData = &sortData, .new2OldMap = outNew2Old ? &new2Old : nullptr,
-        .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+    VertBitSet leftOnce, crossings;
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
-    VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
-    for ( const auto& path : cutRes.resultCut )
-        for ( auto e : path )
-            if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) && v >= firstNewVert )
-                crossings.set( v );
+    auto findCrossings = [&] ( const std::vector<EdgePath>& paths )
+    {
+        leftOnce.resize( mesh.topology.vertSize() );
+        crossings.resize( mesh.topology.vertSize() );
+        for ( const auto& path : paths )
+            for ( auto e : path )
+                if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) && v >= firstNewVert )
+                    crossings.set( v );
+    };
+    CutMeshParameters cutParams{ .sortData = &sortData, .new2OldMap = outNew2Old || onlyWindingBoundary ? &new2Old : nullptr,
+        // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
+        .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings };
+    std::optional<FaceBitSet> kept;
+    FaceBitSet notKept; // with the holes that are not filled
+    if ( onlyWindingBoundary )
+        cutParams.facesToFill = [&] ( const std::vector<EdgePath>& paths )
+        {
+            findCrossings( paths );
+            kept = findWindingBoundary( *srcMesh, mesh, paths, crossings, new2Old, converters.toInt );
+            if ( !kept )
+                return FaceBitSet{};
+            notKept = mesh.topology.getValidFaces() - *kept;
+            return *kept;
+        };
+    auto cutRes = cutMesh( mesh, intContours, cutParams );
+    if ( !onlyWindingBoundary )
+        findCrossings( cutRes.resultCut );
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
         return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
+    if ( onlyWindingBoundary && !kept )
+        return unexpected( "Self-Boolean has contradicting winding numbers" );
 #ifndef NDEBUG
     // so every new face is a triangle: a failed monotone split, which can leave a polygon, is reported
     for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )
-        assert( !mesh.topology.hasFace( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
+        assert( !mesh.topology.hasFace( f ) || notKept.test( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
 #endif
     convertIntFloatAllVerts( mesh, converters );
 
@@ -460,10 +638,13 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     for ( int c = 0; c < cutRes.resultCut.size(); ++c )
         numEdgesBefore[c + 1] = numEdgesBefore[c] + int( cutRes.resultCut[c].size() ); // empty for the dropped contours
     const size_t cutEdges = numEdgesBefore.back();
-    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
-    mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
-    mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
-    const auto firstCutEdge = mesh.topology.makeEdges( int( cutEdges ) );
+    if ( onlyWindingBoundary )
+        mesh.deleteFaces( notKept ); // then every edge of the paths has at most one face, and they need no cut before the stitch
+    const size_t newEdges = onlyWindingBoundary ? 0 : cutEdges;
+    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * newEdges );
+    mesh.topology.vertReserve( mesh.topology.vertSize() + newEdges );
+    mesh.points.reserve( mesh.topology.vertSize() + newEdges );
+    const auto firstCutEdge = mesh.topology.makeEdges( int( newEdges ) );
     const VertId firstCutVert( mesh.topology.vertSize() );
     EdgeBitSet holes( mesh.topology.edgeSize() ); // of the cuts below, until the stitches close them
 
@@ -486,11 +667,52 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         assert( !inParallel || nextVert == firstCutVert + numEdgesBefore[c + 1] );
         return newEdges;
     };
+    // joins the remaining sides of both sheets along a pair of contours
+    auto stitchKept = [&] ( const EdgePath& pathF, const EdgePath& pathS )
+    {
+        auto& tp = mesh.topology;
+        EdgePath c0, c1; // directed so that c0 has no left faces, and c1 no right ones
+        for ( size_t i = 0; i < pathS.size(); ++i )
+            if ( const auto a = pathF[i], b = pathS[i]; tp.right( a ) )
+            {
+                c0.push_back( a );
+                c1.push_back( b );
+            }
+            else if ( tp.left( a ) )
+            {
+                c0.push_back( a.sym() );
+                c1.push_back( b.sym() );
+            }
+        // where contours cross or meet at a fold vertex, separate parts with a common vertex can remain, and each needs its own one
+        auto split = [&] ( EdgeId h )
+        {
+            splitVertexAtHoles( mesh, h, [&] ( EdgeId x ) { return !tp.left( x ); }, [&] ( const Vector3f& p ) { return mesh.addPoint( p ); } );
+        };
+        for ( size_t i = 0; !inParallel && i < c0.size(); ++i )
+        {
+            split( c0[i] );
+            split( c1[i].sym() );
+        }
+        stitchContours( tp, c0, c1 );
+    };
     auto cutAndStitch = [&] ( int pair )
     {
         const int f = 2 * pair, s = f + 1;
         if ( changes[f].dropped )
             return;
+        if ( onlyWindingBoundary )
+        {
+            if ( contours[s].empty() ) // the second half of the path goes back along the first one
+            {
+                const auto& path = cutRes.resultCut[f];
+                EdgePath back( path.begin() + path.size() / 2, path.end() );
+                reverse( back );
+                stitchKept( path, back );
+            }
+            else
+                stitchKept( cutRes.resultCut[f], cutRes.resultCut[s] );
+            return;
+        }
         if ( !contours[s].empty() ) // isClosed( contours[f] )
         {
             const auto& leftLoopF = cutRes.resultCut[f];
@@ -519,7 +741,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     if ( inParallel )
     {
         mesh.topology.stopUpdatingValids();
-        mesh.topology.vertResize( mesh.topology.vertSize() + cutEdges );
+        mesh.topology.vertResize( mesh.topology.vertSize() + newEdges );
         if ( mesh.points.size() < mesh.topology.vertSize() )
             mesh.points.resizeNoInit( mesh.topology.vertSize() );
         ParallelFor( 0, numPairs, cutAndStitch );

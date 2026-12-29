@@ -3,6 +3,7 @@
 #include "MRVector.h"
 #include "MRExpected.h"
 #include "MRId.h"
+#include "MRPch/MRBindingMacros.h"
 #include <array>
 
 namespace MR
@@ -127,6 +128,9 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     BooleanResultMapper* mapper = nullptr,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
+
+/// internal version of selfBoolean; with onlyWindingBoundary (then the mesh must be closed) keeps only the parts with winding number 0 in front of them and 1 behind
+MR_BIND_IGNORE MRMESH_API Expected<Mesh> doSelfBoolean( const Mesh& mesh, FaceMap* new2Old, bool onlyWindingBoundary );
 
 /// \}
 

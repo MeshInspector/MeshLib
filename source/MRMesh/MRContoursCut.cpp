@@ -2185,6 +2185,21 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
             mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
         return res;
     }
+    if ( params.facesToFill )
+    {
+        const auto toFill = params.facesToFill( preRes.paths );
+        size_t n = 0;
+        for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
+            if ( toFill.test( mesh.topology.left( holeRepresentativeEdges[i] ) ) )
+            {
+                holeRepresentativeEdges[n] = holeRepresentativeEdges[i];
+                if ( !oldFaces.empty() )
+                    oldFaces[n] = oldFaces[i];
+                ++n;
+            }
+        holeRepresentativeEdges.resize( n );
+        oldFaces.resize( std::min( n, oldFaces.size() ) );
+    }
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

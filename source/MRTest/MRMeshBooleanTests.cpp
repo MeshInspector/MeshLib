@@ -6,6 +6,7 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRMatrix3.h>
+#include <MRMesh/MRAddNoise.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -867,6 +868,135 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
 
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
+}
+
+// the boundary of the union of solids without the cavities, which are components with negative volume
+TEST( MRMesh, SelfBooleanWindingBoundary )
+{
+    auto sphere = [] ( float r, const Vector3f& center = {} )
+    {
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 2000 } );
+        res.transform( AffineXf3f::translation( center ) );
+        return res;
+    };
+    auto flipped = [] ( Mesh mesh )
+    {
+        mesh.topology.flipOrientation();
+        return mesh;
+    };
+    auto combine = [] ( const Mesh& a, const Mesh& b, BooleanOperation operation )
+    {
+        auto res = boolean( a, b, operation );
+        EXPECT_TRUE( res.valid() ) << res.errorString;
+        return res.mesh;
+    };
+    auto unite = [&] ( const Mesh& a, const Mesh& b ) { return combine( a, b, BooleanOperation::Union ); };
+    auto intersect = [&] ( const Mesh& a, const Mesh& b ) { return combine( a, b, BooleanOperation::Intersection ); };
+
+    const auto farCavity = flipped( sphere( 1, { 10, 0, 0 } ) );
+    // expectedShells = 0 where surfaces touch or coincide: then the number of shells can depend on the order of the components
+    auto check = [&] ( const std::vector<const Mesh*>& meshes, double expectedVolume, size_t expectedShells = 0 )
+    {
+        Mesh all;
+        for ( auto m : meshes )
+            all.addMesh( *m );
+        for ( bool withFarCavity : { false, true } ) // outside of everything, it adds nothing
+        {
+            if ( withFarCavity )
+                all.addMesh( farCavity );
+            FaceMap new2Old;
+            const auto res = doSelfBoolean( all, &new2Old, true );
+            ASSERT_TRUE( res.has_value() ) << res.error();
+            EXPECT_TRUE( res->topology.checkValidity() );
+            EXPECT_TRUE( res->topology.isClosed() );
+            EXPECT_NEAR( res->volume(), expectedVolume, 1e-4 * expectedVolume );
+            if ( expectedShells )
+            {
+                EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
+            }
+            // each face lies in the plane of its source face
+            ASSERT_EQ( new2Old.size(), res->topology.faceSize() );
+            for ( auto f : res->topology.getValidFaces() )
+            {
+                ASSERT_TRUE( all.topology.hasFace( new2Old[f] ) );
+                const auto n = all.normal( new2Old[f] );
+                const auto p = all.triCenter( new2Old[f] );
+                for ( auto v : res->topology.getTriVerts( f ) )
+                    EXPECT_NEAR( dot( n, res->points[v] - p ), 0.0f, 1e-4f );
+            }
+        }
+    };
+
+    // a box from the cavity of a hollow sphere through both its shells fills a part of the cavity
+    const auto outer = sphere( 2 ), cavity = flipped( sphere( 1 ) );
+    auto hollow = outer;
+    hollow.addMesh( cavity );
+    const auto box = makeCube( { 2.5f, 1, 1 }, { 0.5f, -0.5f, -0.5f } );
+    check( { &box, &cavity, &outer }, unite( hollow, box ).volume(), 2 );
+
+    // without crossings: an island in the cavity stays, and a solid in a solid and a cavity in a cavity add nothing
+    const auto island = sphere( 0.5f ), innerCavity = flipped( island );
+    check( { &island, &cavity, &outer }, outer.volume() + cavity.volume() + island.volume(), 3 );
+    check( { &island, &outer }, outer.volume(), 1 );
+    check( { &innerCavity, &cavity, &outer }, outer.volume() + cavity.volume(), 2 );
+
+    // the common block of crossing beams has no input vertex
+    const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } ), beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );
+    check( { &beamA, &beamB }, unite( beamA, beamB ).volume(), 1 );
+
+    // faces that partly coincide: of boxes with a common corner, and of boxes on opposite sides of a plane
+    const auto unitBox = makeCube( Vector3f::diagonal( 1 ), Vector3f() ), bigBox = makeCube( Vector3f::diagonal( 2 ), Vector3f() );
+    const auto upperBox = makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) );
+    check( { &unitBox, &bigBox }, 8 );
+    check( { &bigBox, &unitBox }, 8 );
+    check( { &unitBox, &upperBox }, 2 );
+
+    // three spheres with a common part, whose contours cross at triple points
+    const auto s0 = sphere( 1 ), s1 = sphere( 1, { 1, 0, 0 } ), s2 = sphere( 1, { 0.5f, 0.8f, 0 } );
+    check( { &s0, &s1, &s2 }, unite( unite( s0, s1 ), s2 ).volume(), 1 );
+    // a cavity around all three leaves the points in two of them at least: at the crossings of the contours, parts on opposite sides stay
+    const auto around = flipped( sphere( 5 ) ), around2 = flipped( sphere( 6 ) );
+    const auto s01 = intersect( s0, s1 );
+    const double inAll = intersect( s01, s2 ).volume();
+    check( { &around, &s0, &s1, &s2 }, s01.volume() + intersect( s0, s2 ).volume() + intersect( s1, s2 ).volume() - 2 * inAll, 1 );
+    // and two such cavities leave the points in all three
+    check( { &around, &s0, &s1, &s2, &around2 }, inAll, 1 );
+
+    // two nearly coincident spheres have many separate contours, which are stitched in parallel
+    auto turned = s0;
+    turned.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f::plusZ(), 0.002f ) ) );
+    check( { &s0, &turned }, unite( s0, turned ).volume(), 1 );
+
+    // a box crosses a multiple edge, so the faces at it are split before the cut
+    const auto lens = makeMeshWithMultipleEdge();
+    const auto lensBox = makeCube( { 1, 1, 1 }, { 0.1f, 0.6f, -0.45f } );
+    check( { &lens, &lensBox }, unite( lens, lensBox ).volume(), 1 );
+
+    // a ring with a figure eight in its section crosses itself, and only the lobe with positive volume stays
+    auto eight = makeTorusWithSelfIntersections( 1, 0.3f, 32, 18 );
+    if ( eight.volume() < 0 )
+        eight.topology.flipOrientation();
+    const auto lobes = selfBoolean( eight );
+    ASSERT_TRUE( lobes.has_value() ) << lobes.error();
+    double positiveVolume = 0;
+    for ( const auto& lobe : MeshComponents::getAllComponents( *lobes ) )
+        positiveVolume += std::max( 0., lobes->volume( &lobe ) );
+    check( { &eight }, positiveVolume, 1 );
+
+    // spheres with moved vertices cross themselves along contours that end at vertices, where several of them can meet
+    for ( unsigned seed = 0; seed < 10; ++seed )
+    {
+        auto rough = makeSphere( { .radius = 1, .numMeshVertices = 200 } );
+        ASSERT_TRUE( addNoise( rough, nullptr, { .sigma = 0.15f, .seed = seed } ).has_value() );
+        const auto res = doSelfBoolean( rough, nullptr, true );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.isClosed() );
+        // it has no other winding numbers than 0 and 1, so it stays the same
+        const auto again = doSelfBoolean( *res, nullptr, true );
+        ASSERT_TRUE( again.has_value() ) << again.error();
+        EXPECT_NEAR( again->volume(), res->volume(), 1e-4 * res->volume() );
+        EXPECT_NEAR( again->area(), res->area(), 1e-3 * res->area() );
+    }
 }
 
 // two crossing cones with apexes 8_v and 9_v at one position, where the cuts of their faces cross: only the perturbation of the apexes tells

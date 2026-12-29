@@ -238,6 +238,17 @@ BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperati
     params.forceCut = true;
     auto res = boolean( meshA, meshB, operation, params );
     MeshBuilder::uniteCloseVertices( res.mesh, { .duplicateNonManifold = true } );
+    if ( params.mapper )
+    {
+        for ( auto& m : params.mapper->maps )
+        {
+            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+            {
+                if ( auto& nf = m.cut2newFaces[f]; nf && !res.mesh.topology.hasFace( nf ) )
+                    nf = {};
+            } );
+        }
+    }
     FillHoleParams fhp;
     fhp.metric = getMinAreaMetric( res.mesh );
     fillHoles( res.mesh, res.mesh.topology.findHoleRepresentiveEdges(), fhp );

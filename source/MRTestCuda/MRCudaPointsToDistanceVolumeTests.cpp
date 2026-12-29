@@ -7,6 +7,7 @@
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTriMesh.h>
+#include <MRMesh/MRVolumeIndexer.h>
 #include <MRVoxels/MRMarchingCubes.h>
 #include <MRVoxels/MRPointsToDistanceVolume.h>
 
@@ -15,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <random>
 
 using namespace MR;
 
@@ -105,6 +108,61 @@ TEST( MRCuda, PointsToDistanceVolume )
     params.sqrtAngleWeight = false;
     params.invSigmaModifier = 1.5f;
     testPointsToDistanceVolume( cloud, params );
+}
+
+// empty blocks of voxels are skipped, so the values of voxels must not depend on their location relative to the blocks
+TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
+{
+    // far from the origin, rounding errors are comparable with the size of a voxel
+    for ( const bool farFromOrigin : { false, true } )
+    {
+        PointsToDistanceVolumeParams params;
+        params.dimensions = Vector3i( 61, 50, 43 );
+        params.origin = Vector3f( farFromOrigin ? 65536.f : -4.f, 2, 1 );
+        params.voxelSize = ( farFromOrigin ? 1.f / 128 : 1.f / 4 ) * Vector3f( 1, 1, 2 );
+        params.sigma = 1.2f * params.voxelSize.x;
+        params.minWeight = 0.01f; // every voxel within 3 sigma from a point has a value
+
+        // most blocks are far from these points
+        PointCloud cloud;
+        std::mt19937 gen;
+        const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
+        for ( int i = 0; i < 50; ++i )
+        {
+            const Vector3f pos{ random(), random(), random() };
+            const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
+            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
+        }
+
+        const auto expected = Cuda::pointsToDistanceVolume( cloud, params );
+        ASSERT_TRUE( expected ) << expected.error();
+        const VolumeIndexer indexer( params.dimensions );
+        for ( const bool manyParts : { false, true } )
+        {
+            // the parts of 6-7 layers start in different layers of blocks
+            const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? 7 * indexer.sizeXY() * sizeof( float ) : SIZE_MAX );
+            MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+            if ( !farFromOrigin )
+                testPointsToDistanceVolume( cloud, params );
+            for ( const auto & shift : { Vector3i( 0, 0, 0 ), Vector3i( 1, 2, 3 ), Vector3i( 2, 3, 1 ), Vector3i( 3, 1, 2 ) } )
+            {
+                auto shiftedParams = params;
+                shiftedParams.dimensions += shift;
+                shiftedParams.origin -= mult( params.voxelSize, Vector3f( shift ) ); // without rounding, so the voxels have the same centers
+                const VolumeIndexer shiftedIndexer( shiftedParams.dimensions );
+                const auto shifted = Cuda::pointsToDistanceVolume( cloud, shiftedParams );
+                ASSERT_TRUE( shifted ) << shifted.error();
+                size_t numDifferent = 0;
+                for ( auto v = 0_vox; v < indexer.size(); ++v )
+                {
+                    const auto a = expected->data[v], b = shifted->data[shiftedIndexer.toVoxelId( indexer.toPos( v ) + shift )];
+                    if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
+                        ++numDifferent;
+                }
+                EXPECT_EQ( numDifferent, 0 ) << "far " << farFromOrigin << ", many parts " << manyParts << ", shift " << shift;
+            }
+        }
+    }
 }
 
 // the bits of the voxels must not depend on whether large parts are copied to pinned memory

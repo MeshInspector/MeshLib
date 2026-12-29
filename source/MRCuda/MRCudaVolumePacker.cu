@@ -106,19 +106,26 @@ __global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restr
     groupCrossings[groupIndex] = numCrossings;
 }
 
-__global__ void packVolumeCrossingsKernelImpl( VolumePartData part, const uint64_t* __restrict__ groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* __restrict__ res )
+__global__ void packVolumeCrossingsKernelImpl( VolumePartData part, const uint64_t* __restrict__ invalids, const uint64_t* __restrict__ groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* __restrict__ res )
 {
     const size_t groupIndex = groupBegin + size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
     if ( groupIndex >= groupEnd )
         return;
     const VoxelGroup group( part, groupIndex );
+    const uint64_t* layerInvalids = invalids + size_t( group.z ) * part.layerWords();
     VoxelCrossing* out = res + ( groupOffsets[groupIndex] - groupOffsets[groupBegin] );
     VoxelCrossing* const outEnd = out + ( groupOffsets[groupIndex + 1] - groupOffsets[groupIndex] );
-    for ( int pos = group.begin; out < outEnd; ++pos )
+    for ( int wordBegin = group.begin; out < outEnd; wordBegin += VolumePartData::cWordSize )
     {
-        VoxelCrossing crossing;
-        if ( findCrossings( crossing, part, group.z, pos ) )
-            *out++ = crossing;
+        const bool allInvalid = ~layerInvalids[wordBegin / VolumePartData::cWordSize] == 0;
+        if ( allInvalid )
+            continue;
+        for ( int pos = wordBegin; pos < wordBegin + VolumePartData::cWordSize && out < outEnd; ++pos )
+        {
+            VoxelCrossing crossing;
+            if ( findCrossings( crossing, part, group.z, pos ) )
+                *out++ = crossing;
+        }
     }
 }
 
@@ -128,10 +135,10 @@ void packVolumeBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lo
     packVolumeBitsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, lowerIso, groupCrossings );
 }
 
-void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res )
+void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* invalids, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res )
 {
     const auto numBlocks = (unsigned int)( ( groupEnd - groupBegin + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    packVolumeCrossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, groupOffsets, groupBegin, groupEnd, res );
+    packVolumeCrossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, groupOffsets, groupBegin, groupEnd, res );
 }
 
 } // namespace MR::Cuda

@@ -47,7 +47,7 @@ Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volu
     for ( size_t groupBegin = 0; groupBegin < groupCount; )
     {
         const auto groupEnd = std::upper_bound( offsets.begin() + groupBegin, offsets.end(), offsets[groupBegin] + cMaxCrossings ) - offsets.begin() - 1;
-        packVolumeCrossingsKernel( part, groupOffsets_.data(), groupBegin, groupEnd, crossings_.data() );
+        packVolumeCrossingsKernel( part, invalids_.data(), groupOffsets_.data(), groupBegin, groupEnd, crossings_.data() );
         CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
         CUDA_LOGE_RETURN_UNEXPECTED( crossings_.copyTo( res.crossings.data() + offsets[groupBegin], offsets[groupEnd] - offsets[groupBegin] ) );
         groupBegin = groupEnd;

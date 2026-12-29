@@ -187,6 +187,8 @@ the defaults. This applies to all configurations, including Release, because mul
 generators share the options and Debug can use a different CRT from vcpkg's Release Python.
 If either option is already ON in the CMake cache, configure with
 `-DMESHLIB_PYTHON_SUPPORT=OFF -DMESHLIB_BUILD_PYTHON_MODULES=OFF` or use a clean build directory.
+If you later turn this option off in the same build directory, both Python options stay OFF in the
+cache: set them to ON again or use a clean build directory.
 
 Build and consume the same configuration and CRT: Debug uses iterator level 2, while Release
 uses level 0. No iterator macros are required in the consumer. This option is off by default and

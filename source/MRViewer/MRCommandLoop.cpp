@@ -47,9 +47,22 @@ void CommandLoop::appendCommand( CommandFunc func, StartPosition pos )
 
 void CommandLoop::runCommandFromGUIThread( CommandFunc func, std::optional<std::chrono::milliseconds> startTimeout )
 {
+    auto res = tryRunCommandFromGUIThread( std::move( func ), startTimeout );
+    if ( !res )
+        throw std::runtime_error( std::move( res.error() ) );
+    if ( !*res )
+        throw StartTimeout( fmt::format( "The main thread is busy: it did not start the command within {} seconds",
+            std::chrono::duration_cast<std::chrono::duration<double>>( *startTimeout ).count() ) );
+}
+
+Expected<bool> CommandLoop::tryRunCommandFromGUIThread( CommandFunc func, std::optional<std::chrono::milliseconds> startTimeout )
+{
     bool blockThread = instance_().mainThreadId_ != std::this_thread::get_id();
     if ( !blockThread )
-        return func();
+    {
+        func();
+        return true;
+    }
 
     // store an exception thrown by the command and rethrow it below: addCommand_ does not throw,
     // and this frame outlives the command, because the wait inside addCommand_ ends only once the
@@ -66,13 +79,9 @@ void CommandLoop::runCommandFromGUIThread( CommandFunc func, std::optional<std::
             exception = std::current_exception();
         }
     }, true, StartPosition::BeforeWindowAppear, startTimeout );
-    if ( !res )
-        throw std::runtime_error( std::move( res.error() ) );
-    if ( !*res )
-        throw StartTimeout( fmt::format( "The main thread is busy: it did not start the command within {} seconds",
-            std::chrono::duration_cast<std::chrono::duration<double>>( *startTimeout ).count() ) );
     if ( exception )
         std::rethrow_exception( exception );
+    return res;
 }
 
 void CommandLoop::processCommands()

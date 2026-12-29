@@ -1,5 +1,4 @@
 #include <MRMesh/MRMeshTinyDegeneracies.h>
-#include <MRMesh/MRBox.h>
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMapEdge.h>
 #include <MRMesh/MRMesh.h>
@@ -9,16 +8,12 @@
 namespace MR
 {
 
-TEST( MRMesh, TinyDegeneraciesLength )
-{
-    EXPECT_EQ( getTinyLength( Box3f( Vector3f( -4, 0, 0 ), Vector3f( 1, 2, 3 ) ) ), 8 * FLT_EPSILON );
-    EXPECT_EQ( getTinyLength( Box3f() ), 0 );
-}
+// a few last digits of the coordinates of makeCube()
+constexpr float tiny = FLT_EPSILON;
 
 TEST( MRMesh, TinyDegeneraciesCollapse )
 {
     const auto cube = makeCube();
-    const float tiny = getTinyLength( cube.computeBoundingBox() );
 
     // split an edge very close to its origin
     auto mesh0 = cube;
@@ -78,7 +73,6 @@ TEST( MRMesh, TinyDegeneraciesCollapse )
 TEST( MRMesh, TinyDegeneraciesFlip )
 {
     const auto cube = makeCube();
-    const float tiny = getTinyLength( cube.computeBoundingBox() );
 
     // split a face very close to the middle of its edge
     auto mesh0 = cube;

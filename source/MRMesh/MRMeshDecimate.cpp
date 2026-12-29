@@ -149,10 +149,6 @@ private:
     void addInQueue_( UndirectedEdgeId ue, EdgeOp op );
 
     void flipEdge_( UndirectedEdgeId ue );
-    /// returns the twin of given edge, or invalid id if there is none
-    UndirectedEdgeId twin_( UndirectedEdgeId ue ) const { return settings_.twinMap ? getAt( *settings_.twinMap, ue ) : UndirectedEdgeId{}; }
-    /// whether settings_.canFlip permits the flip of given edge and of its twin
-    bool userCanFlip_( UndirectedEdgeId ue ) const;
 
     enum class CollapseStatus
     {
@@ -807,7 +803,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         {
             float deviationSqAfterFlip = FLT_MAX;
             if ( !checkDeloneQuadrangleInMesh( mesh_, ue, deloneSettings_, &deviationSqAfterFlip )
-                && deviationSqAfterFlip < errSq && userCanFlip_( ue ) )
+                && deviationSqAfterFlip < errSq && ( !settings_.canFlip || settings_.canFlip( ue ) ) )
             {
                 edgeOp = EdgeOp::Flip;
                 errSq = deviationSqAfterFlip;
@@ -919,16 +915,6 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
         validInQueue_.set( ue );
         assert( !outdated_.uncheckedTest( ue ) );
     }
-}
-
-bool MeshDecimator::userCanFlip_( UndirectedEdgeId ue ) const
-{
-    if ( !settings_.canFlip )
-        return true;
-    if ( !settings_.canFlip( ue ) )
-        return false;
-    const auto twin = twin_( ue );
-    return !twin || settings_.canFlip( twin );
 }
 
 void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
@@ -1495,8 +1481,9 @@ DecimateResult MeshDecimator::run()
         if ( qe->edgeOp() == EdgeOp::Flip )
         {
             flipEdge_( ue );
-            if ( auto twin = twin_( ue ) )
-                flipEdge_( twin );
+            if ( settings_.twinMap )
+                if ( auto twin = getAt( *settings_.twinMap, ue ) )
+                    flipEdge_( twin );
         }
         else
         {

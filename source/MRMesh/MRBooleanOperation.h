@@ -74,7 +74,8 @@ struct BooleanResultMapper
     /// Returns undirected edges bitset of result mesh corresponding input one
     MRMESH_API UndirectedEdgeBitSet map( const UndirectedEdgeBitSet& oldBS, MapObject obj ) const;
 
-    /// Returns only new faces that are created during boolean operation
+    /// Returns only new faces that are created during boolean operation,
+    /// including both faces of each edge flipped because of BooleanParameters::flipNeedles
     MRMESH_API FaceBitSet newFaces() const;
 
     /// returns updated oldBS leaving only faces that has corresponding ones in result mesh

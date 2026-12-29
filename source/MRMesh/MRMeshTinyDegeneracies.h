@@ -17,14 +17,16 @@ struct TinyDegeneraciesSettings
     float maxEdgeLen = 0;
 
     /// if a triangle has the height on its longest edge not larger than this value (a needle), then this edge is flipped, except for the flips
-    /// making the mesh worse; the surface deviates within the same limit; a negative value prohibits flips
+    /// making the mesh worse; the surface deviates within the same limit; a negative value prohibits flips;
+    /// rarely a needle remains if it appears only after other changes, since its longest edge is not considered then
     float maxNeedleHeight = -1;
 
-    /// if given, then only the edges and the triangles having a vertex in the region are considered, which is much faster if the region is small
+    /// if given (all vertices must be valid), then only the edges and the triangles having a vertex in the region are considered, which is much faster if the region is small
     const VertBitSet* region = nullptr;
 
-    /// if given, then these edges are never flipped, but they can be collapsed
-    const UndirectedEdgeBitSet* notFlippable = nullptr;
+    /// if given, then these edges are never flipped, but they can be collapsed or replaced during collapse of nearby edges,
+    /// so it is updated during the operation
+    UndirectedEdgeBitSet* notFlippable = nullptr;
 };
 
 /// the changes made by \ref eliminateTinyDegeneracies; the ids of not deleted elements do not change;
@@ -45,14 +47,10 @@ struct TinyDegeneraciesResult
     [[nodiscard]] bool changed() const { return !edgeMap.empty(); }
 };
 
-/// returns the length of a few last digits of float coordinates in given box (from 2 to 4 distances between neighbor float values
-/// near the largest absolute coordinate), or zero if the box is invalid
-[[nodiscard]] MRMESH_API float getTinyLength( const Box3f& box );
-
 /// eliminates the degeneracies appearing when several vertices are (almost) in one point and are rounded: collapses too short edges and flips the longest edges
 /// of needle triangles, which otherwise can be folded onto each other; the remaining vertices do not move;
-/// both limits must be tiny compared with the size of ordinary triangles, see \ref getTinyLength.
-/// Unlike \ref fixMeshDegeneracies, the changes are always within the given limits, and it is known where each changed element comes from
+/// both limits must be tiny compared with the size of ordinary triangles, e.g. a few last digits of float coordinates.
+/// Unlike \ref fixMeshDegeneracies, it does not touch the edges between good triangles, and it is known where each changed element comes from
 MRMESH_API TinyDegeneraciesResult eliminateTinyDegeneracies( Mesh& mesh, const TinyDegeneraciesSettings& settings = {} );
 
 /// \}

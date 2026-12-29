@@ -369,10 +369,15 @@ FaceBitSet BooleanResultMapper::newFaces() const
     {
         for ( FaceId newF = 0_f; newF < map.cut2origin.size(); ++newF )
         {
-            if ( newF == map.cut2origin[newF] || !map.cut2origin[newF].valid() )
+            const auto origin = map.cut2origin[newF];
+            if ( newF == origin || !origin )
                 continue;
             if ( auto resF = map.cut2newFaces[newF] )
                 res.autoResizeSet( resF );
+            // a not cut face shares its origin with another face only if it was changed by the flip of their common edge
+            if ( getAt( map.cut2origin, origin ) == origin )
+                if ( auto resF = map.cut2newFaces[origin] )
+                    res.autoResizeSet( resF );
         }
     }
     return res;

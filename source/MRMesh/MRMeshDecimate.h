@@ -169,7 +169,7 @@ struct DecimateSettings
     /// if this function returns false, then the edge is not flipped in the current state of the mesh, but it still can be collapsed;
     /// it is called only for the edges satisfying all other conditions of flipping, and can be called many times for each edge;
     /// it can be called from many threads in parallel and must be thread-safe;
-    /// if twinMap is given, then twin edges are flipped only if the function permits both
+    /// if twinMap is given, then the function must return the same value for both twin edges
     std::function<bool( UndirectedEdgeId ue )> canFlip;
 
     /// this function is called immediately before each flip of an edge, when its left and right triangles are not changed yet;

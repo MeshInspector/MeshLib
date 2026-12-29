@@ -1685,6 +1685,7 @@ TEST( MRMesh, BooleanChainMilling )
 
             constexpr double eps = 1e-4;
             FaceBitSet mappedFaces( topology.faceSize() );
+            const auto newFaces = mapper.newFaces();
             for ( auto obj : { BooleanResultMapper::MapObject::A, BooleanResultMapper::MapObject::B } )
             {
                 const bool isA = obj == BooleanResultMapper::MapObject::A;
@@ -1702,6 +1703,14 @@ TEST( MRMesh, BooleanChainMilling )
                     const Vector3d center( mesh.triCenter( f ) );
                     const auto a = oldPnt( vs[0] ), b = oldPnt( vs[1] ), c = oldPnt( vs[2] );
                     EXPECT_LT( ( closestPointInTriangle( center, a, b, c ).first - center ).length(), eps );
+                    if ( newFaces.test( f ) )
+                        continue;
+                    // not new face is the same triangle as before
+                    const auto nvs = topology.getTriVerts( f );
+                    for ( const auto& p : { a, b, c } )
+                    {
+                        EXPECT_TRUE( std::any_of( nvs.begin(), nvs.end(), [&] ( VertId v ) { return ( Vector3d( mesh.points[v] ) - p ).length() < eps; } ) );
+                    }
                 }
 
                 const auto& maps = mapper.getMaps( obj );

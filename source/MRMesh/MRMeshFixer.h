@@ -91,7 +91,9 @@ struct FixMeshDegeneraciesParams
     ProgressCallback cb;
 };
 
-/// Fixes degenerate faces and short edges in mesh (changes topology)
+/// Fixes degenerate faces and short edges in mesh (changes topology);
+/// it can also flip the edges between good triangles and does not tell where the changed elements come from,
+/// see \ref eliminateTinyDegeneracies for the opposite
 MRMESH_API Expected<void> fixMeshDegeneracies( Mesh& mesh, const FixMeshDegeneraciesParams& params );
 
 /// Fixes degenerate faces and short edges in the mesh of data like fixMeshDegeneracies, and keeps all per-element attributes of data valid:

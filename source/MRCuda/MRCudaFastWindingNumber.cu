@@ -343,10 +343,10 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
         const float tooClose = fmaxf( minDist - radius, 0.0f );
         tooCloseSq = tooClose * tooClose;
     }
-    if ( !options.nullOutsideMinMax )
+    // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere)
+    if ( !options.nullOutsideMinMax && !closedMesh )
     {
-        // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere);
-        // but too small lower bound of the distance does not allow processBall to find the sign
+        // too small lower bound of the distance does not allow processBall to find the sign near an open mesh
         constexpr float cMinSearchRadii = 4;
         tooFarSq = fmaxf( farSq, cMinSearchRadii * cMinSearchRadii * radius * radius );
     }

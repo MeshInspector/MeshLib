@@ -12,6 +12,7 @@
 #include "MRViewer/MRUITestEngineControl.h"
 #include "MRViewer/MRViewer.h"
 
+#include <algorithm>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -59,17 +60,94 @@ nlohmann::json reifyStringEncodedArgs( nlohmann::json args, const nlohmann::json
     return args;
 }
 
-// Throws `fastmcpp::ValidationError` for the first member listed in the schema's `required` that `args` lacks.
-void checkRequiredArgs( const nlohmann::json& args, const nlohmann::json& schema )
+std::string stringField( const nlohmann::json& j, const char* key )
 {
-    auto reqIt = schema.find( "required" );
-    if ( reqIt == schema.end() || !reqIt->is_array() )
-        return;
-    for ( const auto& name : *reqIt )
+    auto it = j.find( key );
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+// What the schema accepts, for an error message, e.g. "a number or an array of 3 elements".
+std::string describeSchema( const nlohmann::json& schema )
+{
+    if ( auto alts = schema.find( "anyOf" ); alts != schema.end() )
     {
-        if ( name.is_string() && !( args.is_object() && args.contains( name.get_ref<const std::string&>() ) ) )
-            throw fastmcpp::ValidationError( "Missing required argument `" + name.get<std::string>() + "`." );
+        std::string res;
+        for ( const auto& alt : *alts )
+            res += ( res.empty() ? "" : " or " ) + describeSchema( alt );
+        return res;
     }
+    if ( auto allowed = schema.find( "enum" ); allowed != schema.end() )
+    {
+        std::string res;
+        for ( const auto& value : *allowed )
+            res += ( res.empty() ? "one of `" : ", `" ) + value.get<std::string>() + "`";
+        return res;
+    }
+    const auto type = stringField( schema, "type" );
+    auto res = ( type == "array" || type == "object" ? "an " : "a " ) + type;
+    if ( auto minItems = schema.find( "minItems" ); minItems != schema.end() )
+    {
+        const auto& maxItems = schema.at( "maxItems" );
+        res += " of " + minItems->dump() + ( *minItems == maxItems ? "" : " to " + maxItems.dump() ) + " elements";
+    }
+    return res;
+}
+
+// Checks an argument with the name `name`, or all arguments if it is empty, against a schema.
+// Supports only what the classes in `Schema` produce. Members that are not in the schema are ignored.
+Expected<void> validate( const nlohmann::json& value, const nlohmann::json& schema, const std::string& name )
+{
+    auto mismatch = [&]
+    {
+        return unexpected( ( name.empty() ? "The arguments" : "Argument `" + name + "`" ) + " must be " + describeSchema( schema ) + "." );
+    };
+
+    if ( auto alts = schema.find( "anyOf" ); alts != schema.end() )
+    {
+        for ( const auto& alt : *alts )
+            if ( validate( value, alt, name ) )
+                return {};
+        return mismatch();
+    }
+
+    if ( schema.at( "type" ) != value.type_name() )
+        return mismatch();
+    if ( auto allowed = schema.find( "enum" ); allowed != schema.end() && std::find( allowed->begin(), allowed->end(), value ) == allowed->end() )
+        return mismatch();
+
+    if ( value.is_array() )
+    {
+        if ( auto minItems = schema.find( "minItems" ); minItems != schema.end() && ( value.size() < *minItems || value.size() > schema.at( "maxItems" ) ) )
+            return mismatch();
+        for ( std::size_t i = 0; i < value.size(); ++i )
+            MR_RETURN_IF_UNEXPECTED( validate( value[i], schema.at( "items" ), name + "[" + std::to_string( i ) + "]" ) )
+    }
+    else if ( value.is_object() )
+    {
+        const std::string prefix = name.empty() ? "" : name + ".";
+        for ( const auto& member : schema.at( "required" ) )
+            if ( !value.contains( member.get_ref<const std::string&>() ) )
+                return unexpected( "Missing required argument `" + prefix + member.get<std::string>() + "`." );
+        for ( const auto& [member, memberSchema] : schema.at( "properties" ).items() )
+            if ( auto it = value.find( member ); it != value.end() )
+                MR_RETURN_IF_UNEXPECTED( validate( *it, memberSchema, prefix + member ) )
+    }
+    return {};
+}
+
+// Returns the arguments as the tool with this input schema must get them, or an error if they do not match the schema.
+Expected<nlohmann::json> prepareArgs( const std::string& toolId, nlohmann::json args, const nlohmann::json& schema )
+{
+    if ( args.is_null() )
+        args = nlohmann::json::object();
+    args = reifyStringEncodedArgs( std::move( args ), schema );
+    if ( auto res = validate( args, schema, {} ); !res )
+    {
+        spdlog::warn( "MCP tool `{}` rejected the call: {}", toolId, res.error() );
+        TelemetrySignal( "MCP Tool Validation Failed: " + toolId );
+        return unexpected( std::move( res.error() ) );
+    }
+    return args;
 }
 
 // MCP tool execution error: a regular `CallToolResult` with `isError`, which clients pass on to the model,
@@ -92,57 +170,28 @@ enum class RpcErrorCode : int
     InternalError  = -32603,
 };
 
-struct ToolFailure
+// Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
+Expected<nlohmann::json> callTool( const std::string& toolId, const Server::ToolFunc& func, const nlohmann::json& args )
 {
-    std::string message;
-    int httpStatus = 500;
-    RpcErrorCode rpcCode = RpcErrorCode::InternalError;
-};
-
-// Call only from a catch block: sends a per-cause telemetry signal and logs the exception being handled.
-// Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
-ToolFailure onToolFailure( const std::string& toolId )
-{
-    const char* telemetryName = "MCP Tool Failed: ";
-    ToolFailure res{ "Unknown exception." };
     try
     {
-        throw;
-    }
-    catch ( const fastmcpp::NotFoundError& e )
-    {
-        telemetryName = "MCP Tool Not Found Failed: ";
-        res = { e.what(), 404, RpcErrorCode::MethodNotFound };
-        spdlog::warn( "MCP tool `{}` not found: {}", toolId, e.what() );
-    }
-    catch ( const fastmcpp::ValidationError& e )
-    {
-        telemetryName = "MCP Tool Validation Failed: ";
-        res = { e.what(), 400, RpcErrorCode::InvalidParams };
-        spdlog::warn( "MCP tool `{}` rejected the call: {}", toolId, e.what() );
+        return func( args );
     }
     catch ( const std::system_error& e )
     {
-        res.message = e.what();
-        spdlog::error( "MCP tool `{}` failed: {} ({} {}): {}", toolId, typeid( e ).name(), e.code().category().name(), e.code().value(), e.what() );
+        spdlog::error( "MCP tool `{}` threw {} ({} {})", toolId, typeid( e ).name(), e.code().category().name(), e.code().value() );
+        return unexpected( e.what() );
     }
     catch ( const std::exception& e )
     {
-        res.message = e.what();
-        spdlog::warn( "MCP tool `{}` failed: {}: {}", toolId, typeid( e ).name(), e.what() );
+        spdlog::error( "MCP tool `{}` threw {}", toolId, typeid( e ).name() );
+        return unexpected( e.what() );
     }
     catch ( ... )
     {
-        spdlog::error( "MCP tool `{}` failed: unknown exception", toolId );
+        spdlog::error( "MCP tool `{}` threw an unknown exception", toolId );
+        return unexpected( "Unknown exception." );
     }
-    TelemetrySignal( telemetryName + toolId );
-    return res;
-}
-
-std::string stringField( const nlohmann::json& j, const char* key )
-{
-    auto it = j.find( key );
-    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
 } // namespace
@@ -356,20 +405,14 @@ void Server::State::handleToolsCall( const httplib::Request& req, httplib::Respo
         args = std::move( parsed );
     }
 
-    nlohmann::json result;
-    try
+    // The tool wrapper does the same check but reports it as an `isError` result; here it stays a 400.
+    auto prepared = prepareArgs( toolId, std::move( args ), toolManager.get( toolId ).input_schema() );
+    if ( !prepared )
     {
-        // The tool wrapper does the same check but reports it as an `isError` result; here it stays a 400.
-        const auto& schema = toolManager.get( toolId ).input_schema();
-        checkRequiredArgs( reifyStringEncodedArgs( args, schema ), schema );
-        result = toolManager.invoke( toolId, args );
-    }
-    catch ( ... )
-    {
-        auto f = onToolFailure( toolId );
-        writeJsonError( res, f.httpStatus, std::move( f.message ), f.rpcCode );
+        writeJsonError( res, 400, std::move( prepared.error() ), RpcErrorCode::InvalidParams );
         return;
     }
+    const auto result = toolManager.invoke( toolId, *prepared );
     if ( result.is_object() && result.value( "isError", false ) )
     {
         // "MCP Tool Failed" is emitted by the tool wrapper in `addTool()`.
@@ -431,16 +474,18 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
         }
         // Analytics: tool id only, never args or error text (may carry file paths or object names).
         TelemetrySignal( "MCP Tool: " + id );
-        try
+        const auto prepared = prepareArgs( id, args, schema );
+        if ( !prepared )
+            return toolErrorResult( prepared.error() );
+        auto res = callTool( id, inner, *prepared );
+        if ( !res )
         {
-            auto reified = reifyStringEncodedArgs( args, schema );
-            checkRequiredArgs( reified, schema );
-            return inner( reified );
+            // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
+            TelemetrySignal( "MCP Tool Failed: " + id );
+            spdlog::warn( "MCP tool `{}` failed: {}", id, res.error() );
+            return toolErrorResult( res.error() );
         }
-        catch ( ... )
-        {
-            return toolErrorResult( onToolFailure( id ).message );
-        }
+        return std::move( *res );
     };
     fastmcpp::tools::Tool tool( id, std::move( schemaJson ), std::move( outputSchema ).asJson(), std::move( wrapped ), name, desc, {} );
     nlohmann::json annotations = { { "title", name } };
@@ -474,7 +519,7 @@ void Server::setParams( Server::Params params )
     params_ = std::move( params );
 
     if ( serverExisted )
-        state_->createServer( params );
+        state_->createServer( params_ );
     if ( serverWasRunning )
         setRunning( true );
 }

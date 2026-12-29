@@ -8,6 +8,26 @@
 namespace MR
 {
 
+TEST( MRViewer, CommandLoopThrowingCommand )
+{
+    // become the thread that the caller below waits for
+    const auto mainThreadId = CommandLoop::getMainThreadId();
+    CommandLoop::setMainThreadId( std::this_thread::get_id() );
+    CommandLoop::setState( CommandLoop::StartPosition::BeforeWindowAppear );
+
+    // the command of a waiting caller is executed, and then another one throws
+    bool executed = false;
+    std::thread waiting( [&executed] { CommandLoop::runCommandFromGUIThread( [&executed] { executed = true; } ); } );
+    while ( CommandLoop::empty() )
+        std::this_thread::yield();
+    CommandLoop::appendCommand( [] { throw std::runtime_error( "test" ); } );
+    EXPECT_THROW( CommandLoop::processCommands(), std::runtime_error );
+    waiting.join(); // hangs if the caller was not notified
+    EXPECT_TRUE( executed );
+
+    CommandLoop::setMainThreadId( mainThreadId );
+}
+
 TEST( MRViewer, CommandLoopCloseReason )
 {
     // become the thread that the callers below wait for

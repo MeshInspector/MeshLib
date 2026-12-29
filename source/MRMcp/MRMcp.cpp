@@ -474,7 +474,7 @@ void Server::setParams( Server::Params params )
     params_ = std::move( params );
 
     if ( serverExisted )
-        state_->createServer( params );
+        state_->createServer( params_ );
     if ( serverWasRunning )
         setRunning( true );
 }

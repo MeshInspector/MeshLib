@@ -329,12 +329,12 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
 
     const float farSq = fminf( ( maxDist + radius ) * ( maxDist + radius ), FLT_MAX );
     float tooCloseSq = 0, tooFarSq = farSq;
-    if ( options.nullOutsideMinMax )
+    if ( options.nullOutsideMinMax || part.onlyIsoSurface )
     {
         const float tooClose = fmaxf( minDist - radius, 0.0f );
         tooCloseSq = tooClose * tooClose;
     }
-    else
+    if ( !options.nullOutsideMinMax )
     {
         // the exact distance is not necessary in far blocks, and its search is very slow if many triangles are equidistant (e.g. in the center of a sphere);
         // but too small lower bound of the distance does not allow processBall to find the sign
@@ -348,23 +348,36 @@ __global__ void findVoxelBlockStatesKernel( GridPart part,
         states[block] = VoxelBlockState::Skip;
         return;
     }
-
-    auto state = VoxelBlockState::Compute;
-    const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
-    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
-    if ( dist > ( closedMesh ? 1 : 2 ) * radius ) // closer to an open mesh the winding number usually changes too much
+    if ( part.onlyIsoSurface && tooCloseSq > 0 && distSq <= tooCloseSq )
     {
-        const auto w = processBall( center, closedMesh ? 0.0f : radius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
-        if ( w.isSameSide( options.windingNumberThreshold ) )
-        {
-            const bool inside = w.center > options.windingNumberThreshold;
-            if ( options.nullOutsideMinMax && ( inside ? options.minDist > 0 : options.maxDist < 0 ) )
-                state = VoxelBlockState::Skip; // all distances with this sign are out of range
-            else if ( !options.nullOutsideMinMax && distSq >= farSq )
-                state = inside ? VoxelBlockState::FarInside : VoxelBlockState::FarOutside;
-            else
-                state = inside ? VoxelBlockState::Inside : VoxelBlockState::Outside;
-        }
+        states[block] = VoxelBlockState::TooClose;
+        return;
+    }
+
+    const float dist = sqrt( distSq ); // or its lower bound if the search was stopped by tooFarSq
+    // returns the sign of all points in the ball or VoxelBlockState::Compute if they can be different;
+    // the winding number of a closed mesh is the same in all points of a ball without triangles, so its value in the center is enough
+    const auto findSign = [&] ( float ballRadius )
+    {
+        if ( dist <= ( closedMesh ? 1 : 2 ) * ballRadius ) // closer to an open mesh the winding number usually changes too much
+            return VoxelBlockState::Compute;
+        const auto w = processBall( center, closedMesh ? 0.0f : ballRadius, dist, dipoles, tree, meshPoints, options.windingNumberBeta );
+        if ( !w.isSameSide( options.windingNumberThreshold ) )
+            return VoxelBlockState::Compute;
+        return w.center > options.windingNumberThreshold ? VoxelBlockState::Inside : VoxelBlockState::Outside;
+    };
+    auto state = findSign( radius );
+    if ( state != VoxelBlockState::Compute )
+    {
+        const bool inside = state == VoxelBlockState::Inside;
+        const bool wrongSide = inside ? options.minDist > 0 : options.maxDist < 0; // all distances with this sign are out of range
+        if ( options.nullOutsideMinMax && wrongSide )
+            state = VoxelBlockState::Skip;
+        else if ( !options.nullOutsideMinMax && ( distSq >= farSq
+            // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
+            // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
+            || ( part.onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + part.maxVoxelSide ) == state ) ) ) )
+            state = inside ? VoxelBlockState::FarInside : VoxelBlockState::FarOutside;
     }
     states[block] = state;
 }
@@ -393,6 +406,9 @@ __global__ void signedDistanceKernel( GridPart part,
     case VoxelBlockState::Skip:
         resVec[index] = cQuietNan;
         return;
+    case VoxelBlockState::TooClose:
+        resVec[index] = std::sqrt( minDistSq );
+        return;
     case VoxelBlockState::FarOutside:
         resVec[index] = std::sqrt( maxDistSq );
         return;
@@ -410,6 +426,12 @@ __global__ void signedDistanceKernel( GridPart part,
     if ( options.nullOutsideMinMax && ( resSq < minDistSq || resSq >= maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
     {
         resVec[index] = cQuietNan;
+        return;
+    }
+
+    if ( part.onlyIsoSurface && state == VoxelBlockState::Compute && resSq <= minDistSq )
+    {
+        resVec[index] = std::sqrt( minDistSq ); // all adjacent voxels are also on the same side of the iso-surface independently of the signs
         return;
     }
 

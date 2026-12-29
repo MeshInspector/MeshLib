@@ -1,6 +1,8 @@
 #include <MRCuda/config.h>
 #ifndef MRCUDA_NO_VOXELS
+#include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaPointsToDistanceVolume.h>
+#include <MRMesh/MRFinally.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMesh.h>
@@ -11,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace MR;
@@ -102,5 +105,35 @@ TEST( MRCuda, PointsToDistanceVolume )
     params.sqrtAngleWeight = false;
     params.invSigmaModifier = 1.5f;
     testPointsToDistanceVolume( cloud, params );
+}
+
+// the bits of the voxels must not depend on whether large parts are copied to pinned memory
+TEST( MRCuda, PointsToDistanceVolumePinned )
+{
+    PointCloud cloud;
+    cloud.addPoint( Vector3f( 512, 512, 300 ), Vector3f::plusZ() );
+    PointsToDistanceVolumeParams params;
+    params.dimensions = Vector3i( 1024, 1024, 600 );
+    params.sigma = 50;
+    params.minWeight = 0.1f;
+
+    const auto getBits = [&] ( size_t partLayers )
+    {
+        const auto oldLimit = Cuda::setCudaMemoryLimit( partLayers * 1024 * 1024 * sizeof( float ) );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+        std::array<BitSet::Blocks, 2> res;
+        EXPECT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, 0, [&] ( const IsoVolumePart& part ) -> Expected<void>
+        {
+            // the first layer of a part repeats the last one of the previous part
+            const auto skip = res[0].empty() ? 0 : 1024 * 1024 / 64;
+            res[0].insert( res[0].end(), part.invalids.begin() + skip, part.invalids.end() );
+            res[1].insert( res[1].end(), part.lowerIso.begin() + skip, part.lowerIso.end() );
+            return {};
+        } ) );
+        return res;
+    };
+    const auto pinned = getBits( 128 ), notPinned = getBits( 127 ); // 32 MB in two bit sets of a part, and less
+    EXPECT_EQ( pinned[0].size(), 600 * 1024 * 1024 / 64 );
+    EXPECT_TRUE( pinned == notPinned );
 }
 #endif

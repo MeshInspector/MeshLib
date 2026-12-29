@@ -21,6 +21,7 @@
 #include "MRMesh/MRAABBTree.h"
 #include "MRMesh/MRMeshProject.h"
 #include "MRMesh/MRTorus.h"
+#include "MRMesh/MRCylinder.h"
 #include "MRMesh/MRMesh.h"
 #include "MRMesh/MRPolyline.h"
 #include <gtest/gtest.h>
@@ -915,6 +916,30 @@ TEST( MRMesh, OffsetOpenVDB )
         EXPECT_FALSE( mcOffsetMesh( *mesh, offset, params ).has_value() );
         EXPECT_FALSE( offsetMesh( *mesh, offset, params ).has_value() );
     }
+}
+
+// the bounding boxes of long narrow triangles overlap one another, and all distances are computed by OpenVDB as for small offsets
+TEST( MRMesh, OffsetOpenVDBNarrowTriangles )
+{
+    auto cylinder = makeCylinder( 0.5f, 3, 1000 );
+    cylinder.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.7f ) ) );
+    OffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::OpenVDB;
+    params.voxelSize = 0.05f;
+    const float offset = 0.2f, offsetInVoxels = offset / params.voxelSize;
+    const auto voxelSize = Vector3f::diagonal( params.voxelSize );
+
+    const auto grid = meshToLevelSet( cylinder, AffineXf3f(), voxelSize, offsetInVoxels + 2 );
+    const auto expected = gridToMesh( grid, { .voxelSize = voxelSize, .isoValue = offsetInVoxels } );
+    ASSERT_TRUE( expected.has_value() );
+    const auto smooth = offsetMesh( cylinder, offset, params );
+    ASSERT_TRUE( smooth.has_value() );
+    EXPECT_EQ( smooth->points, expected->points );
+
+    const auto res = mcOffsetMesh( cylinder, offset, params );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_TRUE( res->topology.isClosed() );
+    EXPECT_NEAR( res->volume(), expected->volume(), 0.01f * expected->volume() );
 }
 
 // if some voxels are left inactive, then parallel sign flipping loses the activation of random voxels, and the offset mesh gets holes there

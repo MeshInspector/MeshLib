@@ -134,7 +134,9 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important. The offsets smaller than a few voxels take more time in `HoleWindingRule` mode: with zero Smooth offset it is about as fast as `OpenVDB` for this mesh, and up to 2.5 times slower for simple meshes with few triangles.
 
-If the triangles are much larger than a voxel, subdividing the mesh first can speed up the offset. \ref MR::rebuildMesh does it by default.
+If the triangles are much larger than a voxel, subdividing the mesh first can speed up the offset. \ref MR::rebuildMesh does it by default in all modes except `OpenVDB`.
+
+Many long triangles much narrower than a voxel, as in a cylinder with a thousand sectors, slow down all modes, because their bounding boxes overlap one another. `OpenVDB` is less sensitive to them than the other modes.
 
 ### CUDA {#OffsetSignDetection_Cuda}
 

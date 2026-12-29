@@ -418,6 +418,8 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
             const auto& range = params.dist;
             if ( signKnown && range.nullOutsideMinMax && ( inside ? range.minDist > 0 : range.maxDist < 0 ) )
                 return cQuietNan; // all distances with this sign are out of range
+            if ( onlyIsoSurface && insideGrid && inside && range.minDist > 0 )
+                return -unsignedOp.maxDist; // inner voxels are far from the iso-surface at a positive distance
 
             const auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             const auto voxelCenter = params.vol.origin + mult( params.vol.voxelSize, coord );

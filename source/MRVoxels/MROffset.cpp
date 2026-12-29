@@ -18,6 +18,9 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
+#include "MRPch/MRTBB.h"
+#include <algorithm>
+#include <functional>
 
 namespace MR
 {
@@ -32,6 +35,40 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
 
 namespace
 {
+
+/// returns true if the bounding boxes of triangles overlap one another so much, that the search for the closest triangle is slow;
+/// it happens if there are many long triangles much narrower than a voxel, and they are not parallel to coordinate axes
+bool hasHeavilyOverlappingBoxes( const MeshPart& mp, float offset )
+{
+    MR_TIMER;
+    const auto& faces = mp.mesh.topology.getFaceIds( mp.region );
+    const auto sumVolume = tbb::parallel_deterministic_reduce( tbb::blocked_range<FaceId>( 0_f, faces.endId(), 1024 ), 0.0,
+        [&] ( const tbb::blocked_range<FaceId>& range, double sum )
+        {
+            for ( auto f = range.begin(); f < range.end(); ++f )
+            {
+                if ( !faces.test( f ) )
+                    continue;
+                Box3f box;
+                for ( const auto& p : mp.mesh.getTriPoints( f ) )
+                    box.include( p );
+                auto size = box.size();
+                std::sort( &size.x, &size.x + 3 );
+                sum += double( size.z ) * size.y * std::max( size.x, offset ); // a flat box is also close to the points at the offset distance from it
+            }
+            return sum;
+        }, std::plus<double>() );
+    const auto volume = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( offset ) ).volume();
+    // in average, a point is in this number of boxes; found experimentally: OpenVDB computes all distances faster if there are more boxes
+    constexpr int cMaxOverlap = 30;
+    return sumVolume > cMaxOverlap * double( volume );
+}
+
+/// returns true if OpenVDB shall be used only for the signs of voxels, and the distances shall be computed only near the offset surface
+bool useOpenVDBOnlyForSigns( const MeshPart& mp, float offset, float voxelSize )
+{
+    return offset > 2 * voxelSize && !hasHeavilyOverlappingBoxes( mp, offset );
+}
 
 /// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
 /// signMode is used instead of params.signDetectionMode;
@@ -113,7 +150,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     FloatGrid grid;
     // the modes not supported here are processed as OpenVDB
     const auto signMode = useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ? params.signDetectionMode : SignDetectionMode::OpenVDB;
-    if ( !signPostprocess && ( signMode != SignDetectionMode::OpenVDB || offset > 2 * voxelSize ) )
+    if ( !signPostprocess && ( signMode != SignDetectionMode::OpenVDB || useOpenVDBOnlyForSigns( mp, offset, voxelSize ) ) )
     {
         auto maybeGrid = makeOffsetGrid( mp, offset, params, signMode, subprogress( params.callBack, 0.0f, 0.5f ) );
         if ( !maybeGrid )
@@ -192,7 +229,7 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     }
 
     const bool isOpenVDB = params.signDetectionMode == SignDetectionMode::OpenVDB;
-    if ( isOpenVDB && offset <= 2 * params.voxelSize )
+    if ( isOpenVDB && !useOpenVDBOnlyForSigns( mp, offset, params.voxelSize ) )
     {
         auto offsetInVoxels = offset / params.voxelSize;
         auto voxelRes = meshToLevelSet(

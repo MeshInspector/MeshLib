@@ -1499,6 +1499,21 @@ TEST( MRMesh, UniteManyMeshesMergeOnFail )
     checkNew2OldFaces( *res, new2old, meshes );
 }
 
+// forceBoolean deletes some faces created by the cut of these tori when it unites close vertices, and the degeneracy fix must not receive them
+TEST( MRMesh, UniteManyMeshesForceCutFixDegenerations )
+{
+    const auto torusA = makeTorus( 1.0f, 0.3f, 32, 32 );
+    for ( float shift : { 1e-6f, 0.1f } )
+    {
+        auto torusB = torusA;
+        torusB.transform( AffineXf3f::translation( Vector3f( shift, 0, 0 ) ) );
+        const auto res = uniteManyMeshes( { &torusA, &torusB }, { .fixDegenerations = true, .forceCut = true } );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
+        EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    }
+}
+
 
 // every boolean rounds all vertices of its result to the integer grid of its converters;
 // with the same converters, the next boolean does not move the vertices far from its cut

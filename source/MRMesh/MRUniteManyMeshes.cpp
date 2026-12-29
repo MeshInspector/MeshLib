@@ -75,6 +75,7 @@ Expected<Mesh> unitePairOfMeshes( Mesh&& a, Mesh&& b, const UnitePairOfMehsesPar
     if ( unitePairParams.commonParams.fixDegeneracies )
     {
         auto newFaces = mapper_.newFaces();
+        newFaces &= res.mesh.topology.getValidFaces();
         auto e = fixMeshDegeneracies( res.mesh, {
             .maxDeviation = unitePairParams.commonParams.maxError,
             .region = &newFaces,

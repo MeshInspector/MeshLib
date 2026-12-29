@@ -146,8 +146,9 @@ IF(MSVC)
   # default val is 0 for backward compatibility
   IF(MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL)
     # Opt-in: let the MSVC STL pick _ITERATOR_DEBUG_LEVEL itself, no fixed value here.
-    # See MRMeshFwd.h for the matching check against this marker.
-    add_compile_definitions(MR_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=1)
+    # config_dist.h from this folder tells MRMeshFwd.h which level to expect
+    set(MR_DEFAULT_LEVEL_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/cmake/DefaultMsvcIteratorDebugLevel")
+    include_directories("${MR_DEFAULT_LEVEL_INCLUDE_DIR}")
   ELSEIF(DEFINED VCPKG_TARGET_TRIPLET AND VCPKG_TARGET_TRIPLET MATCHES ".*iterator-debug.*")
     add_definitions(-D_ITERATOR_DEBUG_LEVEL=2)
     add_definitions(-DMR_ITERATOR_DEBUG_LEVEL=2)

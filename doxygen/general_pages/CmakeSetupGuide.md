@@ -191,5 +191,9 @@ If you later turn this option off in the same build directory, both Python optio
 cache: set them to ON again or use a clean build directory.
 
 Build and consume the same configuration and CRT: Debug uses iterator level 2, while Release
-uses level 0. No iterator macros are required in the consumer. This option is off by default and
+uses level 0. A mixed pair compiles and links, but its STL containers have different layouts.
+Install Debug and Release into separate prefixes, because their file names are the same.
+By default the installation includes only the Release dependencies, so configure a Debug build with
+`-DMESHLIB_INSTALL_VCPKG_DEPENDENCIES=OFF` and take the dependencies from vcpkg.
+No iterator macros are required in the consumer. This option is off by default and
 does not change prebuilt release archives.

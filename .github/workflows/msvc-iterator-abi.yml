@@ -41,7 +41,6 @@ jobs:
     timeout-minutes: 150
     env:
       VCPKG_ROOT: ${{ github.workspace }}\vcpkg
-      VCPKG_INSTALLED_DIR: ${{ github.workspace }}\vcpkg\installed
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
     steps:
       - uses: actions/checkout@v7

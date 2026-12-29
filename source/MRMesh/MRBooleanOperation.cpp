@@ -16,6 +16,13 @@
 #include "MRRegionBoundary.h"
 #include "MREdgeIterator.h"
 #include "MRUnionFindParallel.h"
+#include "MRPrecisePredicates3.h"
+#include "MRAABBTreeTraversal.hpp"
+#include "MRAABBTree.h"
+#include "MRRingIterator.h"
+#include "MREdgePaths.h"
+#include "MRBox.h"
+#include <cfloat>
 
 namespace MR
 {
@@ -192,6 +199,49 @@ void connectPreparedParts( Mesh& res, Mesh& partB, const FaceBitSet* bRegion, bo
     }
 }
 
+/// an integer coordinate greater than those of all points after getToIntConverter, and its difference with them does not overflow
+constexpr int cOutside = 1 << 30;
+
+PreciseVertCoords preciseVert( const Mesh& mesh, VertId v, const ConvertToIntVector& conv )
+{
+    return { v, conv( mesh.points[v] ) };
+}
+
+/// returns the winding number just outside the group of crossing components with v, which is its vertex with the largest x: by the crossings of a ray along x
+int windingNumberOutside( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+{
+    const auto& tree = mesh.getAABBTree();
+    const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { cOutside, v.pt.y, v.pt.z } };
+    const auto p = mesh.points[v.id];
+    const auto gap = float( 2 / conv.invRange ); // different floats can be rounded to one integer
+    const Box3f rayBox( p - Vector3f::diagonal( gap ), { FLT_MAX, p.y + gap, p.z + gap } );
+    auto boxOk = [&] ( const Box3f& b ) { return rayBox.intersects( b ); };
+    auto boxesOk = [&] ( const AABBTree::SimdBoxes& b ) { return simdBoxesIntersect( b, rayBox ); };
+    int res = 0;
+    forWideTris( tree, WideBoxTest{ boxOk, boxesOk }, [&] ( int i )
+    {
+        const auto& vs = tree.leafTris()[i].verts;
+        if ( vs[0] == v.id || vs[1] == v.id || vs[2] == v.id )
+            return Processing::Continue; // the ray only starts there
+        if ( const auto x = doTriangleSegmentIntersect( { preciseVert( mesh, vs[0], conv ), preciseVert( mesh, vs[1], conv ), preciseVert( mesh, vs[2], conv ), v, outside } ) )
+            res += x.dIsLeftFromABC ? 1 : -1;
+        return Processing::Continue;
+    } );
+    return res;
+}
+
+/// finds an edge with the outside next to both its faces, given the vertex of its component with the largest x:
+/// all neighbors of v are on one side of the line from v along y, so it is the first edge of v around that line
+EdgeId findOutermostEdge( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+{
+    const PreciseVertCoords onLine{ VertId( mesh.topology.vertSize() ), { v.pt.x, cOutside, v.pt.z } };
+    auto res = mesh.topology.edgeWithOrg( v.id );
+    for ( auto e : orgRing0( mesh.topology, res ) )
+        if ( orient3d( { v, onLine, preciseVert( mesh, mesh.topology.dest( res ), conv ), preciseVert( mesh, mesh.topology.dest( e ), conv ) } ) )
+            res = e;
+    return res;
+}
+
 } // anonymous namespace
 
 Expected<MR::Mesh> doBooleanOperation(
@@ -298,6 +348,119 @@ Expected<MR::Mesh> doBooleanOperation(
     }
 
     return std::move( res );
+}
+
+FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths,
+    const FaceMap& new2Old, const CoordinateConverters& converters )
+{
+    MR_TIMER;
+    assert( src.topology.isClosed() );
+    const auto& conv = converters.toInt;
+    const auto& topology = cut.topology;
+    // the winding number in front of a surface changes only where other surfaces cross it, so it is the same for all faces of a region between the paths
+    UndirectedEdgeBitSet pathEdges( topology.undirectedEdgeSize() );
+    for ( const auto& path : paths )
+    {
+        assert( path.empty() || isEdgeLoop( topology, path ) );
+        for ( auto e : path )
+            pathEdges.set( e );
+    }
+    const auto regions = MeshComponents::getAllComponentsMap( cut, MeshComponents::PerEdge, &pathEdges );
+    const auto& regionOf = regions.first;
+    const RegionId numRegions( regions.second );
+
+    struct Neighbor
+    {
+        RegionId region;
+        int numberDiff;
+    };
+    Vector<Vector<Neighbor>, RegionId> neighbors( numRegions );
+    auto addLink = [&] ( RegionId a, RegionId b, int numberDiff )
+    {
+        neighbors[a].push_back( { b, numberDiff } );
+        neighbors[b].push_back( { a, -numberDiff } );
+    };
+    for ( const auto& path : paths )
+    {
+        RegionId prevLeft, prevRight;
+        for ( auto e : path )
+        {
+            const auto left = regionOf[topology.left( e )], right = regionOf[topology.right( e )];
+            if ( left == prevLeft && right == prevRight )
+                continue;
+            addLink( right, left, 1 ); // the left side of a path is behind the surface that crosses there, and the right side is in front of it
+            prevLeft = left;
+            prevRight = right;
+        }
+    }
+    // the right sides of two crossing surfaces have one number, which is linked only to need one ray for a group of crossing components
+    for ( size_t f = 0; f < paths.size(); f += 2 )
+        if ( const auto& pathS = paths[f + 1]; !pathS.empty() ) // goes back from the start of the first path
+            addLink( regionOf[topology.right( paths[f].front() )], regionOf[topology.right( pathS.back() )], 0 );
+
+    // the numbers relative to the first region of every group
+    Vector<int, RegionId> relativeNumber( numRegions ), groupOf( numRegions, -1 );
+    int numGroups = 0;
+    std::vector<RegionId> active;
+    for ( RegionId start( 0 ); start < numRegions; ++start )
+    {
+        if ( groupOf[start] >= 0 )
+            continue;
+        groupOf[start] = numGroups;
+        active.push_back( start );
+        while ( !active.empty() )
+        {
+            const auto r = active.back();
+            active.pop_back();
+            for ( const auto& [next, numberDiff] : neighbors[r] )
+            {
+                if ( groupOf[next] < 0 )
+                {
+                    groupOf[next] = numGroups;
+                    relativeNumber[next] = relativeNumber[r] + numberDiff;
+                    active.push_back( next );
+                }
+                assert( relativeNumber[next] == relativeNumber[r] + numberDiff );
+            }
+        }
+        ++numGroups;
+    }
+
+    // the vertex of every group with the largest x: with the smallest id among equal, as the exact predicates perturb it the most
+    Vector<PreciseVertCoords> outermost( numGroups );
+    for ( auto v : src.topology.getValidVerts() )
+    {
+        auto& o = outermost[groupOf[regionOf[topology.left( topology.edgeWithOrg( v ) )]]];
+        if ( const auto p = preciseVert( src, v, conv ); !o.id || p.pt.x > o.pt.x )
+            o = p;
+    }
+
+    Vector<int> firstNumber( numGroups ); // the number of the first region of every group
+    ParallelFor( firstNumber, [&] ( size_t g )
+    {
+        const auto& v = outermost[g];
+        const auto e = findOutermostEdge( src, v, conv );
+        auto dest = [&] ( EdgeId x ) { return preciseVert( src, src.topology.dest( x ), conv ); };
+        const bool convex = orient3d( { v, dest( e ), dest( src.topology.next( e ) ), dest( src.topology.prev( e ) ) } );
+        // the outside is in front of the faces of a convex edge, and behind the faces of a concave one
+        const int numberInFront = windingNumberOutside( src, v, conv ) - ( convex ? 0 : 1 );
+
+        EdgeId cutE; // the piece of e with the origin in v
+        for ( auto x : orgRing( topology, v.id ) )
+            if ( new2Old[topology.left( x )] == src.topology.left( e ) && new2Old[topology.right( x )] == src.topology.right( e ) )
+                cutE = x;
+        assert( cutE );
+        firstNumber[g] = numberInFront - relativeNumber[regionOf[topology.left( cutE )]];
+    } );
+
+    FaceBitSet res( topology.faceSize() );
+    BitSetParallelFor( topology.getValidFaces(), [&] ( FaceId f )
+    {
+        const auto r = regionOf[f];
+        if ( firstNumber[groupOf[r]] + relativeNumber[r] == 0 )
+            res.set( f );
+    } );
+    return res;
 }
 
 FaceBitSet BooleanResultMapper::map( const FaceBitSet& oldBS, MapObject obj ) const

@@ -3,6 +3,7 @@
 #include "MRVector.h"
 #include "MRExpected.h"
 #include "MRId.h"
+#include "MRPch/MRBindingMacros.h"
 #include <array>
 
 namespace MR
@@ -127,6 +128,18 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     BooleanResultMapper* mapper = nullptr,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
+
+/// finds the boundary of the points with positive winding number in a closed mesh cut along its self-intersections:
+/// the faces with winding number 0 in front of them and 1 behind; surfaces that touch or coincide are told apart by the exact predicates as in the cut
+/// \param src the mesh before the cut
+/// \param cut the mesh after \ref cutMesh, with any faces in the holes along the paths
+/// \param paths \ref CutMeshResult::resultCut of the contours from \ref orderSelfIntersectionContours: a pair of closed paths for each contour, one on every sheet,
+/// or, for an open contour, one closed path along both sheets and an empty one, as in selfBoolean
+/// \param new2Old the faces of src for the faces of cut
+/// \param converters used to find the self-intersections
+/// \note: actually this function is meant to be internal
+MR_BIND_IGNORE MRMESH_API FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths,
+    const FaceMap& new2Old, const CoordinateConverters& converters );
 
 /// \}
 

@@ -2,6 +2,7 @@
 
 #include "MRCudaBasic.cuh"
 #include "MRCudaMath.cuh"
+#include "MRCudaFastWindingNumber.cuh" // for VoxelBlockState
 
 namespace MR::Cuda
 {
@@ -23,6 +24,8 @@ struct VolumePartData
     const float* values;
     int3 dims;
     float iso;
+    const VoxelBlockState* blockStates = nullptr; ///< optional states of the blocks containing the part; all voxels of the blocks in Skip state must be NaN
+    int zBegin = 0; ///< the first layer of the part in the whole grid, which is divided on blocks
 
     __host__ __device__ int layerSize() const { return dims.x * dims.y; }
     __host__ __device__ int layerWords() const { return ( layerSize() + cWordSize - 1 ) / cWordSize; }

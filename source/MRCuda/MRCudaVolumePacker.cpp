@@ -15,10 +15,11 @@ static_assert( offsetof( VoxelCrossing, voxel ) == offsetof( MR::VoxelCrossing, 
 static_assert( offsetof( VoxelCrossing, value ) == offsetof( MR::VoxelCrossing, value ) );
 static_assert( offsetof( VoxelCrossing, next ) == offsetof( MR::VoxelCrossing, next ) );
 
-Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso )
+Expected<void> VolumePacker::pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso,
+    const VoxelBlockState* blockStates, int zBegin )
 {
     assert( size_t( dims.x ) * dims.y <= INT_MAX );
-    const VolumePartData part{ volume.data(), fromVec( dims ), iso };
+    const VolumePartData part{ volume.data(), fromVec( dims ), iso, blockStates, zBegin };
     const auto groupCount = part.groupCount();
 
     CUDA_LOGE_RETURN_UNEXPECTED( invalids_.resize( part.wordCount() ) );

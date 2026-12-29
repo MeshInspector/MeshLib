@@ -51,6 +51,28 @@ __device__ bool findCrossings( VoxelCrossing& res, const VolumePartData& part, i
     return found;
 }
 
+/// returns the bits of the voxels from skipped blocks among at most 64 voxels [begin, end) of the layer
+__device__ uint64_t findSkippedVoxels( const VolumePartData& part, int z, int begin, int end )
+{
+    uint64_t res = 0;
+    if ( !part.blockStates )
+        return res;
+    constexpr int s = cVoxelBlockSize;
+    const int blocksX = ( part.dims.x + s - 1 ) / s;
+    const int blocksY = ( part.dims.y + s - 1 ) / s;
+    const auto* layerStates = part.blockStates + size_t( blocksX ) * blocksY * ( ( part.zBegin + z ) / s - part.zBegin / s );
+    for ( int pos = begin; pos < end; )
+    {
+        const int x = pos % part.dims.x;
+        const int y = pos / part.dims.x;
+        const int count = min( min( s - x % s, part.dims.x - x ), end - pos ); // of the voxels in the same block
+        if ( layerStates[x / s + blocksX * ( y / s )] == VoxelBlockState::Skip )
+            res |= ( ( uint64_t( 1 ) << count ) - 1 ) << ( pos - begin );
+        pos += count;
+    }
+    return res;
+}
+
 __global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ invalids, uint64_t* __restrict__ lowerIso, uint64_t* __restrict__ groupCrossings )
 {
     const size_t groupIndex = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
@@ -63,9 +85,13 @@ __global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restr
     uint64_t numCrossings = 0;
     for ( int pos = group.begin; pos < group.end; ++word )
     {
-        uint64_t invalid = 0, lower = 0;
-        for ( uint64_t bit = 1; bit && pos < group.end; bit <<= 1, ++pos )
+        const int wordEnd = min( pos + VolumePartData::cWordSize, group.end );
+        const uint64_t skipped = findSkippedVoxels( part, group.z, pos, wordEnd );
+        uint64_t invalid = skipped, lower = 0;
+        for ( uint64_t bit = 1; pos < wordEnd; bit <<= 1, ++pos )
         {
+            if ( skipped & bit )
+                continue;
             if ( isNaN( layer[pos] ) )
                 invalid |= bit;
             else if ( layer[pos] < part.iso )

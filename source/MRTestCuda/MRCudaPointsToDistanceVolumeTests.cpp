@@ -2,6 +2,7 @@
 #ifndef MRCUDA_NO_VOXELS
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaPointsToDistanceVolume.h>
+#include <MRCuda/MRCudaTest.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -17,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <random>
 
 using namespace MR;
@@ -163,6 +165,52 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
             }
         }
     }
+}
+
+// empty blocks of voxels are not looked at during packing, the result must be the same as without that
+TEST( MRCuda, PointsToDistanceVolumePackedByVoxelBlocks )
+{
+    PointsToDistanceVolumeParams params;
+    params.dimensions = Vector3i( 130, 110, 45 );
+    params.sigma = 1.2f;
+    params.minWeight = 0.01f;
+
+    PointCloud cloud;
+    std::mt19937 gen;
+    const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
+    for ( int i = 0; i < 100; ++i )
+    {
+        const Vector3f pos{ random(), random(), random() };
+        const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
+        cloud.addPoint( mult( Vector3f( params.dimensions ), pos ), dir.normalized() );
+    }
+
+    const auto volume = Cuda::pointsToDistanceVolume( cloud, params );
+    ASSERT_TRUE( volume ) << volume.error();
+    const VolumeIndexer indexer( params.dimensions );
+
+    // the parts of 6 layers start in different layers of blocks, the last part is smaller
+    const auto oldLimit = Cuda::setCudaMemoryLimit( 6 * indexer.sizeXY() * sizeof( float ) );
+    MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+    int zBegin = 0;
+    size_t numCrossings = 0;
+    const auto res = Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, 0, [&] ( const IsoVolumePart& part ) -> Expected<void>
+    {
+        const auto begin = volume->data.data() + indexer.sizeXY() * zBegin;
+        const auto expected = Cuda::packVolumePart( VoxelScalars( begin, begin + indexer.sizeXY() * part.dims.z ), part.dims, part.voxelSize, 0 );
+        if ( !expected )
+            return unexpected( expected.error() );
+        EXPECT_TRUE( part.invalids == expected->invalids ) << "layer " << zBegin;
+        EXPECT_TRUE( part.lowerIso == expected->lowerIso ) << "layer " << zBegin;
+        const auto numBytes = expected->crossings.size() * sizeof( VoxelCrossing );
+        EXPECT_TRUE( part.crossings.size() == expected->crossings.size() && std::memcmp( part.crossings.data(), expected->crossings.data(), numBytes ) == 0 ) << "layer " << zBegin;
+        numCrossings += part.crossings.size();
+        zBegin += part.dims.z - 1; // the next part repeats the last layer
+        return {};
+    } );
+    ASSERT_TRUE( res ) << res.error();
+    EXPECT_EQ( zBegin, params.dimensions.z - 1 );
+    EXPECT_GT( numCrossings, 0 );
 }
 
 // the bits of the voxels must not depend on whether large parts are copied to pinned memory

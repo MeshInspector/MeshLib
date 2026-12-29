@@ -104,6 +104,9 @@ public:
     // not guarded, so `order*` must be called in the main thread
     Queue<std::function<void()>> pendingOrders_;
 
+    // see `callWhenIdle`, not guarded as well
+    Queue<std::function<void()>> onIdle_;
+
     // this is needed to show full progress before closing
     bool closeDialogNextFrame_{ false };
 
@@ -292,6 +295,21 @@ void setup()
         instance.pendingOrders_.pop();
         nextOrder();
     }
+    while ( !instance.isOrdered_ && !instance.onIdle_.empty() )
+    {
+        auto func = std::move( instance.onIdle_.front() );
+        instance.onIdle_.pop();
+        func();
+    }
+}
+
+void callWhenIdle( std::function<void()> func )
+{
+    auto& instance = ProgressBarImpl::instance();
+    if ( instance.isOrdered_ )
+        instance.onIdle_.push( std::move( func ) );
+    else
+        func();
 }
 
 void onFrameEnd()

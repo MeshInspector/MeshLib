@@ -34,7 +34,6 @@
 #include <backends/imgui_impl_glfw.h>
 
 #include <array>
-#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -43,6 +42,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace MR::Mcp
@@ -76,19 +76,10 @@ Expected<float> readAnimationSeconds( const nlohmann::json& args )
     return seconds;
 }
 
-// ends a tool once the camera of the viewport is not animated: the animation has ended, was stopped or was never started (no GL);
-// after at most seconds + 1 s, in case others keep starting new animations
-Expected<void> finishAfterCameraAnimation( ViewportId vid, float seconds, OnToolDone onDone )
+// the limit for `finishByCallback` of a tool that animates the camera
+std::chrono::seconds animationLimit( float seconds )
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( int( ( seconds + 1 ) * 1000 ) );
-    return finishByPolling( [vid, deadline]() -> Expected<std::optional<nlohmann::json>>
-    {
-        bool animated = false;
-        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { animated = getViewerInstance().viewport( vid ).getCameraAnimationTarget() != nullptr; } ) )
-        if ( animated && std::chrono::steady_clock::now() <= deadline )
-            return std::nullopt;
-        return nlohmann::json::object();
-    }, std::move( onDone ), std::chrono::milliseconds( 10 ) );
+    return cMainThreadTimeout + std::chrono::seconds( int( std::ceil( seconds ) ) );
 }
 
 Expected<int> parseModifiers( const nlohmann::json& args )
@@ -161,11 +152,9 @@ static Expected<void> mcpViewerFit( const nlohmann::json& args, OnToolDone onDon
             points.push_back( point );
         }
 
-    ViewportId vid;
-    auto done = runOnMainThread( [&]() -> Expected<void>
+    return finishByCallback( [&] ( std::function<void()> done ) -> Expected<void>
     {
         auto& vp = getViewerInstance().viewport();
-        vid = vp.id;
         Box3f box;
         for ( uint64_t id : ids )
         {
@@ -180,11 +169,9 @@ static Expected<void> mcpViewerFit( const nlohmann::json& args, OnToolDone onDon
         const auto camera = vp.getCameraAnimationTarget() ? *vp.getCameraAnimationTarget() : vp.getParameters();
         Box3f sceneBox;
         vp.animateCamera( box.valid() ? vp.calcPreciseFitBoxParameters( camera, { box, factor }, &sceneBox )
-            : vp.calcPreciseFitDataParameters( camera, { factor }, &sceneBox ), seconds, sceneBox );
+            : vp.calcPreciseFitDataParameters( camera, { factor }, &sceneBox ), seconds, sceneBox, std::move( done ) );
         return {};
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return finishAfterCameraAnimation( vid, seconds, std::move( onDone ) );
+    }, [] { return nlohmann::json::object(); }, std::move( onDone ), animationLimit( seconds ) );
 }
 
 static Expected<void> mcpViewerSetupCamera( const nlohmann::json& args, OnToolDone onDone )
@@ -212,11 +199,9 @@ static Expected<void> mcpViewerSetupCamera( const nlohmann::json& args, OnToolDo
     const float factor = args.value( "factor", 1.0f );
     MR_TRY_ASSIGN( seconds, readAnimationSeconds( args ) );
 
-    ViewportId vid;
-    auto done = runOnMainThread( [&]
+    return finishByCallback( [&] ( std::function<void()> done ) -> Expected<void>
     {
         auto& vp = getViewerInstance().viewport();
-        vid = vp.id;
         // cameraLookAlong and preciseFitDataToScreenBorder, animated unless seconds = 0; during an animation, from its target
         auto camera = vp.getCameraAnimationTarget() ? *vp.getCameraAnimationTarget() : vp.getParameters();
         camera.cameraTrackballAngle = Quaternionf( lookAt( fwdN, Vector3f{}, up ).A );
@@ -224,10 +209,9 @@ static Expected<void> mcpViewerSetupCamera( const nlohmann::json& args, OnToolDo
         // snapView=false keeps the user's direction.
         if ( fitMode )
             camera = vp.calcPreciseFitDataParameters( camera, { factor, false, *fitMode }, &sceneBox );
-        vp.animateCamera( camera, seconds, sceneBox );
-    } );
-    MR_RETURN_IF_UNEXPECTED( done )
-    return finishAfterCameraAnimation( vid, seconds, std::move( onDone ) );
+        vp.animateCamera( camera, seconds, sceneBox, std::move( done ) );
+        return {};
+    }, [] { return nlohmann::json::object(); }, std::move( onDone ), animationLimit( seconds ) );
 }
 
 static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& args )
@@ -314,27 +298,13 @@ static Expected<void> takeScreenshot( const char* toolId, const nlohmann::json& 
 
     if ( includeUi )
     {
-        // captureUIScreenShot is async — it queues onto the GUI thread and fires the callback after the next frame
-        struct Capture
+        auto img = std::make_shared<Image>();
+        // captureUIScreenShot queues a command; from the main thread, so a closed command loop is an error and does not drop it silently
+        return finishByCallback( [&] ( std::function<void()> done ) -> Expected<void>
         {
-            Image img;
-            std::atomic<bool> done{ false };
-        };
-        auto capture = std::make_shared<Capture>(); // outlives this call if the main thread is busy
-        // queued from the main thread, so it runs in the same pass; a closed command loop drops it silently otherwise
-        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { getViewerInstance().captureUIScreenShot( [capture]( const Image& i ) { capture->img = i; capture->done = true; } ); } ) )
-        return finishByPolling( [capture, toJson = std::move( toJson ), deadline = std::chrono::steady_clock::now() + cMainThreadTimeout]()
-            -> Expected<std::optional<nlohmann::json>>
-        {
-            if ( capture->done )
-            {
-                MR_TRY_ASSIGN( res, toJson( capture->img ) );
-                return res;
-            }
-            if ( std::chrono::steady_clock::now() > deadline )
-                return unexpected( busyError( fmt::format( "The main thread is busy: it did not capture the screenshot within {} seconds", cMainThreadTimeout.count() ) ) );
-            return std::nullopt;
-        }, std::move( onDone ) );
+            getViewerInstance().captureUIScreenShot( [img, done = std::move( done )] ( const Image& i ) { *img = i; done(); } );
+            return {};
+        }, [img, toJson = std::move( toJson )] { return toJson( *img ); }, std::move( onDone ) );
     }
 
     MR_TRY_ASSIGN( img, runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } ) );
@@ -409,28 +379,31 @@ public:
     // the events are queued in order even if the main thread gets busy, then only waiting for it stops
     static void send( const std::shared_ptr<InputSequence>& self )
     {
-        callRepeatedly( [self]
+        while ( self->nextStep_ < self->steps_.size() )
         {
-            while ( self->nextStep_ < self->steps_.size() )
+            auto& step = self->steps_[self->nextStep_++];
+            if ( step.type == StepType::Event )
             {
-                auto& step = self->steps_[self->nextStep_++];
-                if ( step.type == StepType::Event )
-                    getViewerInstance().emplaceEvent( std::move( step.name ), std::move( step.cb ) );
-                else if ( step.type == StepType::Pause )
-                    return true;
-                else if ( self->busy_ && self->busy_->empty() )
-                {
-                    waitFramesAfterInput( [self] ( Expected<std::string> busy )
-                    {
-                        self->busy_ = std::move( busy );
-                        send( self );
-                    } );
-                    return false;
-                }
+                getViewerInstance().emplaceEvent( std::move( step.name ), std::move( step.cb ) );
             }
-            self->onDone_( inputResult( std::move( self->busy_ ) ) );
-            return false;
-        }, self->interval_ );
+            else if ( step.type == StepType::Pause )
+            {
+#ifdef __EMSCRIPTEN__
+                return callLater( [self] { send( self ); }, self->interval_ );
+#else
+                std::this_thread::sleep_for( self->interval_ );
+#endif
+            }
+            else if ( self->busy_ && self->busy_->empty() )
+            {
+                return waitFramesAfterInput( [self] ( Expected<std::string> busy )
+                {
+                    self->busy_ = std::move( busy );
+                    send( self );
+                } );
+            }
+        }
+        self->onDone_( inputResult( std::move( self->busy_ ) ) );
     }
 
 private:
@@ -489,10 +462,13 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
     {
         seq.event( "mcp mouseMove", [&v, p]
         {
-            // otherwise a focused window ignores this position in the UI, if the real cursor is outside of it:
-            // ImGui takes the position of the real cursor in each frame, and in the browser it takes no mouse input at all
-            if ( !v.mouseController().isCursorInside() )
+#ifdef __EMSCRIPTEN__
+            // otherwise the UI takes no mouse input while the real cursor is outside of the canvas;
+            // not during a drag: the UI still takes it then, and the signal would move the start of this motion to the real cursor
+            if ( !v.mouseController().isCursorInside() && !v.mouseController().isPressedAny() )
                 v.signals().cursorEntranceSignal( true );
+#endif
+            // otherwise a focused window ignores this position in the UI if the real cursor is outside of it: ImGui reads its position in each frame
             ImGui_ImplGlfw_CursorEnterCallback( v.window, GLFW_TRUE );
             v.mouseMove( p.x, p.y );
         } );

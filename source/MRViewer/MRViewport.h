@@ -609,7 +609,9 @@ public:
     /// or to target.staticRotationPivot, as the fit functions set it, unless a rotation is in progress;
     /// sceneBox - if valid (e.g. from calcPreciseFit...Parameters), it becomes the scene box at once (see getSceneBox),
     /// as after the fit, so with the parameters and the box of a calc...Parameters function this applies that fit smoothly
-    MRVIEWER_API void animateCamera( const Parameters& target, float seconds, const Box3f& sceneBox = {} );
+    /// onEnd - if given, called once in the main thread when the animation has finished or was stopped (also by the next call of this function),
+    /// or before this function returns if there is nothing to animate; not called if the viewport is destroyed before that
+    MRVIEWER_API void animateCamera( const Parameters& target, float seconds, const Box3f& sceneBox = {}, std::function<void()> onEnd = {} );
 
     /// returns the target parameters of the camera animation in progress, or nullptr if the camera is not animated;
     /// the pointer is valid only until the next setupView (next frame) or animateCamera call, do not keep it
@@ -744,7 +746,10 @@ private:
         double stepTime = 0; // when the last step set the camera
         float seconds = 0;
         float startSpeed = 0; // speed at the start in units of this animation: 0 for a smooth start, > 0 to continue a rotation
+        std::function<void()> onEnd;
     };
+    // stops the animation and calls its onEnd
+    void endCameraAnimation_();
     std::optional<CameraAnimation> cameraAnimation_;
 
     std::optional<BackgroundTexture> backgroundTexture_;

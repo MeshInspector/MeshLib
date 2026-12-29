@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 namespace MR::Mcp
@@ -67,63 +68,43 @@ Expected<void> runOnMainThread( const std::function<void()>& func )
     return {};
 }
 
-void callRepeatedly( std::function<bool()> step, std::chrono::microseconds period )
-{
 #ifdef __EMSCRIPTEN__
-    if ( !step() )
-        return;
-    struct Pending
-    {
-        std::function<bool()> step;
-        std::chrono::microseconds period;
-    };
-    const int periodMs = int( std::chrono::ceil<std::chrono::milliseconds>( period ).count() );
+void callLater( std::function<void()> func, std::chrono::microseconds delay )
+{
+    const int delayMs = int( std::chrono::ceil<std::chrono::milliseconds>( delay ).count() );
     emscripten_async_call( [] ( void* arg )
     {
-        std::unique_ptr<Pending> pending( static_cast<Pending*>( arg ) );
-        callRepeatedly( std::move( pending->step ), pending->period );
-    }, new Pending{ std::move( step ), period }, periodMs );
-#else
-    while ( step() )
-        std::this_thread::sleep_for( period );
-#endif
+        std::unique_ptr<std::function<void()>> func( static_cast<std::function<void()>*>( arg ) );
+        ( *func )();
+    }, new std::function<void()>( std::move( func ) ), delayMs );
 }
 
-static std::string busyAfterInput()
+// Calls `func` after `frames` iterations of the main loop
+static void callAfterFrames( int frames, std::function<void()> func )
 {
-    return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
-        "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
-        "before the next call.",
-        cMainThreadTimeout.count() );
+    if ( frames <= 0 )
+        return func();
+    // a command runs at the end of an iteration, and an event queued there runs in the next one, after its frame is drawn;
+    // a command appended there would run in the same iteration
+    CommandLoop::appendCommand( [frames, func = std::move( func )]
+    {
+        getViewerInstance().emplaceEvent( "mcp next frame", [frames, func] { callAfterFrames( frames - 1, func ); } );
+    } );
 }
+#endif
 
 void waitFramesAfterInput( std::function<void( Expected<std::string> busy )> next, std::function<void()> after )
 {
     const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
-    const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
 #ifdef __EMSCRIPTEN__
-    // each iteration of the main loop runs only after the tool returns to the browser
-    callRepeatedly( [=, left = iterations, done = std::shared_ptr<bool>{}] () mutable
+    callAfterFrames( iterations, [next = std::move( next ), after = std::move( after )]
     {
-        if ( done && !*done )
-        {
-            if ( std::chrono::steady_clock::now() <= deadline )
-                return true;
-            next( busyAfterInput() );
-            return false;
-        }
-        if ( left-- > 0 )
-        {
-            done = std::make_shared<bool>( false );
-            CommandLoop::appendCommand( [done] { *done = true; } );
-            return true;
-        }
         if ( after )
             after();
         next( std::string{} );
-        return false;
-    }, std::chrono::milliseconds( 5 ) );
+    } );
 #else
+    const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
     auto run = [&] ( const std::function<void()>& func )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
@@ -135,7 +116,10 @@ void waitFramesAfterInput( std::function<void( Expected<std::string> busy )> nex
     if ( after && started && *started )
         started = run( after );
     if ( started )
-        next( *started ? std::string{} : busyAfterInput() );
+        next( *started ? std::string{} : fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
+            "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
+            "before the next call.",
+            cMainThreadTimeout.count() ) );
     else
         next( unexpected( std::move( started.error() ) ) );
 #endif
@@ -171,20 +155,25 @@ Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone )
     return {};
 }
 
-Expected<void> finishByPolling( std::function<Expected<std::optional<nlohmann::json>>()> poll, OnToolDone onDone, std::chrono::microseconds period )
+Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, std::function<Expected<nlohmann::json>()> result,
+    OnToolDone onDone, [[maybe_unused]] std::chrono::seconds limit )
 {
-    callRepeatedly( [poll = std::move( poll ), onDone = std::move( onDone )]
+#ifdef __EMSCRIPTEN__
+    return start( [result = std::move( result ), onDone = std::move( onDone )] { onDone( result() ); } );
+#else
+    auto done = std::make_shared<std::atomic<bool>>( false ); // outlives this call if the main thread is busy
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { *done = true; } ); } ) )
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while ( !*done )
     {
-        auto res = poll();
-        if ( !res )
-            onDone( unexpected( std::move( res.error() ) ) );
-        else if ( *res )
-            onDone( std::move( **res ) );
-        else
-            return true;
-        return false;
-    }, period );
+        if ( std::chrono::steady_clock::now() > deadline )
+            return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", limit.count() ) ) );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [] {} ) ) // an error if the application quits
+    }
+    onDone( result() );
     return {};
+#endif
 }
 
 } // namespace MR::Mcp

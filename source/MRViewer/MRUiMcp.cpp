@@ -13,6 +13,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
+#include <thread>
+#include <utility>
 
 namespace MR::Mcp
 {
@@ -173,34 +176,54 @@ static std::string withPreamble( std::string_view specific )
     return std::string( kPathSemantics ) + std::string( specific );
 }
 
-// Returns a snapshot of the global progress bar state, after waiting up to `waitSeconds` for MeshInspector to become idle.
-// Read-only; safe to call any time.
+// A snapshot of the global progress bar state
+static nlohmann::json progressStatus( bool busy )
+{
+    // not `isFinished()`: the progress popup blocks `ui_*` until the post-processing, and operations ordered meanwhile follow it
+    const bool active = MR::ProgressBar::isOrdered();
+    nlohmann::json out = nlohmann::json::object( { { "busy", busy }, { "active", active } } );
+    if ( busy )
+        out["busyFor"] = std::chrono::duration_cast<std::chrono::seconds>( std::chrono::steady_clock::now() - CommandLoop::lastProcessTime() ).count();
+    if ( active )
+    {
+        out["title"]   = MR::ProgressBar::getLastOperationTitle();
+        out["percent"] = MR::ProgressBar::getProgress() * 100.f;
+    }
+    return out;
+}
+
+// Waits up to `waitSeconds` for MeshInspector to become idle. Read-only; safe to call any time.
 static Expected<void> mcpToolProgressStatus( const nlohmann::json& args, OnToolDone onDone )
 {
     using namespace std::chrono;
-    const auto deadline = steady_clock::now() + ceil<milliseconds>( duration<double>(
-        std::clamp( args.value( "waitSeconds", 0.0 ), 0.0, double( cMainThreadTimeout.count() ) ) ) );
-    return finishByPolling( [deadline]() -> Expected<std::optional<nlohmann::json>>
+    const auto wait = ceil<milliseconds>( duration<double>( std::clamp( args.value( "waitSeconds", 0.0 ), 0.0, double( cMainThreadTimeout.count() ) ) ) );
+#ifdef __EMSCRIPTEN__
+    // called twice, by whichever comes first and then by the other one
+    auto finish = [onDone = std::move( onDone ), finished = std::make_shared<bool>( false )]
+    {
+        if ( !std::exchange( *finished, true ) )
+            onDone( progressStatus( false ) ); // this is the main thread, so it is not busy
+    };
+    MR::ProgressBar::callWhenIdle( finish );
+    callLater( finish, wait );
+#else
+    const auto deadline = steady_clock::now() + wait;
+    for ( ;; )
     {
         // a probe of at least 2 s: an action that runs in a frame without the progress bar blocks the main thread;
         // longer than the 1 s after which CommandLoop re-posts a lost wake-up event on Linux, not to report an idle thread as busy
         MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( [] {},
             std::max<milliseconds>( seconds( 2 ), ceil<milliseconds>( deadline - steady_clock::now() ) ) ) );
-        const bool busy = !started;
-        // not `isFinished()`: the progress popup blocks `ui_*` until the post-processing, and operations ordered meanwhile follow it
-        const bool active = MR::ProgressBar::isOrdered();
-        if ( !busy && active && steady_clock::now() < deadline )
-            return std::nullopt; // the operation runs in a background thread
-        nlohmann::json out = nlohmann::json::object( { { "busy", busy }, { "active", active } } );
-        if ( busy )
-            out["busyFor"] = duration_cast<seconds>( steady_clock::now() - CommandLoop::lastProcessTime() ).count();
-        if ( active )
+        auto status = progressStatus( !started );
+        if ( !started || !status["active"].get<bool>() || steady_clock::now() >= deadline )
         {
-            out["title"]   = MR::ProgressBar::getLastOperationTitle();
-            out["percent"] = MR::ProgressBar::getProgress() * 100.f;
+            onDone( std::move( status ) );
+            break;
         }
-        return out;
-    }, std::move( onDone ), milliseconds( 250 ) );
+        std::this_thread::sleep_for( milliseconds( 250 ) ); // the operation runs in a background thread
+    }
+#endif
+    return {};
 }
 
 #ifndef MRVIEWER_NO_LOCALE

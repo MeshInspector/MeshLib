@@ -171,6 +171,8 @@ ENDIF()
 message("version: ${MESHLIB_VERSION}")
 
 set(MESHLIB_LIB_SUBDIR "${MESHLIB_PROJECT_NAME}" CACHE STRING "Subdirectory in the library directory to place the MeshLib libraries at")
+# meshlib-config.cmake.in needs CMAKE_INSTALL_INCLUDEDIR and CMAKE_INSTALL_LIBDIR in all builds
+include(GNUInstallDirs)
 if(APPLE)
   if(MESHLIB_USE_VCPKG)
     set(MR_BIN_DIR       "bin")
@@ -218,7 +220,6 @@ else()
     # related issue: https://gitlab.kitware.com/cmake/cmake/-/issues/23727
     list(APPEND CMAKE_INSTALL_RPATH "$ORIGIN" "$ORIGIN/.." "$ORIGIN/../lib" "$ORIGIN/../lib/${MESHLIB_LIB_SUBDIR}")
   else()
-    include(GNUInstallDirs)
     set(MR_BIN_DIR "${CMAKE_INSTALL_BINDIR}")
     set(MR_INCLUDE_DIR "${CMAKE_INSTALL_INCLUDEDIR}/MeshLib")
     set(MR_MAIN_LIB_DIR "${CMAKE_INSTALL_LIBDIR}/${MESHLIB_LIB_SUBDIR}")

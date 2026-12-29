@@ -461,7 +461,10 @@ static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
             if ( !ext.empty() && ext.front() != '.' )
                 ext.insert( ext.begin(), '.' );
             overrideName = args.at( "name" ).get<std::string>();
-            const auto decoded = decode64( args["bytes"].get<std::string>() );
+            const auto bytes = args["bytes"].get<std::string>();
+            if ( !isBase64( bytes ) )
+                return unexpected( "`bytes` is not a valid base64 string. It must have no other characters, such as line breaks or a `data:...;base64,` prefix." );
+            const auto decoded = decode64( bytes );
 
             tmp.emplace();
             if ( !*tmp )

@@ -111,4 +111,14 @@ TEST( MRMesh, PolylineSplitEdge )
     EXPECT_EQ( polyline.points[v01], ( Vector2f(.5f, 0.f) ) );
 }
 
+TEST( MRMesh, PolylineSplitEdgeAtOwnPoint )
+{
+    Polyline2 polyline( Contours2f{ { Vector2f( 1, 2 ), Vector2f( 3, 4 ) } } );
+    polyline.topology.vertResize( 100000 );
+    polyline.points.resize( 100000 );
+    polyline.points.vec.shrink_to_fit(); // so the new point moves all others
+    polyline.splitEdge( 0_e, polyline.points[1_v] );
+    EXPECT_EQ( polyline.orgPnt( 0_e ), Vector2f( 3, 4 ) );
+}
+
 } //namespace MR

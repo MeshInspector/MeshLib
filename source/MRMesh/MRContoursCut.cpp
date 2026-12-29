@@ -2185,7 +2185,7 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
             mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
         return res;
     }
-    if ( params.facesToFill )
+    if ( params.facesToFill && !badFaces.any() )
     {
         const auto toFill = params.facesToFill( preRes.paths );
         size_t n = 0;

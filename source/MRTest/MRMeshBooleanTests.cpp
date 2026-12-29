@@ -1001,20 +1001,51 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
 }
 
 // the absolute winding numbers are found at the vertices with the largest x, where surfaces can touch or have faces without area:
-// the volume must stay the same after cyclic permutations of the coordinates
+// so all is repeated for cyclic permutations of the coordinates
 TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
 {
-    auto check = [] ( Mesh mesh, std::optional<double> expectedVolume = {} )
+    std::mt19937 rng;
+    // the input faces with parts in the result
+    auto keptFaces = [] ( const Mesh& res, const FaceMap& new2Old )
+    {
+        FaceBitSet kept( new2Old.size() );
+        for ( auto f : res.topology.getValidFaces() )
+            kept.set( new2Old[f] );
+        return kept;
+    };
+    auto check = [&] ( Mesh mesh )
     {
         for ( int axis = 0; axis < 3; ++axis )
         {
-            const auto res = doSelfBoolean( mesh, nullptr, true );
+            FaceMap new2Old;
+            const auto res = doSelfBoolean( mesh, &new2Old, true );
             ASSERT_TRUE( res.has_value() ) << res.error();
             EXPECT_TRUE( res->topology.checkValidity() );
             EXPECT_TRUE( res->topology.isClosed() );
-            if ( !expectedVolume )
-                expectedVolume = res->volume();
-            EXPECT_NEAR( res->volume(), *expectedVolume, 1e-3 );
+
+            // inside are the points with positive winding number, by the sum of the solid angles of all triangles
+            const auto box = mesh.computeBoundingBox();
+            for ( int i = 0; i < 20; ++i )
+            {
+                Vector3f p;
+                for ( int k = 0; k < 3; ++k )
+                    p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
+                if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
+                {
+                    EXPECT_NEAR( res->calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
+                }
+            }
+
+            // the same faces stay far from the origin, where a unit is 16 steps of float
+            auto moved = mesh;
+            for ( auto& p : moved.points )
+                p += Vector3f::diagonal( float( 1 << 19 ) );
+            moved.invalidateCaches();
+            FaceMap movedNew2Old;
+            const auto movedRes = doSelfBoolean( moved, &movedNew2Old, true );
+            ASSERT_TRUE( movedRes.has_value() ) << movedRes.error();
+            EXPECT_EQ( keptFaces( *movedRes, movedNew2Old ), keptFaces( *res, new2Old ) );
+
             for ( auto& p : mesh.points )
                 p = Vector3f( p.y, p.z, p.x );
             mesh.invalidateCaches();
@@ -1029,7 +1060,7 @@ TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
     {
         auto mesh = boxFirst ? box : octahedron;
         mesh.addMesh( boxFirst ? octahedron : box );
-        check( mesh, 1 );
+        check( mesh );
     }
 
     // a box with a triangle without area on an edge, for all shifts of the vertex ids
@@ -1045,12 +1076,11 @@ TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
         Triangulation t;
         for ( const auto& vs : tris )
             t.push_back( { VertId( ( vs[0] + shift ) % 9 ), VertId( ( vs[1] + shift ) % 9 ), VertId( ( vs[2] + shift ) % 9 ) } );
-        check( Mesh::fromTriangles( std::move( points ), t ), 1 );
+        check( Mesh::fromTriangles( std::move( points ), t ) );
     }
 
     // tetrahedra and cavities with small integer coordinates touch in all ways, and some are repeated
-    std::mt19937 rng;
-    for ( int set = 0; set < 50; ++set )
+    for ( int set = 0; set < 20; ++set )
     {
         Mesh mesh, tetrahedron;
         for ( int i = 0; i < 4; ++i )

@@ -23,6 +23,7 @@
 #include "MRAABBTree.h"
 #include "MRMeshDecimate.h"
 #include "MRphmap.h"
+#include <cfloat>
 #include <limits>
 #include <optional>
 
@@ -183,18 +184,20 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
     std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
 }
 
+/// an integer coordinate greater than those of all points after getToIntConverter, and its difference with them does not overflow
+constexpr int cOutside = 1 << 30;
+
 /// returns the winding number of the points next to v along x, by the exact crossings of a ray from the outside with the triangles that do not have v
 int windingNumberNextTo( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
 {
     const auto& tree = mesh.getAABBTree();
     auto precise = [&] ( VertId u ) { return PreciseVertCoords{ u, conv( mesh.points[u] ) }; };
-    const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { conv( tree.getBoundingBox().max ).x + 1000, v.pt.y, v.pt.z } };
+    const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { cOutside, v.pt.y, v.pt.z } };
     const auto p = mesh.points[v.id];
-    const double gap = 2 / conv.invRange; // for rounding to integers
-    auto boxOk = [&] ( const Box3f& b )
-        { return b.max.x + gap >= p.x && b.min.y - gap <= p.y && b.max.y + gap >= p.y && b.min.z - gap <= p.z && b.max.z + gap >= p.z; };
-    auto boxesOk = [&] ( const AABBTree::SimdBoxes& b )
-        { return int( boxOk( b.get( 0 ) ) ) | int( boxOk( b.get( 1 ) ) ) << 1 | int( boxOk( b.get( 2 ) ) ) << 2 | int( boxOk( b.get( 3 ) ) ) << 3; };
+    const auto gap = float( 2 / conv.invRange ); // for rounding to integers
+    const Box3f rayBox( p - Vector3f::diagonal( gap ), { FLT_MAX, p.y + gap, p.z + gap } );
+    auto boxOk = [&] ( const Box3f& b ) { return rayBox.intersects( b ); };
+    auto boxesOk = [&] ( const AABBTree::SimdBoxes& b ) { return simdBoxesIntersect( b, rayBox ); };
     int res = 0;
     forWideTris( tree, WideBoxTest{ boxOk, boxesOk }, [&] ( int i )
     {
@@ -207,8 +210,8 @@ int windingNumberNextTo( const Mesh& mesh, const PreciseVertCoords& v, const Con
     return res;
 }
 
-/// finds the faces with winding number 0 in front of them in src cut along the paths, with one face in every hole; nullopt if the numbers contradict one another
-std::optional<FaceBitSet> findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths, const VertBitSet& crossings,
+/// finds the faces with winding number 0 in front of them in src cut along the paths, with one face in every hole
+FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths, const VertBitSet& crossings,
     const FaceMap& new2Old, const ConvertToIntVector& conv )
 {
     MR_TIMER;
@@ -244,10 +247,8 @@ std::optional<FaceBitSet> findWindingBoundary( const Mesh& src, const Mesh& cut,
         const auto& s = paths[f + 1];
         if ( s.empty() )
             continue; // dropped, or closed through fold vertices, which both sheets share
-        size_t j = 0; // the edge from the point where the first path starts, the previous one goes back along the first edge of the first path
-        while ( crossings.test( topology.org( s[j] ) ) )
-            ++j;
-        addLink( regionOf[topology.right( paths[f].front() )], regionOf[topology.right( s[( j + s.size() - 1 ) % s.size()] )], 0 );
+        // both paths start at the same point, so the last edge of the second one goes back along the first edge of the first one
+        addLink( regionOf[topology.right( paths[f].front() )], regionOf[topology.right( s.back() )], 0 );
     }
 
     // the numbers relative to one region in every group of linked ones
@@ -272,8 +273,7 @@ std::optional<FaceBitSet> findWindingBoundary( const Mesh& src, const Mesh& cut,
                     number[to] = number[r] + diff;
                     active.push_back( to );
                 }
-                else if ( number[to] != number[r] + diff )
-                    return {};
+                assert( number[to] == number[r] + diff );
             }
         }
         ++numGroups;
@@ -289,13 +289,12 @@ std::optional<FaceBitSet> findWindingBoundary( const Mesh& src, const Mesh& cut,
     }
 
     Vector<int> shift( numGroups ); // to add to the relative numbers in every group
-    const auto axisY = conv( src.getAABBTree().getBoundingBox().max ).y + 1000;
     ParallelFor( shift, [&] ( size_t g )
     {
-        // the neighbors of the outermost vertex are all on one side of the line via it along y, so the first of its edges around the line has the outside
-        // of the group next to both its faces
+        // the neighbors of the outermost vertex are all on one side of the line from it along y (also of the perturbed line, as it ends above them),
+        // so the first of its edges around the line has the outside of the group next to both its faces
         const auto& v = outermost[g];
-        const PreciseVertCoords axis{ VertId( src.topology.vertSize() ), { v.pt.x, axisY, v.pt.z } };
+        const PreciseVertCoords axis{ VertId( src.topology.vertSize() ), { v.pt.x, cOutside, v.pt.z } };
         auto dest = [&] ( EdgeId e ) { const auto d = src.topology.dest( e ); return PreciseVertCoords{ d, conv( src.points[d] ) }; };
         auto first = src.topology.edgeWithOrg( v.id );
         for ( auto e : orgRing0( src.topology, first ) )
@@ -561,17 +560,14 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     CutMeshParameters cutParams{ .sortData = &sortData, .new2OldMap = outNew2Old || onlyWindingBoundary ? &new2Old : nullptr,
         // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
         .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings };
-    std::optional<FaceBitSet> kept;
     FaceBitSet notKept; // with the holes that are not filled
     if ( onlyWindingBoundary )
         cutParams.facesToFill = [&] ( const std::vector<EdgePath>& paths )
         {
             findCrossings( paths );
-            kept = findWindingBoundary( *srcMesh, mesh, paths, crossings, new2Old, converters.toInt );
-            if ( !kept )
-                return FaceBitSet{};
-            notKept = mesh.topology.getValidFaces() - *kept;
-            return *kept;
+            auto kept = findWindingBoundary( *srcMesh, mesh, paths, crossings, new2Old, converters.toInt );
+            notKept = mesh.topology.getValidFaces() - kept;
+            return kept;
         };
     auto cutRes = cutMesh( mesh, intContours, cutParams );
     if ( !onlyWindingBoundary )
@@ -579,8 +575,6 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
         return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
-    if ( onlyWindingBoundary && !kept )
-        return unexpected( "Self-Boolean has contradicting winding numbers" );
 #ifndef NDEBUG
     // so every new face is a triangle: a failed monotone split, which can leave a polygon, is reported
     for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )

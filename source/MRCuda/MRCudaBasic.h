@@ -63,6 +63,14 @@ MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, siz
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector2i& blockDims, size_t elementBytes );
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& blockDims, size_t elementBytes );
 
+/// Returns true if pinning a host buffer saves more time than it takes, when so many parts are copied to it one after another
+[[nodiscard]] MRCUDA_API MR_BIND_IGNORE bool isPinningFaster( size_t bufferBytes, size_t numParts );
+
+/// Pins host memory to copy it to and from GPU faster; if it fails, the memory can be used as is.
+/// The memory must be unpinned before it is freed; unpinning does nothing if the memory was not pinned
+MRCUDA_API MR_BIND_IGNORE void pinHostMemory( void* data, size_t bytes );
+MRCUDA_API MR_BIND_IGNORE void unpinHostMemory( void* data );
+
 } //namespace Cuda
 
 } //namespace MR

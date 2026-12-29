@@ -263,6 +263,24 @@ size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& block
     return std::min( availableBytes / elementBytes / layerSize, (size_t)blockDims.z ) * layerSize;
 }
 
+bool isPinningFaster( size_t bufferBytes, size_t numParts )
+{
+    // rough limits measured on one PC: pinning takes as much time as it saves on about four parts, and small parts are copied fast anyway
+    return numParts > 4 && bufferBytes >= 32 * 1024 * 1024;
+}
+
+void pinHostMemory( void* data, size_t bytes )
+{
+    if ( cudaHostRegister( data, bytes, cudaHostRegisterDefault ) != cudaSuccess )
+        (void)cudaGetLastError(); // the next kernel must not report this error
+}
+
+void unpinHostMemory( void* data )
+{
+    if ( cudaHostUnregister( data ) != cudaSuccess )
+        (void)cudaGetLastError(); // the same
+}
+
 /// cudaGetErrorString/-Name return nullptr for an unrecognized code, and
 /// formatting a null string pointer throws fmt::format_error
 static const char * cudaStrOrUnknown( const char * str )

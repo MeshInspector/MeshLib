@@ -321,7 +321,8 @@ static Expected<void> takeScreenshot( const char* toolId, const nlohmann::json& 
             std::atomic<bool> done{ false };
         };
         auto capture = std::make_shared<Capture>(); // outlives this call if the main thread is busy
-        getViewerInstance().captureUIScreenShot( [capture]( const Image& i ) { capture->img = i; capture->done = true; } );
+        // queued from the main thread, so it runs in the same pass; a closed command loop drops it silently otherwise
+        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { getViewerInstance().captureUIScreenShot( [capture]( const Image& i ) { capture->img = i; capture->done = true; } ); } ) )
         return finishByPolling( [capture, toJson = std::move( toJson ), deadline = std::chrono::steady_clock::now() + cMainThreadTimeout]()
             -> Expected<std::optional<nlohmann::json>>
         {

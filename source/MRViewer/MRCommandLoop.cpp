@@ -1,5 +1,6 @@
 #include "MRCommandLoop.h"
 #include "MRViewer.h"
+#include "MRMesh/MRFinally.h"
 #include "MRPch/MRSpdlog.h"
 #include <GLFW/glfw3.h>
 #include <assert.h>
@@ -90,6 +91,20 @@ void CommandLoop::processCommands()
     CmdPtr refCommand; // the first postponed command: once it comes round again, the whole queue was seen
     bool ranSinceRef = false; // a command run since then may have appended ready ones behind it
     std::vector<CmdPtr> commandsToNotifyAtTheEnd; // notify out of loop to be sure that next blocking cmd will be executed in the next frame
+    MR_FINALLY // also if a command throws, otherwise these callers wait forever
+    {
+        if ( commandsToNotifyAtTheEnd.empty() )
+            return;
+        {
+            std::unique_lock<std::mutex> lock( inst.mutex_ );
+            for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
+                cmdToNotify->done = true;
+        }
+        // notify with the mutex released, otherwise every woken caller at once blocks on re-acquiring it;
+        // the shared_ptr-s here keep the commands, and so the condition variables, alive
+        for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
+            cmdToNotify->callerThreadCV.notify_one();
+    };
     for ( ; ;)
     {
         std::unique_lock<std::mutex> lock( inst.mutex_ );
@@ -125,18 +140,6 @@ void CommandLoop::processCommands()
         assert( inst.mainThreadId_ == std::this_thread::get_id() );
         if ( cmd->threadId != inst.mainThreadId_ )
             commandsToNotifyAtTheEnd.emplace_back( std::move( cmd ) );
-    }
-    if ( !commandsToNotifyAtTheEnd.empty() )
-    {
-        {
-            std::unique_lock<std::mutex> lock( inst.mutex_ );
-            for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
-                cmdToNotify->done = true;
-        }
-        // notify with the mutex released, otherwise every woken caller at once blocks on re-acquiring it;
-        // the shared_ptr-s here keep the commands, and so the condition variables, alive
-        for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
-            cmdToNotify->callerThreadCV.notify_one();
     }
 }
 

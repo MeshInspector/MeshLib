@@ -172,6 +172,8 @@ Expected<Mesh> rebuildMesh( const MeshPart& inMp, const RebuildMeshSettings& set
             return unexpected( std::move( maybeMesh.error() ) );
         progress = subprogress( progress, 0.1f, 1.0f );
     }
+    else if ( mp.region && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
+        subMesh.emplace().addMeshPart( mp ); // otherwise the winding numbers would be computed for the whole mesh
 
     const float postprocessDuration =
         ( settings.decimate ? 0.3f : 0.0f ) +

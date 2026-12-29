@@ -284,8 +284,8 @@ else ifneq ($(IS_EMSCRIPTEN),)
 DEPS_BASE_DIR :=
 DEPS_INCLUDE_DIR :=
 DEPS_LIB_DIR :=
-# Sets `SRC_<package>` to the source directory of each package.
-$(foreach x,$(call safe_shell,bash $(makefile_dir)../fetch_cpm_thirdparty.sh eigen expected jsoncpp onetbb openvdb parallel-hashmap spdlog),$(eval $x))
+# Filled by `fetch_cpm_thirdparty.sh`, make sure to call it before.
+CPM_SOURCE_CACHE := $(or $(CPM_SOURCE_CACHE),$(makefile_dir)../../thirdparty_sources)
 else
 DEPS_BASE_DIR := $(or $(MESHLIB_THIRDPARTY_ROOT_DIR),$(if $(wildcard installed/.),installed,.))
 DEPS_INCLUDE_DIR := $(DEPS_BASE_DIR)/include
@@ -574,7 +574,7 @@ COMPILER_FLAGS += -isystem /usr/include/eigen3
 else ifneq ($(IS_MACOS),)
 COMPILER_FLAGS += -isystem $(HOMEBREW_DIR)/include/eigen3
 else ifeq ($(HOST_IS_WINDOWS),)
-COMPILER_FLAGS += -isystem $(SRC_eigen)
+COMPILER_FLAGS += -isystem $(CPM_SOURCE_CACHE)/eigen/current
 endif
 COMPILER_FLAGS_LIBCLANG := $(call load_file,$(makefile_dir)parser_only_flags.txt)
 COMPILER := $(CXX_FOR_BINDINGS) $(subst $(lf), ,$(call load_file,$(makefile_dir)compiler_only_flags.txt)) -I$(makefile_dir)
@@ -620,18 +620,18 @@ else
 COMPILER_FLAGS_LIBCLANG += --sysroot=$(call quote,$(EMSCRIPTEN_SYSROOT))
 COMPILER_FLAGS_LIBCLANG += -isystem $(call quote,$(EMSCRIPTEN_SYSROOT)/include/compat)# Mhm.
 ifeq ($(HOST_IS_WINDOWS),)
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_expected)/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_spdlog)/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/expected/current/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/spdlog/current/include
 
 #EMSCRIPTEN_THIRDPARTY_DIR := .
 #$(info EMSCRIPTEN_SYSROOT = `$(EMSCRIPTEN_THIRDPARTY_DIR)`)
 #COMPILER_FLAGS_LIBCLANG += -isystem $(call quote,$(EMSCRIPTEN_THIRDPARTY_DIR)/include)
 
 # Those would normally be in `./include`, but we try to avoid building third-party libraries...
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_parallel_hashmap)
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_onetbb)/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_jsoncpp)/include
-COMPILER_FLAGS_LIBCLANG += -isystem $(SRC_openvdb)/openvdb
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/parallel-hashmap/current
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/onetbb/current/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/jsoncpp/current/include
+COMPILER_FLAGS_LIBCLANG += -isystem $(CPM_SOURCE_CACHE)/openvdb/current/openvdb
 # OpenVDB generates a file called `openvdb/version.h` during build. To avoid having to generate it, we add our own copy of it to the include path.
 COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)emscripten_headers
 COMPILER_FLAGS_LIBCLANG += -isystem $(makefile_dir)emscripten_headers/openvdb

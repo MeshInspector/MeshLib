@@ -38,6 +38,7 @@ jobs:
           git config --global --add safe.directory '*'
           # Retried via retry.sh: submodule endpoints occasionally 500.
           bash scripts/retry.sh --timeout 300 -- scripts/clone_submodules_emscripten_bindings.sh
+          bash scripts/retry.sh --timeout 300 -- scripts/fetch_cpm_thirdparty.sh eigen expected jsoncpp onetbb openvdb parallel-hashmap spdlog
 
       - name: Install MRBind
         uses: ./.github/actions/build-mrbind

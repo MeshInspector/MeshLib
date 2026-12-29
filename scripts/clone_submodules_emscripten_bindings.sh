@@ -11,5 +11,3 @@ SCRIPT_DIR="$(dirname "$BASH_SOURCE")"
     thirdparty/mrbind \
 
 "$SCRIPT_DIR"/checkout_submodules.sh "$SCRIPT_DIR"/../thirdparty/mrbind deps/cppdecl
-
-"$SCRIPT_DIR"/fetch_cpm_thirdparty.sh eigen expected jsoncpp onetbb openvdb parallel-hashmap spdlog

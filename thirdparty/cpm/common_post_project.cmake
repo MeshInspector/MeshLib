@@ -18,7 +18,4 @@ endif()
 # out of the policy scope the stage files are configured under.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/package-lock.cmake)
-
-macro(meshlib_add_package name)
-  CPMAddPackage(NAME ${name} ${MESHLIB_PACKAGE_${name}} ${ARGN})
-endmacro()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/AddPackage.cmake)

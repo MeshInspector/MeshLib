@@ -205,7 +205,7 @@ Make sure the third-party libraries for MeshLib are already installed, by runnin
 
      If done correctly, `em++ --version` should run successfully.
 
-     Make sure `cmake` and `git` are in `PATH`. The first run of the generator downloads the headers of the third-party libraries.
+     Run `scripts/fetch_cpm_thirdparty.sh eigen expected jsoncpp onetbb openvdb parallel-hashmap spdlog` to download the headers of the third-party libraries (needs `cmake` and `git`). Repeat this when their versions in `thirdparty/cpm/package-lock.cmake` change.
 
      In the next step, add `EM_USE_HOST_HEADERS=0` to the end of the `make ...` command.
 

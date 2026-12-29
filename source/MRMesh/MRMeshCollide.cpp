@@ -205,9 +205,13 @@ inline std::pair<int, int> sharedVertex( const VertId av[3], const VertId bv[3] 
     return { -1, -1 };
 }
 
-Expected<bool> findSelfCollidingTriangles(
+/// puts all self-collisions in outCollidingPairs, or only their faces in outCollidingFaces (with a bit for every face of the mesh) without
+/// storing the pairs, which can be billions if many triangles touch at one point; the returned bool has no meaning with outCollidingFaces;
+/// if both are nullptr then returns with true as soon as first collision is found
+static Expected<bool> findSelfCollisions(
     const MeshPart& mp,
     std::vector<FaceFace> * outCollidingPairs,
+    FaceBitSet * outCollidingFaces,
     ProgressCallback cb,
     const Face2RegionMap * regionMap,
     bool touchIsIntersection )
@@ -244,7 +248,7 @@ Expected<bool> findSelfCollidingTriangles(
 
             std::vector<FaceFace> myRes;
             // returns false to stop the search
-            auto onTris = [&tree, &mp, &myRes, regionMap, outCollidingPairs, &keepGoing, touchIsIntersection]( int ia, int ib )
+            auto onTris = [&tree, &mp, &myRes, regionMap, outCollidingPairs, outCollidingFaces, &keepGoing, touchIsIntersection]( int ia, int ib )
                 {
                     const auto & aLt = tree.leafTris()[ia];
                     const auto aFace = aLt.face;
@@ -255,6 +259,8 @@ Expected<bool> findSelfCollidingTriangles(
                     if ( mp.region && !mp.region->test( bFace ) )
                         return true;
                     if ( regionMap && ( *regionMap )[aFace] != ( *regionMap )[bFace] )
+                        return true;
+                    if ( outCollidingFaces && outCollidingFaces->atomicTest( aFace ) && outCollidingFaces->atomicTest( bFace ) )
                         return true;
 
                     VertId av[3], bv[3];
@@ -324,6 +330,12 @@ Expected<bool> findSelfCollidingTriangles(
                     {
                         return true;
                     }
+                    if ( outCollidingFaces )
+                    {
+                        outCollidingFaces->atomicTestSetQuick( aFace );
+                        outCollidingFaces->atomicTestSetQuick( bFace );
+                        return true;
+                    }
                     myRes.emplace_back( aFace, bFace );
                     if ( !outCollidingPairs )
                     {
@@ -387,6 +399,12 @@ Expected<bool> findSelfCollidingTriangles(
     return cols > 0;
 }
 
+Expected<bool> findSelfCollidingTriangles( const MeshPart& mp, std::vector<FaceFace> * outCollidingPairs, ProgressCallback cb,
+    const Face2RegionMap * regionMap, bool touchIsIntersection )
+{
+    return findSelfCollisions( mp, outCollidingPairs, nullptr, cb, regionMap, touchIsIntersection );
+}
+
 Expected<std::vector<FaceFace>> findSelfCollidingTriangles( const MeshPart& mp, ProgressCallback cb,
     const Face2RegionMap* regionMap,
     bool touchIsIntersection )
@@ -402,17 +420,10 @@ Expected<FaceBitSet> findSelfCollidingTrianglesBS( const MeshPart& mp, ProgressC
 {
     MR_TIMER;
 
-    auto ffs = findSelfCollidingTriangles( mp, cb, regionMap, touchIsIntersection );
-    if ( !ffs.has_value() )
-        return unexpected( ffs.error() );
-
-    FaceBitSet res;
-    for ( const auto & ff : ffs.value() )
-    {
-        res.autoResizeSet( ff.aFace );
-        res.autoResizeSet( ff.bFace );
-    }
-
+    FaceBitSet res( mp.mesh.topology.faceSize() );
+    auto exp = findSelfCollisions( mp, nullptr, &res, cb, regionMap, touchIsIntersection );
+    if ( !exp )
+        return unexpected( std::move( exp.error() ) );
     return res;
 }
 

@@ -95,6 +95,49 @@ TEST( MRMesh, findSelfCollidingTrianglesFlipped )
     EXPECT_EQ( flipped.size(), before.size() );
 }
 
+// the faces found without the pairs are the same as the faces of all pairs
+TEST( MRMesh, findSelfCollidingTrianglesBS )
+{
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
+    Mesh other = mesh;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.2f, 0.1f } ) );
+    mesh.addMesh( other );
+    const FaceId firstOther( mesh.topology.faceSize() / 2 );
+    // the vertices of one half of the first torus in one point: many touching triangles and triangles without area
+    for ( auto v : mesh.topology.getValidVerts() )
+        if ( v < mesh.topology.vertSize() / 2 && mesh.points[v].x < -0.5f )
+            mesh.points[v] = Vector3f( -0.8f, 0.f, 0.f );
+    mesh.invalidateCaches();
+
+    FaceBitSet half( mesh.topology.faceSize() );
+    Face2RegionMap regionMap( mesh.topology.faceSize() );
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        half.set( f, f % 2 == 0 );
+        regionMap[f] = RegionId( f < firstOther ? 0 : 1 );
+    }
+
+    for ( bool touch : { false, true } )
+        for ( const FaceBitSet* region : std::array<const FaceBitSet*, 2>{ nullptr, &half } )
+            for ( const Face2RegionMap* map : std::array<const Face2RegionMap*, 2>{ nullptr, &regionMap } )
+            {
+                const auto pairs = findSelfCollidingTriangles( { mesh, region }, {}, map, touch );
+                ASSERT_TRUE( pairs.has_value() );
+                FaceBitSet expected( mesh.topology.faceSize() );
+                for ( const auto& ff : *pairs )
+                {
+                    expected.set( ff.aFace );
+                    expected.set( ff.bFace );
+                }
+                const auto faces = findSelfCollidingTrianglesBS( { mesh, region }, {}, map, touch );
+                ASSERT_TRUE( faces.has_value() );
+                EXPECT_EQ( *faces, expected );
+                EXPECT_TRUE( expected.any() || ( map && !touch ) );
+            }
+
+    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, []( float ) { return false; } ).has_value() );
+}
+
 TEST( MRMesh, findCollidingTrianglesFirstOnly )
 {
     const Mesh a = makeTorus( 2, 1, 32, 32 );

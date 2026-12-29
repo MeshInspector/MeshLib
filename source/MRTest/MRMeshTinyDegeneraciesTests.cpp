@@ -98,9 +98,9 @@ TEST( MRMesh, TinyDegeneraciesFlip )
     ASSERT_EQ( res.edgeMap.size(), 1 );
     EXPECT_EQ( res.edgeMap.begin()->first, e.undirected() );
     EXPECT_FALSE( res.edgeMap.begin()->second );
-    ASSERT_EQ( res.faceMap.size(), 1 );
-    EXPECT_EQ( res.faceMap.begin()->first, needle );
-    EXPECT_EQ( res.faceMap.begin()->second, other );
+    ASSERT_EQ( res.faceMap.size(), 2 );
+    EXPECT_EQ( getAt( res.faceMap, needle ), other );
+    EXPECT_EQ( getAt( res.faceMap, other ), other );
     EXPECT_NEAR( mesh.area( needle ), 0.25, 1e-6 );
     EXPECT_NEAR( mesh.area( other ), 0.25, 1e-6 );
 }

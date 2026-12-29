@@ -1316,6 +1316,32 @@ TEST( MRMesh, BooleanResultMapper )
     EXPECT_EQ( mapsB.cut2origin.size(), 320 );
 }
 
+TEST( MRMesh, BooleanResultMapperNewFaces )
+{
+    BooleanResultMapper mapper;
+    auto& maps = mapper.maps[int( BooleanResultMapper::MapObject::A )];
+    // faces 2 and 3 have the origin 0, but face 0 is not changed: possible with forceCut
+    for ( int origin : { 0, 1, 0, 0 } )
+    {
+        maps.cut2newFaces.push_back( FaceId( maps.cut2origin.size() ) );
+        maps.cut2origin.push_back( FaceId( origin ) );
+    }
+    FaceBitSet expected( 4 );
+    expected.set( 2_f );
+    expected.set( 3_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // no other face has the origin 1
+    maps.flippedFaces.autoResizeSet( 1_f );
+    expected.set( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // deleted after the flip
+    maps.cut2newFaces[1_f] = {};
+    expected.reset( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+}
+
 // the tests of the functions deprecated since cutMesh connects lone contours itself
 MR_SUPPRESS_WARNING_PUSH
 MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )

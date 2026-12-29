@@ -108,8 +108,7 @@ TinyDegeneraciesResult eliminateTinyDegeneracies( Mesh& mesh, const TinyDegenera
             const auto e = withNeedleLeft( ue );
             assert( e ); // canFlip was called for the same state of the mesh
             const auto needle = topology.left( e ), other = topology.right( e );
-            const auto it = res.faceMap.find( other );
-            const auto source = it != res.faceMap.end() ? it->second : other;
+            const auto source = res.faceMap.emplace( other, other ).first->second;
             res.faceMap[needle] = source;
         }
     } );

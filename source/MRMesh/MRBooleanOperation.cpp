@@ -205,6 +205,10 @@ Expected<MR::Mesh> doBooleanOperation(
 {
     MR_TIMER;
 
+    if ( mapper )
+        for ( auto& maps : mapper->maps )
+            maps.flippedFaces.clear(); // the mapper can be reused
+
     std::optional<FaceBitSet> aPart;
     std::optional<FaceBitSet> bPart;
 
@@ -370,14 +374,10 @@ FaceBitSet BooleanResultMapper::newFaces() const
         for ( FaceId newF = 0_f; newF < map.cut2origin.size(); ++newF )
         {
             const auto origin = map.cut2origin[newF];
-            if ( newF == origin || !origin )
+            if ( !origin || ( newF == origin && !map.flippedFaces.test( newF ) ) )
                 continue;
             if ( auto resF = map.cut2newFaces[newF] )
                 res.autoResizeSet( resF );
-            // a not cut face shares its origin with another face only if it was changed by the flip of their common edge
-            if ( getAt( map.cut2origin, origin ) == origin )
-                if ( auto resF = map.cut2newFaces[origin] )
-                    res.autoResizeSet( resF );
         }
     }
     return res;

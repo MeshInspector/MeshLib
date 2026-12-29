@@ -107,8 +107,8 @@ void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, 
             FaceId id, origin;
         };
         HashMap<FaceId, CutFace> cutFaces; // of all triangles in faceMap
-        for ( const auto& [needle, source] : changes.faceMap )
-            for ( auto f : { needle, source } )
+        for ( const auto& [flipped, source] : changes.faceMap )
+            for ( auto f : { flipped, source } )
                 cutFaces[f] = {};
         ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
         {
@@ -116,9 +116,14 @@ void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, 
                 if ( auto it = cutFaces.find( maps.cut2newFaces[f] ); it != cutFaces.end() )
                     it->second = { f, maps.cut2origin[f] }; // no races: cut2newFaces is 1-1
         } );
-        for ( const auto& [needle, source] : changes.faceMap )
-            if ( auto cutNeedle = cutFaces[needle].id )
-                maps.cut2origin[cutNeedle] = cutFaces[source].origin; // from the same input mesh, since the cut edges are not flipped
+        for ( const auto& [flipped, source] : changes.faceMap )
+        {
+            if ( auto cutFlipped = cutFaces[flipped].id )
+            {
+                maps.cut2origin[cutFlipped] = cutFaces[source].origin; // from the same input mesh, since the cut edges are not flipped
+                maps.flippedFaces.autoResizeSet( cutFlipped );
+            }
+        }
     }
     ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
     {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MRBitSet.h"
 #include "MRVector.h"
 #include "MRExpected.h"
 #include "MRId.h"
@@ -92,6 +93,8 @@ struct BooleanResultMapper
         FaceMap cut2origin;
         /// "after cut" faces to "after stitch" faces (1-1)
         FaceMap cut2newFaces;
+        /// "after cut" faces changed by the flips of their edges (see BooleanParameters::flipNeedles), including not cut ones
+        FaceBitSet flippedFaces;
         /// "origin" edges to "after stitch" edges
         /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: two edges of a deleted triangle map to one edge;
         /// a flipped edge maps to invalid edge

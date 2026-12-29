@@ -39,8 +39,8 @@ struct TinyDegeneraciesResult
     /// deleted or flipped edge -> the edge in its place, or invalid edge if there is none; see \ref mapEdge
     WholeEdgeHashMap edgeMap;
 
-    /// a triangle changed by a flip -> the original triangle, which it is a part of now (within maxNeedleHeight);
-    /// the key can be deleted by a later collapse
+    /// a triangle changed by a flip -> the original triangle, which it is a part of now (within maxNeedleHeight), possibly itself;
+    /// both triangles of each flipped edge are here; the key can be deleted by a later collapse
     FaceHashMap faceMap;
 
     /// true if the mesh was changed

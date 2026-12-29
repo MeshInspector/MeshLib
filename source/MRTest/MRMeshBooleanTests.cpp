@@ -403,8 +403,7 @@ TEST( MRMesh, BooleanPreCutExactCut )
             if ( rigidB2A )
                 b.transform( rigidB2A->inverse() );
             BooleanResultMapper mapper;
-            // no collapses and flips after the cut, since the latter change cut2origin
-            const auto full = boolean( a, b, op, { .rigidB2A = rigidB2A, .mapper = &mapper, .collapseZeroLengthEdges = false } );
+            const auto full = boolean( a, b, op, { .rigidB2A = rigidB2A, .mapper = &mapper } );
             ASSERT_TRUE( full.valid() ) << full.errorString;
 
             for ( bool wantA : { true, false } )
@@ -1189,7 +1188,6 @@ TEST( MRMesh, BooleanResultMapper )
     BooleanResultMapper mapper;
     BooleanParameters params;
     params.mapper = &mapper;
-    params.collapseZeroLengthEdges = false; // to have all the cut faces in the result
 
     const auto result = boolean( meshA, meshB, BooleanOperation::Union, params );
     EXPECT_TRUE( result.valid() );
@@ -1584,7 +1582,8 @@ TEST( MRMesh, BooleanChainMilling )
             const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * step, 2 + float( iy ) * step, 10.7f ) );
             BooleanResultMapper mapper;
             std::vector<EdgeLoop> cut;
-            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut } );
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut,
+                .collapseTinyEdges = true, .flipNeedles = true } );
             ASSERT_TRUE( res.valid() ) << numBallVerts << " vertices, cut " << i << ": " << res.errorString;
             const auto& mesh = res.mesh;
             const auto& topology = mesh.topology;
@@ -1648,6 +1647,45 @@ TEST( MRMesh, BooleanChainMilling )
             stock = std::move( res.mesh );
         }
     }
+}
+
+// the options collapseZeroLengthEdges, collapseTinyEdges and flipNeedles work independently
+TEST( MRMesh, BooleanDegeneracyOptions )
+{
+    const auto ball = makeSphere( { .radius = 1, .numMeshVertices = 80 } );
+    auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+    int numZeroCollapsed = 0, numTinyCollapsed = 0, numFlipped = 0;
+    for ( int i = 0; i < 40; ++i )
+    {
+        const int iy = i / 16;
+        const int ix = iy % 2 ? 15 - i % 16 : i % 16; // zigzag
+        const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * 0.8f, 2 + float( iy ) * 0.8f, 10.7f ) );
+        auto cut = [&] ( bool zero, bool tiny, bool flip )
+        {
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB,
+                { .rigidB2A = &xf, .collapseZeroLengthEdges = zero, .collapseTinyEdges = tiny, .flipNeedles = flip } );
+            EXPECT_TRUE( res.valid() ) << "cut " << i << ": " << res.errorString;
+            EXPECT_TRUE( res.mesh.topology.checkValidity() );
+            return std::move( res.mesh );
+        };
+        const auto none = cut( false, false, false );
+        const auto zero = cut( true, false, false );
+        const auto tiny = cut( false, true, false );
+        const auto flip = cut( false, false, true );
+        const int numVerts = none.topology.numValidVerts();
+        numZeroCollapsed += numVerts - zero.topology.numValidVerts();
+        numTinyCollapsed += numVerts - tiny.topology.numValidVerts();
+        EXPECT_LE( tiny.topology.numValidVerts(), zero.topology.numValidVerts() );
+
+        // flips delete nothing
+        EXPECT_EQ( flip.topology.numValidVerts(), numVerts );
+        EXPECT_EQ( flip.topology.numValidFaces(), none.topology.numValidFaces() );
+        numFlipped += !( flip.topology == none.topology );
+
+        stock = cut( true, true, true );
+    }
+    EXPECT_GT( numTinyCollapsed, numZeroCollapsed );
+    EXPECT_GT( numFlipped, 0 );
 }
 
 // if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty

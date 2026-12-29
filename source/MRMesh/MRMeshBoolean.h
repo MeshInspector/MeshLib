@@ -113,7 +113,7 @@ struct BooleanParameters
     BooleanPreCutResult* outPreCutB = nullptr;
     
     /// Optional output cut edges of booleaned meshes;
-    /// if collapseZeroLengthEdges is set, then a loop can pass one edge there and back after the collapse,
+    /// if collapseZeroLengthEdges or collapseTinyEdges is set, then a loop can pass one edge there and back after the collapse,
     /// and the loops with all edges deleted by the collapse are not returned
     std::vector<EdgeLoop>* outCutEdges = nullptr;
     
@@ -132,12 +132,21 @@ struct BooleanParameters
     /// returns an error if a mesh is out of the integer range of the converters
     const CoordinateConverters* converters = nullptr;
 
-    /// if true, the edges of the result with both ends at (almost) the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
-    /// where it keeps the mesh manifold, and the longest edges of needle triangles are flipped; the limit on the length and on the deviation of flips is
-    /// only a few last digits of float coordinates; the remaining vertices do not move, and a vertex merged into another one is mapped to it;
-    /// only the edges and triangles at the cuts are checked (all of them if forceCut is set), so short edges can remain elsewhere;
-    /// if false, nothing is collapsed or flipped, and the next boolean with the result can fail because of such edges and triangles
+    /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
+    /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
+    /// only the edges at the cuts are checked (all edges if forceCut is set), so zero-length edges can remain elsewhere;
+    /// if both this and collapseTinyEdges are false, no edges are collapsed, and the next boolean with the result can fail because of them
     bool collapseZeroLengthEdges = true;
+
+    /// if true, not only zero-length edges are collapsed as described above (whatever collapseZeroLengthEdges is), but also the edges with the length
+    /// of only a few last digits of float coordinates; the remaining vertices do not move;
+    /// together with flipNeedles it is recommended for long chains of booleans, where new cuts pass almost exactly via the vertices and edges of old cuts
+    bool collapseTinyEdges = false;
+
+    /// if true, the longest edges of needle triangles at the cuts (everywhere if forceCut is set) are flipped, except for the cut edges;
+    /// a triangle is a needle if its height is only a few last digits of float coordinates, and the surface deviates within the same limit;
+    /// this moves no point, but \ref BooleanResultMapper::Maps::cut2origin changes for the needles, and flipped edges have no counterparts in the original meshes
+    bool flipNeedles = false;
 
     ProgressCallback cb = {};
 };

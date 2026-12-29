@@ -133,16 +133,22 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
 }
 
 /// eliminates the smallest degeneracies of the boolean's result, which appear when several cut vertices are (almost) in one point and are rounded:
-/// collapses the edges not longer than a few last digits of float coordinates, and flips the longest edges of the needle triangles;
-/// the remaining vertices do not move. Otherwise the triangles there can be folded onto each other, and the next boolean with this mesh
-/// finds self-intersections there; updates the maps of the mapper and the cut edges;
-/// if onlyCuts then only the edges and triangles with a vertex on cutEdges are checked, which is much faster than to check the whole large mesh
-void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
+/// collapses zero-length or tiny edges, and flips the longest edges of the needle triangles, as BooleanParameters require;
+/// the remaining vertices do not move. Otherwise the next boolean with this mesh breaks the ties of coincident vertices by other vertex ids
+/// than this boolean did, or finds the triangles folded onto each other; updates the maps of the mapper and the cut edges;
+/// only the edges and triangles with a vertex on cutEdges are checked, which is much faster than to check the whole large mesh;
+/// but with forceCut everything is checked, since the cuts of two meshes are not stitched, and cutEdges has only one of them
+void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<EdgeLoop>& cutEdges )
 {
+    const bool collapseTiny = params.collapseTinyEdges;
+    const bool flip = params.flipNeedles;
+    if ( !params.collapseZeroLengthEdges && !collapseTiny && !flip )
+        return;
     MR_TIMER;
+    const bool onlyCuts = !params.forceCut;
+    auto* const mapper = params.mapper;
     const auto& topology = mesh.topology;
     EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
-    Box3f box;
     if ( onlyCuts )
     {
         for ( const auto& loop : cutEdges )
@@ -151,19 +157,31 @@ void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper,
             if ( !loop.empty() )
                 starts.push_back( loop.back().sym() ); // the last vertex of not closed path
         }
-        for ( auto e : starts )
-            box.include( mesh.orgPnt( e ) );
     }
-    else
-        box = mesh.computeBoundingBox();
-    if ( !box.valid() )
-        return;
 
-    float maxCoord = 0;
-    for ( int i = 0; i < 3; ++i )
-        maxCoord = std::max( { maxCoord, std::abs( box.min[i] ), std::abs( box.max[i] ) } );
-    const float maxLen = 2 * FLT_EPSILON * maxCoord; // from 2 to 4 distances between neighbor float values near maxCoord
+    float maxLen = 0; // the limit on the length of tiny edges and on the height of needles
+    if ( collapseTiny || flip )
+    {
+        Box3f box;
+        if ( onlyCuts )
+        {
+            for ( auto e : starts )
+                box.include( mesh.orgPnt( e ) );
+        }
+        else
+            box = mesh.computeBoundingBox();
+        if ( !box.valid() )
+            return;
+        float maxCoord = 0;
+        for ( int i = 0; i < 3; ++i )
+            maxCoord = std::max( { maxCoord, std::abs( box.min[i] ), std::abs( box.max[i] ) } );
+        maxLen = 2 * FLT_EPSILON * maxCoord; // from 2 to 4 distances between neighbor float values near maxCoord
+    }
     const float maxLenSq = sqr( maxLen );
+    const auto mayCollapse = [&, maxCollapseLenSq = collapseTiny ? maxLenSq : params.collapseZeroLengthEdges ? 0.0f : -1.0f] ( EdgeId e )
+    {
+        return mesh.edgeLengthSq( e ) <= maxCollapseLenSq;
+    };
 
     // returns the longest edge of the left triangle of given edge
     const auto longestEdge = [&] ( EdgeId e )
@@ -181,13 +199,13 @@ void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper,
         return mesh.leftDirDblArea( longest ).lengthSq() <= maxLenSq * mesh.edgeLengthSq( longest );
     };
 
-    UndirectedEdgeBitSet badEdges( topology.undirectedEdgeSize() ); // short edges and the longest edges of needles
+    UndirectedEdgeBitSet badEdges( topology.undirectedEdgeSize() ); // the edges to collapse and the longest edges of needles
     // checks given edge and its left triangle
     const auto check = [&] ( EdgeId e )
     {
-        if ( mesh.edgeLengthSq( e ) <= maxLenSq )
+        if ( mayCollapse( e ) )
             badEdges.atomicTestSetQuick( e.undirected() );
-        if ( !topology.left( e ) )
+        if ( !flip || !topology.left( e ) )
             return;
         if ( const auto longest = longestEdge( e ); isNeedle( longest ) )
             badEdges.atomicTestSetQuick( longest.undirected() );
@@ -214,10 +232,14 @@ void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper,
         return;
 
     // the edges between the parts of two meshes keep their places
-    UndirectedEdgeBitSet notFlippable( topology.undirectedEdgeSize() );
-    for ( const auto& loop : cutEdges )
-        for ( auto e : loop )
-            notFlippable.set( e.undirected() );
+    UndirectedEdgeBitSet notFlippable;
+    if ( flip )
+    {
+        notFlippable.resize( topology.undirectedEdgeSize() );
+        for ( const auto& loop : cutEdges )
+            for ( auto e : loop )
+                notFlippable.set( e.undirected() );
+    }
 
     // the order of changes is important: if (rem) takes the place of (del), then only the later flips of (rem) move the edge from that place
     struct DeletedEdge
@@ -234,16 +256,18 @@ void collapseShortEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper,
         .strategy = DecimateStrategy::ShortestEdgeFirst,
         .maxCollapsibleEdgeLen = maxLen, // it limits the deviation of flips as well
         .maxTriangleAspectRatio = FLT_MAX,
-        .criticalTriAspectRatio = 1e4f, // to flip the longest edges of needles
-        .preventNormalFlips = false, // too short edges to spoil a good triangle
+        .criticalTriAspectRatio = maxLen > 0 ? 1e4f : FLT_MAX, // to flip the longest edges of needles, and to collapse tiny edges near them
+        .preventNormalFlips = false, // no point moves, or too short edges to spoil a good triangle
         .optimizeVertexPos = false,
         .selectBetterEnd = false,
-        .notFlippable = &notFlippable,
+        .notFlippable = flip ? &notFlippable : nullptr,
         .collapseNearNotFlippable = true,
         .edgesToCollapse = &badEdges,
-        .maxAngleChange = PI_F / 3,
+        .maxAngleChange = flip ? PI_F / 3 : -1.0f,
         .preCollapse = [&] ( EdgeId e, const Vector3f& )
         {
+            if ( !mayCollapse( e ) )
+                return false; // maxCollapsibleEdgeLen is larger for the sake of flips
             replacedVerts[topology.dest( e )] = topology.org( e );
             return true;
         },
@@ -1021,8 +1045,7 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
-        if ( params.collapseZeroLengthEdges ) // with forceCut the cuts of two meshes are not stitched, and outCutEdges has only one of them
-            collapseShortEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
+        fixDegeneracies( result.mesh, params, outCutEdges );
     }
     else
         result.errorString = res.error();

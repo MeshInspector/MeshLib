@@ -58,7 +58,6 @@ namespace MRTest
 
             var parameters = new BooleanParameters();
             parameters.mapper = new BooleanResultMapper();
-            parameters.collapseZeroLengthEdges = false; // to have all the cut faces in the result
             var booleanResult = boolean(meshA, meshB, BooleanOperation.Union, parameters);
 
             var validPointsA = meshA.topology.getValidVerts();

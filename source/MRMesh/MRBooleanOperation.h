@@ -87,16 +87,16 @@ struct BooleanResultMapper
     {
         /// "after cut" faces to "origin" faces
         /// this map is not 1-1, but N-1;
-        /// if an edge of a needle face was flipped (see BooleanParameters::collapseZeroLengthEdges), then the needle maps to the origin of the other face of the edge
+        /// if an edge of a needle face was flipped (see BooleanParameters::flipNeedles), then the needle maps to the origin of the other face of the edge
         FaceMap cut2origin;
         /// "after cut" faces to "after stitch" faces (1-1)
         FaceMap cut2newFaces;
         /// "origin" edges to "after stitch" edges
-        /// this map is 1-1, but N-1 after the collapse of zero-length edges: two edges of a deleted triangle map to one edge;
+        /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: two edges of a deleted triangle map to one edge;
         /// a flipped edge maps to invalid edge
         WholeEdgeMap old2newEdges;
         /// "origin" vertices to "after stitch" vertices
-        /// this map is 1-1, but N-1 after the collapse of zero-length edges: a merged vertex maps to the remaining one
+        /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: a merged vertex maps to the remaining one
         VertMap old2newVerts;
     };
     std::array<Maps, size_t( MapObject::Count )> maps;

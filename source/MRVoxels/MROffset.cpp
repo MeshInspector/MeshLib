@@ -18,6 +18,7 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
+#include <optional>
 
 namespace MR
 {
@@ -29,6 +30,69 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
     auto vol = bb.volume();
     return std::cbrt( vol / approxNumVoxels );
 }
+
+namespace
+{
+
+/// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;
+/// supports only SignDetectionMode::Unsigned and SignDetectionMode::HoleWindingRule
+Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const OffsetParameters& params, const ProgressCallback& cb )
+{
+    MR_TIMER;
+    const auto voxelSize = params.voxelSize;
+    const auto box = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( std::abs( offset ) + 2 * voxelSize ) );
+    Vector3i minCoord, maxCoord;
+    for ( int i = 0; i < 3; ++i )
+    {
+        minCoord[i] = 8 * int( std::floor( box.min[i] / ( 8 * voxelSize ) ) );
+        maxCoord[i] = int( std::ceil( box.max[i] / voxelSize ) );
+    }
+
+    MeshToDistanceVolumeParams volParams;
+    // SimpleVolume and VdbVolume are shifted on half voxel relative one another, see also VoxelsVolumeAccessor::shift()
+    volParams.vol.origin = voxelSize * ( Vector3f( minCoord ) - Vector3f::diagonal( 0.5f ) );
+    volParams.vol.voxelSize = Vector3f::diagonal( voxelSize );
+    volParams.vol.dimensions = maxCoord - minCoord + Vector3i::diagonal( 1 );
+    volParams.dist.minDist = offset - 1.001f * voxelSize;
+    volParams.dist.maxDist = offset + 1.001f * voxelSize;
+    volParams.dist.nullOutsideMinMax = false;
+    volParams.dist.windingNumberThreshold = params.windingNumberThreshold;
+    volParams.dist.windingNumberBeta = params.windingNumberBeta;
+    volParams.dist.signMode = params.signDetectionMode;
+    volParams.onlyIsoSurface = true;
+
+    std::function<bool( const Vector3i&, int )> sameInBlock;
+    const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, 0.2f ), sameInBlock );
+    if ( !volume )
+        return unexpected( volume.error() );
+    const auto scale = 1 / voxelSize;
+    auto grid = functionVolumeToSparseGrid( *volume,
+    {
+        .minCoord = minCoord,
+        .scale = scale,
+        .background = scale * std::sqrt( volParams.dist.maxDistSq() ), // exactly equal to the values far outside
+        .sameInBlock = sameInBlock,
+        .cb = subprogress( cb, 0.2f, 1.0f )
+    } );
+    if ( !grid )
+        return unexpectedOperationCanceled();
+    return grid;
+}
+
+/// returns a separate mesh with the triangles of the region only if it is better to offset it instead of the region:
+/// the other triangles do not affect unsigned distances, but they make the search for the closest triangle much slower
+std::optional<Mesh> copyRegionForOffset( const MeshPart& mp, const OffsetParameters& params )
+{
+    if ( !mp.region || params.signDetectionMode != SignDetectionMode::Unsigned )
+        return {};
+    const auto& validFaces = mp.mesh.topology.getValidFaces();
+    const auto region = *mp.region & validFaces; // the region can include deleted faces, which are not supported in cloneRegion
+    if ( region.count() == validFaces.count() )
+        return {};
+    return mp.mesh.cloneRegion( region );
+}
+
+} // anonymous namespace
 
 Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParameters& params /*= {} */ )
 {
@@ -43,9 +107,16 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
         return unexpected( "invalid voxelSize value" );
     }
 
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+        return Mesh{}; // no triangles, and OpenVDB does not support that in all its functions
+
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) )
+        return offsetMesh( *regionMesh, offset, params );
+
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
-    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule;
+    // the winding numbers from params.fwn are computed for all voxels after the distances
+    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule && ( params.fwn || mp.region );
 
     if ( useShell )
         offset = std::abs( offset );
@@ -55,9 +126,17 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     auto voxelSizeVector = Vector3f::diagonal( voxelSize );
     // Make grid
     FloatGrid grid;
-    if ( !useShell && !signPostprocess )
+    if ( ( useShell || params.signDetectionMode == SignDetectionMode::HoleWindingRule ) && !signPostprocess )
     {
-        // Compute signed distance grid
+        auto maybeGrid = makeOffsetGrid( mp, offset, params, subprogress( params.callBack, 0.0f, 0.5f ) );
+        if ( !maybeGrid )
+            return unexpected( std::move( maybeGrid.error() ) );
+        grid = std::move( *maybeGrid );
+        setLevelSetType( grid ); // to flip mesh normals
+    }
+    else if ( !signPostprocess )
+    {
+        // Compute signed distance grid, also for the modes not supported here
         grid = meshToLevelSet( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
             subprogress( params.callBack, 0.0f, 0.5f ) );
     }
@@ -65,7 +144,7 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     {
         // Compute unsigned distance grid
         grid = meshToDistanceField( mp, AffineXf3f(), voxelSizeVector, std::abs( offsetInVoxels ) + 2,
-                        subprogress( params.callBack, 0.0f, signPostprocess ? 0.33f : 0.5f ) );
+                        subprogress( params.callBack, 0.0f, 0.33f ) );
         setLevelSetType( grid ); // to flip mesh normals
     }
 
@@ -124,6 +203,21 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
         assert( false );
         return unexpected( "invalid voxelSize value" );
     }
+
+    if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
+    {
+        // no triangles
+        if ( outputs.voxelPerFaceMap )
+            outputs.voxelPerFaceMap->clear();
+        if ( outputs.dims )
+            *outputs.dims = {};
+        if ( outputs.gridToMeshXf )
+            *outputs.gridToMeshXf = {};
+        return Mesh{};
+    }
+
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) )
+        return mcOffsetMesh( *regionMesh, offset, params, outputs );
 
     if ( params.signDetectionMode == SignDetectionMode::OpenVDB )
     {
@@ -228,13 +322,18 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
             } );
     }
 
-    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn };
+    MeshToDistanceVolumeParams msParams { vol, { dist, params.signDetectionMode }, params.fwn, /*onlyIsoSurface=*/true };
 
     if ( isFuncVolume )
     {
         msParams.vol.cb = {};
-        vmParams.cb = params.callBack;
-        return marchingCubes( meshToDistanceFunctionVolume( mp, msParams ), vmParams );
+        float prepared = 0; // stays zero if the preparation has nothing to report
+        const auto prepareCb = subprogress( params.callBack, [&prepared] ( float v ) { return prepared = 0.1f * v; } );
+        return meshToDistanceFunctionVolumeWithProgress( mp, msParams, prepareCb ).and_then( [&] ( FunctionVolume&& volume )
+        {
+            vmParams.cb = subprogress( params.callBack, prepared, 1.0f );
+            return marchingCubes( volume, vmParams );
+        } );
     }
 
     return meshToDistanceVolume( mp, msParams ).and_then( [&vmParams] ( SimpleVolumeMinMax&& volume )
@@ -283,6 +382,9 @@ Expected<Mesh> mcShellMeshRegion( const Mesh& mesh, const FaceBitSet& region, fl
 Expected<Mesh> sharpOffsetMesh( const MeshPart& mp, float offset, const SharpOffsetParameters& params )
 {
     MR_TIMER;
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) ) // both for mcOffsetMesh and for sharpenMarchingCubesMesh
+        return sharpOffsetMesh( *regionMesh, offset, params );
+
     OffsetParameters mcParams = params;
     mcParams.callBack = subprogress( params.callBack, 0.0f, 0.7f );
     Vector<VoxelId, FaceId> map;

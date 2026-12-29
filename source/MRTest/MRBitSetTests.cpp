@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <gtest/gtest.h>
 
@@ -141,6 +142,60 @@ TEST( MRMesh, BitSetParallelForCancel )
     }, ctx2 );
     EXPECT_TRUE( ctx2.is_group_execution_cancelled() );
     EXPECT_EQ( visited, 1 );
+}
+
+// zero and one element are processed in the calling thread
+TEST( MRMesh, ParallelForOneElement )
+{
+    for ( size_t n = 0; n <= 1; ++n )
+    {
+        const size_t begin = 5, end = begin + n;
+        size_t calls = 0;
+        auto f = [&]( size_t i )
+        {
+            EXPECT_EQ( i, begin );
+            ++calls;
+        };
+
+        ParallelFor( begin, end, f );
+        EXPECT_EQ( calls, n );
+
+        tbb::task_group_context ctx;
+        ParallelFor( begin, end, f, ctx );
+        EXPECT_EQ( calls, 2 * n );
+        EXPECT_FALSE( ctx.is_group_execution_cancelled() );
+
+        ctx.cancel_group_execution();
+        ParallelFor( begin, end, f, ctx );
+        EXPECT_EQ( calls, 2 * n );
+
+        tbb::enumerable_thread_specific<size_t> tls;
+        ParallelFor( begin, end, tls, [&]( size_t i, size_t & local )
+        {
+            f( i );
+            ++local;
+        } );
+        EXPECT_EQ( calls, 3 * n );
+        EXPECT_EQ( tls.combine( std::plus<size_t>() ), n );
+
+        size_t reports = 0;
+        float lastProgress = 0;
+        auto cb = [&]( float p )
+        {
+            ++reports;
+            lastProgress = p;
+            return true;
+        };
+        EXPECT_TRUE( ParallelFor( begin, end, f, cb ) );
+        EXPECT_EQ( calls, 4 * n );
+        if ( n > 0 )
+        {
+            EXPECT_GE( reports, 1 );
+            EXPECT_EQ( lastProgress, 1.0f );
+        }
+        EXPECT_EQ( ParallelFor( begin, end, f, []( float ) { return false; } ), n == 0 );
+        EXPECT_EQ( calls, 5 * n );
+    }
 }
 
 TEST( MRMesh, BitSetCountBitsAndBlocks )

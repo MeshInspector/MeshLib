@@ -13,6 +13,9 @@
 #include <dlfcn.h>
 #endif
 
+#include <atomic>
+#include <limits>
+
 namespace MR
 {
 
@@ -230,10 +233,17 @@ size_t getCudaAvailableMemory()
     return memFree > cReserve ? memFree - cReserve : 0;
 }
 
+static std::atomic<size_t> sCudaMemoryLimit{ std::numeric_limits<size_t>::max() };
+
 size_t getCudaSafeMemoryLimit()
 {
     constexpr float cMaxGpuMemoryUsage = 0.80f;
-    return size_t( (float)getCudaAvailableMemory() * cMaxGpuMemoryUsage );
+    return std::min( size_t( (float)getCudaAvailableMemory() * cMaxGpuMemoryUsage ), sCudaMemoryLimit.load() );
+}
+
+size_t setCudaMemoryLimit( size_t bytes )
+{
+    return sCudaMemoryLimit.exchange( bytes );
 }
 
 size_t maxBufferSize( size_t availableBytes, size_t elementCount, size_t elementBytes )
@@ -251,6 +261,24 @@ size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& block
 {
     const auto layerSize = (size_t)blockDims.x * blockDims.y;
     return std::min( availableBytes / elementBytes / layerSize, (size_t)blockDims.z ) * layerSize;
+}
+
+bool isPinningFaster( size_t bufferBytes, size_t numParts )
+{
+    // rough limits measured on one PC: pinning takes as much time as it saves on about four parts, and small parts are copied fast anyway
+    return numParts > 4 && bufferBytes >= 32 * 1024 * 1024;
+}
+
+void pinHostMemory( void* data, size_t bytes )
+{
+    if ( cudaHostRegister( data, bytes, cudaHostRegisterDefault ) != cudaSuccess )
+        (void)cudaGetLastError(); // the next kernel must not report this error
+}
+
+void unpinHostMemory( void* data )
+{
+    if ( cudaHostUnregister( data ) != cudaSuccess )
+        (void)cudaGetLastError(); // the same
 }
 
 /// cudaGetErrorString/-Name return nullptr for an unrecognized code, and

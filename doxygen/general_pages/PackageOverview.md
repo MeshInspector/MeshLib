@@ -5,6 +5,7 @@
  - \ref MeshStructureOverview
  - \ref BasicMathTypesOverview
  - \ref FloatVSDouble
+ - \ref OffsetSignDetection
  - \ref DataModel
  - \ref SpacesHelp
  - \ref ExamplePluginOverview

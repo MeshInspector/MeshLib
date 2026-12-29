@@ -1,6 +1,8 @@
 #include "MRCudaPointsToDistanceVolume.cuh"
 #include "MRCudaInplaceStack.cuh"
 
+#include "MRMesh/MREnums.h"
+
 #include <limits>
 
 namespace MR
@@ -9,20 +11,16 @@ namespace Cuda
 {
     constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
-    /// returns the location of the point given in voxels
     __device__ float3 gridToWorld( const PointsToDistanceVolumeParams& params, const float3& p )
     {
-        float3 res = params.origin;
-        res.x += params.voxelSize.x * p.x;
-        res.y += params.voxelSize.y * p.y;
-        res.z += params.voxelSize.z * p.z;
-        return res;
+        return params.origin + float3{ params.voxelSize.x * p.x, params.voxelSize.y * p.y, params.voxelSize.z * p.z };
     }
 
-    /// calls the callback with every point in the ball and its squared distance to the center, until the callback returns false
+    /// CUDA variant of MR::findPointsInBall
     template <typename F>
-    __device__ void findPointsInBall( const PointCloudData& pc, const float3& center, float radiusSq, F&& callback )
+    __device__ void findPointsInBall( const PointCloudData& pc, const float3& center, float radius, F&& callback )
     {
+        const float radiusSq = radius * radius;
         // every level adds at most 3 tasks
         InplaceStack<int, 49> subtasks;
         auto inBall = [&] ( const Box3 & box )
@@ -43,7 +41,7 @@ namespace Cuda
                 for ( int i = range.x; i < range.y; ++i )
                 {
                     const auto distSq = lengthSq( pc.points[i].coord - center );
-                    if ( distSq <= radiusSq && !callback( pc.points[i], distSq ) )
+                    if ( distSq <= radiusSq && callback( pc.points[i], distSq ) == Processing::Stop )
                         return;
                 }
                 continue;
@@ -66,21 +64,17 @@ namespace Cuda
         const auto begin = part.blockBegin( block );
         constexpr float cHalf = 0.5f * cVoxelBlockSize;
         const auto center = gridToWorld( params, { begin.x + cHalf, begin.y + cHalf, begin.z + cHalf } );
-        const float radius = 3 * params.sigma + part.blockRadius;
 
         auto state = VoxelBlockState::Skip;
-        findPointsInBall( pc, center, radius * radius, [&] ( const OrderedPoint&, float )
+        findPointsInBall( pc, center, params.maxInfluenceDistance() + part.blockRadius, [&] ( const OrderedPoint&, float )
         {
             state = VoxelBlockState::Compute;
-            return false;
+            return Processing::Stop;
         } );
         states[block] = state;
     }
 
-    // the voxels of one block are computed by one group of threads: they are close to each other, so they visit almost the same nodes of the tree
-    constexpr int cVoxelsInBlock = cVoxelBlockSize * cVoxelBlockSize * cVoxelBlockSize;
-
-    __global__ void kernel( GridPart part, PointCloudData pc, PointsToDistanceVolumeParams params, const VoxelBlockState* __restrict__ states, float* __restrict__ volume )
+    __global__ void computeVoxelDistancesKernel( GridPart part, PointCloudData pc, PointsToDistanceVolumeParams params, const VoxelBlockState* __restrict__ states, float* __restrict__ volume )
     {
         const int block = blockIdx.x;
         const int t = threadIdx.x;
@@ -97,11 +91,10 @@ namespace Cuda
             return;
 
         const auto voxelCenter = gridToWorld( params, { voxel.x + 0.5f, voxel.y + 0.5f, voxel.z + 0.5f } );
-        const float radius = 3 * params.sigma;
         const auto inv2SgSq = -params.invSigmaModifier / ( params.sigma * params.sigma );
         float sumDist = 0;
         float sumWeight = 0;
-        findPointsInBall( pc, voxelCenter, radius * radius, [&] ( const OrderedPoint& point, float distSq )
+        findPointsInBall( pc, voxelCenter, params.maxInfluenceDistance(), [&] ( const OrderedPoint& point, float distSq )
         {
             const auto w = exp( distSq * inv2SgSq );
             sumWeight += w;
@@ -110,7 +103,7 @@ namespace Cuda
                 sumDist += dt * w;
             else
                 sumDist += copysignf( sqrt( abs( dt ) ), dt ) * w;
-            return true;
+            return Processing::Continue;
         } );
 
         if ( sumWeight >= params.minWeight )
@@ -124,9 +117,11 @@ namespace Cuda
         findVoxelBlocksNearPointsKernel<<< numGroups, maxThreadsPerBlock >>>( part, pc, params, states );
     }
 
-    void pointsToDistanceVolumeKernel( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume )
+    void computeVoxelDistances( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume )
     {
-        kernel<<< int( part.numBlocks() ), cVoxelsInBlock >>>( part, pc, params, states, volume );
+        // the voxels of a block are close to each other, so the threads of one group visit almost the same nodes of the tree
+        constexpr int cVoxelsInBlock = cVoxelBlockSize * cVoxelBlockSize * cVoxelBlockSize;
+        computeVoxelDistancesKernel<<< int( part.numBlocks() ), cVoxelsInBlock >>>( part, pc, params, states, volume );
     }
 } // namespace Cuda
 } // namespace MR

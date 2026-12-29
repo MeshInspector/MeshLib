@@ -14,11 +14,10 @@ namespace Cuda
         float3 origin;
         /// size of voxel on each axis
         float3 voxelSize;
-        /// num voxels along each axis
-        int3 dimensions;
         /// it the distance of highest influence of a point;
         /// the maximal influence distance is 3*sigma; beyond that distance the influence is strictly zero
         float sigma = 1;
+        __host__ __device__ float maxInfluenceDistance() const { return 3 * sigma; }
 
         /// minimum sum of influence weights from surrounding points for a triangle to appear, meaning that there shall be at least this number of points in close proximity
         float minWeight = 1;
@@ -36,6 +35,6 @@ namespace Cuda
     void findVoxelBlocksNearPoints( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, VoxelBlockState* states );
 
     /// computes the distances in all voxels of the part given the states of its blocks
-    void pointsToDistanceVolumeKernel( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume );
+    void computeVoxelDistances( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, const VoxelBlockState* states, float* volume );
 }
 }

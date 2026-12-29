@@ -22,7 +22,6 @@ namespace MR
 namespace Cuda
 {
 
-/// computes the distances in the voxels of given chunk, which must consist of whole layers
 static Expected<void> computeDistances( float* volume, const PointCloudData& cloud, const MR::PointsToDistanceVolumeParams& params, Chunk chunk,
     DynamicArray<VoxelBlockState>& states )
 {
@@ -30,7 +29,6 @@ static Expected<void> computeDistances( float* volume, const PointCloudData& clo
     {
         .origin = fromVec( params.origin ),
         .voxelSize = fromVec( params.voxelSize ),
-        .dimensions = fromVec( params.dimensions ),
         .sigma = params.sigma,
         .minWeight = params.minWeight,
         .invSigmaModifier = params.invSigmaModifier,
@@ -40,19 +38,20 @@ static Expected<void> computeDistances( float* volume, const PointCloudData& clo
     const auto layerSize = (size_t)params.dimensions.x * params.dimensions.y;
     assert( chunk.offset % layerSize == 0 && chunk.size % layerSize == 0 );
     GridPart part;
-    part.dims = cudaParams.dimensions;
+    part.dims = fromVec( params.dimensions );
     part.zBegin = int( chunk.offset / layerSize );
     part.zEnd = int( ( chunk.offset + chunk.size ) / layerSize );
+    const auto exactRadius = 0.5f * ( cVoxelBlockSize - 1 ) * params.voxelSize.length();
     const auto gridEnd = params.origin + mult( params.voxelSize, Vector3f( params.dimensions ) );
-    part.blockRadius = 1.001f * 0.5f * ( cVoxelBlockSize - 1 ) * params.voxelSize.length()
-        + 1e-6f * ( std::max( params.origin.length(), gridEnd.length() ) + 3 * params.sigma ); // to compensate rounding errors in voxel centers and in distances
+    const auto maxCoord = std::max( params.origin.length(), gridEnd.length() );
+    part.blockRadius = 1.001f * exactRadius + 1e-6f * ( maxCoord + cudaParams.maxInfluenceDistance() ); // to compensate rounding errors in voxel centers and in distances
 
-    // the number of blocks changes from part to part, and it is slow to allocate GPU memory again in each of them
+    // only grows, because it is slow to allocate GPU memory again in every part
     if ( states.size() < part.numBlocks() )
         CUDA_LOGE_RETURN_UNEXPECTED( states.resize( part.numBlocks() ) );
     findVoxelBlocksNearPoints( part, cloud, cudaParams, states.data() );
     CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
-    pointsToDistanceVolumeKernel( part, cloud, cudaParams, states.data(), volume );
+    computeVoxelDistances( part, cloud, cudaParams, states.data(), volume );
     CUDA_LOGE_RETURN_UNEXPECTED( cudaGetLastError() );
     return {};
 }

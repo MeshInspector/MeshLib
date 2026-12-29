@@ -110,7 +110,7 @@ TEST( MRCuda, PointsToDistanceVolume )
     testPointsToDistanceVolume( cloud, params );
 }
 
-// empty blocks of voxels are skipped, so the voxels must not depend on their location relative to the blocks
+// empty blocks of voxels are skipped, so the values of voxels must not depend on their location relative to the blocks
 TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
 {
     // far from the origin, rounding errors are comparable with the size of a voxel
@@ -156,10 +156,10 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
                 for ( auto v = 0_vox; v < indexer.size(); ++v )
                 {
                     const auto a = expected->data[v], b = shifted->data[shiftedIndexer.toVoxelId( indexer.toPos( v ) + shift )];
-                    if ( std::isnan( a ) != std::isnan( b ) || ( !std::isnan( a ) && a != b ) )
+                    if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
                         ++numDifferent;
                 }
-                EXPECT_EQ( numDifferent, 0 ) << "far " << farFromOrigin << ", many parts " << manyParts << ", shift " << shift.x << " " << shift.y << " " << shift.z;
+                EXPECT_EQ( numDifferent, 0 ) << "far " << farFromOrigin << ", many parts " << manyParts << ", shift " << shift;
             }
         }
     }

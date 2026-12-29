@@ -918,28 +918,47 @@ TEST( MRMesh, OffsetOpenVDB )
     }
 }
 
-// the bounding boxes of long narrow triangles overlap one another, and all distances are computed by OpenVDB as for small offsets
-TEST( MRMesh, OffsetOpenVDBNarrowTriangles )
+// all distances must be computed by OpenVDB as for small offsets if there are many long narrow triangles or only a mesh region is offset
+TEST( MRMesh, OffsetAllDistancesFromOpenVDB )
 {
     auto cylinder = makeCylinder( 0.5f, 3, 1000 );
     cylinder.transform( AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ), 0.7f ) ) );
+    auto farCylinders = cylinder;
+    auto secondCylinder = cylinder;
+    secondCylinder.transform( AffineXf3f::translation( Vector3f::diagonal( 10 ) ) );
+    farCylinders.addMesh( secondCylinder );
+
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    FaceBitSet region( sphere.topology.faceSize() );
+    for ( auto f : sphere.topology.getValidFaces() )
+        if ( sphere.triCenter( f ).x > 0.3f )
+            region.set( f );
+
     OffsetParameters params;
     params.signDetectionMode = SignDetectionMode::OpenVDB;
     params.voxelSize = 0.05f;
     const float offset = 0.2f, offsetInVoxels = offset / params.voxelSize;
     const auto voxelSize = Vector3f::diagonal( params.voxelSize );
 
-    const auto grid = meshToLevelSet( cylinder, AffineXf3f(), voxelSize, offsetInVoxels + 2 );
-    const auto expected = gridToMesh( grid, { .voxelSize = voxelSize, .isoValue = offsetInVoxels } );
-    ASSERT_TRUE( expected.has_value() );
-    const auto smooth = offsetMesh( cylinder, offset, params );
-    ASSERT_TRUE( smooth.has_value() );
-    EXPECT_EQ( smooth->points, expected->points );
+    for ( const MeshPart& mp : { MeshPart( cylinder ), MeshPart( farCylinders ), MeshPart( sphere, &region ) } )
+    {
+        const auto grid = meshToLevelSet( mp, AffineXf3f(), voxelSize, offsetInVoxels + 2 );
+        const auto expectedSmooth = gridToMesh( grid, { .voxelSize = voxelSize, .isoValue = offsetInVoxels } );
+        ASSERT_TRUE( expectedSmooth.has_value() );
+        const auto smooth = offsetMesh( mp, offset, params );
+        ASSERT_TRUE( smooth.has_value() );
+        EXPECT_GT( smooth->points.size(), 0 );
+        EXPECT_TRUE( smooth->points == expectedSmooth->points );
 
-    const auto res = mcOffsetMesh( cylinder, offset, params );
-    ASSERT_TRUE( res.has_value() );
-    EXPECT_TRUE( res->topology.isClosed() );
-    EXPECT_NEAR( res->volume(), expected->volume(), 0.01f * expected->volume() );
+        auto volume = floatGridToVdbVolume( grid );
+        volume.voxelSize = voxelSize;
+        const auto expected = marchingCubes( volume, { .iso = offsetInVoxels, .lessInside = true } );
+        ASSERT_TRUE( expected.has_value() );
+        const auto res = mcOffsetMesh( mp, offset, params );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_GT( res->points.size(), 0 );
+        EXPECT_TRUE( res->points == expected->points );
+    }
 }
 
 // if some voxels are left inactive, then parallel sign flipping loses the activation of random voxels, and the offset mesh gets holes there

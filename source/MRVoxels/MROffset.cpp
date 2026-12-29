@@ -18,9 +18,13 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
-#include "MRPch/MRTBB.h"
+#include "MRMesh/MRBall.h"
+#include "MRMesh/MRMeshProject.h"
+#include "MRMesh/MRMeshTriPoint.h"
+#include "MRMesh/MRParallelFor.h"
 #include <algorithm>
-#include <functional>
+#include <cmath>
+#include <numeric>
 
 namespace MR
 {
@@ -36,38 +40,69 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
 namespace
 {
 
-/// returns true if the bounding boxes of triangles overlap one another so much, that the search for the closest triangle is slow;
-/// it happens if there are many long triangles much narrower than a voxel, and they are not parallel to coordinate axes
-bool hasHeavilyOverlappingBoxes( const MeshPart& mp, float offset )
+/// returns the average number of narrow triangles, which bounding boxes are not farther from a point of the offset surface than the mesh itself,
+/// so all of them are considered in the search for the closest triangle;
+/// it is large if there are many long narrow triangles not parallel to coordinate axes
+float findAvgCloseNarrowTriangles( const Mesh& mesh, float offset )
 {
     MR_TIMER;
-    const auto& faces = mp.mesh.topology.getFaceIds( mp.region );
-    const auto sumVolume = tbb::parallel_deterministic_reduce( tbb::blocked_range<FaceId>( 0_f, faces.endId(), 1024 ), 0.0,
-        [&] ( const tbb::blocked_range<FaceId>& range, double sum )
+    // take the points uniformly distributed over mesh area
+    constexpr int cNumSamples = 256;
+    Vector<double, FaceId> areas( mesh.topology.faceSize(), 0.0 );
+    ParallelFor( areas, [&] ( FaceId f )
+    {
+        if ( mesh.topology.hasFace( f ) )
+            areas[f] = mesh.dblArea( f );
+    } );
+    const double step = std::accumulate( begin( areas ), end( areas ), 0.0 ) / cNumSamples;
+    if ( !( step > 0 ) )
+        return 0;
+    std::vector<Vector3f> samples;
+    samples.reserve( cNumSamples );
+    double sum = 0;
+    for ( auto f = 0_f; f < areas.size(); ++f )
+    {
+        sum += areas[f];
+        while ( samples.size() < cNumSamples && sum > step * ( samples.size() + 0.5 ) )
         {
-            for ( auto f = range.begin(); f < range.end(); ++f )
+            // quasi-random point, since a large triangle gets many of them
+            float a = std::fmod( 0.7548777f * samples.size(), 1.0f ), b = std::fmod( 0.5698403f * samples.size(), 1.0f );
+            if ( a + b > 1 )
             {
-                if ( !faces.test( f ) )
-                    continue;
-                Box3f box;
-                for ( const auto& p : mp.mesh.getTriPoints( f ) )
-                    box.include( p );
-                auto size = box.size();
-                std::sort( &size.x, &size.x + 3 );
-                sum += double( size.z ) * size.y * std::max( size.x, offset ); // a flat box is also close to the points at the offset distance from it
+                a = 1 - a;
+                b = 1 - b;
             }
-            return sum;
-        }, std::plus<double>() );
-    const auto volume = mp.mesh.computeBoundingBox( mp.region ).expanded( Vector3f::diagonal( offset ) ).volume();
-    // in average, a point is in this number of boxes; found experimentally: OpenVDB computes all distances faster if there are more boxes
-    constexpr int cMaxOverlap = 30;
-    return sumVolume > cMaxOverlap * double( volume );
+            samples.push_back( mesh.triPoint( MeshTriPoint( mesh.topology.edgeWithLeft( f ), { a, b } ) ) + offset * mesh.normal( f ) );
+        }
+    }
+
+    mesh.getAABBTree(); // before parallel region
+    std::vector<int> counts( samples.size() );
+    ParallelFor( samples, [&] ( size_t i )
+    {
+        int numVisited = 0;
+        findBoxedTrisInBall( mesh, Ball3f( samples[i], findProjection( samples[i], mesh ).distSq ), [&] ( FaceId f, Ball3f& )
+        {
+            const auto t = mesh.getTriPoints( f );
+            const auto maxEdgeSq = std::max( { ( t[1] - t[0] ).lengthSq(), ( t[2] - t[1] ).lengthSq(), ( t[0] - t[2] ).lengthSq() } );
+            if ( maxEdgeSq > 8 * mesh.dblArea( f ) ) // the height is less than 1/8 of the longest edge
+                ++counts[i];
+            return ++numVisited < 1000 ? Processing::Continue : Processing::Stop; // to limit the time
+        } );
+    } );
+    return std::accumulate( counts.begin(), counts.end(), 0 ) / float( cNumSamples );
 }
 
 /// returns true if OpenVDB shall be used only for the signs of voxels, and the distances shall be computed only near the offset surface
 bool useOpenVDBOnlyForSigns( const MeshPart& mp, float offset, float voxelSize )
 {
-    return offset > 2 * voxelSize && !hasHeavilyOverlappingBoxes( mp, offset );
+    if ( offset <= 2 * voxelSize )
+        return false;
+    // the search for the closest triangle visits the tree of the whole mesh, and OpenVDB receives only the triangles of the region
+    if ( mp.region )
+        return false;
+    // found experimentally: OpenVDB computes all distances faster if there are more such triangles, but its time grows with the offset
+    return findAvgCloseNarrowTriangles( mp.mesh, offset ) < 50 + 4 * offset / voxelSize;
 }
 
 /// makes a grid for extraction of the iso-surface at given offset, where only the voxels near that iso-surface have exact distances;

@@ -32,7 +32,7 @@ namespace Cuda
         bool sqrtAngleWeight{ false };
     };
     
-    /// finds the state of each block in the part: Compute if there is a point close enough to influence some voxel of the block, otherwise Skip
+    /// finds the state of each block in the part: Skip if no point can influence its voxels, otherwise Compute
     void findVoxelBlocksNearPoints( const GridPart& part, PointCloudData pc, const PointsToDistanceVolumeParams& params, VoxelBlockState* states );
 
     /// computes the distances in all voxels of the part given the states of its blocks

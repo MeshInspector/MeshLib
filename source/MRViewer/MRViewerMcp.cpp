@@ -31,6 +31,7 @@
 #include "MRViewer/MRViewport.h"
 
 #include <GLFW/glfw3.h>
+#include <backends/imgui_impl_glfw.h>
 
 #include <array>
 #include <cctype>
@@ -126,6 +127,13 @@ int gKeyboardMods = 0;
 void setImGuiModifiers( int mods )
 {
     (void)UI::TestEngine::Control::writeValue<std::int64_t>( { "##key_modifiers" }, mods ); // ImGuiMenu::testKeyModifiers_
+}
+
+// makes the UI take the injected mouse events while the real cursor is outside of the window; call on the main thread before each move
+void simulateCursorInWindow()
+{
+    // otherwise ImGui in a focused window reads the real position of the cursor in each frame and ignores the injected one
+    ImGui_ImplGlfw_CursorEnterCallback( getViewerInstance().window, GLFW_TRUE );
 }
 
 // the UI gets mouse and keyboard input, and screenshots are rendered, only with OpenGL, which -noWindow mode lacks
@@ -421,7 +429,7 @@ static Expected<nlohmann::json> mcpViewerSendMouseEvent( const nlohmann::json& a
     };
     auto postMove = [&v] ( Vector2i p )
     {
-        v.emplaceEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
+        v.emplaceEvent( "mcp mouseMove", [&v, p] { simulateCursorInWindow(); v.mouseMove( p.x, p.y ); } );
     };
     auto postMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
     {

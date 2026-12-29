@@ -1702,7 +1702,7 @@ TEST( MRMesh, BooleanChainMilling )
             BooleanResultMapper mapper;
             std::vector<EdgeLoop> cut;
             auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut,
-                .collapseTinyEdges = true, .flipNeedles = true } );
+                .fixTinyDegeneracies = true } );
             ASSERT_TRUE( res.valid() ) << numBallVerts << " vertices, cut " << i << ": " << res.errorString;
             const auto& mesh = res.mesh;
             const auto& topology = mesh.topology;
@@ -1777,43 +1777,37 @@ TEST( MRMesh, BooleanChainMilling )
     }
 }
 
-// the options collapseZeroLengthEdges, collapseTinyEdges and flipNeedles work independently
+// fixTinyDegeneracies does not need collapseZeroLengthEdges
 TEST( MRMesh, BooleanDegeneracyOptions )
 {
     const auto ball = makeSphere( { .radius = 1, .numMeshVertices = 80 } );
     auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
-    int numZeroCollapsed = 0, numTinyCollapsed = 0, numFlipped = 0;
+    int numZeroCollapsed = 0, numTinyCollapsed = 0;
     for ( int i = 0; i < 40; ++i )
     {
         const int iy = i / 16;
         const int ix = iy % 2 ? 15 - i % 16 : i % 16; // zigzag
         const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * 0.8f, 2 + float( iy ) * 0.8f, 10.7f ) );
-        auto cut = [&] ( bool zero, bool tiny, bool flip )
+        auto cut = [&] ( bool zero, bool tiny )
         {
             auto res = boolean( stock, ball, BooleanOperation::DifferenceAB,
-                { .rigidB2A = &xf, .collapseZeroLengthEdges = zero, .collapseTinyEdges = tiny, .flipNeedles = flip } );
+                { .rigidB2A = &xf, .collapseZeroLengthEdges = zero, .fixTinyDegeneracies = tiny } );
             EXPECT_TRUE( res.valid() ) << "cut " << i << ": " << res.errorString;
             EXPECT_TRUE( res.mesh.topology.checkValidity() );
             return std::move( res.mesh );
         };
-        const auto none = cut( false, false, false );
-        const auto zero = cut( true, false, false );
-        const auto tiny = cut( false, true, false );
-        const auto flip = cut( false, false, true );
+        const auto none = cut( false, false );
+        const auto zero = cut( true, false );
+        const auto tiny = cut( false, true );
         const int numVerts = none.topology.numValidVerts();
         numZeroCollapsed += numVerts - zero.topology.numValidVerts();
         numTinyCollapsed += numVerts - tiny.topology.numValidVerts();
         EXPECT_LE( tiny.topology.numValidVerts(), zero.topology.numValidVerts() );
 
-        // flips delete nothing
-        EXPECT_EQ( flip.topology.numValidVerts(), numVerts );
-        EXPECT_EQ( flip.topology.numValidFaces(), none.topology.numValidFaces() );
-        numFlipped += !( flip.topology == none.topology );
-
-        stock = cut( true, true, true );
+        stock = cut( true, true );
+        EXPECT_EQ( stock, tiny );
     }
     EXPECT_GT( numTinyCollapsed, numZeroCollapsed );
-    EXPECT_GT( numFlipped, 0 );
 }
 
 // if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty

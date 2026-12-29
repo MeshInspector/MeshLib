@@ -20,7 +20,6 @@
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
 #include "MRphmap.h"
-#include "MRMeshTinyDegeneracies.h"
 #include "MRMapEdge.h"
 #include "MRComputeBoundingBox.h"
 #include <cfloat>
@@ -150,7 +149,7 @@ void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, 
 /// updates the maps of the mapper and the cut edges
 void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<EdgeLoop>& cutEdges )
 {
-    if ( !params.collapseZeroLengthEdges && !params.collapseTinyEdges && !params.flipNeedles )
+    if ( !params.collapseZeroLengthEdges && !params.fixTinyDegeneracies )
         return;
     MR_TIMER;
     const auto& topology = mesh.topology;
@@ -173,13 +172,13 @@ void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<E
     }
 
     // a few last digits of float coordinates
-    const float tinyLength = params.collapseTinyEdges || params.flipNeedles
+    const float tinyLength = params.fixTinyDegeneracies
         ? 2 * FLT_EPSILON * maxAbsCoord( params.forceCut ? mesh.computeBoundingBox() : computeBoundingBox( mesh.points, cutVerts ) ) : 0.0f;
-    settings.maxEdgeLen = params.collapseTinyEdges ? tinyLength : params.collapseZeroLengthEdges ? 0.0f : -1.0f;
+    settings.maxEdgeLen = tinyLength;
 
     // the edges between the parts of two meshes keep their places
     UndirectedEdgeBitSet notFlippable;
-    if ( params.flipNeedles )
+    if ( params.fixTinyDegeneracies )
     {
         settings.maxNeedleHeight = tinyLength;
         notFlippable.resize( topology.undirectedEdgeSize() );

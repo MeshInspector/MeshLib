@@ -436,7 +436,6 @@
     <ClInclude Include="MRMeshBoundary.h" />
     <ClInclude Include="MRMeshDelete.h" />
     <ClInclude Include="MRMeshDelone.h" />
-    <ClInclude Include="MRMeshTinyDegeneracies.h" />
     <ClInclude Include="MRMeshEigen.h" />
     <ClInclude Include="MRMeshFillHole.h" />
     <ClInclude Include="MRMeshNormals.h" />
@@ -807,7 +806,6 @@
     <ClCompile Include="MRMeshBoundary.cpp" />
     <ClCompile Include="MRMeshDelete.cpp" />
     <ClCompile Include="MRMeshDelone.cpp" />
-    <ClCompile Include="MRMeshTinyDegeneracies.cpp" />
     <ClCompile Include="MRMeshEigen.cpp" />
     <ClCompile Include="MRMeshFillHole.cpp" />
     <ClCompile Include="MRMeshNormals.cpp" />

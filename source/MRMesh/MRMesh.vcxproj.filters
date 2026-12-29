@@ -672,9 +672,6 @@
     <ClInclude Include="MRMeshDelete.h">
       <Filter>Source Files\MeshAlgorithm</Filter>
     </ClInclude>
-    <ClInclude Include="MRMeshTinyDegeneracies.h">
-      <Filter>Source Files\MeshAlgorithm</Filter>
-    </ClInclude>
     <ClInclude Include="MRMeshDelone.h">
       <Filter>Source Files\MeshAlgorithm</Filter>
     </ClInclude>
@@ -1962,9 +1959,6 @@
       <Filter>Source Files\MeshAlgorithm</Filter>
     </ClCompile>
     <ClCompile Include="MRMeshDelete.cpp">
-      <Filter>Source Files\MeshAlgorithm</Filter>
-    </ClCompile>
-    <ClCompile Include="MRMeshTinyDegeneracies.cpp">
       <Filter>Source Files\MeshAlgorithm</Filter>
     </ClCompile>
     <ClCompile Include="MRMeshDelone.cpp">

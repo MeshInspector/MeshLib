@@ -76,7 +76,7 @@ struct BooleanResultMapper
     MRMESH_API UndirectedEdgeBitSet map( const UndirectedEdgeBitSet& oldBS, MapObject obj ) const;
 
     /// Returns only new faces that are created during boolean operation,
-    /// including both faces of each edge flipped because of BooleanParameters::flipNeedles
+    /// including both faces of each edge flipped because of BooleanParameters::fixTinyDegeneracies
     MRMESH_API FaceBitSet newFaces() const;
 
     /// returns updated oldBS leaving only faces that has corresponding ones in result mesh
@@ -89,11 +89,11 @@ struct BooleanResultMapper
     {
         /// "after cut" faces to "origin" faces
         /// this map is not 1-1, but N-1;
-        /// if an edge of a needle face was flipped (see BooleanParameters::flipNeedles), then the needle maps to the origin of the other face of the edge
+        /// if an edge of a needle face was flipped (see BooleanParameters::fixTinyDegeneracies), then the needle maps to the origin of the other face of the edge
         FaceMap cut2origin;
         /// "after cut" faces to "after stitch" faces (1-1)
         FaceMap cut2newFaces;
-        /// "after cut" faces changed by the flips of their edges (see BooleanParameters::flipNeedles), including not cut ones
+        /// "after cut" faces changed by the flips of their edges (see BooleanParameters::fixTinyDegeneracies), including not cut ones
         FaceBitSet flippedFaces;
         /// "origin" edges to "after stitch" edges
         /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: two edges of a deleted triangle map to one edge;

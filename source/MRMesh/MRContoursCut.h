@@ -67,7 +67,7 @@ struct CutMeshParameters
     /// Optional output map for each new edge introduced after cut maps edge from old topology or old face
     NewEdgesMap* new2oldEdgesMap{ nullptr };
 
-    /// If set, it is called after the cut with its paths, when every hole has one face, and only the holes with returned faces are filled
+    /// If set, it is called after the cut with its paths, when every hole has one face, and only the holes with returned faces are filled; the others keep that face for the caller to delete
     MR_BIND_IGNORE std::function<FaceBitSet( const std::vector<EdgePath>& paths )> facesToFill;
 };
 

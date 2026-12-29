@@ -991,11 +991,88 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
         const auto res = doSelfBoolean( rough, nullptr, true );
         ASSERT_TRUE( res.has_value() ) << res.error();
         EXPECT_TRUE( res->topology.isClosed() );
+        EXPECT_GT( res->volume(), 2 ); // the main body
         // it has no other winding numbers than 0 and 1, so it stays the same
         const auto again = doSelfBoolean( *res, nullptr, true );
         ASSERT_TRUE( again.has_value() ) << again.error();
         EXPECT_NEAR( again->volume(), res->volume(), 1e-4 * res->volume() );
         EXPECT_NEAR( again->area(), res->area(), 1e-3 * res->area() );
+    }
+}
+
+// the absolute winding numbers are found at the vertices with the largest x, where surfaces can touch or have faces without area:
+// the volume must stay the same after cyclic permutations of the coordinates
+TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
+{
+    auto check = [] ( Mesh mesh, std::optional<double> expectedVolume = {} )
+    {
+        for ( int axis = 0; axis < 3; ++axis )
+        {
+            const auto res = doSelfBoolean( mesh, nullptr, true );
+            ASSERT_TRUE( res.has_value() ) << res.error();
+            EXPECT_TRUE( res->topology.checkValidity() );
+            EXPECT_TRUE( res->topology.isClosed() );
+            if ( !expectedVolume )
+                expectedVolume = res->volume();
+            EXPECT_NEAR( res->volume(), *expectedVolume, 1e-3 );
+            for ( auto& p : mesh.points )
+                p = Vector3f( p.y, p.z, p.x );
+            mesh.invalidateCaches();
+        }
+    };
+    const auto box = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
+
+    // an octahedron in the box touches its side by a vertex
+    const auto octahedron = Mesh::fromTriangles( { { 1, 0.5f, 0.5f }, { 0.5f, 0.75f, 0.5f }, { 0.5f, 0.5f, 0.75f }, { 0.5f, 0.25f, 0.5f }, { 0.5f, 0.5f, 0.25f }, { 0.25f, 0.5f, 0.5f } },
+        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 4_v }, { 0_v, 4_v, 1_v }, { 5_v, 2_v, 1_v }, { 5_v, 3_v, 2_v }, { 5_v, 4_v, 3_v }, { 5_v, 1_v, 4_v } } );
+    for ( bool boxFirst : { false, true } )
+    {
+        auto mesh = boxFirst ? box : octahedron;
+        mesh.addMesh( boxFirst ? octahedron : box );
+        check( mesh, 1 );
+    }
+
+    // a box with a triangle without area on an edge, for all shifts of the vertex ids
+    const std::array<Vector3f, 9> corners{ Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 1, 1, 0 ), Vector3f( 0, 1, 0 ), Vector3f( 0, 0, 1 ),
+        Vector3f( 1, 0, 1 ), Vector3f( 1, 1, 1 ), Vector3f( 0, 1, 1 ), Vector3f( 1, 0.5f, 0 ) };
+    const int tris[14][3] = { { 0, 8, 1 }, { 0, 2, 8 }, { 0, 3, 2 }, { 1, 8, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 }, { 1, 2, 6 }, { 1, 6, 5 },
+        { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
+    for ( int shift = 0; shift < 9; ++shift )
+    {
+        VertCoords points( 9 );
+        for ( int i = 0; i < 9; ++i )
+            points[VertId( ( i + shift ) % 9 )] = corners[i];
+        Triangulation t;
+        for ( const auto& vs : tris )
+            t.push_back( { VertId( ( vs[0] + shift ) % 9 ), VertId( ( vs[1] + shift ) % 9 ), VertId( ( vs[2] + shift ) % 9 ) } );
+        check( Mesh::fromTriangles( std::move( points ), t ), 1 );
+    }
+
+    // tetrahedra and cavities with small integer coordinates touch in all ways, and some are repeated
+    std::mt19937 rng;
+    for ( int set = 0; set < 50; ++set )
+    {
+        Mesh mesh, tetrahedron;
+        for ( int i = 0; i < 4; ++i )
+        {
+            if ( i == 0 || rng() % 4 != 0 )
+            {
+                double volume6 = 0;
+                VertCoords points( 4 );
+                while ( volume6 == 0 )
+                {
+                    for ( auto& p : points )
+                        for ( int k = 0; k < 3; ++k )
+                            p[k] = float( rng() % 5 );
+                    volume6 = mixed( Vector3d( points[1_v] - points[0_v] ), Vector3d( points[2_v] - points[0_v] ), Vector3d( points[3_v] - points[0_v] ) );
+                }
+                tetrahedron = Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } );
+                if ( ( volume6 < 0 ) != ( i > 0 && rng() % 4 == 0 ) )
+                    tetrahedron.topology.flipOrientation();
+            }
+            mesh.addMesh( tetrahedron );
+        }
+        check( mesh );
     }
 }
 

@@ -92,7 +92,7 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
 /// \p arrays are bit sets of a part to be allocated in advance
 template <typename Part, typename... Arrays>
 static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params, int layerOverlap,
-    std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
+    std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims, const VoxelBlockState* blockStates, int zBegin )> toHost,
     std::function<Expected<void> ( const Part& part, int zOffset )> addPart, Arrays Part::*... arrays )
 {
     MR_TIMER;
@@ -125,7 +125,8 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
         {
             MR_RETURN_IF_UNEXPECTED( computeDistances( cudaVolume.data(), ( *cudaCloud )->data(), params, chunk, blockStates ) )
 
-            return toHost( part, cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ) );
+            return toHost( part, cudaVolume, Vector3i( params.dimensions.x, params.dimensions.y, int( chunk.size / layerSize ) ),
+                blockStates.data(), int( chunk.offset / layerSize ) );
         },
         [&] ( Part& part, Chunk chunk )
         {
@@ -139,7 +140,7 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
     std::function<Expected<void> ( const SimpleVolumeMinMax&, int )> addPart, int layerOverlap )
 {
     return computeVolumeByParts<SimpleVolumeMinMax>( cloud, params, layerOverlap,
-        [&] ( SimpleVolumeMinMax& part, const DynamicArrayF& volume, const Vector3i& dims ) -> Expected<void>
+        [&] ( SimpleVolumeMinMax& part, const DynamicArrayF& volume, const Vector3i& dims, const VoxelBlockState*, int ) -> Expected<void>
         {
             part.dims = dims;
             part.voxelSize = params.voxelSize;
@@ -187,7 +188,10 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
 {
     VolumePacker packer;
     return computeVolumeByParts<IsoVolumePart>( cloud, params, 1,
-        [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims ) { return packer.pack( part, volume, dims, params.voxelSize, iso ); },
+        [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims, const VoxelBlockState* blockStates, int zBegin )
+        {
+            return packer.pack( part, volume, dims, params.voxelSize, iso, blockStates, zBegin );
+        },
         [&] ( const IsoVolumePart& part, int ) { return addPart( part ); },
         &IsoVolumePart::invalids, &IsoVolumePart::lowerIso );
 }

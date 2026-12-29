@@ -2,6 +2,7 @@
 #ifndef MRCUDA_NO_VOXELS
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaPointsToDistanceVolume.h>
+#include <MRCuda/MRCudaTest.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -17,12 +18,35 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <random>
+#include <string>
 
 using namespace MR;
 
 namespace
 {
+
+PointCloud makeRandomPoints( const PointsToDistanceVolumeParams& params, int numPoints )
+{
+    PointCloud cloud;
+    std::mt19937 gen;
+    const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
+    for ( int i = 0; i < numPoints; ++i )
+    {
+        const Vector3f pos{ random(), random(), random() };
+        const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
+        cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
+    }
+    return cloud;
+}
+
+// the crossings have NaNs, so they are compared by bytes
+bool samePart( const IsoVolumePart& a, const IsoVolumePart& b )
+{
+    return a.invalids == b.invalids && a.lowerIso == b.lowerIso && a.crossings.size() == b.crossings.size()
+        && std::memcmp( a.crossings.data(), b.crossings.data(), a.crossings.size() * sizeof( VoxelCrossing ) ) == 0;
+}
 
 // compares the volumes made on CPU and on GPU (as a whole and by parts)
 void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistanceVolumeParams& params )
@@ -71,8 +95,15 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
     // the parts reduced on GPU must give the same mesh as the whole volume
     const MarchingCubesParams mcParams{ .origin = params.origin, .lessInside = true };
     MarchingCubesByParts isoMesher( params.dimensions, mcParams );
-    ASSERT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, mcParams.iso,
-        [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); } ) );
+    const auto isoRes = Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, mcParams.iso, [&] ( const IsoVolumePart& part ) -> Expected<void>
+    {
+        const auto begin = cuda.data() + layerSize * isoMesher.nextZ();
+        const auto packedWithoutBlocks = Cuda::packVolumePart( VoxelScalars( begin, begin + layerSize * part.dims.z ), part.dims, part.voxelSize, mcParams.iso );
+        if ( !packedWithoutBlocks || !samePart( part, *packedWithoutBlocks ) )
+            return unexpected( "wrong part from layer " + std::to_string( isoMesher.nextZ() ) );
+        return isoMesher.addIsoPart( part );
+    } );
+    ASSERT_TRUE( isoRes ) << isoRes.error();
     const auto mesh = marchingCubesAsTriMesh( *cudaRes, mcParams );
     const auto isoMesh = isoMesher.finalize();
     ASSERT_TRUE( mesh && isoMesh );
@@ -123,17 +154,7 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
         params.sigma = 1.2f * params.voxelSize.x;
         params.minWeight = 0.01f; // every voxel within 3 sigma from a point has a value
 
-        // most blocks are far from these points
-        PointCloud cloud;
-        std::mt19937 gen;
-        const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
-        for ( int i = 0; i < 50; ++i )
-        {
-            const Vector3f pos{ random(), random(), random() };
-            const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
-            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
-        }
-
+        const auto cloud = makeRandomPoints( params, 50 ); // most blocks are far from these points
         const auto expected = Cuda::pointsToDistanceVolume( cloud, params );
         ASSERT_TRUE( expected ) << expected.error();
         const VolumeIndexer indexer( params.dimensions );
@@ -163,6 +184,18 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
             }
         }
     }
+}
+
+// the parts of 6 layers start in different layers of blocks, the last part is smaller
+TEST( MRCuda, PointsToDistanceVolumePackedByVoxelBlocks )
+{
+    PointsToDistanceVolumeParams params;
+    params.dimensions = Vector3i( 130, 110, 45 );
+    params.sigma = 1.2f;
+    params.minWeight = 0.01f;
+    const auto oldLimit = Cuda::setCudaMemoryLimit( 6 * params.dimensions.x * params.dimensions.y * sizeof( float ) );
+    MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+    testPointsToDistanceVolume( makeRandomPoints( params, 100 ), params );
 }
 
 // the bits of the voxels must not depend on whether large parts are copied to pinned memory

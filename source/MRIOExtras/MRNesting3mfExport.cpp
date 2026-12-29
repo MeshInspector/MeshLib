@@ -141,10 +141,11 @@ static std::string formatMesh( MeshXf meshXf, float maxError, Vector3f origin, b
         return "<vertices/><triangles/>";
     if ( unscale )
     {
-        // the scale is applied after the rotation, so the transposed matrix is decomposed
+        // the rows are orthogonalized from the last one: A = U * rotation with upper-triangular U, so the slices are horizontal sections of the saved mesh
+        const auto& A = meshXf.xf.A;
         Matrix3f rot, scale;
-        decomposeMatrix3( meshXf.xf.A.transposed(), rot, scale );
-        meshXf.xf = AffineXf3f::linear( rot.transposed() );
+        decomposeMatrix3( Matrix3f::fromColumns( A.z, A.y, A.x ), rot, scale );
+        meshXf.xf = AffineXf3f::linear( { rot.col( 2 ), rot.col( 1 ), rot.col( 0 ) } );
         origin = meshXf.mesh->computeBoundingBox( &meshXf.xf ).min;
     }
     Mesh decimated;

@@ -167,6 +167,13 @@ TEST( MRIOExtras, Nesting3mfFullMeshesUnscaled )
         // the scale and the mirroring of the part itself: the shape is of the original mesh
         EXPECT_NEAR( objs[1]->meshPtr()->area(), torus.area(), 1e-3 * torus.area() );
         EXPECT_NEAR( objs[1]->meshPtr()->volume(), torus.volume(), 1e-3 * torus.volume() );
+        // and the slices are its horizontal sections: its z is proportional to z of the scaled mesh
+        const auto& scaledXf = params.meshes.back().xf;
+        const auto scaledBox = torus.computeBoundingBox( &scaledXf );
+        const auto savedBox = objs[1]->meshPtr()->computeBoundingBox();
+        const auto zRatio = scaledBox.size().z / savedBox.size().z;
+        for ( auto v : torus.topology.getValidVerts() )
+            EXPECT_NEAR( ( objs[1]->meshPtr()->points[v].z - savedBox.min.z ) * zRatio, scaledXf( torus.points[v] ).z - scaledBox.min.z, 5e-3f );
     }
     for ( int i = 0; i < 2; ++i )
     {

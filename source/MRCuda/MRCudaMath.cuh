@@ -274,8 +274,7 @@ __device__ inline ClosestPointRes closestPointInThinTriangle( const float3& ap, 
     float t = tab;
     float3 edge = ab;
     float edgeSq = abSq;
-    float foot = dot( ab, ac ); // the position of the projection of the opposite vertex on the edge, times edgeSq
-    float3 normal = cross( ab, ac );
+    float3 opp = ac; // from the start of the edge to the opposite vertex
     bool isAb = true, isBc = false;
     const float3 onAc = ac * tac;
     if ( closer( onAc, proj, ap ) )
@@ -284,7 +283,7 @@ __device__ inline ClosestPointRes closestPointInThinTriangle( const float3& ap, 
         t = tac;
         edge = ac;
         edgeSq = acSq;
-        normal = normal * -1.f;
+        opp = ab;
         isAb = false;
     }
     const float3 onBc = ab + bc * tbc;
@@ -294,28 +293,28 @@ __device__ inline ClosestPointRes closestPointInThinTriangle( const float3& ap, 
         t = tbc;
         edge = bc;
         edgeSq = bcSq;
-        foot = -dot( ab, bc );
-        normal = cross( ab, bc ); // more accurate than cross( ab, ac ) if bc is short
+        opp = ab * -1.f;
         isAb = false;
         isBc = true;
     }
 
     float o = 0; // barycentric coordinate of the opposite vertex
-    if ( t > 0 && t < 1 ) // otherwise a vertex is the closest point both on the edges and in the whole triangle
+    // even if t is 0 or 1, the point can be not the closest in the triangle: near an obtuse vertex both short edges are almost equally far
+    if ( edgeSq > 0 )
     {
-        const float3 height = cross( normal, edge ); // directed inside the triangle
+        const float foot = dot( edge, opp ) / edgeSq; // the position of the projection of the opposite vertex on the edge
+        const float3 height = opp - edge * foot;
         const float shift = dot( height, ap - proj );
         if ( shift > 0 )
         {
             // do not leave the triangle even if the direction is wrong because of rounding errors
-            float k = shift / lengthSq( height );
+            o = shift / lengthSq( height );
             if ( foot > 0 )
-                k = fminf( k, t / foot );
-            if ( edgeSq > foot )
-                k = fminf( k, ( 1 - t ) / ( edgeSq - foot ) );
-            proj = proj + height * k;
-            t = fmaxf( t - foot * k, 0.f );
-            o = edgeSq * k;
+                o = fminf( o, t / foot );
+            if ( foot < 1 )
+                o = fminf( o, ( 1 - t ) / ( 1 - foot ) );
+            proj = proj + height * o;
+            t = fmaxf( t - foot * o, 0.f );
         }
     }
     if ( isBc )

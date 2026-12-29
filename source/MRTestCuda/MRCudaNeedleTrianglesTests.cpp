@@ -214,6 +214,62 @@ TEST( MRCuda, MeshProjectorOrdinaryTrianglesNonRigidXf )
     testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf );
 }
 
+// near the obtuse vertex of a thin triangle, the closest points on both short edges are almost equally far
+TEST( MRCuda, MeshProjectorThinObtuseTriangles )
+{
+    constexpr int cQueries = 64; // per triangle
+    // the scales are powers of 2, so only overflow and underflow can change the relative errors
+    for ( float scale : { 1.f, float( 1 << 25 ), 1.f / ( 1 << 14 ) } )
+    {
+        SCOPED_TRACE( scale );
+        TestMeshBuilder builder( nullptr );
+        VertCoords points, queries;
+        Triangulation t;
+        std::vector<float> lengths;
+        for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
+        {
+            const float len = ( 1 + builder.rnd() ) / 8;
+            const float height = len / ( 100 * std::pow( 30.f, builder.rnd() ) ); // proportions from 1:100 to 1:3000
+            const Vector3f dir = builder.rndVec().normalized();
+            const Vector3f up = cross( cross( dir, builder.rndVec() ), dir ).normalized();
+            const Vector3f side = cross( dir, up );
+            const Vector3f a = builder.cellCenter( i );
+            const Vector3f obtuse = a + ( 0.1f + 0.8f * builder.rnd() ) * len * dir + height * up;
+            const Vector3f tri[3] = { a, obtuse, a + len * dir };
+            // every order of vertices
+            const int first = i % 3, step = 1 + i / 3 % 2;
+            const VertId v0( (int)points.size() );
+            for ( int j = 0; j < 3; ++j )
+                points.push_back( scale * tri[( first + j * step ) % 3] );
+            t.push_back( { v0, v0 + 1, v0 + 2 } );
+            lengths.push_back( scale * len );
+            for ( int j = 0; j < cQueries; ++j )
+            {
+                // half of the points are just below the obtuse vertex
+                const float shift = ( builder.rnd() - 0.5f ) * ( j % 2 == 0 ? 0.01f * height : len );
+                queries.push_back( scale * ( obtuse + shift * dir - builder.rnd() * height * up + ( builder.rnd() - 0.5f ) * height * side ) );
+            }
+        }
+        const auto mesh = Mesh::fromTriangles( std::move( points ), t );
+        ASSERT_EQ( mesh.topology.numValidFaces(), (int)lengths.size() );
+
+        std::vector<MeshProjectionResult> cpuResults, cudaResults;
+        PointsToMeshProjector cpuProjector;
+        cpuProjector.updateMeshData( &mesh );
+        cpuProjector.findProjections( cpuResults, queries, nullptr, nullptr, FLT_MAX, 0 );
+        Cuda::PointsToMeshProjector cudaProjector;
+        cudaProjector.updateMeshData( &mesh );
+        cudaProjector.findProjections( cudaResults, queries, nullptr, nullptr, FLT_MAX, 0 );
+        ASSERT_EQ( cpuResults.size(), queries.size() );
+        ASSERT_EQ( cudaResults.size(), queries.size() );
+        for ( int i = 0; i < (int)queries.size(); ++i )
+        {
+            const float tol = 2e-5f * lengths[i / cQueries] + 64 * FLT_EPSILON * scale;
+            ASSERT_NEAR( std::sqrt( cudaResults[i].distSq ), std::sqrt( cpuResults[i].distSq ), tol ) << i;
+        }
+    }
+}
+
 TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )
 {
     const auto needles = makeNeedles( nullptr );
@@ -276,7 +332,10 @@ TEST( MRCuda, SignedDistancesNearLongCylinder )
         for ( size_t i = 0; i < wn.size(); ++i )
         {
             ASSERT_NEAR( std::abs( dist.vec[i] ), exact[i], 2e-3f ) << "voxel " << i;
-            ASSERT_EQ( std::signbit( dist.vec[i] ), wn[i] > 0.5f ) << "voxel " << i;
+            if ( exact[i] > 1e-3f ) // on the surface the sign depends on rounding errors
+            {
+                ASSERT_EQ( std::signbit( dist.vec[i] ), wn[i] > 0.5f ) << "voxel " << i;
+            }
         }
     }
 }

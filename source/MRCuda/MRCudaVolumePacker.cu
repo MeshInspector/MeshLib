@@ -51,23 +51,23 @@ __device__ bool findCrossings( VoxelCrossing& res, const VolumePartData& part, i
     return found;
 }
 
-/// returns the bits of the voxels from skipped blocks among at most 64 voxels [begin, end) of the layer
-__device__ uint64_t findSkippedVoxels( const VolumePartData& part, int z, int begin, int end )
+/// returns the bits of the voxels in Skip blocks, among at most 64 voxels [begin, end) of the layer
+__device__ uint64_t findInvalidsByBlocks( const VolumePartData& part, int z, int begin, int end )
 {
-    uint64_t res = 0;
     if ( !part.blockStates )
-        return res;
+        return 0;
     constexpr int s = cVoxelBlockSize;
-    const auto blocks = GridPart{ part.dims }.blockDims(); // only x and y are used
-    const auto* layerStates = part.blockStates + size_t( blocks.x ) * blocks.y * ( ( part.zBegin + z ) / s - part.zBegin / s );
+    const auto blockDims = GridPart{ part.dims, part.zBegin, part.zBegin + part.dims.z }.blockDims();
+    const auto* layerStates = part.blockStates + size_t( blockDims.x ) * blockDims.y * ( ( part.zBegin + z ) / s - part.zBegin / s );
+    uint64_t res = 0;
     for ( int pos = begin; pos < end; )
     {
         const int x = pos % part.dims.x;
         const int y = pos / part.dims.x;
-        const int count = min( min( s - x % s, part.dims.x - x ), end - pos ); // of the voxels in the same block
-        if ( layerStates[x / s + blocks.x * ( y / s )] == VoxelBlockState::Skip )
-            res |= ( ( uint64_t( 1 ) << count ) - 1 ) << ( pos - begin );
-        pos += count;
+        const int numInBlock = min( min( s - x % s, part.dims.x - x ), end - pos );
+        if ( layerStates[x / s + blockDims.x * ( y / s )] == VoxelBlockState::Skip )
+            res |= ( ( uint64_t( 1 ) << numInBlock ) - 1 ) << ( pos - begin );
+        pos += numInBlock;
     }
     return res;
 }
@@ -85,11 +85,11 @@ __global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restr
     for ( int pos = group.begin; pos < group.end; ++word )
     {
         const int wordEnd = min( pos + VolumePartData::cWordSize, group.end );
-        const uint64_t skipped = findSkippedVoxels( part, group.z, pos, wordEnd );
-        uint64_t invalid = skipped, lower = 0;
+        uint64_t invalid = findInvalidsByBlocks( part, group.z, pos, wordEnd );
+        uint64_t lower = 0;
         for ( uint64_t bit = 1; pos < wordEnd; bit <<= 1, ++pos )
         {
-            if ( skipped & bit )
+            if ( invalid & bit )
                 continue;
             if ( isNaN( layer[pos] ) )
                 invalid |= bit;

@@ -20,13 +20,13 @@
 #include <cstdint>
 #include <cstring>
 #include <random>
+#include <string>
 
 using namespace MR;
 
 namespace
 {
 
-// isolated points in the box of the volume
 PointCloud makeRandomPoints( const PointsToDistanceVolumeParams& params, int numPoints )
 {
     PointCloud cloud;
@@ -39,6 +39,13 @@ PointCloud makeRandomPoints( const PointsToDistanceVolumeParams& params, int num
         cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
     }
     return cloud;
+}
+
+// the crossings have NaNs, so they are compared by bytes
+bool samePart( const IsoVolumePart& a, const IsoVolumePart& b )
+{
+    return a.invalids == b.invalids && a.lowerIso == b.lowerIso && a.crossings.size() == b.crossings.size()
+        && std::memcmp( a.crossings.data(), b.crossings.data(), a.crossings.size() * sizeof( VoxelCrossing ) ) == 0;
 }
 
 // compares the volumes made on CPU and on GPU (as a whole and by parts)
@@ -88,8 +95,15 @@ void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistance
     // the parts reduced on GPU must give the same mesh as the whole volume
     const MarchingCubesParams mcParams{ .origin = params.origin, .lessInside = true };
     MarchingCubesByParts isoMesher( params.dimensions, mcParams );
-    ASSERT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, mcParams.iso,
-        [&] ( const IsoVolumePart& part ) { return isoMesher.addIsoPart( part ); } ) );
+    const auto isoRes = Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, mcParams.iso, [&] ( const IsoVolumePart& part ) -> Expected<void>
+    {
+        const auto begin = cuda.data() + layerSize * isoMesher.nextZ();
+        const auto packedWithoutBlocks = Cuda::packVolumePart( VoxelScalars( begin, begin + layerSize * part.dims.z ), part.dims, part.voxelSize, mcParams.iso );
+        if ( !packedWithoutBlocks || !samePart( part, *packedWithoutBlocks ) )
+            return unexpected( "wrong part from layer " + std::to_string( isoMesher.nextZ() ) );
+        return isoMesher.addIsoPart( part );
+    } );
+    ASSERT_TRUE( isoRes ) << isoRes.error();
     const auto mesh = marchingCubesAsTriMesh( *cudaRes, mcParams );
     const auto isoMesh = isoMesher.finalize();
     ASSERT_TRUE( mesh && isoMesh );
@@ -172,41 +186,16 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
     }
 }
 
-// empty blocks of voxels are not looked at during packing, the result must be the same as without that
+// the parts of 6 layers start in different layers of blocks, the last part is smaller
 TEST( MRCuda, PointsToDistanceVolumePackedByVoxelBlocks )
 {
     PointsToDistanceVolumeParams params;
     params.dimensions = Vector3i( 130, 110, 45 );
     params.sigma = 1.2f;
     params.minWeight = 0.01f;
-    const auto cloud = makeRandomPoints( params, 100 );
-
-    const auto volume = Cuda::pointsToDistanceVolume( cloud, params );
-    ASSERT_TRUE( volume ) << volume.error();
-    const VolumeIndexer indexer( params.dimensions );
-
-    // the parts of 6 layers start in different layers of blocks, the last part is smaller
-    const auto oldLimit = Cuda::setCudaMemoryLimit( 6 * indexer.sizeXY() * sizeof( float ) );
+    const auto oldLimit = Cuda::setCudaMemoryLimit( 6 * params.dimensions.x * params.dimensions.y * sizeof( float ) );
     MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
-    int zBegin = 0;
-    size_t numCrossings = 0;
-    const auto res = Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, 0, [&] ( const IsoVolumePart& part ) -> Expected<void>
-    {
-        const auto begin = volume->data.data() + indexer.sizeXY() * zBegin;
-        const auto expected = Cuda::packVolumePart( VoxelScalars( begin, begin + indexer.sizeXY() * part.dims.z ), part.dims, part.voxelSize, 0 );
-        if ( !expected )
-            return unexpected( expected.error() );
-        EXPECT_TRUE( part.invalids == expected->invalids ) << "layer " << zBegin;
-        EXPECT_TRUE( part.lowerIso == expected->lowerIso ) << "layer " << zBegin;
-        const auto numBytes = expected->crossings.size() * sizeof( VoxelCrossing );
-        EXPECT_TRUE( part.crossings.size() == expected->crossings.size() && std::memcmp( part.crossings.data(), expected->crossings.data(), numBytes ) == 0 ) << "layer " << zBegin;
-        numCrossings += part.crossings.size();
-        zBegin += part.dims.z - 1; // the next part repeats the last layer
-        return {};
-    } );
-    ASSERT_TRUE( res ) << res.error();
-    EXPECT_EQ( zBegin, params.dimensions.z - 1 );
-    EXPECT_GT( numCrossings, 0 );
+    testPointsToDistanceVolume( makeRandomPoints( params, 100 ), params );
 }
 
 // the bits of the voxels must not depend on whether large parts are copied to pinned memory

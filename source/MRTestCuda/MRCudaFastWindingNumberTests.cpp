@@ -10,6 +10,7 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshProject.h>
 #include <MRMesh/MRTorus.h>
+#include <MRMesh/MRUVSphere.h>
 #include <MRMesh/MRVector.h>
 #ifndef MRCUDA_NO_VOXELS
 #include <MRMesh/MRTriMesh.h>
@@ -20,8 +21,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <vector>
 
 using namespace MR;
 
@@ -265,23 +268,41 @@ TEST( MRCuda, SignedDistancesByIsoParts )
         if ( openTorus.triCenter( f ).x > 0.2f )
             toDelete.autoResizeSet( f );
     openTorus.deleteFaces( toDelete ); // the holes are wide, so the sign changes in them far from the mesh
-    const Vector3i dims{ 82, 82, 42 };
-    const auto layerSize = size_t( dims.x ) * dims.y;
-    const auto voxelSize = Vector3f::diagonal( 0.05f );
-    const Mesh * const srcMeshes[] = { &closedTorus, &openTorus };
-    for ( const auto * srcMesh : srcMeshes )
-    for ( float iso : { 0.0f, 0.1f, 0.4f, -0.2f } )
+    const auto sphere = makeUVSphere( 1.0f, 32, 32 );
+    struct Case
+    {
+        const Mesh& mesh;
+        Vector3f voxelSize;
+        float iso = 0;
+        float range = 0; // the distances from iso - range to iso + range are requested
+    };
+    std::vector<Case> cases;
+    for ( float iso : { 0.0f, 0.1f, 0.4f, -0.2f, -0.4f } )
+    {
+        cases.push_back( { closedTorus, Vector3f::diagonal( 0.05f ), iso, 0.06f } );
+        cases.push_back( { openTorus, Vector3f::diagonal( 0.05f ), iso, 0.06f } );
+    }
+    cases.push_back( { sphere, Vector3f::diagonal( 0.03f ), 0.4f, 0.04f } ); // large enough to have whole blocks inside at the requested distance
+    cases.push_back( { closedTorus, Vector3f::diagonal( 0.05f ), 0.1f, 0.03f } ); // the range is too narrow to skip any computations
+    cases.push_back( { closedTorus, Vector3f( 0.04f, 0.05f, 0.08f ), 0.1f, 0.06f } ); // the range is too narrow only for the largest side of a voxel
+    cases.push_back( { closedTorus, Vector3f( 0.04f, 0.05f, 0.08f ), 0.1f, 0.09f } );
+
+    for ( const auto& c : cases )
     for ( bool nullOutside : { false, true } )
     for ( bool manyParts : { false, true } )
     {
-        const MarchingCubesParams mcParams{ .origin = -0.5f * mult( voxelSize, Vector3f( dims ) ), .iso = iso, .lessInside = true };
+        const auto& voxelSize = c.voxelSize;
+        const auto box = c.mesh.computeBoundingBox().expanded( Vector3f::diagonal( std::max( c.iso, 0.0f ) ) + 2.0f * voxelSize );
+        const Vector3i dims( div( box.size(), voxelSize ) + Vector3f::diagonal( 1 ) );
+        const auto layerSize = size_t( dims.x ) * dims.y;
+        const MarchingCubesParams mcParams{ .origin = box.min, .iso = c.iso, .lessInside = true };
         const AffineXf3f xf( Matrix3f::scale( voxelSize ), mcParams.origin + 0.5f * voxelSize );
         const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? layerSize * sizeof( float ) * 15 / 2 : SIZE_MAX );
         MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
-        Cuda::FastWindingNumber fwn( *srcMesh );
+        Cuda::FastWindingNumber fwn( c.mesh );
         DistanceToMeshOptions opts;
-        opts.minDist = iso - 0.06f;
-        opts.maxDist = iso + 0.06f;
+        opts.minDist = c.iso - c.range;
+        opts.maxDist = c.iso + c.range;
         opts.nullOutsideMinMax = nullOutside;
         MarchingCubesByParts mesher( dims, mcParams ), isoMesher( dims, mcParams );
         ASSERT_TRUE( fwn.calcFromGridWithDistancesByParts( [&] ( VoxelScalars&& data, const Vector3i& partDims, int )

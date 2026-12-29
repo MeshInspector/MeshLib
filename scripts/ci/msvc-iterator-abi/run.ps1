@@ -7,7 +7,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 function Test-Consumer($Config, $BuildDir) {
     cmake -S $PSScriptRoot -B $BuildDir --toolchain "$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-        -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_APPLOCAL_DEPS=OFF "-DCMAKE_CONFIGURATION_TYPES=$Config" @args
+        -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_APPLOCAL_DEPS=OFF "-DCMAKE_CONFIGURATION_TYPES=$Config" "-DCMAKE_BUILD_TYPE=$Config" @args
     cmake --build $BuildDir --config $Config
     ctest --test-dir $BuildDir --build-config $Config --output-on-failure
 }

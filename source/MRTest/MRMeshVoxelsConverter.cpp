@@ -298,7 +298,7 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
         }
     }
 
-    // mcOffsetMesh passes such dimensions for an empty mesh
+    // such dimensions are computed from the bounding box of an empty mesh
     params.vol.dimensions = Vector3i::diagonal( -INT_MAX );
     params.dist = {};
     params.dist.minDist = -0.1f;
@@ -695,20 +695,21 @@ TEST( MRMesh, UnsignedOffsetOfRegion )
             region.set( f );
     const MeshPart mp( sphere, &region );
 
-    OffsetParameters params;
+    GeneralOffsetParameters params;
     params.signDetectionMode = SignDetectionMode::Unsigned;
     params.voxelSize = 0.05f;
     const float offset = 0.2f;
-    for ( auto mode : { OffsetMode::Smooth, OffsetMode::Standard } )
+    for ( auto mode : { OffsetMode::Smooth, OffsetMode::Standard, OffsetMode::Sharpening } )
     {
         SCOPED_TRACE( int( mode ) );
+        params.mode = mode;
         Vector<VoxelId, FaceId> voxelPerFace;
-        const auto res = mode == OffsetMode::Smooth ? offsetMesh( mp, offset, params )
-            : mcOffsetMesh( mp, offset, params, { .voxelPerFaceMap = &voxelPerFace } );
+        params.outVoxelPerFace = &voxelPerFace;
+        const auto res = generalOffsetMesh( mp, offset, params );
         ASSERT_TRUE( res.has_value() );
         EXPECT_GT( res->points.size(), 1000 );
         EXPECT_TRUE( res->topology.isClosed() );
-        if ( mode == OffsetMode::Standard )
+        if ( mode == OffsetMode::Sharpening )
         {
             EXPECT_EQ( voxelPerFace.size(), res->topology.faceSize() );
         }
@@ -718,8 +719,7 @@ TEST( MRMesh, UnsignedOffsetOfRegion )
         EXPECT_LT( maxError, 0.5f * params.voxelSize );
 
         FaceBitSet empty;
-        const auto emptyRes = mode == OffsetMode::Smooth ? offsetMesh( { sphere, &empty }, offset, params )
-            : mcOffsetMesh( { sphere, &empty }, offset, params );
+        const auto emptyRes = generalOffsetMesh( { sphere, &empty }, offset, params );
         ASSERT_TRUE( emptyRes.has_value() );
         EXPECT_EQ( emptyRes->topology.numValidFaces(), 0 );
     }

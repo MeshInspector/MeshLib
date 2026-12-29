@@ -373,6 +373,12 @@ Expected<Mesh> mcShellMeshRegion( const Mesh& mesh, const FaceBitSet& region, fl
 Expected<Mesh> sharpOffsetMesh( const MeshPart& mp, float offset, const SharpOffsetParameters& params )
 {
     MR_TIMER;
+    if ( shouldOffsetRegionCopy( mp, params ) )
+    {
+        const auto regionMesh = mp.mesh.cloneRegion( *mp.region ); // both for mcOffsetMesh and for sharpenMarchingCubesMesh
+        return sharpOffsetMesh( regionMesh, offset, params );
+    }
+
     OffsetParameters mcParams = params;
     mcParams.callBack = subprogress( params.callBack, 0.0f, 0.7f );
     Vector<VoxelId, FaceId> map;

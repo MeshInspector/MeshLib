@@ -577,6 +577,11 @@ TinyDegeneraciesResult eliminateTinyDegeneracies( Mesh& mesh, const TinyDegenera
         {
             if ( !mayCollapse( e ) )
                 return false; // maxCollapsibleEdgeLen is larger for the sake of flips
+            // a closed tetrahedron is removed completely, so all its edges must be short
+            if ( topology.isOrgInnerAndHasDegree( e, 3 ) && topology.isOrgInnerAndHasDegree( e.sym(), 3 ) && topology.isOrgInnerAndHasDegree( topology.next( e ).sym(), 3 ) )
+                for ( auto x : orgRing( topology, e ) )
+                    if ( !mayCollapse( x ) || !mayCollapse( topology.prev( x.sym() ) ) )
+                        return false;
             res.vertMap[topology.dest( e )] = topology.org( e );
             return true;
         },

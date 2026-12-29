@@ -492,4 +492,23 @@ TEST( MRMesh, TinyDegeneraciesFlip )
     EXPECT_NEAR( mesh.area( other ), 0.25, 1e-6 );
 }
 
+TEST( MRMesh, TinyDegeneraciesTetrahedron )
+{
+    // four edges have the length 0.985, and two opposite ones have the length 1.2
+    const VertCoords points{ Vector3f( -0.6f, 0, 0 ), Vector3f( 0, -0.6f, 0.5f ), Vector3f( 0.6f, 0, 0 ), Vector3f( 0, 0.6f, 0.5f ) };
+    const Triangulation t{ { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 2_v, 0_v, 3_v } };
+    const auto mesh0 = Mesh::fromTriangles( points, t );
+    ASSERT_EQ( mesh0.topology.numValidFaces(), 4 );
+    ASSERT_TRUE( mesh0.topology.isClosed() );
+
+    // not all edges are short enough
+    auto mesh = mesh0;
+    EXPECT_FALSE( eliminateTinyDegeneracies( mesh, { .maxEdgeLen = 1, .maxNeedleHeight = 1.3f } ).changed() );
+    EXPECT_EQ( mesh, mesh0 );
+
+    EXPECT_TRUE( eliminateTinyDegeneracies( mesh, { .maxEdgeLen = 1.3f, .maxNeedleHeight = 1.3f } ).changed() );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 0 );
+    EXPECT_EQ( mesh.topology.numValidVerts(), 0 );
+}
+
 } //namespace MR

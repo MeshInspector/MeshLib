@@ -108,6 +108,7 @@ MRMESH_API Expected<void> fixMeshDataDegeneracies( ObjectMeshData& data, const F
 struct TinyDegeneraciesSettings
 {
     /// the edges not longer than this value are collapsed in one of their ends where it keeps the mesh manifold;
+    /// a closed tetrahedron is deleted if all its edges are not longer than this value;
     /// zero means that only the edges with both ends at the same point are collapsed, a negative value prohibits collapses
     float maxEdgeLen = 0;
 

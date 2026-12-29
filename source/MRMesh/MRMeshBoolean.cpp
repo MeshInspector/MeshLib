@@ -119,7 +119,8 @@ void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, 
         {
             if ( auto cutFlipped = cutFaces[flipped].id )
             {
-                maps.cut2origin[cutFlipped] = cutFaces[source].origin; // from the same input mesh, since the cut edges are not flipped
+                assert( cutFaces[source].id ); // from the same input mesh, since the cut edges are not flipped
+                maps.cut2origin[cutFlipped] = cutFaces[source].origin;
                 maps.flippedFaces.autoResizeSet( cutFlipped );
             }
         }

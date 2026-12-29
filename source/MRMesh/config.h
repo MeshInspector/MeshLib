@@ -8,7 +8,8 @@
 #include "config_cmake.h"
 #endif
 
-// written by scripts/make_install_folder.py, present in distribution packages only
+// written by scripts/make_install_folder.py in distribution packages,
+// or taken from cmake/DefaultMsvcIteratorDebugLevel if MESHLIB_USE_DEFAULT_MSVC_ITERATOR_DEBUG_LEVEL=ON
 #if __has_include( "config_dist.h" )
 #include "config_dist.h"
 #endif

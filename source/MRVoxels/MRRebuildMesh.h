@@ -22,6 +22,7 @@ struct RebuildMeshSettings
     /// The user is responsible for setting some positive value here
     float voxelSize = 0;
 
+    /// in Auto mode, inside-out components of a closed mesh are flipped first
     SignDetectionModeShort signMode = SignDetectionModeShort::Auto;
 
     /// whether to construct closed mesh in signMode = SignDetectionModeShort::HoleWindingNumber

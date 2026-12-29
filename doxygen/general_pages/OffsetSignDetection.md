@@ -40,7 +40,9 @@ MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetM
     return MR::SignDetectionMode::ProjectionNormal;
 }
 ```
-\ref MR::rebuildMesh makes a similar choice by itself if `signMode` is `SignDetectionModeShort::Auto`, but for Smooth offset of a closed mesh without self-intersections it selects `OpenVDB`, which fills internal cavities. This check does not detect inside-out parts, or parts lying completely inside other parts.
+This check does not detect inside-out parts, or parts lying completely inside other parts.
+
+\ref MR::rebuildMesh makes a similar choice by itself if `signMode` is `SignDetectionModeShort::Auto`, but it also flips inside-out components of a closed mesh, and selects `HoleWindingRule` if some components are touching or lying inside the others. For Smooth offset it selects `OpenVDB` for closed meshes without self-intersections and cavities.
 
 ## How the Modes Differ {#OffsetSignDetection_Compare}
 

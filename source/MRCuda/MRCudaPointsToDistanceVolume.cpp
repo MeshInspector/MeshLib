@@ -65,10 +65,11 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
     return res;
 }
 
-template <typename Part>
+/// \p arrays are bit sets of a part to be allocated in advance
+template <typename Part, typename... Arrays>
 static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params, int layerOverlap,
     std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
-    std::function<Expected<void> ( const Part& part, int zOffset )> addPart )
+    std::function<Expected<void> ( const Part& part, int zOffset )> addPart, Arrays Part::*... arrays )
 {
     MR_TIMER;
 
@@ -116,7 +117,8 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
         [&] ( Part& part, Chunk chunk )
         {
             return addPart( part, int( chunk.offset / layerSize ) );
-        }
+        },
+        VolumePartData{ nullptr, { params.dimensions.x, params.dimensions.y, int( bufferSize / layerSize ) }, 0 }.wordCount(), arrays...
     );
 }
 
@@ -173,7 +175,8 @@ Expected<void> ComputePointsToDistanceVolume::computeByIsoParts( const PointClou
     VolumePacker packer;
     return computeVolumeByParts<IsoVolumePart>( cloud, params, 1,
         [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& dims ) { return packer.pack( part, volume, dims, params.voxelSize, iso ); },
-        [&] ( const IsoVolumePart& part, int ) { return addPart( part ); } );
+        [&] ( const IsoVolumePart& part, int ) { return addPart( part ); },
+        &IsoVolumePart::invalids, &IsoVolumePart::lowerIso );
 }
 
 } //namespace Cuda

@@ -26,6 +26,21 @@ using namespace MR;
 namespace
 {
 
+// isolated points in the box of the volume
+PointCloud makeRandomPoints( const PointsToDistanceVolumeParams& params, int numPoints )
+{
+    PointCloud cloud;
+    std::mt19937 gen;
+    const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
+    for ( int i = 0; i < numPoints; ++i )
+    {
+        const Vector3f pos{ random(), random(), random() };
+        const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
+        cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
+    }
+    return cloud;
+}
+
 // compares the volumes made on CPU and on GPU (as a whole and by parts)
 void testPointsToDistanceVolume( const PointCloud& cloud, const PointsToDistanceVolumeParams& params )
 {
@@ -125,17 +140,7 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
         params.sigma = 1.2f * params.voxelSize.x;
         params.minWeight = 0.01f; // every voxel within 3 sigma from a point has a value
 
-        // most blocks are far from these points
-        PointCloud cloud;
-        std::mt19937 gen;
-        const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
-        for ( int i = 0; i < 50; ++i )
-        {
-            const Vector3f pos{ random(), random(), random() };
-            const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
-            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
-        }
-
+        const auto cloud = makeRandomPoints( params, 50 ); // most blocks are far from these points
         const auto expected = Cuda::pointsToDistanceVolume( cloud, params );
         ASSERT_TRUE( expected ) << expected.error();
         const VolumeIndexer indexer( params.dimensions );
@@ -174,16 +179,7 @@ TEST( MRCuda, PointsToDistanceVolumePackedByVoxelBlocks )
     params.dimensions = Vector3i( 130, 110, 45 );
     params.sigma = 1.2f;
     params.minWeight = 0.01f;
-
-    PointCloud cloud;
-    std::mt19937 gen;
-    const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
-    for ( int i = 0; i < 100; ++i )
-    {
-        const Vector3f pos{ random(), random(), random() };
-        const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
-        cloud.addPoint( mult( Vector3f( params.dimensions ), pos ), dir.normalized() );
-    }
+    const auto cloud = makeRandomPoints( params, 100 );
 
     const auto volume = Cuda::pointsToDistanceVolume( cloud, params );
     ASSERT_TRUE( volume ) << volume.error();

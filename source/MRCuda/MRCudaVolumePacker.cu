@@ -58,15 +58,14 @@ __device__ uint64_t findSkippedVoxels( const VolumePartData& part, int z, int be
     if ( !part.blockStates )
         return res;
     constexpr int s = cVoxelBlockSize;
-    const int blocksX = ( part.dims.x + s - 1 ) / s;
-    const int blocksY = ( part.dims.y + s - 1 ) / s;
-    const auto* layerStates = part.blockStates + size_t( blocksX ) * blocksY * ( ( part.zBegin + z ) / s - part.zBegin / s );
+    const auto blocks = GridPart{ part.dims }.blockDims(); // only x and y are used
+    const auto* layerStates = part.blockStates + size_t( blocks.x ) * blocks.y * ( ( part.zBegin + z ) / s - part.zBegin / s );
     for ( int pos = begin; pos < end; )
     {
         const int x = pos % part.dims.x;
         const int y = pos / part.dims.x;
         const int count = min( min( s - x % s, part.dims.x - x ), end - pos ); // of the voxels in the same block
-        if ( layerStates[x / s + blocksX * ( y / s )] == VoxelBlockState::Skip )
+        if ( layerStates[x / s + blocks.x * ( y / s )] == VoxelBlockState::Skip )
             res |= ( ( uint64_t( 1 ) << count ) - 1 ) << ( pos - begin );
         pos += count;
     }

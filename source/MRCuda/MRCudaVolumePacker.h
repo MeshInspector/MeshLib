@@ -15,8 +15,9 @@ namespace MR::Cuda
 class VolumePacker
 {
 public:
-    /// \param blockStates optional states of the blocks containing the part, to pass quickly over the blocks in Skip state, where all voxels must be NaN
-    /// \param zBegin the first layer of the part in the whole grid, which is divided on blocks
+    /// \param blockStates optional states of the blocks containing the layers [zBegin, zBegin + dims.z) of the grid, in the order of GridPart;
+    ///     all voxels of the blocks in Skip state must be NaN, which makes packing faster
+    /// \param zBegin the first layer of the part in the grid, it is necessary only together with blockStates
     Expected<void> pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso,
         const VoxelBlockState* blockStates = nullptr, int zBegin = 0 );
 

@@ -23,14 +23,13 @@ namespace
 {
 
 constexpr int cGridSize = 16;
-constexpr int cQueriesPerTriangle = 4;
 
 struct TestMesh
 {
     // one triangle in each cell of the grid, so the other triangles do not hide a wrong projection
     Mesh mesh;
     std::vector<float> lengths; // of each triangle
-    VertCoords queries; // cQueriesPerTriangle points for each triangle, the last of them is far
+    VertCoords queries; // the same number of points for each triangle
 };
 
 class TestMeshBuilder
@@ -82,7 +81,7 @@ public:
         // 128 lengths, but not closer to the triangles in the other cells
         const Vector3f farQuery = foot + std::min( 128 * len, 0.25f ) * farDir;
         for ( const Vector3f& q : { center, center + offset / 1024.f, center + offset, farQuery } )
-            res_.queries.push_back( q );
+            res_.queries.push_back( q ); // the last of them is far
     }
 
     TestMesh finish()
@@ -151,12 +150,15 @@ TestMesh makeTriangles( const AffineXf3f* xf )
 // the second term is for rounding errors of coordinates
 float tolerance( float len ) { return 2e-3f * len + 64 * FLT_EPSILON; }
 
-// xf is applied both to the points and to the mesh
-void testProjections( const TestMesh& test, const AffineXf3f* xf )
+// xf is applied both to the points and to the mesh;
+// getTolerance returns the maximum error for given length of a triangle
+template <typename F>
+void testProjections( const TestMesh& test, const AffineXf3f* xf, F&& getTolerance )
 {
     const auto& mesh = test.mesh;
     const auto& queries = test.queries;
     ASSERT_EQ( mesh.topology.numValidFaces(), (int)test.lengths.size() );
+    const int queriesPerTriangle = int( queries.size() / test.lengths.size() );
 
     std::vector<MeshProjectionResult> cpuResults, cudaResults;
     PointsToMeshProjector cpuProjector;
@@ -176,7 +178,7 @@ void testProjections( const TestMesh& test, const AffineXf3f* xf )
         ASSERT_GE( res.tp.b, 0 ) << i;
         ASSERT_LE( res.tp.a + res.tp.b, 1 + 4 * FLT_EPSILON ) << i;
 
-        const float tol = tolerance( test.lengths[i / cQueriesPerTriangle] );
+        const float tol = getTolerance( test.lengths[i / queriesPerTriangle] );
         ASSERT_NEAR( std::sqrt( res.distSq ), std::sqrt( cpuResults[i].distSq ), tol ) << i;
         ASSERT_LE( distance( res.proj.point, cpuResults[i].proj.point ), tol ) << i;
 
@@ -196,22 +198,22 @@ const AffineXf3f cNonRigidXf( Matrix3f( { 1.25f, 0.25f, 0.f }, { 0.f, 0.75f, 0.1
 
 TEST( MRCuda, MeshProjectorNeedleTriangles )
 {
-    testProjections( makeNeedles( nullptr ), nullptr );
+    testProjections( makeNeedles( nullptr ), nullptr, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorNeedleTrianglesNonRigidXf )
 {
-    testProjections( makeNeedles( &cNonRigidXf ), &cNonRigidXf );
+    testProjections( makeNeedles( &cNonRigidXf ), &cNonRigidXf, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTriangles )
 {
-    testProjections( makeTriangles( nullptr ), nullptr );
+    testProjections( makeTriangles( nullptr ), nullptr, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTrianglesNonRigidXf )
 {
-    testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf );
+    testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf, tolerance );
 }
 
 // near the obtuse vertex of a thin triangle, the closest points on both short edges are almost equally far
@@ -219,13 +221,13 @@ TEST( MRCuda, MeshProjectorThinObtuseTriangles )
 {
     constexpr int cQueries = 64; // per triangle
     // the scales are powers of 2, so only overflow and underflow can change the relative errors
-    for ( float scale : { 1.f, float( 1 << 25 ), 1.f / ( 1 << 14 ) } )
+    for ( float scale : { 1.f, float( 1 << 27 ), 1.f / ( 1 << 20 ) } )
     {
         SCOPED_TRACE( scale );
         TestMeshBuilder builder( nullptr );
-        VertCoords points, queries;
+        TestMesh test;
+        VertCoords points;
         Triangulation t;
-        std::vector<float> lengths;
         for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
         {
             const float len = ( 1 + builder.rnd() ) / 8;
@@ -242,31 +244,16 @@ TEST( MRCuda, MeshProjectorThinObtuseTriangles )
             for ( int j = 0; j < 3; ++j )
                 points.push_back( scale * tri[( first + j * step ) % 3] );
             t.push_back( { v0, v0 + 1, v0 + 2 } );
-            lengths.push_back( scale * len );
+            test.lengths.push_back( scale * len );
             for ( int j = 0; j < cQueries; ++j )
             {
                 // half of the points are just below the obtuse vertex
                 const float shift = ( builder.rnd() - 0.5f ) * ( j % 2 == 0 ? 0.01f * height : len );
-                queries.push_back( scale * ( obtuse + shift * dir - builder.rnd() * height * up + ( builder.rnd() - 0.5f ) * height * side ) );
+                test.queries.push_back( scale * ( obtuse + shift * dir - builder.rnd() * height * up + ( builder.rnd() - 0.5f ) * height * side ) );
             }
         }
-        const auto mesh = Mesh::fromTriangles( std::move( points ), t );
-        ASSERT_EQ( mesh.topology.numValidFaces(), (int)lengths.size() );
-
-        std::vector<MeshProjectionResult> cpuResults, cudaResults;
-        PointsToMeshProjector cpuProjector;
-        cpuProjector.updateMeshData( &mesh );
-        cpuProjector.findProjections( cpuResults, queries, nullptr, nullptr, FLT_MAX, 0 );
-        Cuda::PointsToMeshProjector cudaProjector;
-        cudaProjector.updateMeshData( &mesh );
-        cudaProjector.findProjections( cudaResults, queries, nullptr, nullptr, FLT_MAX, 0 );
-        ASSERT_EQ( cpuResults.size(), queries.size() );
-        ASSERT_EQ( cudaResults.size(), queries.size() );
-        for ( int i = 0; i < (int)queries.size(); ++i )
-        {
-            const float tol = 2e-5f * lengths[i / cQueries] + 64 * FLT_EPSILON * scale;
-            ASSERT_NEAR( std::sqrt( cudaResults[i].distSq ), std::sqrt( cpuResults[i].distSq ), tol ) << i;
-        }
+        test.mesh = Mesh::fromTriangles( std::move( points ), t );
+        testProjections( test, nullptr, [scale] ( float len ) { return 2e-5f * len + 64 * FLT_EPSILON * scale; } );
     }
 }
 

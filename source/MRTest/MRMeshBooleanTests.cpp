@@ -30,6 +30,7 @@
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <tbb/global_control.h>
 #include <random>
 #include <tuple>
 
@@ -914,6 +915,11 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
             {
                 EXPECT_EQ( MeshComponents::getNumComponents( *res ), expectedShells );
             }
+            if ( !withFarCavity )
+            {
+                tbb::global_control oneThread( tbb::global_control::max_allowed_parallelism, 1 );
+                EXPECT_TRUE( *doSelfBoolean( all, nullptr, true ) == *res );
+            }
             // each face lies in the plane of its source face
             ASSERT_EQ( new2Old.size(), res->topology.faceSize() );
             for ( auto f : res->topology.getValidFaces() )
@@ -1062,6 +1068,15 @@ TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
         mesh.addMesh( boxFirst ? octahedron : box );
         check( mesh );
     }
+
+    // a box in a bigger one at its side, which is nearer than a step of the integer coordinates
+    auto boxes = makeCube( Vector3f::diagonal( 1 ), Vector3f( 1, 0, 1 ) );
+    auto bigBox = makeCube( Vector3f::diagonal( 4 ), Vector3f() );
+    for ( auto& p : bigBox.points )
+        if ( p.y == 0 )
+            p.y = 1e-10f;
+    boxes.addMesh( bigBox );
+    check( boxes );
 
     // a box with a triangle without area on an edge, for all shifts of the vertex ids
     const std::array<Vector3f, 9> corners{ Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 1, 1, 0 ), Vector3f( 0, 1, 0 ), Vector3f( 0, 0, 1 ),

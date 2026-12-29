@@ -129,7 +129,8 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
 
-/// internal version of selfBoolean; with onlyWindingBoundary (then the mesh must be closed) keeps only the parts with winding number 0 in front of them and 1 behind
+/// internal version of selfBoolean; with onlyWindingBoundary (then the mesh must be closed) keeps only the parts with winding number 0 in front of them and 1 behind,
+/// and maybe parts without volume
 MR_BIND_IGNORE MRMESH_API Expected<Mesh> doSelfBoolean( const Mesh& mesh, FaceMap* new2Old, bool onlyWindingBoundary );
 
 /// \}

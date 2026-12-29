@@ -187,14 +187,18 @@ void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* ma
 /// an integer coordinate greater than those of all points after getToIntConverter, and its difference with them does not overflow
 constexpr int cOutside = 1 << 30;
 
-/// returns the winding number of the points next to v along x, by the exact crossings of a ray from the outside with the triangles that do not have v
-int windingNumberNextTo( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+PreciseVertCoords preciseVert( const Mesh& mesh, VertId v, const ConvertToIntVector& conv )
+{
+    return { v, conv( mesh.points[v] ) };
+}
+
+/// returns the winding number just outside the group of crossing components with v, which is its vertex with the largest x: by the crossings of a ray along x
+int windingNumberOutside( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
 {
     const auto& tree = mesh.getAABBTree();
-    auto precise = [&] ( VertId u ) { return PreciseVertCoords{ u, conv( mesh.points[u] ) }; };
     const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { cOutside, v.pt.y, v.pt.z } };
     const auto p = mesh.points[v.id];
-    const auto gap = float( 2 / conv.invRange ); // for rounding to integers
+    const auto gap = float( 2 / conv.invRange ); // different floats can be rounded to one integer
     const Box3f rayBox( p - Vector3f::diagonal( gap ), { FLT_MAX, p.y + gap, p.z + gap } );
     auto boxOk = [&] ( const Box3f& b ) { return rayBox.intersects( b ); };
     auto boxesOk = [&] ( const AABBTree::SimdBoxes& b ) { return simdBoxesIntersect( b, rayBox ); };
@@ -202,21 +206,33 @@ int windingNumberNextTo( const Mesh& mesh, const PreciseVertCoords& v, const Con
     forWideTris( tree, WideBoxTest{ boxOk, boxesOk }, [&] ( int i )
     {
         const auto& vs = tree.leafTris()[i].verts;
-        if ( vs[0] != v.id && vs[1] != v.id && vs[2] != v.id )
-            if ( const auto x = doTriangleSegmentIntersect( { precise( vs[0] ), precise( vs[1] ), precise( vs[2] ), v, outside } ) )
-                res += x.dIsLeftFromABC ? 1 : -1;
+        if ( vs[0] == v.id || vs[1] == v.id || vs[2] == v.id )
+            return Processing::Continue; // the ray only starts there
+        if ( const auto x = doTriangleSegmentIntersect( { preciseVert( mesh, vs[0], conv ), preciseVert( mesh, vs[1], conv ), preciseVert( mesh, vs[2], conv ), v, outside } ) )
+            res += x.dIsLeftFromABC ? 1 : -1;
         return Processing::Continue;
     } );
     return res;
 }
 
+/// finds an edge with the outside next to both its faces, given the vertex of its component with the largest x:
+/// all neighbors of v are on one side of the line from v along y, so it is the first edge of v around that line
+EdgeId findOutermostEdge( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+{
+    const PreciseVertCoords onLine{ VertId( mesh.topology.vertSize() ), { v.pt.x, cOutside, v.pt.z } };
+    auto res = mesh.topology.edgeWithOrg( v.id );
+    for ( auto e : orgRing0( mesh.topology, res ) )
+        if ( orient3d( { v, onLine, preciseVert( mesh, mesh.topology.dest( res ), conv ), preciseVert( mesh, mesh.topology.dest( e ), conv ) } ) )
+            res = e;
+    return res;
+}
+
 /// finds the faces with winding number 0 in front of them in src cut along the paths, with one face in every hole
-FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths, const VertBitSet& crossings,
-    const FaceMap& new2Old, const ConvertToIntVector& conv )
+FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths, const FaceMap& new2Old, const ConvertToIntVector& conv )
 {
     MR_TIMER;
     const auto& topology = cut.topology;
-    // regions of faces not separated by the paths have one winding number in front of them each
+    // the winding number in front of a surface changes only where other surfaces cross it, so it is the same for all faces of a region between the paths
     UndirectedEdgeBitSet pathEdges( topology.undirectedEdgeSize() );
     for ( const auto& path : paths )
         for ( auto e : path )
@@ -225,96 +241,95 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
     const auto& regionOf = regions.first;
     const RegionId numRegions( regions.second );
 
-    // the number is greater by one to the left of a path, which is behind the other sheet, and the same on the right sides of both sheets
-    struct Link
+    struct Neighbor
     {
-        RegionId to;
-        int diff;
+        RegionId region;
+        int numberDiff;
     };
-    Vector<Vector<Link>, RegionId> links( numRegions );
-    auto addLink = [&] ( RegionId from, RegionId to, int diff )
+    Vector<Vector<Neighbor>, RegionId> neighbors( numRegions );
+    auto addLink = [&] ( RegionId a, RegionId b, int numberDiff )
     {
-        links[from].push_back( { to, diff } );
-        links[to].push_back( { from, -diff } );
+        neighbors[a].push_back( { b, numberDiff } );
+        neighbors[b].push_back( { a, -numberDiff } );
     };
     for ( const auto& path : paths )
-        for ( size_t i = 0; i < path.size(); ++i )
-            // at another vertex, not a crossing nor a fold vertex of src, the regions are the same as at the previous edge
-            if ( const auto v = topology.org( path[i] ); i == 0 || crossings.test( v ) || v < src.topology.vertSize() )
-                addLink( regionOf[topology.right( path[i] )], regionOf[topology.left( path[i] )], 1 );
-    for ( size_t f = 0; f < paths.size(); f += 2 )
     {
-        const auto& s = paths[f + 1];
-        if ( s.empty() )
-            continue; // dropped, or closed through fold vertices, which both sheets share
-        // both paths start at the same point, so the last edge of the second one goes back along the first edge of the first one
-        addLink( regionOf[topology.right( paths[f].front() )], regionOf[topology.right( s.back() )], 0 );
+        RegionId prevLeft, prevRight;
+        for ( auto e : path )
+        {
+            const auto left = regionOf[topology.left( e )], right = regionOf[topology.right( e )];
+            if ( left == prevLeft && right == prevRight )
+                continue;
+            addLink( right, left, 1 ); // the left side of a path is behind the surface that crosses there, and the right side is in front of it
+            prevLeft = left;
+            prevRight = right;
+        }
     }
+    // the right sides of two crossing surfaces have one number, which is linked only to need one ray for a group of crossing components
+    for ( size_t f = 0; f < paths.size(); f += 2 )
+        if ( const auto& pathS = paths[f + 1]; !pathS.empty() ) // goes back from the start of the first path
+            addLink( regionOf[topology.right( paths[f].front() )], regionOf[topology.right( pathS.back() )], 0 );
 
-    // the numbers relative to one region in every group of linked ones
-    Vector<int, RegionId> number( numRegions ), group( numRegions, -1 );
+    // the numbers relative to the first region of every group
+    Vector<int, RegionId> relativeNumber( numRegions ), groupOf( numRegions, -1 );
     int numGroups = 0;
     std::vector<RegionId> active;
     for ( RegionId start( 0 ); start < numRegions; ++start )
     {
-        if ( group[start] >= 0 )
+        if ( groupOf[start] >= 0 )
             continue;
-        group[start] = numGroups;
+        groupOf[start] = numGroups;
         active.push_back( start );
         while ( !active.empty() )
         {
             const auto r = active.back();
             active.pop_back();
-            for ( const auto& [to, diff] : links[r] )
+            for ( const auto& [next, numberDiff] : neighbors[r] )
             {
-                if ( group[to] < 0 )
+                if ( groupOf[next] < 0 )
                 {
-                    group[to] = numGroups;
-                    number[to] = number[r] + diff;
-                    active.push_back( to );
+                    groupOf[next] = numGroups;
+                    relativeNumber[next] = relativeNumber[r] + numberDiff;
+                    active.push_back( next );
                 }
-                assert( number[to] == number[r] + diff );
+                assert( relativeNumber[next] == relativeNumber[r] + numberDiff );
             }
         }
         ++numGroups;
     }
 
-    // the vertex of every group with the largest x, which the perturbation of the exact predicates makes the one with the smallest id among equal
+    // the vertex of every group with the largest x: with the smallest id among equal, as the exact predicates perturb it the most
     Vector<PreciseVertCoords> outermost( numGroups );
     for ( auto v : src.topology.getValidVerts() )
     {
-        auto& o = outermost[group[regionOf[topology.left( topology.edgeWithOrg( v ) )]]];
-        if ( const auto pt = conv( src.points[v] ); !o.id || pt.x > o.pt.x )
-            o = { v, pt };
+        auto& o = outermost[groupOf[regionOf[topology.left( topology.edgeWithOrg( v ) )]]];
+        if ( const auto p = preciseVert( src, v, conv ); !o.id || p.pt.x > o.pt.x )
+            o = p;
     }
 
-    Vector<int> shift( numGroups ); // to add to the relative numbers in every group
-    ParallelFor( shift, [&] ( size_t g )
+    Vector<int> firstNumber( numGroups ); // the number of the first region of every group
+    ParallelFor( firstNumber, [&] ( size_t g )
     {
-        // the neighbors of the outermost vertex are all on one side of the line from it along y (also of the perturbed line, as it ends above them),
-        // so the first of its edges around the line has the outside of the group next to both its faces
         const auto& v = outermost[g];
-        const PreciseVertCoords axis{ VertId( src.topology.vertSize() ), { v.pt.x, cOutside, v.pt.z } };
-        auto dest = [&] ( EdgeId e ) { const auto d = src.topology.dest( e ); return PreciseVertCoords{ d, conv( src.points[d] ) }; };
-        auto first = src.topology.edgeWithOrg( v.id );
-        for ( auto e : orgRing0( src.topology, first ) )
-            if ( orient3d( { v, axis, dest( first ), dest( e ) } ) )
-                first = e;
-        const bool convex = orient3d( { v, dest( first ), dest( src.topology.next( first ) ), dest( src.topology.prev( first ) ) } );
-        EdgeId cutFirst; // the piece of the first edge from the vertex
-        for ( auto e : orgRing( topology, v.id ) )
-            if ( new2Old[topology.left( e )] == src.topology.left( first ) && new2Old[topology.right( e )] == src.topology.right( first ) )
-                cutFirst = e;
-        assert( cutFirst );
-        // the outside is in front of the faces of a convex edge, and behind the faces of a concave one, where the number is greater by one
-        shift[g] = windingNumberNextTo( src, v, conv ) - int( !convex ) - number[regionOf[topology.left( cutFirst )]];
+        const auto e = findOutermostEdge( src, v, conv );
+        auto dest = [&] ( EdgeId x ) { return preciseVert( src, src.topology.dest( x ), conv ); };
+        const bool convex = orient3d( { v, dest( e ), dest( src.topology.next( e ) ), dest( src.topology.prev( e ) ) } );
+        // the outside is in front of the faces of a convex edge, and behind the faces of a concave one
+        const int numberInFront = windingNumberOutside( src, v, conv ) - ( convex ? 0 : 1 );
+
+        EdgeId cutE; // the piece of e with the origin in v
+        for ( auto x : orgRing( topology, v.id ) )
+            if ( new2Old[topology.left( x )] == src.topology.left( e ) && new2Old[topology.right( x )] == src.topology.right( e ) )
+                cutE = x;
+        assert( cutE );
+        firstNumber[g] = numberInFront - relativeNumber[regionOf[topology.left( cutE )]];
     } );
 
     FaceBitSet res( topology.faceSize() );
     BitSetParallelFor( topology.getValidFaces(), [&] ( FaceId f )
     {
         const auto r = regionOf[f];
-        if ( number[r] + shift[group[r]] == 0 )
+        if ( firstNumber[groupOf[r]] + relativeNumber[r] == 0 )
             res.set( f );
     } );
     return res;
@@ -546,39 +561,31 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
-    VertBitSet leftOnce, crossings;
-    // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
-    auto findCrossings = [&] ( const std::vector<EdgePath>& paths )
-    {
-        leftOnce.resize( mesh.topology.vertSize() );
-        crossings.resize( mesh.topology.vertSize() );
-        for ( const auto& path : paths )
-            for ( auto e : path )
-                if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) && v >= firstNewVert )
-                    crossings.set( v );
-    };
+    FaceBitSet facesToDelete; // in front of which the winding number is not 0, with their holes not filled
     CutMeshParameters cutParams{ .sortData = &sortData, .new2OldMap = outNew2Old || onlyWindingBoundary ? &new2Old : nullptr,
         // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
         .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings };
-    FaceBitSet notKept; // with the holes that are not filled
     if ( onlyWindingBoundary )
         cutParams.facesToFill = [&] ( const std::vector<EdgePath>& paths )
         {
-            findCrossings( paths );
-            auto kept = findWindingBoundary( *srcMesh, mesh, paths, crossings, new2Old, converters.toInt );
-            notKept = mesh.topology.getValidFaces() - kept;
+            auto kept = findWindingBoundary( *srcMesh, mesh, paths, new2Old, converters.toInt );
+            facesToDelete = mesh.topology.getValidFaces() - kept;
             return kept;
         };
     auto cutRes = cutMesh( mesh, intContours, cutParams );
-    if ( !onlyWindingBoundary )
-        findCrossings( cutRes.resultCut );
+    // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
+    VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
+    for ( const auto& path : cutRes.resultCut )
+        for ( auto e : path )
+            if ( const auto v = mesh.topology.org( e ); leftOnce.test_set( v ) && v >= firstNewVert )
+                crossings.set( v );
     // the cut reports the faces that it could not cut well, as those of the crossings that it could not split
     if ( cutRes.fbsWithContourIntersections.any() )
         return unexpected( fmt::format( "Self-Boolean has nested intersections on {} faces", cutRes.fbsWithContourIntersections.count() ) );
 #ifndef NDEBUG
     // so every new face is a triangle: a failed monotone split, which can leave a polygon, is reported
     for ( auto f = firstNewFace; f < mesh.topology.faceSize(); ++f )
-        assert( !mesh.topology.hasFace( f ) || notKept.test( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
+        assert( !mesh.topology.hasFace( f ) || facesToDelete.test( f ) || mesh.topology.isLeftTri( mesh.topology.edgeWithLeft( f ) ) );
 #endif
     convertIntFloatAllVerts( mesh, converters );
 
@@ -622,8 +629,13 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     for ( int c = 0; c < cutRes.resultCut.size(); ++c )
         numEdgesBefore[c + 1] = numEdgesBefore[c] + int( cutRes.resultCut[c].size() ); // empty for the dropped contours
     const size_t cutEdges = numEdgesBefore.back();
+    const bool everyVertexLeftOnce = leftOnce.count() == cutEdges; // then no two pairs change the same half-edge, vertex or face
     if ( onlyWindingBoundary )
-        mesh.deleteFaces( notKept ); // then every edge of the paths has at most one face, and they need no cut before the stitch
+    {
+        mesh.deleteFaces( facesToDelete ); // then every edge of the paths has at most one face, and they need no cut before the stitch
+        if ( !everyVertexLeftOnce )
+            duplicateMultiHoleVertices( mesh ); // where contours cross or meet at a fold vertex, separate parts with a common vertex can remain
+    }
     const size_t numNewEdges = onlyWindingBoundary ? 0 : cutEdges;
     mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * numNewEdges );
     mesh.topology.vertReserve( mesh.topology.vertSize() + numNewEdges );
@@ -633,9 +645,6 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     EdgeBitSet holes( mesh.topology.edgeSize() ); // of the cuts below, until the stitches close them
 
     const int numPairs = int( contours.size() / 2 );
-    const bool everyVertexLeftOnce = leftOnce.count() == cutEdges; // then no two pairs change the same half-edge, vertex or face
-    if ( onlyWindingBoundary && !everyVertexLeftOnce )
-        duplicateMultiHoleVertices( mesh ); // where contours cross or meet at a fold vertex, separate parts with a common vertex can remain
     const bool manyCutEdges = cutEdges >= 512; // otherwise the tasks cost more than they save
     const bool inParallel = everyVertexLeftOnce && manyCutEdges && numPairs > 1 && !isOneThread();
     auto cut = [&] ( int c )
@@ -653,65 +662,55 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
         assert( !inParallel || nextVert == firstCutVert + numEdgesBefore[c + 1] );
         return newEdges;
     };
-    // joins the remaining sides of both sheets along a pair of contours
-    auto stitchKept = [&] ( const EdgePath& pathF, const EdgePath& pathS )
+    // the second half of a loop closed through fold vertices goes back along the first one: leaves only the first half in the loop and returns the other reversed
+    auto splitOffWayBack = [] ( EdgePath& loop )
     {
-        auto& tp = mesh.topology;
-        EdgePath c0, c1; // directed so that c0 has no left faces, and c1 no right ones
-        for ( size_t i = 0; i < pathS.size(); ++i )
-            if ( const auto a = pathF[i], b = pathS[i]; tp.right( a ) )
-            {
-                c0.push_back( a );
-                c1.push_back( b );
-            }
-            else if ( tp.left( a ) )
-            {
-                c0.push_back( a.sym() );
-                c1.push_back( b.sym() );
-            }
-        stitchContours( tp, c0, c1 );
+        EdgePath res( loop.begin() + loop.size() / 2, loop.end() );
+        loop.resize( res.size() );
+        reverse( res );
+        return res;
+    };
+    // both sheets keep their faces on the same side of a pair of path edges or on none
+    auto stitchKeptSides = [&] ( const EdgePath& pathF, const EdgePath& pathS )
+    {
+        EdgePath withoutLeft, withoutRight;
+        for ( size_t i = 0; i < pathF.size(); ++i )
+        {
+            const bool leftKept = mesh.topology.left( pathF[i] ).valid();
+            if ( !leftKept && !mesh.topology.right( pathF[i] ) )
+                continue;
+            withoutLeft.push_back( leftKept ? pathF[i].sym() : pathF[i] );
+            withoutRight.push_back( leftKept ? pathS[i].sym() : pathS[i] );
+        }
+        stitchContours( mesh.topology, withoutLeft, withoutRight );
     };
     auto cutAndStitch = [&] ( int pair )
     {
         const int f = 2 * pair, s = f + 1;
         if ( changes[f].dropped )
             return;
+        auto& leftLoopF = cutRes.resultCut[f];
+        auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
+        const bool oneLoop = contours[s].empty(); // closed through fold vertices
         if ( onlyWindingBoundary )
         {
-            if ( contours[s].empty() ) // the second half of the path goes back along the first one
-            {
-                const auto& path = cutRes.resultCut[f];
-                EdgePath back( path.begin() + path.size() / 2, path.end() );
-                reverse( back );
-                stitchKept( path, back );
-            }
-            else
-                stitchKept( cutRes.resultCut[f], cutRes.resultCut[s] );
+            if ( oneLoop )
+                leftLoopS = splitOffWayBack( leftLoopF );
+            stitchKeptSides( leftLoopF, leftLoopS );
             return;
         }
-        if ( !contours[s].empty() ) // isClosed( contours[f] )
+        auto rightLoopF = cut( f );
+        if ( oneLoop )
         {
-            const auto& leftLoopF = cutRes.resultCut[f];
-            auto rightLoopF = cut( f );
-            const auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
-            auto rightLoopS = cut( s );
-            stitchContours( mesh.topology, leftLoopF, rightLoopS );
-            stitchContours( mesh.topology, leftLoopS, rightLoopF );
+            const auto leftWayBack = splitOffWayBack( leftLoopF ), rightWayBack = splitOffWayBack( rightLoopF );
+            stitchContours( mesh.topology, leftLoopF, leftWayBack );
+            stitchContours( mesh.topology, rightWayBack, rightLoopF );
         }
         else
         {
-            auto& leftFirstLoop = cutRes.resultCut[f];
-            auto rightFirstLoop = cut( f );
-            EdgePath leftSecondPart( leftFirstLoop.begin() + leftFirstLoop.size() / 2, leftFirstLoop.end() );
-            leftFirstLoop.resize( leftSecondPart.size() );
-            reverse( leftSecondPart );
-            
-            EdgePath rightSecondPart( rightFirstLoop.begin() + rightFirstLoop.size() / 2, rightFirstLoop.end() );
-            rightFirstLoop.resize( rightSecondPart.size() );
-            reverse( rightSecondPart );
-
-            stitchContours( mesh.topology, leftFirstLoop, leftSecondPart );
-            stitchContours( mesh.topology, rightSecondPart, rightFirstLoop );
+            const auto rightLoopS = cut( s );
+            stitchContours( mesh.topology, leftLoopF, rightLoopS );
+            stitchContours( mesh.topology, leftLoopS, rightLoopF );
         }
     };
     if ( inParallel )

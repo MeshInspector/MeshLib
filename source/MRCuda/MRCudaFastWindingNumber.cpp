@@ -34,6 +34,7 @@ struct FastWindingNumberDataBuffers
     DynamicArray<float3> cudaMeshPoints;
     MeshTreeBuffers tree;
     DynamicArray<FaceToThreeVerts> cudaFaces;
+    bool closedMesh = false;
 
     [[nodiscard]] FastWindingNumberData toData() const
     {
@@ -42,6 +43,7 @@ struct FastWindingNumberDataBuffers
             .tree = tree.toData(),
             .meshPoints = cudaMeshPoints.data(),
             .faces = cudaFaces.data(),
+            .closedMesh = closedMesh,
         };
     }
 };
@@ -133,6 +135,7 @@ Expected<void> FastWindingNumber::prepareData_( ProgressCallback cb )
     if ( !reportProgress( cb, 1.0f ) )
         return unexpectedOperationCanceled();
 
+    data->closedMesh = mesh_.topology.isClosed();
     data_ = std::move( data );
     return {};
 }

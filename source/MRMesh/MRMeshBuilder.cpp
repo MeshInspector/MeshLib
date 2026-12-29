@@ -2,6 +2,7 @@
 #include "MRIdentifyVertices.h"
 #include "MRRingIterator.h"
 #include "MRCloseVertices.h"
+#include "MRRegionBoundary.h"
 #include "MRBuffer.h"
 #include "MRUnorientedTriangle.h"
 #include "MRphmap.h"
@@ -656,16 +657,16 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
         *findSmallestCloseVertices( mesh.points, params.closeDist, &vertRegion ) :
         *findSmallestCloseVertices( mesh, params.closeDist );
     int numChanged = 0;
-    VertBitSet unitedVerts; // the vertices that others are united with, only for duplicateNonManifold
     for ( auto v = 0_v; v < vertOldToNew.size(); ++v )
         if ( v != vertOldToNew[v] )
-        {
             ++numChanged;
-            if ( params.duplicateNonManifold )
-                unitedVerts.autoResizeSet( vertOldToNew[v] );
-        }
     if ( numChanged <= 0 )
         return numChanged;
+
+    // united vertices and their neighbors: all their triangles will be in the region, which is necessary to duplicate them correctly
+    VertBitSet fullFanVerts;
+    if ( params.duplicateNonManifold )
+        fullFanVerts = getIncidentVerts( mesh.topology, getIncidentFaces( mesh.topology, findCloseVertices( vertOldToNew ) ) );
 
     auto lastValidVert = mesh.topology.lastValidVert(); // need to take it before removing faces
     Triangulation t( mesh.topology.faceSize() );
@@ -678,7 +679,7 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
             newt[i] = vertOldToNew[oldt[i]];
         if ( oldt != newt )
             mesh.topology.deleteFace( f );
-        else if ( !unitedVerts.test( newt[0] ) && !unitedVerts.test( newt[1] ) && !unitedVerts.test( newt[2] ) )
+        else if ( !fullFanVerts.test( newt[0] ) && !fullFanVerts.test( newt[1] ) && !fullFanVerts.test( newt[2] ) )
             continue;
         t[f] = newt;
         region.set( f );
@@ -686,8 +687,8 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
     if ( params.duplicateNonManifold )
     {
         std::vector<MeshBuilder::VertDuplication> localDups;
-        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert, {}, &unitedVerts );
-        // unchanged triangles are in the region only to show all triangles around united vertices; add again only those with a duplicated vertex
+        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert, {}, &fullFanVerts );
+        // unchanged triangles are in the region only to make the fans full; add again only those with a duplicated vertex
         for ( auto f : region )
         {
             if ( !mesh.topology.hasFace( f ) )

@@ -873,6 +873,24 @@ TEST( MRMesh, uniteCloseVerticesKeepsNeighbors )
     EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
 }
 
+// if two united vertices have a common neighbor, then it is duplicated together with them, and no face is lost
+TEST( MRMesh, uniteCloseVerticesCommonNeighbor )
+{
+    // a closed fan around vertex 0 with opposite vertices 1 and 5 in one point
+    Triangulation t;
+    for ( int i = 0; i < 8; ++i )
+        t.push_back( { 0_v, VertId( 1 + i ), VertId( 1 + ( i + 1 ) % 8 ) } );
+    Mesh mesh;
+    mesh.topology = fromTriangles( t );
+    mesh.points.push_back( Vector3f( 0.0f, 0.0f, 1.0f ) );
+    for ( int i = 0; i < 8; ++i )
+        mesh.points.push_back( Vector3f( float( i % 4 ), float( i % 4 ? i : 0 ), 0.0f ) );
+
+    EXPECT_EQ( uniteCloseVertices( mesh, { .duplicateNonManifold = true } ), 1 );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 8 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+
 } //namespace MeshBuilder
 
 TEST( MRMesh, UnorientedTriangleHash )

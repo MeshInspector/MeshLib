@@ -779,7 +779,7 @@ bool ImGuiMenu::onMouseScroll_( float delta_y )
 void ImGuiMenu::cursorEntrance_( bool entered )
 {
     if ( !entered && hasGlfwBackend() )
-        ImGui_ImplGlfw_CursorEnterCallback( viewer->window, GLFW_FALSE ); // does nothing except after `viewer_sendMouseEvent` of MCP
+        ImGui_ImplGlfw_CursorEnterCallback( viewer->window, GLFW_FALSE ); // does nothing except after `simulateCursorInWindow` of MCP
 #ifdef __EMSCRIPTEN__
     static bool isInside = false;
     if ( entered )

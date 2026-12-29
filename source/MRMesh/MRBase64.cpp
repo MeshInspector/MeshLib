@@ -21,12 +21,10 @@ std::string encode64( const std::uint8_t * data, size_t size )
 
 bool isBase64( const std::string &val )
 {
-    size_t size = val.size();
-    while ( size > 0 && val.size() - size < 2 && val[size - 1] == '=' )
-        --size;
-    if ( size < val.size() ? val.size() % 4 != 0 : size % 4 == 1 )
+    const int padding = val.ends_with( "==" ) ? 2 : val.ends_with( '=' ) ? 1 : 0;
+    if ( padding > 0 ? val.size() % 4 != 0 : val.size() % 4 == 1 )
         return false;
-    return std::all_of( val.begin(), val.begin() + size, [] ( char c )
+    return std::all_of( val.begin(), val.end() - padding, [] ( char c )
     {
         return ( c >= 'A' && c <= 'Z' ) || ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '+' || c == '/';
     } );

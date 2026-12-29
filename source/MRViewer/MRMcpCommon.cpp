@@ -93,85 +93,70 @@ static void callAfterFrames( int frames, std::function<void()> func )
 }
 #endif
 
-void waitFramesAfterInput( std::function<void( Expected<std::string> busy )> next, std::function<void()> after )
+static nlohmann::json emptyResult()
 {
+    return nlohmann::json::object();
+}
+
+Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohmann::json>()> getResult )
+{
+    if ( !getResult )
+        getResult = emptyResult;
     const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
 #ifdef __EMSCRIPTEN__
-    callAfterFrames( iterations, [next = std::move( next ), after = std::move( after )]
-    {
-        if ( after )
-            after();
-        next( std::string{} );
-    } );
+    callAfterFrames( iterations, [onDone = std::move( onDone ), getResult = std::move( getResult )] { onDone( getResult() ); } );
 #else
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
-    auto run = [&] ( const std::function<void()>& func )
+    Expected<nlohmann::json> res;
+    Expected<bool> started = true;
+    for ( int i = 0; started && *started && i <= iterations; ++i )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
-        return CommandLoop::tryRunCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
-    };
-    Expected<bool> started = true;
-    for ( int i = 0; started && *started && i < iterations; ++i )
-        started = run( [] {} );
-    if ( after && started && *started )
-        started = run( after );
-    if ( started )
-        next( *started ? std::string{} : fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
+        started = CommandLoop::tryRunCommandFromGUIThread( [&, last = i == iterations] { if ( last ) res = getResult(); },
+            std::max( left, std::chrono::milliseconds( 0 ) ) );
+    }
+    if ( !started )
+        res = unexpected( std::move( started.error() ) );
+    else if ( !*started )
+        res = nlohmann::json::object( { { "busy", fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
             "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
             "before the next call.",
-            cMainThreadTimeout.count() ) );
-    else
-        next( unexpected( std::move( started.error() ) ) );
+            cMainThreadTimeout.count() ) } } );
+    onDone( std::move( res ) );
 #endif
-}
-
-Expected<nlohmann::json> inputResult( Expected<std::string> busy )
-{
-    MR_RETURN_IF_UNEXPECTED( busy )
-    if ( busy->empty() )
-        return nlohmann::json::object();
-    return nlohmann::json::object( { { "busy", std::move( *busy ) } } );
-}
-
-Expected<void> finishAfterInput( std::function<Expected<nlohmann::json>()> after, OnToolDone onDone )
-{
-    auto res = std::make_shared<Expected<nlohmann::json>>();
-    waitFramesAfterInput( [res, onDone = std::move( onDone )] ( Expected<std::string> busy )
-    {
-        onDone( busy && busy->empty() ? std::move( *res ) : inputResult( std::move( busy ) ) );
-    }, [res, after = std::move( after )] { *res = after(); } );
     return {};
 }
 
 Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone )
 {
-    waitFramesAfterInput( [res = std::move( res ), onDone = std::move( onDone )] ( const Expected<std::string>& busy )
+    return callAfterInput( [res = std::move( res ), onDone = std::move( onDone )] ( Expected<nlohmann::json> ready )
     {
-        if ( busy )
+        if ( ready )
             onDone( res );
         else
-            onDone( unexpected( busy.error() ) );
+            onDone( std::move( ready ) );
     } );
-    return {};
 }
 
-Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, std::function<Expected<nlohmann::json>()> result,
-    OnToolDone onDone, [[maybe_unused]] std::chrono::seconds limit )
+Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, OnToolDone onDone,
+    std::function<Expected<nlohmann::json>()> getResult )
 {
+    if ( !getResult )
+        getResult = emptyResult;
 #ifdef __EMSCRIPTEN__
-    return start( [result = std::move( result ), onDone = std::move( onDone )] { onDone( result() ); } );
+    return start( [onDone = std::move( onDone ), getResult = std::move( getResult )] { onDone( getResult() ); } );
 #else
     auto done = std::make_shared<std::atomic<bool>>( false ); // outlives this call if the main thread is busy
     MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { *done = true; } ); } ) )
-    const auto deadline = std::chrono::steady_clock::now() + limit;
+    const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
     while ( !*done )
     {
         if ( std::chrono::steady_clock::now() > deadline )
-            return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", limit.count() ) ) );
+            return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", cMainThreadTimeout.count() ) ) );
         std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
         MR_RETURN_IF_UNEXPECTED( runOnMainThread( [] {} ) ) // an error if the application quits
     }
-    onDone( result() );
+    onDone( getResult() );
     return {};
 #endif
 }

@@ -171,7 +171,6 @@ enum class RpcErrorCode : int
 };
 
 // Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
-// In Emscripten builds exceptions are not caught.
 Expected<void> callTool( const std::string& toolId, const Server::WaitingToolFunc& func, const nlohmann::json& args, const OnToolDone& onDone )
 {
     try
@@ -519,8 +518,7 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
     return addTool( std::move( id ), std::move( name ), std::move( desc ), std::move( inputSchema ), std::move( outputSchema ),
         [func = std::move( func )]( const nlohmann::json& args, const OnToolDone& onDone ) -> Expected<void>
         {
-            MR_TRY_ASSIGN( res, func( args ) );
-            onDone( std::move( res ) );
+            onDone( func( args ) );
             return {};
         }, effect );
 }
@@ -567,6 +565,7 @@ void Server::startTool( const std::string& id, const nlohmann::json& args, std::
         onDone( toolErrorResult( "No tools are registered." ) );
 }
 
+#ifndef __EMSCRIPTEN__
 const Server::Params& Server::getParams() const
 {
     return params_;
@@ -577,9 +576,6 @@ void Server::setParams( Server::Params params )
     if ( params_ == params )
         return;
 
-#ifdef __EMSCRIPTEN__
-    params_ = std::move( params );
-#else
     const bool serverExisted = state_ && bool( state_->server );
     const bool serverWasRunning = serverExisted && isRunning();
 
@@ -594,23 +590,15 @@ void Server::setParams( Server::Params params )
         state_->createServer( params_ );
     if ( serverWasRunning )
         setRunning( true );
-#endif
 }
 
 bool Server::isRunning() const
 {
-#ifdef __EMSCRIPTEN__
-    return false;
-#else
     return state_ && state_->server && state_->server->running();
-#endif
 }
 
 bool Server::setRunning( bool enable )
 {
-#ifdef __EMSCRIPTEN__
-    return !enable;
-#else
     if ( enable )
     {
         if ( !state_ )
@@ -634,8 +622,8 @@ bool Server::setRunning( bool enable )
         }
         return true;
     }
-#endif
 }
+#endif
 
 void Server::shutdown()
 {

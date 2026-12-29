@@ -76,12 +76,6 @@ Expected<float> readAnimationSeconds( const nlohmann::json& args )
     return seconds;
 }
 
-// the limit for `finishByCallback` of a tool that animates the camera
-std::chrono::seconds animationLimit( float seconds )
-{
-    return cMainThreadTimeout + std::chrono::seconds( int( std::ceil( seconds ) ) );
-}
-
 Expected<int> parseModifiers( const nlohmann::json& args )
 {
     int mods = 0;
@@ -121,6 +115,20 @@ int gKeyboardMods = 0;
 void setImGuiModifiers( int mods )
 {
     (void)UI::TestEngine::Control::writeValue<std::int64_t>( { "##key_modifiers" }, mods ); // ImGuiMenu::testKeyModifiers_
+}
+
+// makes the UI take the injected mouse events while the real cursor is outside of the window; call on the main thread before each move
+void simulateCursorInWindow()
+{
+    auto& v = getViewerInstance();
+#ifdef __EMSCRIPTEN__
+    // otherwise the UI takes no mouse input; not during a drag: the UI still takes it then,
+    // and the signal would move the start of this motion to the real cursor
+    if ( !v.mouseController().isCursorInside() && !v.mouseController().isPressedAny() )
+        v.signals().cursorEntranceSignal( true );
+#endif
+    // otherwise ImGui in a focused window reads the real position of the cursor in each frame and ignores the injected one
+    ImGui_ImplGlfw_CursorEnterCallback( v.window, GLFW_TRUE );
 }
 
 // the UI gets mouse and keyboard input, and screenshots are rendered, only with OpenGL, which -noWindow mode lacks
@@ -171,7 +179,7 @@ static Expected<void> mcpViewerFit( const nlohmann::json& args, OnToolDone onDon
         vp.animateCamera( box.valid() ? vp.calcPreciseFitBoxParameters( camera, { box, factor }, &sceneBox )
             : vp.calcPreciseFitDataParameters( camera, { factor }, &sceneBox ), seconds, sceneBox, std::move( done ) );
         return {};
-    }, [] { return nlohmann::json::object(); }, std::move( onDone ), animationLimit( seconds ) );
+    }, std::move( onDone ) );
 }
 
 static Expected<void> mcpViewerSetupCamera( const nlohmann::json& args, OnToolDone onDone )
@@ -211,7 +219,7 @@ static Expected<void> mcpViewerSetupCamera( const nlohmann::json& args, OnToolDo
             camera = vp.calcPreciseFitDataParameters( camera, { factor, false, *fitMode }, &sceneBox );
         vp.animateCamera( camera, seconds, sceneBox, std::move( done ) );
         return {};
-    }, [] { return nlohmann::json::object(); }, std::move( onDone ), animationLimit( seconds ) );
+    }, std::move( onDone ) );
 }
 
 static Expected<nlohmann::json> mcpViewerSetBackground( const nlohmann::json& args )
@@ -296,21 +304,18 @@ static Expected<void> takeScreenshot( const char* toolId, const nlohmann::json& 
         return unexpected( "`width` and `height` must be non-negative." );
     const bool transparentBg = args.value( "transparentBg", false );
 
-    if ( includeUi )
+    auto img = std::make_shared<Image>();
+    return finishByCallback( [&] ( std::function<void()> done ) -> Expected<void>
     {
-        auto img = std::make_shared<Image>();
-        // captureUIScreenShot queues a command; from the main thread, so a closed command loop is an error and does not drop it silently
-        return finishByCallback( [&] ( std::function<void()> done ) -> Expected<void>
-        {
+        if ( includeUi )
             getViewerInstance().captureUIScreenShot( [img, done = std::move( done )] ( const Image& i ) { *img = i; done(); } );
-            return {};
-        }, [img, toJson = std::move( toJson )] { return toJson( *img ); }, std::move( onDone ) );
-    }
-
-    MR_TRY_ASSIGN( img, runOnMainThread( [&]() -> Expected<Image> { return getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg ); } ) );
-    MR_TRY_ASSIGN( res, toJson( img ) );
-    onDone( std::move( res ) );
-    return {};
+        else
+        {
+            *img = getViewerInstance().captureSceneScreenShot( { width, height }, transparentBg );
+            done();
+        }
+        return {};
+    }, std::move( onDone ), [img, toJson = std::move( toJson )] { return toJson( *img ); } );
 }
 
 static Expected<void> mcpViewerSaveScreenshot( const nlohmann::json& args, OnToolDone onDone )
@@ -366,15 +371,15 @@ public:
     InputSequence( float intervalSeconds, OnToolDone onDone )
         : interval_( std::lround( intervalSeconds * 1e6f ) ), onDone_( std::move( onDone ) ) {}
 
-    void event( std::string name, ViewerEventCallback cb ) { steps_.push_back( { StepType::Event, std::move( name ), std::move( cb ) } ); }
+    void addEvent( std::string name, ViewerEventCallback cb ) { steps_.push_back( { StepType::Event, std::move( name ), std::move( cb ) } ); }
 
-    void pause()
+    void addPause()
     {
         if ( interval_.count() > 0 )
             steps_.push_back( { StepType::Pause } );
     }
 
-    void waitFrames() { steps_.push_back( { StepType::WaitFrames } ); }
+    void addWaitForUi() { steps_.push_back( { StepType::WaitForUi } ); }
 
     // the events are queued in order even if the main thread gets busy, then only waiting for it stops
     static void send( const std::shared_ptr<InputSequence>& self )
@@ -394,20 +399,21 @@ public:
                 std::this_thread::sleep_for( self->interval_ );
 #endif
             }
-            else if ( self->busy_ && self->busy_->empty() )
+            else if ( self->res_ && self->res_->empty() )
             {
-                return waitFramesAfterInput( [self] ( Expected<std::string> busy )
+                (void)callAfterInput( [self] ( Expected<nlohmann::json> res )
                 {
-                    self->busy_ = std::move( busy );
+                    self->res_ = std::move( res );
                     send( self );
                 } );
+                return;
             }
         }
-        self->onDone_( inputResult( std::move( self->busy_ ) ) );
+        self->onDone_( std::move( self->res_ ) );
     }
 
 private:
-    enum class StepType { Event, Pause, WaitFrames };
+    enum class StepType { Event, Pause, WaitForUi };
     struct Step
     {
         StepType type;
@@ -417,7 +423,7 @@ private:
     std::vector<Step> steps_;
     size_t nextStep_ = 0;
     std::chrono::microseconds interval_;
-    Expected<std::string> busy_;
+    Expected<nlohmann::json> res_ = nlohmann::json::object(); // not empty if the main thread is busy
     OnToolDone onDone_;
 };
 
@@ -457,44 +463,33 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
     InputSequence seq( interval, std::move( onDone ) );
     // ImGui widgets see the modifiers during this call's events too, e.g. Ctrl+click in the scene list
     if ( mods )
-        seq.event( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
+        seq.addEvent( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
     auto addMove = [&] ( Vector2i p )
     {
-        seq.event( "mcp mouseMove", [&v, p]
-        {
-#ifdef __EMSCRIPTEN__
-            // otherwise the UI takes no mouse input while the real cursor is outside of the canvas;
-            // not during a drag: the UI still takes it then, and the signal would move the start of this motion to the real cursor
-            if ( !v.mouseController().isCursorInside() && !v.mouseController().isPressedAny() )
-                v.signals().cursorEntranceSignal( true );
-#endif
-            // otherwise a focused window ignores this position in the UI if the real cursor is outside of it: ImGui reads its position in each frame
-            ImGui_ImplGlfw_CursorEnterCallback( v.window, GLFW_TRUE );
-            v.mouseMove( p.x, p.y );
-        } );
+        seq.addEvent( "mcp mouseMove", [&v, p] { simulateCursorInWindow(); v.mouseMove( p.x, p.y ); } );
     };
     auto addMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
     {
         for ( size_t i = first; i < path.size(); ++i )
         {
             if ( i > 0 )
-                seq.pause();
+                seq.addPause();
             addMove( path[i] );
         }
-        seq.waitFrames();
+        seq.addWaitForUi();
     };
     auto addMoveToXY = [&]
     {
         addMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
-        seq.waitFrames();
+        seq.addWaitForUi();
     };
     auto addButton = [&] ( bool down, MouseButton btn )
     {
         if ( down )
-            seq.event( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
+            seq.addEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
         else
-            seq.event( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
-        seq.waitFrames();
+            seq.addEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
+        seq.addWaitForUi();
     };
 
     if ( type == "move" )
@@ -514,10 +509,10 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
         for ( int i = 0; i < steps; ++i )
         {
             if ( i > 0 )
-                seq.pause();
-            seq.event( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+                seq.addPause();
+            seq.addEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
         }
-        seq.waitFrames();
+        seq.addWaitForUi();
     }
     else if ( type == "drag" )
     {
@@ -525,7 +520,7 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
             return unexpected( "`drag` requires `path` with at least 2 points." );
         const auto btn = parseMouseButton( args["button"].get<std::string>() );
         addMove( path.front() );
-        seq.waitFrames();
+        seq.addWaitForUi();
         addButton( true, btn );
         addMoves( 1 );
         addButton( false, btn );
@@ -541,7 +536,7 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
             addButton( false, btn );
     }
     if ( mods )
-        seq.event( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
+        seq.addEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
     InputSequence::send( std::make_shared<InputSequence>( std::move( seq ) ) );
     return {};
 }
@@ -577,7 +572,7 @@ static Expected<void> mcpViewerSendKeyboardEvent( const nlohmann::json& args, On
         else
             v.emplaceEvent( "mcp keyRepeat", [&v, glfwKey, mods]{ v.keyRepeat( glfwKey, mods | gKeyboardMods ); } );
     }
-    return finishAfterInput( [] { return nlohmann::json::object(); }, std::move( onDone ) );
+    return callAfterInput( std::move( onDone ) );
 }
 
 static Expected<void> mcpViewerSendDragDropEvent( const nlohmann::json& args, OnToolDone onDone )
@@ -605,7 +600,7 @@ static Expected<void> mcpViewerSendDragDropEvent( const nlohmann::json& args, On
         v.emplaceEvent( "mcp drop", [&v, paths = std::move( paths )] { v.dragDrop( paths ); } );
     else if ( type == "leave" )
         entrance();
-    return finishAfterInput( [] { return nlohmann::json::object(); }, std::move( onDone ) );
+    return callAfterInput( std::move( onDone ) );
 }
 
 static Expected<void> mcpViewerSendTouchpadEvent( const nlohmann::json& args, OnToolDone onDone )
@@ -626,7 +621,7 @@ static Expected<void> mcpViewerSendTouchpadEvent( const nlohmann::json& args, On
     else // `zoom`
         events = { [&v] { v.touchpadZoomGestureBegin(); }, [&v, scale, kinetic] { v.touchpadZoomGestureUpdate( scale, kinetic ); }, [&v] { v.touchpadZoomGestureEnd(); } };
     v.emplaceEvent( "mcp touchpad " + gesture + " " + phase, std::move( events[i] ) );
-    return finishAfterInput( [] { return nlohmann::json::object(); }, std::move( onDone ) );
+    return callAfterInput( std::move( onDone ) );
 }
 
 #ifndef __EMSCRIPTEN__ // the main loop never ends there

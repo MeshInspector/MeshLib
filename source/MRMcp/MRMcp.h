@@ -153,7 +153,6 @@ enum class ToolEffect
     Destructive,    ///< may modify or delete the user's data, or start any action that does
 };
 
-/// Receives the result of a tool or an error.
 using OnToolDone = std::function<void( Expected<nlohmann::json> res )>;
 
 /// A registry of tools, and a HTTP MCP server for them (using the SSE protocol).
@@ -210,6 +209,7 @@ public:
     /// An error is the result `{content: [{type: "text", text: <message>}], isError: true}`.
     MRMCP_API void startTool( const std::string& id, const nlohmann::json& args, std::function<void( nlohmann::json res )> onDone ) const;
 
+#ifndef __EMSCRIPTEN__
     [[nodiscard]] MRMCP_API const Params& getParams() const;
 
     /// This restarts the server if necessary.
@@ -219,6 +219,7 @@ public:
     /// Returns true on success, including if the server is already running and you're trying to start it again.
     /// Stopping always returns true.
     MRMCP_API bool setRunning( bool enable );
+#endif
 
     /// Tears down the running asio server (if any) and clears all registered tools.
     /// Use before unloading DLLs whose translation units called `addTool` — their captured

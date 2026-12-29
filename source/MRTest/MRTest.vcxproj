@@ -61,6 +61,7 @@
     <ClCompile Include="MRTopologyMetricsTests.cpp" />
     <ClCompile Include="MRMeshPatchTests.cpp" />
     <ClCompile Include="MRMeshDecimateTests.cpp" />
+    <ClCompile Include="MRMeshTinyDegeneraciesTests.cpp" />
     <ClCompile Include="MRMeshFixerTests.cpp" />
     <ClCompile Include="MRMeshIntersectTests.cpp" />
     <ClCompile Include="MRMeshLoadSaveTest.cpp" />

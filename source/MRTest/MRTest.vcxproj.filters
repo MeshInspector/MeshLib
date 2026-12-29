@@ -223,6 +223,9 @@
     <ClCompile Include="MRMeshDecimateTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRMeshTinyDegeneraciesTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRMeshFixerTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

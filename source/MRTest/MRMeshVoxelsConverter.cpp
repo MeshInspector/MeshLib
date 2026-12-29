@@ -688,11 +688,14 @@ TEST( MRMesh, SmoothOffsetOpenMesh )
 // in Unsigned mode, the offset of a region must not depend on the other triangles of the mesh
 TEST( MRMesh, UnsignedOffsetOfRegion )
 {
-    const auto sphere = makeUVSphere( 1, 32, 32 );
+    auto sphere = makeUVSphere( 1, 32, 32 );
     FaceBitSet region( sphere.topology.faceSize() );
     for ( auto f : sphere.topology.getValidFaces() )
         if ( sphere.triCenter( f ).x > 0.3f )
             region.set( f );
+    const auto deleted = region.find_first();
+    sphere.topology.deleteFace( deleted ); // it remains in the region
+    ASSERT_TRUE( region.test( deleted ) );
     const MeshPart mp( sphere, &region );
 
     GeneralOffsetParameters params;
@@ -722,7 +725,17 @@ TEST( MRMesh, UnsignedOffsetOfRegion )
         const auto emptyRes = generalOffsetMesh( { sphere, &empty }, offset, params );
         ASSERT_TRUE( emptyRes.has_value() );
         EXPECT_EQ( emptyRes->topology.numValidFaces(), 0 );
+        if ( mode == OffsetMode::Sharpening )
+        {
+            EXPECT_EQ( voxelPerFace.size(), 0 );
+        }
     }
+
+    Vector3i dims( 1, 2, 3 );
+    auto xf = AffineXf3f::translation( Vector3f( 1, 2, 3 ) );
+    ASSERT_TRUE( mcOffsetMesh( Mesh{}, offset, params, { .dims = &dims, .gridToMeshXf = &xf } ).has_value() );
+    EXPECT_EQ( dims, Vector3i() );
+    EXPECT_EQ( xf, AffineXf3f() );
 }
 
 // small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels

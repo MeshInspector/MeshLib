@@ -18,6 +18,7 @@
 #include "MRMesh/MRBitSetParallelFor.h"
 #include "MRMesh/MRRingIterator.h"
 #include "MRMesh/MRTriMesh.h"
+#include <optional>
 
 namespace MR
 {
@@ -78,12 +79,17 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     return grid;
 }
 
-/// returns true if it is better to offset a separate mesh with the triangles of the region only:
+/// returns a separate mesh with the triangles of the region only if it is better to offset it instead of the region:
 /// the other triangles do not affect unsigned distances, but they make the search for the closest triangle much slower
-bool shouldOffsetRegionCopy( const MeshPart& mp, const OffsetParameters& params )
+std::optional<Mesh> copyRegionForOffset( const MeshPart& mp, const OffsetParameters& params )
 {
-    return mp.region && params.signDetectionMode == SignDetectionMode::Unsigned
-        && int( mp.region->count() ) < mp.mesh.topology.numValidFaces();
+    if ( !mp.region || params.signDetectionMode != SignDetectionMode::Unsigned )
+        return {};
+    const auto& validFaces = mp.mesh.topology.getValidFaces();
+    const auto region = *mp.region & validFaces; // the region can include deleted faces, which are not supported in cloneRegion
+    if ( region.count() == validFaces.count() )
+        return {};
+    return mp.mesh.cloneRegion( region );
 }
 
 } // anonymous namespace
@@ -104,11 +110,8 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
     if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
         return Mesh{}; // no triangles, and OpenVDB does not support that in all its functions
 
-    if ( shouldOffsetRegionCopy( mp, params ) )
-    {
-        const auto regionMesh = mp.mesh.cloneRegion( *mp.region );
-        return offsetMesh( regionMesh, offset, params );
-    }
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) )
+        return offsetMesh( *regionMesh, offset, params );
 
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
@@ -202,13 +205,19 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     }
 
     if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
-        return Mesh{}; // no triangles
-
-    if ( shouldOffsetRegionCopy( mp, params ) )
     {
-        const auto regionMesh = mp.mesh.cloneRegion( *mp.region );
-        return mcOffsetMesh( regionMesh, offset, params, outputs );
+        // no triangles
+        if ( outputs.voxelPerFaceMap )
+            outputs.voxelPerFaceMap->clear();
+        if ( outputs.dims )
+            *outputs.dims = {};
+        if ( outputs.gridToMeshXf )
+            *outputs.gridToMeshXf = {};
+        return Mesh{};
     }
+
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) )
+        return mcOffsetMesh( *regionMesh, offset, params, outputs );
 
     if ( params.signDetectionMode == SignDetectionMode::OpenVDB )
     {
@@ -373,11 +382,8 @@ Expected<Mesh> mcShellMeshRegion( const Mesh& mesh, const FaceBitSet& region, fl
 Expected<Mesh> sharpOffsetMesh( const MeshPart& mp, float offset, const SharpOffsetParameters& params )
 {
     MR_TIMER;
-    if ( shouldOffsetRegionCopy( mp, params ) )
-    {
-        const auto regionMesh = mp.mesh.cloneRegion( *mp.region ); // both for mcOffsetMesh and for sharpenMarchingCubesMesh
-        return sharpOffsetMesh( regionMesh, offset, params );
-    }
+    if ( const auto regionMesh = copyRegionForOffset( mp, params ) ) // both for mcOffsetMesh and for sharpenMarchingCubesMesh
+        return sharpOffsetMesh( *regionMesh, offset, params );
 
     OffsetParameters mcParams = params;
     mcParams.callBack = subprogress( params.callBack, 0.0f, 0.7f );

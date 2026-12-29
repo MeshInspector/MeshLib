@@ -1,5 +1,6 @@
 #include "MRCommandLoop.h"
 #include "MRViewer.h"
+#include "MRMesh/MRFinally.h"
 #include "MRPch/MRSpdlog.h"
 #include <GLFW/glfw3.h>
 #include <assert.h>
@@ -46,9 +47,22 @@ void CommandLoop::appendCommand( CommandFunc func, StartPosition pos )
 
 void CommandLoop::runCommandFromGUIThread( CommandFunc func, std::optional<std::chrono::milliseconds> startTimeout )
 {
+    auto res = tryRunCommandFromGUIThread( std::move( func ), startTimeout );
+    if ( !res )
+        throw std::runtime_error( std::move( res.error() ) );
+    if ( !*res )
+        throw StartTimeout( fmt::format( "The main thread is busy: it did not start the command within {} seconds",
+            std::chrono::duration_cast<std::chrono::duration<double>>( *startTimeout ).count() ) );
+}
+
+Expected<bool> CommandLoop::tryRunCommandFromGUIThread( CommandFunc func, std::optional<std::chrono::milliseconds> startTimeout )
+{
     bool blockThread = instance_().mainThreadId_ != std::this_thread::get_id();
     if ( !blockThread )
-        return func();
+    {
+        func();
+        return true;
+    }
 
     // store an exception thrown by the command and rethrow it below: addCommand_ does not throw,
     // and this frame outlives the command, because the wait inside addCommand_ ends only once the
@@ -65,13 +79,9 @@ void CommandLoop::runCommandFromGUIThread( CommandFunc func, std::optional<std::
             exception = std::current_exception();
         }
     }, true, StartPosition::BeforeWindowAppear, startTimeout );
-    if ( !res )
-        throw std::runtime_error( std::move( res.error() ) );
-    if ( !*res )
-        throw StartTimeout( fmt::format( "The main thread is busy: it did not start the command within {} seconds",
-            std::chrono::duration_cast<std::chrono::duration<double>>( *startTimeout ).count() ) );
     if ( exception )
         std::rethrow_exception( exception );
+    return res;
 }
 
 void CommandLoop::processCommands()
@@ -81,6 +91,20 @@ void CommandLoop::processCommands()
     CmdPtr refCommand; // the first postponed command: once it comes round again, the whole queue was seen
     bool ranSinceRef = false; // a command run since then may have appended ready ones behind it
     std::vector<CmdPtr> commandsToNotifyAtTheEnd; // notify out of loop to be sure that next blocking cmd will be executed in the next frame
+    MR_FINALLY // also if a command throws, otherwise these callers wait forever
+    {
+        if ( commandsToNotifyAtTheEnd.empty() )
+            return;
+        {
+            std::unique_lock<std::mutex> lock( inst.mutex_ );
+            for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
+                cmdToNotify->done = true;
+        }
+        // notify with the mutex released, otherwise every woken caller at once blocks on re-acquiring it;
+        // the shared_ptr-s here keep the commands, and so the condition variables, alive
+        for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
+            cmdToNotify->callerThreadCV.notify_one();
+    };
     for ( ; ;)
     {
         std::unique_lock<std::mutex> lock( inst.mutex_ );
@@ -116,18 +140,6 @@ void CommandLoop::processCommands()
         assert( inst.mainThreadId_ == std::this_thread::get_id() );
         if ( cmd->threadId != inst.mainThreadId_ )
             commandsToNotifyAtTheEnd.emplace_back( std::move( cmd ) );
-    }
-    if ( !commandsToNotifyAtTheEnd.empty() )
-    {
-        {
-            std::unique_lock<std::mutex> lock( inst.mutex_ );
-            for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
-                cmdToNotify->done = true;
-        }
-        // notify with the mutex released, otherwise every woken caller at once blocks on re-acquiring it;
-        // the shared_ptr-s here keep the commands, and so the condition variables, alive
-        for ( auto& cmdToNotify : commandsToNotifyAtTheEnd )
-            cmdToNotify->callerThreadCV.notify_one();
     }
 }
 

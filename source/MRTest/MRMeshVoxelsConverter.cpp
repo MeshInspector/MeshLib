@@ -299,7 +299,7 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
         }
     }
 
-    // mcOffsetMesh passes such dimensions for an empty mesh
+    // such dimensions are computed from the bounding box of an empty mesh
     params.vol.dimensions = Vector3i::diagonal( -INT_MAX );
     params.dist = {};
     params.dist.minDist = -0.1f;
@@ -773,6 +773,59 @@ TEST( MRMesh, SmoothOffsetOpenMesh )
         EXPECT_TRUE( shell->topology.isClosed() );
         EXPECT_NEAR( shell->volume(), expectedShell->volume(), 0.01 * expectedShell->volume() );
     }
+}
+
+// in Unsigned mode, the offset of a region must not depend on the other triangles of the mesh
+TEST( MRMesh, UnsignedOffsetOfRegion )
+{
+    auto sphere = makeUVSphere( 1, 32, 32 );
+    FaceBitSet region( sphere.topology.faceSize() );
+    for ( auto f : sphere.topology.getValidFaces() )
+        if ( sphere.triCenter( f ).x > 0.3f )
+            region.set( f );
+    const auto deleted = region.find_first();
+    sphere.topology.deleteFace( deleted ); // it remains in the region
+    ASSERT_TRUE( region.test( deleted ) );
+    const MeshPart mp( sphere, &region );
+
+    GeneralOffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::Unsigned;
+    params.voxelSize = 0.05f;
+    const float offset = 0.2f;
+    for ( auto mode : { OffsetMode::Smooth, OffsetMode::Standard, OffsetMode::Sharpening } )
+    {
+        SCOPED_TRACE( int( mode ) );
+        params.mode = mode;
+        Vector<VoxelId, FaceId> voxelPerFace;
+        params.outVoxelPerFace = &voxelPerFace;
+        const auto res = generalOffsetMesh( mp, offset, params );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_GT( res->points.size(), 1000 );
+        EXPECT_TRUE( res->topology.isClosed() );
+        if ( mode == OffsetMode::Sharpening )
+        {
+            EXPECT_EQ( voxelPerFace.size(), res->topology.faceSize() );
+        }
+        float maxError = 0;
+        for ( const auto& p : res->points )
+            maxError = std::max( maxError, std::abs( std::sqrt( findProjection( p, mp ).distSq ) - offset ) );
+        EXPECT_LT( maxError, 0.5f * params.voxelSize );
+
+        FaceBitSet empty;
+        const auto emptyRes = generalOffsetMesh( { sphere, &empty }, offset, params );
+        ASSERT_TRUE( emptyRes.has_value() );
+        EXPECT_EQ( emptyRes->topology.numValidFaces(), 0 );
+        if ( mode == OffsetMode::Sharpening )
+        {
+            EXPECT_EQ( voxelPerFace.size(), 0 );
+        }
+    }
+
+    Vector3i dims( 1, 2, 3 );
+    auto xf = AffineXf3f::translation( Vector3f( 1, 2, 3 ) );
+    ASSERT_TRUE( mcOffsetMesh( Mesh{}, offset, params, { .dims = &dims, .gridToMeshXf = &xf } ).has_value() );
+    EXPECT_EQ( dims, Vector3i() );
+    EXPECT_EQ( xf, AffineXf3f() );
 }
 
 // small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels

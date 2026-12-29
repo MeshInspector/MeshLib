@@ -7,8 +7,17 @@
 namespace MR
 {
 
+// every parallelFor calls f for at most one element in this thread, which a parallel loop would do as well, only slower
+// (unlike tbb::parallel_for, such a call neither binds to an enclosing task group nor cancels tgc on an exception)
+
 void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t )> f )
 {
+    if ( begin + 1 >= end )
+    {
+        if ( begin < end )
+            f( begin );
+        return;
+    }
     tbb::parallel_for( tbb::blocked_range( begin, end ), [&f] ( const tbb::blocked_range<size_t>& range )
     {
         for ( auto i = range.begin(); i != range.end(); ++i )
@@ -18,6 +27,12 @@ void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t )> f )
 
 void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t )> f, tbb::task_group_context& tgc )
 {
+    if ( begin + 1 >= end )
+    {
+        if ( begin < end && !tgc.is_group_execution_cancelled() )
+            f( begin );
+        return;
+    }
     tbb::parallel_for( tbb::blocked_range( begin, end ), [&f, &tgc] ( const tbb::blocked_range<size_t>& range )
     {
         for ( auto i = range.begin(); i != range.end(); ++i )
@@ -31,6 +46,12 @@ void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t )> f, tbb:
 
 void parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t, void* )> f, FunctionRef<void* ()> ctx )
 {
+    if ( begin + 1 >= end )
+    {
+        if ( begin < end )
+            f( begin, ctx() );
+        return;
+    }
     tbb::parallel_for( tbb::blocked_range( begin, end ), [&f, &ctx] ( const tbb::blocked_range<size_t>& range )
     {
         void* ctx_ = ctx();
@@ -48,9 +69,14 @@ bool parallelFor( size_t begin, size_t end, FunctionRef<void ( size_t, void* )> 
         return true;
     }
 
-    const auto size = end - begin;
-    if ( size <= 0 )
+    if ( begin >= end )
         return true;
+    const auto size = end - begin;
+    if ( size == 1 )
+    {
+        f( begin, ctx() );
+        return cb( 1.0f );
+    }
 
     TbbThreadMutex callingThreadMutex;
     std::atomic<bool> keepGoing{ true };

@@ -2,17 +2,16 @@
 #ifndef MESHLIB_NO_MCP
 
 #include "exports.h"
+#include "MRMcp/MRMcp.h"
 #include "MRMesh/MRExpected.h"
-
-#include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace MR
 {
@@ -30,26 +29,39 @@ uint64_t idOf( const Object* obj );
 // the object is still reachable from SceneRoot. Defends against stale ids into freed memory.
 Expected<std::shared_ptr<Object>> resolveId( uint64_t id );
 
-// Color from `[r, g, b]` or `[r, g, b, a]` floats in [0, 1]
-Color parseColor( const nlohmann::json& j, std::string_view field );
+// The schema of a color argument for `parseColor`
+Schema::Array colorSchema();
+
+// Color from `[r, g, b]` or `[r, g, b, a]` floats in [0, 1], already checked against `colorSchema`
+Color parseColor( const nlohmann::json& j );
 
 // How long a tool waits for the main thread, e.g. while it runs a long action,
 // so that the agent gets an explanation instead of a timeout in its MCP client
 inline constexpr std::chrono::seconds cMainThreadTimeout{ 20 };
 
-// The error for a main thread that did not respond within `cMainThreadTimeout`
-MRVIEWER_API std::runtime_error busyError( std::string_view what );
+// The error message for a main thread that did not respond within `cMainThreadTimeout`
+MRVIEWER_API std::string busyError( std::string_view what );
 
-// `CommandLoop::runCommandFromGUIThread`, but throws `busyError` if the main thread does not start `func` in time
-MRVIEWER_API void runOnMainThread( const std::function<void()>& func );
+// Runs `func` on the main thread and waits for it; returns `busyError` if the main thread does not start `func` in time, or an error if it never will
+[[nodiscard]] MRVIEWER_API Expected<void> runOnMainThread( const std::function<void()>& func );
+
+// Same for a function returning `Expected<T>`: returns its result
+template <typename F>
+    requires ( !std::is_void_v<std::invoke_result_t<F&>> )
+[[nodiscard]] std::invoke_result_t<F&> runOnMainThread( F&& func )
+{
+    std::invoke_result_t<F&> out;
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { out = func(); } ) )
+    return out;
+}
 
 // `skipFramesAfterInput`, then `after` on the main thread, limited to `cMainThreadTimeout` in total;
-// returns a message for the agent if the main thread is still busy, likely with the action the input started
-// (then `after` did not run); a tool whose input cannot start a long action may ignore it, the next call reports it
-[[nodiscard]] std::string waitFramesAfterInput( const std::function<void()>& after = {} );
+// returns the error of `after` or of a closed command loop, or a message for the agent if the main thread is still busy, likely with the action the input started
+// (then `after` did not run); a tool whose input cannot start a long action may ignore this message, the next call reports it
+[[nodiscard]] Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after = {} );
 
 // The result of a tool that sends an input: `{}`, or `{busy: <message>}` from `waitFramesAfterInput`
-nlohmann::json inputResult( std::string busy );
+Expected<nlohmann::json> inputResult( Expected<std::string> busy );
 
 } // namespace Mcp
 

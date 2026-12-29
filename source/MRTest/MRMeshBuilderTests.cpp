@@ -5,6 +5,7 @@
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRUnorientedTriangle.h>
 #include <MRMesh/MRMakeSphereMesh.h>
+#include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTriMesh.h>
 #include <MRMesh/MRRingIterator.h>
@@ -832,6 +833,44 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     // still valid after the failures
     EXPECT_TRUE( topology.checkValidity() );
     EXPECT_EQ( topology.numValidFaces(), 2 );
+}
+
+// uniting two vertices with closed fans keeps all faces, if the united vertex can be duplicated
+TEST( MRMesh, uniteCloseVerticesTwoClosedFans )
+{
+    // two cubes touching corner to corner
+    auto mesh = makeCube();
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1.0f ), Vector3f( 0.5f, 0.5f, 0.5003f ) ) );
+
+    std::vector<VertDuplication> dups;
+    EXPECT_EQ( uniteCloseVertices( mesh, { .closeDist = 0.001f, .uniteOnlyBd = false, .duplicateNonManifold = true, .optionalDuplications = &dups } ), 1 );
+    ASSERT_EQ( dups.size(), 1 );
+    EXPECT_EQ( mesh.points[dups[0].dupVert], mesh.points[dups[0].srcVert] );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 24 );
+    EXPECT_EQ( mesh.topology.numValidVerts(), 16 );
+    EXPECT_EQ( mesh.topology.findNumHoles(), 0 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+
+// the neighbors of united vertices are not duplicated, even if they have several separate chains of triangles with united vertices
+TEST( MRMesh, uniteCloseVerticesKeepsNeighbors )
+{
+    // three separate triangles and a closed fan around vertex 9, which has a point in common with each of them
+    Triangulation t = { { 0_v, 1_v, 2_v }, { 3_v, 4_v, 5_v }, { 6_v, 7_v, 8_v } };
+    for ( int i = 0; i < 9; ++i )
+        t.push_back( { 9_v, VertId( 10 + i ), VertId( 10 + ( i + 1 ) % 9 ) } );
+    Mesh mesh;
+    mesh.topology = fromTriangles( t );
+    for ( int i = 0; i < 9; ++i )
+        mesh.points.push_back( Vector3f( float( i ), 0.0f, i % 3 ? 1.0f : 0.0f ) );
+    mesh.points.push_back( Vector3f( 0.0f, 1.0f, 0.0f ) );
+    for ( int i = 0; i < 9; ++i )
+        mesh.points.push_back( Vector3f( float( i ), 0.0f, 0.0f ) );
+
+    EXPECT_EQ( uniteCloseVertices( mesh, { .duplicateNonManifold = true } ), 3 );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 12 );
+    EXPECT_EQ( mesh.topology.numValidVerts(), 16 );
+    EXPECT_EQ( mesh.topology.findNumHoles(), 1 );
 }
 
 } //namespace MeshBuilder

@@ -656,9 +656,14 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
         *findSmallestCloseVertices( mesh.points, params.closeDist, &vertRegion ) :
         *findSmallestCloseVertices( mesh, params.closeDist );
     int numChanged = 0;
+    VertBitSet unitedVerts; // the vertices that others are united with, only for duplicateNonManifold
     for ( auto v = 0_v; v < vertOldToNew.size(); ++v )
         if ( v != vertOldToNew[v] )
+        {
             ++numChanged;
+            if ( params.duplicateNonManifold )
+                unitedVerts.autoResizeSet( vertOldToNew[v] );
+        }
     if ( numChanged <= 0 )
         return numChanged;
 
@@ -672,16 +677,26 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
         for ( int i = 0; i < 3; ++i )
             newt[i] = vertOldToNew[oldt[i]];
         if ( oldt != newt )
-        {
             mesh.topology.deleteFace( f );
-            t[f] = newt;
-            region.set( f );
-        }
+        else if ( !unitedVerts.test( newt[0] ) && !unitedVerts.test( newt[1] ) && !unitedVerts.test( newt[2] ) )
+            continue;
+        t[f] = newt;
+        region.set( f );
     }
     if ( params.duplicateNonManifold )
     {
         std::vector<MeshBuilder::VertDuplication> localDups;
-        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert );
+        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert, {}, &unitedVerts );
+        // unchanged triangles are in the region only to show all triangles around united vertices; add again only those with a duplicated vertex
+        for ( auto f : region )
+        {
+            if ( !mesh.topology.hasFace( f ) )
+                continue;
+            if ( mesh.topology.getTriVerts( f ) == t[f] )
+                region.reset( f );
+            else
+                mesh.topology.deleteFace( f );
+        }
         if ( !localDups.empty() )
         {
             mesh.points.resizeNoInit( localDups.back().dupVert + 1 );

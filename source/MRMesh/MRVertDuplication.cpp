@@ -449,7 +449,8 @@ void extractClosedPath( std::vector<VertId>& path, std::vector<VertId>& closedPa
 }
 
 // for all vertices get over all incident vertices to find connected sequences
-size_t duplicateNonManifoldVertices( Triangulation & t, FaceBitSet * region, std::vector<VertDuplication>* dups, VertId lastValidVert, const BetterDupContinuation & betterCont )
+size_t duplicateNonManifoldVertices( Triangulation & t, FaceBitSet * region, std::vector<VertDuplication>* dups, VertId lastValidVert, const BetterDupContinuation & betterCont,
+    const VertBitSet * allowedVerts )
 {
     MR_TIMER;
     if ( dups )
@@ -478,7 +479,7 @@ size_t duplicateNonManifoldVertices( Triangulation & t, FaceBitSet * region, std
     // so this set never has to grow later
     std::vector<VertId> vertsToProcess;
     for ( auto v = 0_v; v + 1 < all.vert2firstRec.size(); ++v )
-        if ( all.vertInfos[v].duplicationNeeded() )
+        if ( all.vertInfos[v].duplicationNeeded() && ( !allowedVerts || allowedVerts->test( v ) ) )
             vertsToProcess.push_back( v );
 
     auto sortPred = [&]( VertId a, VertId b )

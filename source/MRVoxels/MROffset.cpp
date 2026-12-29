@@ -78,6 +78,14 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     return grid;
 }
 
+/// returns true if it is better to offset a separate mesh with the triangles of the region only:
+/// the other triangles do not affect unsigned distances, but they make the search for the closest triangle much slower
+bool shouldOffsetRegionCopy( const MeshPart& mp, const OffsetParameters& params )
+{
+    return mp.region && params.signDetectionMode == SignDetectionMode::Unsigned
+        && int( mp.region->count() ) < mp.mesh.topology.numValidFaces();
+}
+
 } // anonymous namespace
 
 Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParameters& params /*= {} */ )
@@ -95,6 +103,12 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
 
     if ( !mp.mesh.computeBoundingBox( mp.region ).valid() )
         return Mesh{}; // no triangles, and OpenVDB does not support that in all its functions
+
+    if ( shouldOffsetRegionCopy( mp, params ) )
+    {
+        const auto regionMesh = mp.mesh.cloneRegion( *mp.region );
+        return offsetMesh( regionMesh, offset, params );
+    }
 
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
@@ -185,6 +199,12 @@ Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     {
         assert( false );
         return unexpected( "invalid voxelSize value" );
+    }
+
+    if ( shouldOffsetRegionCopy( mp, params ) )
+    {
+        const auto regionMesh = mp.mesh.cloneRegion( *mp.region );
+        return mcOffsetMesh( regionMesh, offset, params, outputs );
     }
 
     if ( params.signDetectionMode == SignDetectionMode::OpenVDB )

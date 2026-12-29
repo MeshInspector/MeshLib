@@ -685,6 +685,45 @@ TEST( MRMesh, SmoothOffsetOpenMesh )
     }
 }
 
+// in Unsigned mode, the offset of a region must not depend on the other triangles of the mesh
+TEST( MRMesh, UnsignedOffsetOfRegion )
+{
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    FaceBitSet region( sphere.topology.faceSize() );
+    for ( auto f : sphere.topology.getValidFaces() )
+        if ( sphere.triCenter( f ).x > 0.3f )
+            region.set( f );
+    const MeshPart mp( sphere, &region );
+
+    OffsetParameters params;
+    params.signDetectionMode = SignDetectionMode::Unsigned;
+    params.voxelSize = 0.05f;
+    const float offset = 0.2f;
+    for ( auto mode : { OffsetMode::Smooth, OffsetMode::Standard } )
+    {
+        SCOPED_TRACE( int( mode ) );
+        Vector<VoxelId, FaceId> voxelPerFace;
+        const auto res = mode == OffsetMode::Smooth ? offsetMesh( mp, offset, params )
+            : mcOffsetMesh( mp, offset, params, { .voxelPerFaceMap = &voxelPerFace } );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_GT( res->points.size(), 1000 );
+        EXPECT_TRUE( res->topology.isClosed() );
+        if ( mode == OffsetMode::Standard )
+        {
+            EXPECT_EQ( voxelPerFace.size(), res->topology.faceSize() );
+        }
+        float maxError = 0;
+        for ( const auto& p : res->points )
+            maxError = std::max( maxError, std::abs( std::sqrt( findProjection( p, mp ).distSq ) - offset ) );
+        EXPECT_LT( maxError, 0.5f * params.voxelSize );
+
+        FaceBitSet empty;
+        const auto emptyRes = mode == OffsetMode::Smooth ? offsetMesh( { sphere, &empty }, offset, params )
+            : mcOffsetMesh( { sphere, &empty }, offset, params );
+        EXPECT_TRUE( !emptyRes || emptyRes->topology.numValidFaces() == 0 );
+    }
+}
+
 // small beta makes winding numbers imprecise, but the signs found for whole blocks must be the same as in separate voxels
 TEST( MRMesh, WindingNumberVolumeBlocksSmallBeta )
 {

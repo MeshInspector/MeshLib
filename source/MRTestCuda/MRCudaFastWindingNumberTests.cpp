@@ -6,6 +6,7 @@
 #include <MRMesh/MRDistanceToMeshOptions.h>
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRFinally.h>
+#include <MRMesh/MRMakeSphereMesh.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshProject.h>
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace MR;
@@ -121,13 +123,47 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
     const AffineXf3f rotXf( rot * Matrix3f::scale( voxelSize ), -( rot * center ) );
     const auto numVoxels = size_t( dims.x ) * dims.y * dims.z;
 
-    const Mesh * const meshes[] = { &openMesh, &closedMesh };
-    for ( const auto * mesh : meshes )
+    // the winding number of a closed mesh is a whole number: from 0 to 2 for overlapping spheres, and 0 in the cavity of the hollow sphere
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto overlapping = sphere;
+    auto other = sphere;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.3f, 0.2f } ) );
+    overlapping.addMesh( other );
+    auto hollow = sphere;
+    other = makeSphere( { .radius = 0.5f, .numMeshVertices = 500 } );
+    other.topology.flipOrientation();
+    hollow.addMesh( other );
+    auto layers = makeSphere( { .radius = 1, .numMeshVertices = 3000 } );
+    other = layers;
+    other.transform( AffineXf3f::translation( { 0, 0, 0.01f } ) );
+    layers.addMesh( other );
+
+    struct Case
+    {
+        const char* name;
+        const Mesh& mesh;
+        float threshold = 0.5f;
+        float beta = 2;
+    };
+    const Case cases[] =
+    {
+        { "open", openMesh },
+        { "closed", closedMesh },
+        { "overlapping", overlapping },
+        { "overlapping", overlapping, 1.5f }, // only the intersection of the spheres is inside
+        { "hollow", hollow, 0.2f },
+        // the threshold is equal to the winding number inside, so the signs there depend on the errors of its approximation
+        { "sphere", sphere, 1.0f },
+        { "2 layers", layers, 2.0f, 1.0f } // small beta makes the errors larger
+    };
+    for ( const auto & c : cases )
     for ( const auto & xf : { simpleXf, rotXf } )
     {
+        SCOPED_TRACE( std::string( c.name ) + ", threshold " + std::to_string( c.threshold ) + ", beta " + std::to_string( c.beta ) );
+        const auto * mesh = &c.mesh;
         Cuda::FastWindingNumber gpu( *mesh );
         std::vector<float> wn;
-        auto r = gpu.calcFromGrid( wn, dims, xf, 2, {} );
+        auto r = gpu.calcFromGrid( wn, dims, xf, c.beta, {} );
         ASSERT_TRUE( r ) << r.error();
 
         std::vector<float> dists( numVoxels );
@@ -144,6 +180,8 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
                 opts.minDist = minDist;
                 opts.maxDist = maxDist;
                 opts.nullOutsideMinMax = nullOutside;
+                opts.windingNumberThreshold = c.threshold;
+                opts.windingNumberBeta = c.beta;
                 VoxelScalars res;
                 r = gpu.calcFromGridWithDistances( res, dims, xf, opts, {} );
                 ASSERT_TRUE( r ) << r.error();
@@ -175,7 +213,10 @@ TEST( MRCuda, SignedDistancesByVoxelBlocks )
                         ASSERT_NEAR( std::abs( g ), std::min( d, absMax ), 1e-5f ) << "voxel " << i;
                     }
                 }
-                ASSERT_GT( numValid, 100 );
+                if ( c.threshold != std::floor( c.threshold ) ) // otherwise too few voxels are inside
+                {
+                    ASSERT_GT( numValid, 100 );
+                }
             }
         }
     }

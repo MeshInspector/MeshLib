@@ -7,6 +7,7 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRMesh/MRExpected.h"
 #include "MRMesh/MRBox.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include <climits>
 #include <string>
 #include <optional>
@@ -146,6 +147,27 @@ struct FunctionVolumeToSparseGridParams
 /// is stored as one tile, which is not active if that value is equal to the background
 /// \return empty pointer if the operation was canceled by params.cb
 MRVOXELS_API FloatGrid functionVolumeToSparseGrid( const FunctionVolume& volume, const FunctionVolumeToSparseGridParams& params );
+
+struct IsoVolumeToSparseGridParams
+{
+    /// location of volume's zero voxel in the grid, every coordinate must be divisible by 8
+    Vector3i minCoord;
+
+    /// the multiplier of all values near the iso-surface
+    float scale = 1;
+
+    /// the values (not multiplied by scale) of the voxels without the iso-surface on the edges to their neighbors: lower and not lower than the iso-value;
+    /// the latter is also the value outside of the volume
+    float lower = -1, upper = 1;
+
+    /// to receive progress and request cancellation
+    ProgressCallback cb;
+};
+
+/// makes a grid from the volume reduced to the data necessary for extraction of one iso-surface, which must have no invalid voxels;
+/// every block of 8x8x8 voxels far from the iso-surface and completely inside the volume is stored as one tile, which is not active if its value is params.upper
+/// \return empty pointer if the operation was canceled by params.cb
+MR_BIND_IGNORE MRVOXELS_API FloatGrid isoVolumeToSparseGrid( const IsoVolumePart& volume, const IsoVolumeToSparseGridParams& params );
 
 /// converts OpenVDB Grid into mesh using Dual Marching Cubes algorithm;
 /// deletes grid in the middle to reduce peak memory consumption

@@ -45,7 +45,9 @@ struct OffsetParameters : BaseShellParameters
 
     /// defines particular implementation of IFastWindingNumber interface that will compute windings;
     /// if it is not specified, then \ref offsetMesh, \ref mcOffsetMesh and \ref sharpOffsetMesh compute windings on CPU, for whole blocks of voxels where possible
-    /// (only for a mesh region, \ref offsetMesh uses default FastWindingNumber)
+    /// (only for a mesh region, \ref offsetMesh uses default FastWindingNumber);
+    /// in \ref offsetMesh, if it implements IFastWindingNumberByIsoParts (as the one from MRCuda), then the distances are computed by it as well, except for a mesh region;
+    /// in \ref mcOffsetMesh and \ref sharpOffsetMesh, the distances are computed by any implementation
     /// this only used if signDetectionMode == SignDetectionMode::HoleWindingRule, otherwise it is ignored
     /// providing this will disable memoryEfficient (as if memoryEfficient == false)
     std::shared_ptr<IFastWindingNumber> fwn;

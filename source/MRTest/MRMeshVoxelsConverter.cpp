@@ -34,6 +34,7 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -574,6 +575,122 @@ TEST( MRMesh, FunctionVolumeToSparseGrid )
     const auto emptyGrid = functionVolumeToSparseGrid( volume, params );
     ASSERT_TRUE( emptyGrid );
     EXPECT_TRUE( emptyGrid->empty() );
+}
+
+TEST( MRMesh, IsoVolumeToSparseGrid )
+{
+    // a ball touching no border of the volume, which dimensions are not divisible by the size of a block
+    const Vector3i dims( 45, 37, 29 );
+    const float iso = 0.4f, scale = 2;
+    const VolumeIndexer indexer( dims );
+    // computed once, because the compiler can round the same expression differently in different places
+    Vector<float, VoxelId> dists( indexer.size() );
+    for ( auto v = 0_vox; v < indexer.endId(); ++v )
+        dists[v] = ( Vector3f( indexer.toPos( v ) ) - Vector3f( 20.3f, 18.1f, 14.6f ) ).length() - 12;
+    const auto dist = [&] ( const Vector3i& p ) { return dists[indexer.toVoxelId( p )]; };
+    const auto layerWords = ( indexer.sizeXY() + 63 ) / 64;
+    IsoVolumePart volume;
+    volume.dims = dims;
+    volume.voxelSize = Vector3f::diagonal( 1.0f );
+    volume.invalids.resize( layerWords * dims.z );
+    volume.lowerIso.resize( layerWords * dims.z );
+    VoxelBitSet nearIso( indexer.size() ); // the voxels having the iso-surface on the edges to their neighbors
+    for ( auto v = 0_vox; v < indexer.endId(); ++v )
+    {
+        const auto pos = indexer.toPos( v );
+        VoxelCrossing c;
+        c.voxel = v;
+        c.value = dist( pos );
+        const bool lower = c.value < iso;
+        const auto inLayer = v % indexer.sizeXY();
+        if ( lower )
+            volume.lowerIso[layerWords * pos.z + inLayer / 64] |= uint64_t( 1 ) << ( inLayer % 64 );
+        bool crossed = false;
+        for ( int i = 0; i < 3; ++i )
+        {
+            auto next = pos;
+            ++next[i];
+            const bool found = next[i] < dims[i] && ( dist( next ) < iso ) != lower;
+            c.next[i] = found ? dist( next ) : std::numeric_limits<float>::quiet_NaN();
+            if ( found )
+            {
+                crossed = true;
+                nearIso.set( v );
+                nearIso.set( indexer.toVoxelId( next ) );
+            }
+        }
+        if ( crossed )
+            volume.crossings.push_back( c );
+    }
+
+    const Vector3i minCoord( -8, 16, 0 );
+    IsoVolumeToSparseGridParams params{ .minCoord = minCoord, .scale = scale, .lower = -7, .upper = 7 };
+    const auto grid = isoVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( grid );
+    EXPECT_LT( grid->tree().leafCount(), 6 * 5 * 4 ); // some blocks are stored as tiles
+    const auto accessor = grid->getConstAccessor();
+    int numWrong = 0;
+    for ( int z = -1; z <= dims.z; ++z )
+        for ( int y = -1; y <= dims.y; ++y )
+            for ( int x = -1; x <= dims.x; ++x )
+            {
+                const Vector3i pos( x, y, z );
+                float expected = params.upper;
+                if ( indexer.isInDims( pos ) )
+                    expected = nearIso.test( indexer.toVoxelId( pos ) ) ? scale * dist( pos ) : dist( pos ) < iso ? params.lower : params.upper;
+                numWrong += accessor.getValue( { x + minCoord.x, y + minCoord.y, z + minCoord.z } ) != expected;
+            }
+    EXPECT_EQ( numWrong, 0 );
+
+    const GridToMeshSettings toMesh{ .voxelSize = volume.voxelSize, .isoValue = scale * iso };
+    const auto mesh = gridToMesh( grid, toMesh );
+    ASSERT_TRUE( mesh.has_value() );
+    FunctionVolume fullVolume;
+    fullVolume.data = dist;
+    fullVolume.dims = dims;
+    fullVolume.voxelSize = volume.voxelSize;
+    const auto fullGrid = functionVolumeToSparseGrid( fullVolume,
+        { .minCoord = minCoord, .scale = scale, .background = 100 } );
+    const auto expectedMesh = gridToMesh( fullGrid, toMesh );
+    ASSERT_TRUE( expectedMesh.has_value() );
+    EXPECT_TRUE( mesh->topology.isClosed() );
+    EXPECT_TRUE( mesh->points == expectedMesh->points );
+    EXPECT_TRUE( mesh->topology == expectedMesh->topology );
+
+    params.cb = [] ( float ) { return false; };
+    EXPECT_FALSE( isoVolumeToSparseGrid( volume, params ) );
+    params.cb = {};
+    volume = {};
+    const auto emptyGrid = isoVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( emptyGrid );
+    EXPECT_TRUE( emptyGrid->empty() );
+
+    // all voxels are lower than iso-value, and only one block is completely inside the volume
+    volume.dims = Vector3i( 12, 10, 13 );
+    volume.lowerIso.assign( 2 * volume.dims.z, ~uint64_t( 0 ) );
+    const auto lowerGrid = isoVolumeToSparseGrid( volume, params );
+    ASSERT_TRUE( lowerGrid );
+    EXPECT_EQ( lowerGrid->tree().leafCount(), 7 );
+    const auto lowerAccessor = lowerGrid->getConstAccessor();
+    const VolumeIndexer lowerIndexer( volume.dims );
+    numWrong = 0;
+    for ( int z = -1; z <= 16; ++z )
+        for ( int y = -1; y <= 16; ++y )
+            for ( int x = -1; x <= 16; ++x )
+            {
+                const float expected = lowerIndexer.isInDims( Vector3i( x, y, z ) ) ? params.lower : params.upper;
+                numWrong += lowerAccessor.getValue( { x + minCoord.x, y + minCoord.y, z + minCoord.z } ) != expected;
+            }
+    EXPECT_EQ( numWrong, 0 );
+    const auto lowerMesh = gridToMesh( lowerGrid, { .voxelSize = Vector3f::diagonal( 1.0f ) } );
+    ASSERT_TRUE( lowerMesh.has_value() );
+    EXPECT_TRUE( lowerMesh->topology.isClosed() );
+    // the surface is in the middle between the last voxels of the volume and the voxels outside of it
+    const auto lowerSize = lowerMesh->computeBoundingBox().size();
+    for ( int i = 0; i < 3; ++i )
+    {
+        EXPECT_NEAR( lowerSize[i], float( volume.dims[i] ), 1e-4f );
+    }
 }
 
 #ifdef NDEBUG // there is an assert against these modes

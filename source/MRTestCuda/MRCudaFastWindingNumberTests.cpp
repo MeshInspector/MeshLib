@@ -4,6 +4,7 @@
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
+#include <MRMesh/MRExpected.h>
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -381,5 +382,48 @@ TEST( MRCuda, OffsetByWindingNumber )
 
     EXPECT_GT( cpuMesh->volume(), torus.volume() );
     EXPECT_NEAR( gpuMesh->volume(), cpuMesh->volume(), 1e-3 );
+}
+
+TEST( MRCuda, SmoothOffsetByWindingNumber )
+{
+    const auto closedTorus = makeTorus( 1.0f, 0.5f, 32, 16 );
+    auto openTorus = closedTorus;
+    FaceBitSet toDelete;
+    for ( auto f : openTorus.topology.getValidFaces() )
+        if ( openTorus.triCenter( f ).x > 1.2f )
+            toDelete.autoResizeSet( f );
+    openTorus.deleteFaces( toDelete );
+    OffsetParameters params;
+    params.voxelSize = 0.05f;
+    params.signDetectionMode = SignDetectionMode::HoleWindingRule;
+    const Mesh * const srcMeshes[] = { &closedTorus, &openTorus };
+    for ( const auto * srcMesh : srcMeshes )
+    for ( float offset : { 0.0f, 0.2f, -0.2f } )
+    {
+        params.fwn = {};
+        const auto cpuMesh = offsetMesh( *srcMesh, offset, params );
+        ASSERT_TRUE( cpuMesh ) << cpuMesh.error();
+
+        params.fwn = std::make_shared<Cuda::FastWindingNumber>( *srcMesh );
+        const auto gpuMesh = offsetMesh( *srcMesh, offset, params );
+        ASSERT_TRUE( gpuMesh ) << gpuMesh.error();
+        EXPECT_TRUE( gpuMesh->topology.isClosed() );
+        EXPECT_NEAR( gpuMesh->volume(), cpuMesh->volume(), 1e-3 * cpuMesh->volume() );
+
+        // about 7 layers fit in the memory
+        const auto box = srcMesh->computeBoundingBox().expanded( Vector3f::diagonal( std::abs( offset ) ) );
+        const auto oldLimit = Cuda::setCudaMemoryLimit( size_t( 7 * sizeof( float ) * box.size().x * box.size().y / sqr( params.voxelSize ) ) * 3 / 2 );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+        const auto byParts = offsetMesh( *srcMesh, offset, params );
+        ASSERT_TRUE( byParts ) << byParts.error();
+        EXPECT_TRUE( byParts->points == gpuMesh->points );
+        EXPECT_TRUE( byParts->topology == gpuMesh->topology );
+    }
+
+    params.fwn = std::make_shared<Cuda::FastWindingNumber>( closedTorus );
+    params.callBack = [] ( float v ) { return v < 0.45f; };
+    const auto canceled = offsetMesh( closedTorus, 0.2f, params );
+    ASSERT_FALSE( canceled );
+    EXPECT_EQ( canceled.error(), stringOperationCanceled() );
 }
 #endif

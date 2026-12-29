@@ -43,7 +43,7 @@ static Expected<void> computeDistances( float* volume, const PointCloudData& clo
     part.zEnd = int( ( chunk.offset + chunk.size ) / layerSize );
     const auto exactRadius = 0.5f * ( cVoxelBlockSize - 1 ) * params.voxelSize.length();
     const auto gridEnd = params.origin + mult( params.voxelSize, Vector3f( params.dimensions ) );
-    const auto maxCoord = std::max( params.origin.length(), gridEnd.length() );
+    const auto maxCoord = params.origin.length() + gridEnd.length(); // not less than the distance from zero to any corner of the grid
     part.blockRadius = 1.001f * exactRadius + 1e-6f * ( maxCoord + cudaParams.maxInfluenceDistance() ); // to compensate rounding errors in voxel centers and in distances
 
     // only grows, because it is slow to allocate GPU memory again in every part

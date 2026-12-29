@@ -1,11 +1,13 @@
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRCuda/MRCudaPointsToMeshProjector.h>
 #include <MRMesh/MRAffineXf3.h>
+#include <MRMesh/MRCylinder.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshProject.h>
+#include <MRMesh/MRParallelFor.h>
 #include <MRMesh/MRVector.h>
 
 #include <gtest/gtest.h>
@@ -232,5 +234,49 @@ TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )
         // the signs are not compared, since only the distances depend on the projections
         for ( size_t i = 0; i < gpuDist.size(); ++i )
             ASSERT_NEAR( std::abs( gpuDist.vec[i] ), std::abs( cpuDist.vec[i] ), tolerance( needles.lengths[i] ) ) << "grid " << n << ", voxel " << i;
+    }
+}
+
+// the sides of the cylinder consist of thin triangles with the proportions 1:570, and the voxels have unit size
+TEST( MRCuda, SignedDistancesNearLongCylinder )
+{
+    constexpr float cRadius = 200, cLength = 2000;
+    const auto cylinder = makeCylinder( cRadius, cLength, 360 );
+    const auto dims = Vector3i::diagonal( 64 );
+    // the normal of the surface in the center of the grid is along the diagonal of voxel blocks:
+    // there the surface cuts only the corners of some blocks, so the errors in distances result in wrong signs of whole blocks
+    const auto normal = Vector3f( 1, 1, 1 ).normalized();
+    const auto u = Vector3f( 1, -1, 0 ).normalized();
+    const auto v = cross( normal, u );
+    for ( int n = 0; n < 4; ++n )
+    {
+        SCOPED_TRACE( n );
+        const auto axis = std::cos( 0.1f * n ) * u + std::sin( 0.1f * n ) * v;
+        auto mesh = cylinder;
+        mesh.transform( AffineXf3f( Matrix3f::fromColumns( normal, cross( axis, normal ), axis ),
+            0.5f * Vector3f( dims ) - ( cRadius + 0.05f * n ) * normal - 0.5f * cLength * axis ) );
+        Cuda::FastWindingNumber gpu( mesh );
+        std::vector<float> wn;
+        auto r = gpu.calcFromGrid( wn, dims, {}, 2, {} );
+        ASSERT_TRUE( r ) << r.error();
+        DistanceToMeshOptions opts;
+        opts.minDist = -FLT_MAX;
+        opts.maxDist = FLT_MAX;
+        opts.nullOutsideMinMax = false;
+        VoxelScalars dist;
+        r = gpu.calcFromGridWithDistances( dist, dims, {}, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( dist.size(), wn.size() );
+        std::vector<float> exact( wn.size() );
+        ParallelFor( exact, [&] ( size_t i )
+        {
+            const Vector3i pos( int( i % dims.x ), int( i / dims.x % dims.y ), int( i / dims.x / dims.y ) );
+            exact[i] = std::sqrt( findProjection( Vector3f( pos ), mesh ).distSq );
+        } );
+        for ( size_t i = 0; i < wn.size(); ++i )
+        {
+            ASSERT_NEAR( std::abs( dist.vec[i] ), exact[i], 2e-3f ) << "voxel " << i;
+            ASSERT_EQ( std::signbit( dist.vec[i] ), wn[i] > 0.5f ) << "voxel " << i;
+        }
     }
 }

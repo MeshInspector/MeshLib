@@ -251,10 +251,11 @@ __device__ inline bool closer( const float3& x, const float3& y, const float3& p
     return dot( x - y, ( x - p ) + ( y - p ) ) < 0;
 }
 
-// GPU analog of CPU closestPointOnTriangleEdges, but in coordinates relative to vertex a (including the returned point):
+// finds the point of a thin triangle closest to p in coordinates relative to vertex a (including the returned point):
 // the rounding errors of a + ab * t would be too large for comparison of the points on the edges if p is far;
+// first the closest point on the edges is found, which is accurate in any triangle, and then it is shifted inside the triangle if necessary;
 // abNum = dot( ab, ap ), acNum = dot( ac, ap ), bcNum = dot( ac - ab, bp )
-__device__ inline ClosestPointRes closestPointOnTriangleEdges( const float3& ap, const float3& ab, const float3& ac,
+__device__ inline ClosestPointRes closestPointInThinTriangle( const float3& ap, const float3& ab, const float3& ac,
     float abNum, float acNum, float bcNum, float abSq, float acSq )
 {
     // the position in [0,1] on the edge closest to p
@@ -263,18 +264,63 @@ __device__ inline ClosestPointRes closestPointOnTriangleEdges( const float3& ap,
         return num <= 0 ? 0.f : num >= den ? 1.f : num / den;
     };
     const float3 bc = ac - ab;
+    const float bcSq = lengthSq( bc );
     const float tab = param( abNum, abSq );
     const float tac = param( acNum, acSq );
-    const float tbc = param( bcNum, lengthSq( bc ) );
+    const float tbc = param( bcNum, bcSq );
 
-    ClosestPointRes res{ { tab, 0 }, ab * tab };
+    // the closest edge is ab, ac or bc; its point at t is the closest on the edges
+    float3 proj = ab * tab;
+    float t = tab;
+    float3 edge = ab;
+    float edgeSq = abSq;
+    float foot = dot( ab, ac ); // the position of the projection of the opposite vertex on the edge, times edgeSq
+    float3 normal = cross( ab, ac );
+    bool isAb = true, isBc = false;
     const float3 onAc = ac * tac;
-    if ( closer( onAc, res.proj, ap ) )
-        res = { { 0, tac }, onAc };
+    if ( closer( onAc, proj, ap ) )
+    {
+        proj = onAc;
+        t = tac;
+        edge = ac;
+        edgeSq = acSq;
+        normal = normal * -1.f;
+        isAb = false;
+    }
     const float3 onBc = ab + bc * tbc;
-    if ( closer( onBc, res.proj, ap ) )
-        res = { { 1 - tbc, tbc }, onBc };
-    return res;
+    if ( closer( onBc, proj, ap ) )
+    {
+        proj = onBc;
+        t = tbc;
+        edge = bc;
+        edgeSq = bcSq;
+        foot = -dot( ab, bc );
+        normal = cross( ab, bc ); // more accurate than cross( ab, ac ) if bc is short
+        isAb = false;
+        isBc = true;
+    }
+
+    float o = 0; // barycentric coordinate of the opposite vertex
+    if ( t > 0 && t < 1 ) // otherwise a vertex is the closest point both on the edges and in the whole triangle
+    {
+        const float3 height = cross( normal, edge ); // directed inside the triangle
+        const float shift = dot( height, ap - proj );
+        if ( shift > 0 )
+        {
+            // do not leave the triangle even if the direction is wrong because of rounding errors
+            float k = shift / lengthSq( height );
+            if ( foot > 0 )
+                k = fminf( k, t / foot );
+            if ( edgeSq > foot )
+                k = fminf( k, ( 1 - t ) / ( edgeSq - foot ) );
+            proj = proj + height * k;
+            t = fmaxf( t - foot * k, 0.f );
+            o = edgeSq * k;
+        }
+    }
+    if ( isBc )
+        return { { fmaxf( 1 - t - o, 0.f ), t }, proj };
+    return { isAb ? float2{ t, o } : float2{ o, t }, proj };
 }
 
 // GPU analog of CPU closestPointInTriangle, see the comments there
@@ -306,21 +352,13 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
     const float va = d3 * d6 - d5 * d4;
     const float sum = va + vb + vc; // the squared doubled area of the triangle
 
-    // in a needle triangle the signs of va, vb, vc can be wrong because of rounding errors, but the edges are close to all points of the triangle
+    // in a thin triangle the rounding errors in va, vb, vc are too large relative to their values
     const float abSq = lengthSq( ab );
     const float acSq = lengthSq( ac );
     const float edgesSq = abSq + acSq;
-    if ( sum <= 1e-4f * edgesSq * edgesSq )
+    if ( sum <= 1e-3f * edgesSq * edgesSq )
     {
-        ClosestPointRes res = closestPointOnTriangleEdges( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
-        if ( va > 0 && vb > 0 && vc > 0 )
-        {
-            const float v = vb / sum;
-            const float w = vc / sum;
-            const float3 inside = ab * v + ac * w;
-            if ( closer( inside, res.proj, ap ) )
-                res = { { v, w }, inside };
-        }
+        ClosestPointRes res = closestPointInThinTriangle( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
         res.proj = a + res.proj;
         return res;
     }
@@ -351,7 +389,7 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
 
     if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors
     {
-        ClosestPointRes res = closestPointOnTriangleEdges( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
+        ClosestPointRes res = closestPointInThinTriangle( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
         res.proj = a + res.proj;
         return res;
     }

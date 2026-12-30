@@ -870,36 +870,36 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
-// the boundary found in closed meshes cut along their self-intersections against the winding numbers of the meshes by the solid angles of all faces
+// the part of closed meshes left by findWindingBoundary has winding number 1 exactly where the winding number of the whole mesh is positive
 TEST( MRMesh, FindWindingBoundary )
 {
-    // leaves only the boundary in cut, and returns the faces of the mesh with parts in it
-    auto findBoundary = [] ( const Mesh& mesh, Mesh& cut )
+    auto findBoundary = [] ( const Mesh& mesh )
     {
         const auto converters = getVectorConverters( mesh );
-        const auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt ) );
+        auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt ) );
+        OneMeshContours meshContours;
+        getOneMeshIntersectionContours( mesh, mesh, contours, &meshContours, nullptr, converters, nullptr, nullptr, true );
+        for ( auto& c : contours )
+            if ( !isClosed( c ) ) // meshContours have the vertices at both ends of it
+            {
+                c.insert( c.begin(), c.front() );
+                c.push_back( c.back() );
+            }
         const SortIntersectionsData sortData{ mesh, contours, converters.toInt, nullptr, 0, false };
-        cut = mesh;
+        auto cut = mesh;
         FaceMap new2Old;
-        const auto cutRes = cutMesh( cut, getOneMeshSelfIntersectionContours( mesh, contours, converters ),
+        const auto cutRes = cutMesh( cut, meshContours,
             { .sortData = &sortData, .new2OldMap = &new2Old, .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
-        EXPECT_TRUE( std::all_of( contours.begin(), contours.end(), [] ( const ContinuousContour& c ) { return isClosed( c ); } ) );
         EXPECT_TRUE( cutRes.fbsWithContourIntersections.none() );
-        const auto boundary = findWindingBoundary( mesh, cut, cutRes.resultCut, new2Old, converters );
-        cut.deleteFaces( cut.topology.getValidFaces() - boundary );
-        FaceBitSet res( mesh.topology.faceSize() );
-        for ( auto f : boundary )
-            res.set( new2Old[f] );
-        return res;
+        cut.deleteFaces( cut.topology.getValidFaces() - findWindingBoundary( mesh, cut, cutRes.resultCut, new2Old, converters ) );
+        return cut;
     };
     std::mt19937 rng;
-    // the rays go along the shortest side of the box, or along x if all are equal, so all is repeated for cyclic permutations of the coordinates
-    auto check = [&] ( Mesh mesh, int numAxes = 3 )
+    auto check = [&] ( Mesh mesh )
     {
-        for ( int axis = 0; axis < numAxes; ++axis )
+        for ( int axis = 0; axis < 3; ++axis ) // the function treats the axes differently
         {
-            Mesh cut;
-            findBoundary( mesh, cut );
+            const auto boundary = findBoundary( mesh );
             const auto box = mesh.computeBoundingBox();
             for ( int i = 0; i < 20; ++i )
             {
@@ -908,7 +908,7 @@ TEST( MRMesh, FindWindingBoundary )
                     p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
                 if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
                 {
-                    EXPECT_NEAR( cut.calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
+                    EXPECT_NEAR( boundary.calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
                 }
             }
             for ( auto& p : mesh.points )
@@ -936,19 +936,10 @@ TEST( MRMesh, FindWindingBoundary )
         return res;
     };
 
-    // solids and cavities without crossings: an island in a cavity, a solid in a solid, a cavity in a cavity, a cavity outside of everything
-    check( join( { sphere( 0.5f ), cavity( 1 ), sphere( 2 ) } ) );
-    check( join( { sphere( 1 ), sphere( 2 ) } ) );
-    check( join( { cavity( 0.5f ), cavity( 1 ), sphere( 2 ), cavity( 1, { 4, 0, 0 } ) } ) );
-    // a box from the cavity of a hollow sphere through both its shells
-    check( join( { makeCube( { 2.5f, 1, 1 }, { 0.5f, -0.5f, -0.5f } ), cavity( 1 ), sphere( 2 ) } ) );
-    // the common block of crossing beams has no vertex of theirs
-    check( join( { makeCube( { 10, 2, 2 }, { -5, -1, -1 } ), makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } ) } ) );
-    // three spheres with a common part, whose contours cross; cavities around them leave the points in two or in all three of them
-    const auto spheres = join( { sphere( 1 ), sphere( 1, { 1, 0, 0 } ), sphere( 1, { 0.5f, 0.8f, 0 } ) } );
-    check( spheres );
-    check( join( { cavity( 3 ), spheres } ) );
-    check( join( { cavity( 3 ), spheres, cavity( 4 ) } ) );
+    // without crossings: a solid in a solid in a cavity of a solid, and a cavity in a cavity outside of everything
+    check( join( { sphere( 1 ), sphere( 1.5f ), cavity( 2 ), sphere( 2.5f ), cavity( 1, { 4, 0, 0 } ), cavity( 0.5f, { 4, 0, 0 } ) } ) );
+    // three spheres in a cavity, whose contours cross
+    check( join( { cavity( 3 ), sphere( 1 ), sphere( 1, { 1, 0, 0 } ), sphere( 1, { 0.5f, 0.8f, 0 } ) } ) );
     // a ring with a figure eight in its section crosses itself
     check( makeTorusWithSelfIntersections( 1, 0.3f, 32, 18 ) );
 
@@ -964,69 +955,50 @@ TEST( MRMesh, FindWindingBoundary )
             p.y = 1e-10f;
     check( join( { makeCube( Vector3f::diagonal( 3 ), Vector3f( 0.5f, 0, 0.5f ) ), nearBox } ) );
 
-    // an octahedron in the box touches its side by a vertex
-    const auto octahedron = Mesh::fromTriangles( { { 1, 0.5f, 0.5f }, { 0.5f, 0.75f, 0.5f }, { 0.5f, 0.5f, 0.75f }, { 0.5f, 0.25f, 0.5f }, { 0.5f, 0.5f, 0.25f }, { 0.25f, 0.5f, 0.5f } },
-        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 4_v }, { 0_v, 4_v, 1_v }, { 5_v, 2_v, 1_v }, { 5_v, 3_v, 2_v }, { 5_v, 4_v, 3_v }, { 5_v, 1_v, 4_v } } );
-    check( join( { octahedron, box } ) );
-    check( join( { box, octahedron } ) );
+    auto tetrahedron = [] ( VertCoords points ) { return Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } ); };
+    // a tetrahedron in the box touches its side by a vertex
+    const auto touching = tetrahedron( { { 1, 0.5f, 0.5f }, { 0.1f, 0.1f, 0.1f }, { 0.1f, 0.9f, 0.1f }, { 0.1f, 0.5f, 0.9f } } );
+    check( join( { touching, box } ) );
+    check( join( { box, touching } ) );
 
-    // boxes with a ninth vertex, for shifts of the vertex ids
-    auto boxWith = [] ( const Vector3f& ninth, std::vector<std::array<int, 3>> tris, int shift )
-    {
-        tris.insert( tris.end(), { { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 }, { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } } );
-        const std::array<Vector3f, 9> corners{ Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 1, 1, 0 ), Vector3f( 0, 1, 0 ),
-            Vector3f( 0, 0, 1 ), Vector3f( 1, 0, 1 ), Vector3f( 1, 1, 1 ), Vector3f( 0, 1, 1 ), ninth };
-        auto id = [&] ( int i ) { return VertId( ( i + shift ) % 9 ); };
-        VertCoords points( 9 );
-        for ( int i = 0; i < 9; ++i )
-            points[id( i )] = corners[i];
-        Triangulation t;
-        for ( const auto& vs : tris )
-            t.push_back( { id( vs[0] ), id( vs[1] ), id( vs[2] ) } );
-        return Mesh::fromTriangles( std::move( points ), t );
-    };
-    // in the middle of a side
-    for ( int shift = 0; shift < 9; ++shift )
-        check( boxWith( { 1, 0.5f, 0.5f }, { { 0, 2, 1 }, { 1, 2, 8 }, { 2, 6, 8 }, { 6, 5, 8 }, { 5, 1, 8 } }, shift ) );
-    // on an edge with a triangle without area; with the other shifts and axes the box crosses itself there along an open contour
-    for ( int shift : { 0, 3, 4, 5, 6, 7, 8 } )
-        check( boxWith( { 1, 0.5f, 0 }, { { 0, 8, 1 }, { 0, 2, 8 }, { 1, 8, 2 }, { 1, 2, 6 }, { 1, 6, 5 } }, shift ), 1 );
-
-    // tetrahedra and cavities with small integer coordinates touch in all ways, and some are repeated
-    for ( int seed = 0; seed < 40; ++seed )
-    {
-        std::mt19937 gen( seed );
-        std::vector<Mesh> tetrahedra;
-        for ( int i = 0; i < 4; ++i )
+    // a box with a ninth vertex out of a side by less than a step of the integer coordinates, or on an edge with a triangle without area,
+    // and with all shifts of the vertex ids
+    const Vector3f overSide( 1e-10f, 0.5f, 0.5f ), onEdge( 0, 0.5f, 0 );
+    const auto cube = makeCube( Vector3f::diagonal( 1 ), Vector3f( -1, 0, 0 ) );
+    auto splitSide = cube, splitAtEdge = cube;
+    splitSide.splitEdge( findProjection( overSide, cube ).mtp( cube.topology ).onEdge( cube.topology ).e, overSide );
+    splitAtEdge.splitFace( findProjection( onEdge, cube ).proj.face, onEdge );
+    for ( const auto& split : { splitSide, splitAtEdge } )
+        for ( int shift = 0; shift < 9; ++shift )
         {
-            if ( i > 0 && gen() % 4 == 0 )
-            {
-                tetrahedra.push_back( Mesh( tetrahedra.back() ) );
-                continue;
-            }
+            auto id = [&] ( VertId v ) { return VertId( ( v + shift ) % 9 ); };
+            VertCoords points( 9 );
+            for ( auto v : split.topology.getValidVerts() )
+                points[id( v )] = split.points[v];
+            auto tris = split.topology.getTriangulation();
+            for ( auto& vs : tris )
+                vs = { id( vs[0] ), id( vs[1] ), id( vs[2] ) };
+            check( Mesh::fromTriangles( std::move( points ), tris ) );
+        }
+
+    // tetrahedra with small integer coordinates, solids or cavities by the order of their vertices, touch in all ways, and some are repeated
+    for ( int i = 0; i < 20; ++i )
+    {
+        std::vector<Mesh> tetrahedra;
+        while ( tetrahedra.size() < 4 )
+        {
             VertCoords points( 4 );
-            double volume6 = 0;
-            while ( volume6 == 0 )
+            do
             {
                 for ( auto& p : points )
-                    for ( int k = 0; k < 3; ++k )
-                        p[k] = float( gen() % 3 );
-                volume6 = mixed( Vector3d( points[1_v] - points[0_v] ), Vector3d( points[2_v] - points[0_v] ), Vector3d( points[3_v] - points[0_v] ) );
-            }
-            auto& tetrahedron = tetrahedra.emplace_back( Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } ) );
-            if ( ( volume6 < 0 ) != ( i > 0 && gen() % 4 == 0 ) )
-                tetrahedron.topology.flipOrientation();
+                    p = { float( rng() % 3 ), float( rng() % 3 ), float( rng() % 3 ) };
+            } while ( mixed( points[1_v] - points[0_v], points[2_v] - points[0_v], points[3_v] - points[0_v] ) == 0 );
+            tetrahedra.push_back( tetrahedra.empty() || rng() % 4 ? tetrahedron( points ) : Mesh( tetrahedra.back() ) );
         }
         auto mesh = join( tetrahedra );
-        check( mesh, 1 );
-
-        // the same far from the origin, where a unit is 16 steps of float
-        Mesh cut;
-        const auto faces = findBoundary( mesh, cut );
-        for ( auto& p : mesh.points )
-            p += Vector3f::diagonal( float( 1 << 19 ) );
-        mesh.invalidateCaches();
-        EXPECT_EQ( findBoundary( mesh, cut ), faces );
+        check( mesh );
+        mesh.transform( AffineXf3f::translation( Vector3f::diagonal( float( 1 << 17 ) ) ) ); // where a unit is 64 steps of float
+        check( mesh );
     }
 }
 

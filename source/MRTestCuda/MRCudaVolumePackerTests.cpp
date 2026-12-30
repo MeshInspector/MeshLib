@@ -29,6 +29,11 @@ TEST( MRCuda, VolumePartSize )
     Cuda::setCudaMemoryLimit( oldLimit );
 
     EXPECT_LE( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // not more than 4 GiB
+    const Vector3i wideDims{ 12000, 12000, 50 }; // 10 layers take more than 4 GiB
+    if ( Cuda::getCudaSafeMemoryLimit() > Cuda::minVolumePartMemory( wideDims ) )
+    {
+        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 12000 ) * 12000 );
+    }
 }
 
 // the parts packed on GPU must give the same mesh as the whole volume

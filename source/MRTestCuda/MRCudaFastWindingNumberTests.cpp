@@ -72,16 +72,16 @@ TEST( MRCuda, FastWindingNumberFromGrid )
             ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
 
         VoxelScalars parts;
-        int partIndex = 0;
+        int partCount = 0;
         r = gpu.calcFromGridByParts( [&] ( VoxelScalars&& data, const Vector3i&, int zOffset ) -> Expected<void>
         {
-            ++partIndex;
+            ++partCount;
             EXPECT_EQ( parts.size(), size_t( dims.x ) * dims.y * zOffset );
             parts.vec.insert( parts.vec.end(), data.begin(), data.end() );
             return {};
         }, dims, xf, 2, 0, {} );
         ASSERT_TRUE( r ) << r.error();
-        EXPECT_EQ( partIndex, numParts );
+        EXPECT_EQ( partCount, numParts );
         ASSERT_EQ( parts.size(), numVoxels );
         for ( size_t i = 0; i < numVoxels; ++i )
             ASSERT_EQ( parts.vec[i], gpuWn[i] ) << "voxel " << i;

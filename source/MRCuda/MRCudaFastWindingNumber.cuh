@@ -69,8 +69,7 @@ struct MeshGridPart : GridPart
     bool onlyIsoSurface = false;
 };
 
-/// finds the state of each block in the part; the exact distances are not necessary in the voxels not closer to the mesh than the maximal distance,
-/// and (only if part.onlyIsoSurface) in the voxels closer to it than the minimal distance or not near the iso-surface
+/// finds the state of each block in the part; only if part.onlyIsoSurface, it can be TooClose, or Far* closer to the mesh than the maximal distance
 void findVoxelBlockStates( const MeshGridPart& part, FastWindingNumberData data, VoxelBlockState* states, const DistanceToMeshOptions& options );
 
 /// computes signed distances in all voxels of the part given the states of its blocks

@@ -17,6 +17,13 @@ using namespace MR;
 
 TEST( MRCuda, VolumePartSize )
 {
+    const Vector3i wideDims{ 10500, 10500, 50 }; // 10 layers take more than 4 GiB
+    if ( Cuda::getCudaSafeMemoryLimit() > Cuda::minVolumePartMemory( wideDims ) )
+    {
+        EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
+        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
+    }
+
     const Vector3i dims{ 130, 110, 45 };
     const size_t layerSize = 130 * 110;
     EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 45 * layerSize );
@@ -26,14 +33,6 @@ TEST( MRCuda, VolumePartSize )
     EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 10 * layerSize );
     Cuda::setCudaMemoryLimit( 10 * layerSize * sizeof( float ) ); // no memory for the states of voxel blocks
     EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 9 * layerSize );
-    Cuda::setCudaMemoryLimit( oldLimit );
-
-    const Vector3i wideDims{ 10500, 10500, 50 }; // 10 layers take more than 4 GiB
-    if ( Cuda::getCudaSafeMemoryLimit() > Cuda::minVolumePartMemory( wideDims ) )
-    {
-        EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
-        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
-    }
 }
 
 // the parts packed on GPU must give the same mesh as the whole volume

@@ -305,13 +305,14 @@ Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, 
 /// \p kernel computes a part in GPU memory, \p toHost copies it from there, \p addPart processes it in parallel with the next part,
 /// \p arrays are bit sets of a part to be allocated in advance
 template <typename Part, typename... Arrays>
-static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3i& dims, size_t bufferSize, int layerOverlap, const ProgressCallback& cb,
+static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3i& dims, int layerOverlap, const ProgressCallback& cb,
     std::function<Expected<void> ( float* volume, Chunk chunk )> kernel,
     std::function<Expected<void> ( Part& part, const DynamicArrayF& volume, const Vector3i& dims )> toHost,
     std::function<Expected<void> ( Part&& part, const Vector3i& dims, int zOffset )> addPart, Arrays Part::*... arrays )
 {
     const auto layerSize = (size_t)dims.x * dims.y;
     const auto totalSize = layerSize * dims.z;
+    const auto bufferSize = maxVolumePartSize( dims );
     const auto iterCount = chunkCount( totalSize, bufferSize, layerSize * layerOverlap );
     // not spdlog::debug to see it in Release logs
     spdlog::info(
@@ -375,7 +376,7 @@ Expected<void> FastWindingNumber::calcFromGridByParts( GridByPartsFunc resFunc, 
 {
     MR_TIMER;
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
-    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber", dims, maxVolumePartSize( dims ), layerOverlap, cb,
+    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber", dims, layerOverlap, cb,
         [&] ( float* volume, Chunk chunk ) -> Expected<void>
         {
             fastWindingNumberFromGrid( fromVec( dims ), fromXf( gridToMeshXf ), data_->toData(), volume, beta, chunk.size, chunk.offset );
@@ -390,7 +391,7 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByParts( GridByPartsF
     MR_TIMER;
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     DynamicArray<VoxelBlockState> blockStates;
-    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber+dist", dims, maxVolumePartSize( dims ), layerOverlap, cb,
+    return computeVolumeByParts<VoxelScalars>( "CudaFastWindingNumber+dist", dims, layerOverlap, cb,
         [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates ); },
         copyToHost, std::move( resFunc ) );
 }
@@ -401,7 +402,7 @@ Expected<void> FastWindingNumber::calcFromGridWithDistancesByIsoParts( AddIsoPar
     RETURN_UNEXPECTED( prepareData_( subprogress( cb, 0.0f, 0.5f ) ) );
     VolumePacker packer;
     DynamicArray<VoxelBlockState> blockStates;
-    return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, maxVolumePartSize( dims ), 1, cb,
+    return computeVolumeByParts<IsoVolumePart>( "CudaFastWindingNumber+dist", dims, 1, cb,
         [&] ( float* volume, Chunk chunk ) { return computeSignedDistances( volume, dims, gridToMeshXf, chunk, data_->toData(), options, blockStates, iso ); },
         [&] ( IsoVolumePart& part, const DynamicArrayF& volume, const Vector3i& partDims ) { return packer.pack( part, volume, partDims, voxelSize, iso ); },
         [&] ( const IsoVolumePart& part, const Vector3i&, int ) { return addPart( part ); },

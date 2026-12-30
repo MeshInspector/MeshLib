@@ -40,6 +40,7 @@ struct FastWindingNumberData
     MeshTree3 tree; ///< the dipoles are in the order of its node ids
     const float3* __restrict__ meshPoints{ nullptr };
     const FaceToThreeVerts* __restrict__ faces{ nullptr }; ///< the vertices of every face, for the triangle centers
+    bool closedMesh = false;
 };
 
 // calls fast winding number for each point in parallel
@@ -63,11 +64,12 @@ constexpr int cVoxelBlockSize = 4;
 enum class VoxelBlockState : char
 {
     Skip,       ///< no voxel has the distance to mesh in the requested range
+    TooClose,   ///< all voxels are not farther from the mesh than the minimal distance, only if onlyIsoSurface
     Compute,    ///< nothing, both distance and sign must be found for each voxel
     Outside,    ///< all voxels are outside of the mesh
     Inside,     ///< all voxels are inside the mesh
-    FarOutside, ///< all voxels are outside of the mesh and not closer to it than the maximal distance
-    FarInside   ///< all voxels are inside the mesh and not closer to it than the maximal distance
+    FarOutside, ///< all voxels are outside of the mesh, and not closer to it than the maximal distance or (only if onlyIsoSurface) not near the iso-surface
+    FarInside   ///< all voxels are inside the mesh, and not closer to it than the maximal distance or (only if onlyIsoSurface) not near the iso-surface
 };
 
 /// some layers of a three-dimensional grid, and the blocks containing them;
@@ -79,6 +81,11 @@ struct GridPart
     int zEnd = 0;         ///< the layer after the last one of the part
     Matrix4 gridToMeshXf;
     float blockRadius = 0; ///< the distance from the center of a block to the centers of all its voxels is not more than this value
+    float maxVoxelSide = 0; ///< the maximal distance between the centers of adjacent voxels
+
+    /// only the voxels near the iso-surface must have exact distances, the others can have any value on the same side of the iso-value;
+    /// requires that the iso-value is at least maxVoxelSide away from both minDist and maxDist, and nullOutsideMinMax = false
+    bool onlyIsoSurface = false;
 
     __host__ __device__ int3 blockDims() const
     {

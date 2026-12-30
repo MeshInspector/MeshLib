@@ -1,11 +1,13 @@
 #include <MRCuda/MRCudaFastWindingNumber.h>
 #include <MRCuda/MRCudaPointsToMeshProjector.h>
 #include <MRMesh/MRAffineXf3.h>
+#include <MRMesh/MRCylinder.h>
 #include <MRMesh/MRDistanceToMeshOptions.h>
 #include <MRMesh/MRFastWindingNumber.h>
 #include <MRMesh/MRMatrix3.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshProject.h>
+#include <MRMesh/MRParallelFor.h>
 #include <MRMesh/MRVector.h>
 
 #include <gtest/gtest.h>
@@ -21,14 +23,13 @@ namespace
 {
 
 constexpr int cGridSize = 16;
-constexpr int cQueriesPerTriangle = 4;
 
 struct TestMesh
 {
     // one triangle in each cell of the grid, so the other triangles do not hide a wrong projection
     Mesh mesh;
     std::vector<float> lengths; // of each triangle
-    VertCoords queries; // cQueriesPerTriangle points for each triangle, the last of them is far
+    VertCoords queries; // the same number of points for each triangle
 };
 
 class TestMeshBuilder
@@ -80,7 +81,7 @@ public:
         // 128 lengths, but not closer to the triangles in the other cells
         const Vector3f farQuery = foot + std::min( 128 * len, 0.25f ) * farDir;
         for ( const Vector3f& q : { center, center + offset / 1024.f, center + offset, farQuery } )
-            res_.queries.push_back( q );
+            res_.queries.push_back( q ); // the last of them is far
     }
 
     TestMesh finish()
@@ -149,12 +150,15 @@ TestMesh makeTriangles( const AffineXf3f* xf )
 // the second term is for rounding errors of coordinates
 float tolerance( float len ) { return 2e-3f * len + 64 * FLT_EPSILON; }
 
-// xf is applied both to the points and to the mesh
-void testProjections( const TestMesh& test, const AffineXf3f* xf )
+// xf is applied both to the points and to the mesh;
+// getTolerance returns the maximum error for given length of a triangle
+template <typename F>
+void testProjections( const TestMesh& test, const AffineXf3f* xf, F&& getTolerance )
 {
     const auto& mesh = test.mesh;
     const auto& queries = test.queries;
     ASSERT_EQ( mesh.topology.numValidFaces(), (int)test.lengths.size() );
+    const int queriesPerTriangle = int( queries.size() / test.lengths.size() );
 
     std::vector<MeshProjectionResult> cpuResults, cudaResults;
     PointsToMeshProjector cpuProjector;
@@ -174,7 +178,7 @@ void testProjections( const TestMesh& test, const AffineXf3f* xf )
         ASSERT_GE( res.tp.b, 0 ) << i;
         ASSERT_LE( res.tp.a + res.tp.b, 1 + 4 * FLT_EPSILON ) << i;
 
-        const float tol = tolerance( test.lengths[i / cQueriesPerTriangle] );
+        const float tol = getTolerance( test.lengths[i / queriesPerTriangle] );
         ASSERT_NEAR( std::sqrt( res.distSq ), std::sqrt( cpuResults[i].distSq ), tol ) << i;
         ASSERT_LE( distance( res.proj.point, cpuResults[i].proj.point ), tol ) << i;
 
@@ -194,22 +198,63 @@ const AffineXf3f cNonRigidXf( Matrix3f( { 1.25f, 0.25f, 0.f }, { 0.f, 0.75f, 0.1
 
 TEST( MRCuda, MeshProjectorNeedleTriangles )
 {
-    testProjections( makeNeedles( nullptr ), nullptr );
+    testProjections( makeNeedles( nullptr ), nullptr, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorNeedleTrianglesNonRigidXf )
 {
-    testProjections( makeNeedles( &cNonRigidXf ), &cNonRigidXf );
+    testProjections( makeNeedles( &cNonRigidXf ), &cNonRigidXf, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTriangles )
 {
-    testProjections( makeTriangles( nullptr ), nullptr );
+    testProjections( makeTriangles( nullptr ), nullptr, tolerance );
 }
 
 TEST( MRCuda, MeshProjectorOrdinaryTrianglesNonRigidXf )
 {
-    testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf );
+    testProjections( makeTriangles( &cNonRigidXf ), &cNonRigidXf, tolerance );
+}
+
+// near the obtuse vertex of a thin triangle, the closest points on both short edges are almost equally far
+TEST( MRCuda, MeshProjectorThinObtuseTriangles )
+{
+    constexpr int cQueries = 64; // per triangle
+    // the scales are powers of 2, so only overflow and underflow can change the relative errors
+    for ( float scale : { 1.f, float( 1 << 27 ), 1.f / ( 1 << 20 ) } )
+    {
+        SCOPED_TRACE( scale );
+        TestMeshBuilder builder( nullptr );
+        TestMesh test;
+        VertCoords points;
+        Triangulation t;
+        for ( int i = 0; i < cGridSize * cGridSize * cGridSize; ++i )
+        {
+            const float len = ( 1 + builder.rnd() ) / 8;
+            const float height = len / ( 100 * std::pow( 30.f, builder.rnd() ) ); // proportions from 1:100 to 1:3000
+            const Vector3f dir = builder.rndVec().normalized();
+            const Vector3f up = cross( cross( dir, builder.rndVec() ), dir ).normalized();
+            const Vector3f side = cross( dir, up );
+            const Vector3f a = builder.cellCenter( i );
+            const Vector3f obtuse = a + ( 0.1f + 0.8f * builder.rnd() ) * len * dir + height * up;
+            const Vector3f tri[3] = { a, obtuse, a + len * dir };
+            // every order of vertices
+            const int first = i % 3, step = 1 + i / 3 % 2;
+            const VertId v0( (int)points.size() );
+            for ( int j = 0; j < 3; ++j )
+                points.push_back( scale * tri[( first + j * step ) % 3] );
+            t.push_back( { v0, v0 + 1, v0 + 2 } );
+            test.lengths.push_back( scale * len );
+            for ( int j = 0; j < cQueries; ++j )
+            {
+                // half of the points are just below the obtuse vertex
+                const float shift = ( builder.rnd() - 0.5f ) * ( j % 2 == 0 ? 0.01f * height : len );
+                test.queries.push_back( scale * ( obtuse + shift * dir - builder.rnd() * height * up + ( builder.rnd() - 0.5f ) * height * side ) );
+            }
+        }
+        test.mesh = Mesh::fromTriangles( std::move( points ), t );
+        testProjections( test, nullptr, [scale] ( float len ) { return 2e-5f * len + 64 * FLT_EPSILON * scale; } );
+    }
 }
 
 TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )
@@ -232,5 +277,52 @@ TEST( MRCuda, FastWindingNumberDistancesNeedleTriangles )
         // the signs are not compared, since only the distances depend on the projections
         for ( size_t i = 0; i < gpuDist.size(); ++i )
             ASSERT_NEAR( std::abs( gpuDist.vec[i] ), std::abs( cpuDist.vec[i] ), tolerance( needles.lengths[i] ) ) << "grid " << n << ", voxel " << i;
+    }
+}
+
+// the sides of the cylinder consist of thin triangles with the proportions 1:570, and the voxels have unit size
+TEST( MRCuda, SignedDistancesNearLongCylinder )
+{
+    constexpr float cRadius = 200, cLength = 2000;
+    const auto cylinder = makeCylinder( cRadius, cLength, 360 );
+    const auto dims = Vector3i::diagonal( 64 );
+    // the normal of the surface in the center of the grid is along the diagonal of voxel blocks:
+    // there the surface cuts only the corners of some blocks, so the errors in distances result in wrong signs of whole blocks
+    const auto normal = Vector3f( 1, 1, 1 ).normalized();
+    const auto u = Vector3f( 1, -1, 0 ).normalized();
+    const auto v = cross( normal, u );
+    for ( int n = 0; n < 4; ++n )
+    {
+        SCOPED_TRACE( n );
+        const auto axis = std::cos( 0.1f * n ) * u + std::sin( 0.1f * n ) * v;
+        auto mesh = cylinder;
+        mesh.transform( AffineXf3f( Matrix3f::fromColumns( normal, cross( axis, normal ), axis ),
+            0.5f * Vector3f( dims ) - ( cRadius + 0.05f * n ) * normal - 0.5f * cLength * axis ) );
+        Cuda::FastWindingNumber gpu( mesh );
+        std::vector<float> wn;
+        auto r = gpu.calcFromGrid( wn, dims, {}, 2, {} );
+        ASSERT_TRUE( r ) << r.error();
+        DistanceToMeshOptions opts;
+        opts.minDist = -FLT_MAX;
+        opts.maxDist = FLT_MAX;
+        opts.nullOutsideMinMax = false;
+        VoxelScalars dist;
+        r = gpu.calcFromGridWithDistances( dist, dims, {}, opts, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( dist.size(), wn.size() );
+        std::vector<float> exact( wn.size() );
+        ParallelFor( exact, [&] ( size_t i )
+        {
+            const Vector3i pos( int( i % dims.x ), int( i / dims.x % dims.y ), int( i / dims.x / dims.y ) );
+            exact[i] = std::sqrt( findProjection( Vector3f( pos ), mesh ).distSq );
+        } );
+        for ( size_t i = 0; i < wn.size(); ++i )
+        {
+            ASSERT_NEAR( std::abs( dist.vec[i] ), exact[i], 2e-3f ) << "voxel " << i;
+            if ( exact[i] > 1e-3f ) // on the surface the sign depends on rounding errors
+            {
+                ASSERT_EQ( std::signbit( dist.vec[i] ), wn[i] > 0.5f ) << "voxel " << i;
+            }
+        }
     }
 }

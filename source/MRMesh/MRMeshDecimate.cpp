@@ -93,7 +93,8 @@ private:
     const float maxKeySq_; // the limit of queue keys: squared maxError for MinimizeError, squared maxCollapsibleEdgeLen for ShortestEdgeFirst
     const EdgeOp firstOp_; // the operation for edges entering the queue
     /// false if only zero-length edges can be collapsed and no vertex moves: then both ends of an edge are equally good
-    /// and the error is zero (within any maxError), so the forms are not computed for the whole mesh and are considered zero
+    /// and the error is zero (within any maxError), or if the user accepts any end (CollapsePosition::AnyEnd) and any error;
+    /// then the forms are not computed for the whole mesh and are considered zero
     const bool useVertForms_;
     Vector<QuadraticForm3f, VertId> myVertForms_;
     Vector<QuadraticForm3f, VertId> * pVertForms_ = nullptr;
@@ -302,9 +303,10 @@ MeshDecimator::MeshDecimator( Mesh & mesh, const DecimateSettings & settings, co
     , maxErrorSq_( sqr( settings.maxError ) )
     , maxCollapsibleEdgeLenSq_( sqr( settings.maxCollapsibleEdgeLen ) )
     , maxKeySq_( settings.strategy == DecimateStrategy::ShortestEdgeFirst ? maxCollapsibleEdgeLenSq_ : maxErrorSq_ )
-    , firstOp_( settings.optimizeVertexPos ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
-    , useVertForms_( settings.vertForms || settings.optimizeVertexPos || settings.adjustCollapse
-        || settings.strategy != DecimateStrategy::ShortestEdgeFirst || settings.maxCollapsibleEdgeLen != 0 )
+    , firstOp_( settings.collapsePosition == CollapsePosition::Optimized ? EdgeOp::CollapseOptPos : EdgeOp::CollapseEnd )
+    , useVertForms_( settings.vertForms || settings.collapsePosition == CollapsePosition::Optimized || settings.adjustCollapse
+        || settings.strategy != DecimateStrategy::ShortestEdgeFirst
+        || ( settings.maxCollapsibleEdgeLen != 0 && ( settings.collapsePosition != CollapsePosition::AnyEnd || settings.maxError < FLT_MAX ) ) )
     , initialEdges_( initialEdges )
     , parallelPart_( parallelPart )
 {
@@ -389,7 +391,7 @@ bool resolveMeshDegenerations( Mesh & mesh, const ResolveMeshDegenSettings & set
         .criticalTriAspectRatio = settings.criticalAspectRatio,
         .tinyEdgeLength = settings.tinyEdgeLength,
         .stabilizer = settings.stabilizer,
-        .optimizeVertexPos = false, // this decreases probability of normal inversion near mesh degenerations
+        .collapsePosition = CollapsePosition::BetterEnd, // this decreases probability of normal inversion near mesh degenerations
         .region = settings.region,
         .maxAngleChange = settings.maxAngleChange
     };
@@ -801,7 +803,7 @@ auto MeshDecimator::computeQueueElement_( UndirectedEdgeId ue, EdgeOp op,
         {
             float deviationSqAfterFlip = FLT_MAX;
             if ( !checkDeloneQuadrangleInMesh( mesh_, ue, deloneSettings_, &deviationSqAfterFlip )
-                && deviationSqAfterFlip < errSq )
+                && deviationSqAfterFlip < errSq && ( !settings_.canFlip || settings_.canFlip( ue ) ) )
             {
                 edgeOp = EdgeOp::Flip;
                 errSq = deviationSqAfterFlip;
@@ -917,6 +919,8 @@ void MeshDecimator::addInQueue_( UndirectedEdgeId ue, EdgeOp op )
 
 void MeshDecimator::flipEdge_( UndirectedEdgeId ue )
 {
+    if ( settings_.preFlip )
+        settings_.preFlip( ue );
     EdgeId e = ue;
     mesh_.topology.flipEdge( e );
     assert( mesh_.topology.left( e ) );

@@ -19,8 +19,10 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
-#include "MRMeshDecimate.h"
 #include "MRphmap.h"
+#include "MRMapEdge.h"
+#include "MRComputeBoundingBox.h"
+#include <cfloat>
 #include <limits>
 #include <optional>
 
@@ -78,104 +80,126 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     return res;
 }
 
-/// collapses the edges with both ends at the same point, e.g. the cut vertices rounded to one point of the integer grid; this moves no point
-/// and deletes only triangles of zero area, but otherwise the next boolean with this mesh breaks the ties of these coincident vertices
-/// by other vertex ids than this boolean did, and can find self-intersections there; updates the maps of the mapper and the cut edges;
-/// if onlyCuts then only the edges with an end on cutEdges are checked, which is much faster than to check all edges of a large mesh
-void collapseZeroLengthEdges( Mesh& mesh, bool onlyCuts, BooleanResultMapper* mapper, std::vector<EdgeLoop>& cutEdges )
+/// returns the largest absolute coordinate in given box, or zero if the box is invalid
+float maxAbsCoord( const Box3f& box )
 {
+    float res = 0;
+    if ( box.valid() )
+        for ( int i = 0; i < 3; ++i )
+            res = std::max( { res, std::abs( box.min[i] ), std::abs( box.max[i] ) } );
+    return res;
+}
+
+/// returns the edge in the place of given one after the changes
+EdgeId getNewEdge( const TinyDegeneraciesResult& changes, EdgeId e )
+{
+    return e && changes.edgeMap.contains( e.undirected() ) ? mapEdge( changes.edgeMap, e ) : e;
+}
+
+/// updates the maps of one input mesh after the changes made in the boolean's result with given topology
+void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, const TinyDegeneraciesResult& changes )
+{
+    if ( !changes.faceMap.empty() )
+    {
+        struct CutFace
+        {
+            FaceId id, origin;
+        };
+        HashMap<FaceId, CutFace> cutFaces; // of all triangles in faceMap
+        for ( const auto& [flipped, source] : changes.faceMap )
+            for ( auto f : { flipped, source } )
+                cutFaces[f] = {};
+        ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
+        {
+            if ( f < maps.cut2origin.size() )
+                if ( auto it = cutFaces.find( maps.cut2newFaces[f] ); it != cutFaces.end() )
+                    it->second = { f, maps.cut2origin[f] }; // no races: cut2newFaces is 1-1
+        } );
+        for ( const auto& [flipped, source] : changes.faceMap )
+        {
+            if ( auto cutFlipped = cutFaces[flipped].id )
+            {
+                assert( cutFaces[source].id ); // from the same input mesh, since the cut edges are not flipped
+                maps.cut2origin[cutFlipped] = cutFaces[source].origin;
+                maps.flippedFaces.autoResizeSet( cutFlipped );
+            }
+        }
+    }
+    ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
+    {
+        if ( auto& nf = maps.cut2newFaces[f]; nf && !topology.hasFace( nf ) )
+            nf = {};
+    } );
+    ParallelFor( maps.old2newEdges, [&] ( UndirectedEdgeId ue )
+    {
+        maps.old2newEdges[ue] = getNewEdge( changes, maps.old2newEdges[ue] );
+    } );
+    ParallelFor( maps.old2newVerts, [&] ( VertId v )
+    {
+        if ( auto& nv = maps.old2newVerts[v] )
+        {
+            nv = getAt( changes.vertMap, nv, nv );
+            if ( !topology.hasVert( nv ) )
+                nv = {}; // a tetrahedron with all vertices at one point is deleted completely
+        }
+    } );
+}
+
+/// eliminates tiny degeneracies of the boolean's result as BooleanParameters require: otherwise the next boolean with this mesh breaks the ties
+/// of coincident vertices by other vertex ids than this boolean did, or finds the triangles folded onto each other;
+/// updates the maps of the mapper and the cut edges
+void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<EdgeLoop>& cutEdges )
+{
+    if ( !params.collapseZeroLengthEdges && !params.fixTinyDegeneracies )
+        return;
     MR_TIMER;
     const auto& topology = mesh.topology;
-    UndirectedEdgeBitSet zeroEdges( topology.undirectedEdgeSize() );
-    if ( onlyCuts )
+
+    TinyDegeneraciesSettings settings;
+    // only the vicinity of the cuts is checked, which is much faster than to check the whole large mesh;
+    // but with forceCut the cuts of two meshes are not stitched, and cutEdges has only one of them
+    VertBitSet cutVerts;
+    if ( !params.forceCut )
     {
-        EdgePath starts; // edges with the origins in all vertices of the cuts; one list, since there can be thousands of very short cuts
+        cutVerts.resize( topology.vertSize() );
         for ( const auto& loop : cutEdges )
         {
-            starts.insert( starts.end(), loop.begin(), loop.end() );
+            for ( auto e : loop )
+                cutVerts.set( topology.org( e ) );
             if ( !loop.empty() )
-                starts.push_back( loop.back().sym() ); // the last vertex of not closed path
+                cutVerts.set( topology.dest( loop.back() ) ); // the last vertex of not closed path
         }
-        ParallelFor( starts, [&] ( size_t i )
-        {
-            const auto p = mesh.orgPnt( starts[i] );
-            for ( auto e : orgRing( topology, starts[i] ) )
-                if ( mesh.destPnt( e ) == p )
-                    zeroEdges.atomicTestSetQuick( e.undirected() );
-        } );
+        settings.region = &cutVerts;
     }
-    else
+
+    // a few last digits of float coordinates
+    const float tinyLength = params.fixTinyDegeneracies
+        ? 2 * FLT_EPSILON * maxAbsCoord( params.forceCut ? mesh.computeBoundingBox() : computeBoundingBox( mesh.points, cutVerts ) ) : 0.0f;
+    settings.maxEdgeLen = tinyLength;
+
+    // the edges between the parts of two meshes keep their places
+    UndirectedEdgeBitSet notFlippable;
+    if ( params.fixTinyDegeneracies )
     {
-        BitSetParallelForAll( zeroEdges, [&] ( UndirectedEdgeId ue )
-        {
-            if ( !topology.isLoneEdge( ue ) && mesh.orgPnt( ue ) == mesh.destPnt( ue ) )
-                zeroEdges.set( ue );
-        } );
+        settings.maxNeedleHeight = tinyLength;
+        notFlippable.resize( topology.undirectedEdgeSize() );
+        for ( const auto& loop : cutEdges )
+            for ( auto e : loop )
+                notFlippable.set( e.undirected() );
+        settings.notFlippable = &notFlippable;
     }
-    if ( zeroEdges.none() )
+
+    const auto changes = eliminateTinyDegeneracies( mesh, settings );
+    if ( !changes.changed() )
         return;
 
-    HashMap<UndirectedEdgeId, std::pair<EdgeId, EdgeId>> replacedEdges; // deleted edge -> ( it, the edge in its place or invalid )
-    HashMap<VertId, VertId> replacedVerts; // deleted vertex -> the vertex in its place
-    decimateMesh( mesh, {
-        .strategy = DecimateStrategy::ShortestEdgeFirst,
-        .maxCollapsibleEdgeLen = 0,
-        .maxTriangleAspectRatio = FLT_MAX,
-        .preventNormalFlips = false, // no point moves
-        .optimizeVertexPos = false,
-        .edgesToCollapse = &zeroEdges,
-        .preCollapse = [&] ( EdgeId e, const Vector3f& )
-        {
-            replacedVerts[topology.dest( e )] = topology.org( e );
-            return true;
-        },
-        .onEdgeDel = [&] ( EdgeId del, EdgeId rem ) { replacedEdges[del.undirected()] = { del, rem }; }
-    } );
-    if ( replacedVerts.empty() )
-        return;
-
-    const auto mapEdge = [&] ( EdgeId x )
-    {
-        while ( x )
-        {
-            const auto it = replacedEdges.find( x.undirected() );
-            if ( it == replacedEdges.end() )
-                break;
-            const auto [del, rem] = it->second;
-            x = !rem ? EdgeId{} : x == del ? rem : rem.sym();
-        }
-        return x;
-    };
-    const auto mapVert = [&] ( VertId v )
-    {
-        for ( auto it = replacedVerts.find( v ); it != replacedVerts.end(); it = replacedVerts.find( v ) )
-            v = it->second;
-        return topology.hasVert( v ) ? v : VertId{}; // a tetrahedron with all vertices at one point is deleted completely
-    };
-    if ( mapper )
-    {
-        for ( auto& m : mapper->maps )
-        {
-            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
-            {
-                if ( auto& nf = m.cut2newFaces[f]; nf && !topology.hasFace( nf ) )
-                    nf = {};
-            } );
-            ParallelFor( m.old2newEdges, [&] ( UndirectedEdgeId ue )
-            {
-                m.old2newEdges[ue] = mapEdge( m.old2newEdges[ue] );
-            } );
-            ParallelFor( m.old2newVerts, [&] ( VertId v )
-            {
-                if ( auto& nv = m.old2newVerts[v] )
-                    nv = mapVert( nv );
-            } );
-        }
-    }
+    if ( params.mapper )
+        for ( auto& maps : params.mapper->maps )
+            updateMaps( maps, topology, changes );
     for ( auto& loop : cutEdges )
     {
         for ( auto& e : loop )
-            e = mapEdge( e );
+            e = getNewEdge( changes, e );
         std::erase( loop, EdgeId{} );
     }
     std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
@@ -238,6 +262,17 @@ BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperati
     params.forceCut = true;
     auto res = boolean( meshA, meshB, operation, params );
     MeshBuilder::uniteCloseVertices( res.mesh, { .duplicateNonManifold = true } );
+    if ( params.mapper )
+    {
+        for ( auto& m : params.mapper->maps )
+        {
+            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+            {
+                if ( auto& nf = m.cut2newFaces[f]; nf && !res.mesh.topology.hasFace( nf ) )
+                    nf = {};
+            } );
+        }
+    }
     FillHoleParams fhp;
     fhp.metric = getMinAreaMetric( res.mesh );
     fillHoles( res.mesh, res.mesh.topology.findHoleRepresentiveEdges(), fhp );
@@ -581,10 +616,7 @@ static PreciseCollisionResult findIntersections( const Mesh& a, const Mesh& b, c
     Box3f common = boxA.intersection( boxB );
     Box3f both = boxA;
     both.include( boxB );
-    float maxAbs = 0;
-    for ( int i = 0; i < 3; ++i )
-        maxAbs = std::max( { maxAbs, std::abs( both.min[i] ), std::abs( both.max[i] ) } );
-    const Vector3f margin = Vector3f::diagonal( 1e-5f * maxAbs + std::numeric_limits<float>::min() );
+    const Vector3f margin = Vector3f::diagonal( 1e-5f * maxAbsCoord( both ) + std::numeric_limits<float>::min() );
     common.min -= margin;
     common.max += margin;
     if ( !common.valid() )
@@ -859,8 +891,7 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
-        if ( params.collapseZeroLengthEdges ) // with forceCut the cuts of two meshes are not stitched, and outCutEdges has only one of them
-            collapseZeroLengthEdges( result.mesh, !params.forceCut, params.mapper, outCutEdges );
+        fixDegeneracies( result.mesh, params, outCutEdges );
     }
     else
         result.errorString = res.error();

@@ -112,6 +112,9 @@
     <ClCompile Include="MRSurfaceDistanceBuilderTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MROffsetSignModeTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRRebuildMeshTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

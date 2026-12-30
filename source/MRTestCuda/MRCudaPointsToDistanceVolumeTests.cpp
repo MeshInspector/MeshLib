@@ -161,7 +161,7 @@ TEST( MRCuda, PointsToDistanceVolumeByVoxelBlocks )
         for ( const bool manyParts : { false, true } )
         {
             // the parts of 6-7 layers start in different layers of blocks
-            const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? 7 * indexer.sizeXY() * sizeof( float ) : SIZE_MAX );
+            const auto oldLimit = Cuda::setCudaMemoryLimit( manyParts ? indexer.sizeXY() * sizeof( float ) * 15 / 2 : SIZE_MAX );
             MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
             if ( !farFromOrigin )
                 testPointsToDistanceVolume( cloud, params );
@@ -193,7 +193,7 @@ TEST( MRCuda, PointsToDistanceVolumePackedByVoxelBlocks )
     params.dimensions = Vector3i( 130, 110, 45 );
     params.sigma = 1.2f;
     params.minWeight = 0.01f;
-    const auto oldLimit = Cuda::setCudaMemoryLimit( 6 * params.dimensions.x * params.dimensions.y * sizeof( float ) );
+    const auto oldLimit = Cuda::setCudaMemoryLimit( params.dimensions.x * params.dimensions.y * sizeof( float ) * 13 / 2 );
     MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
     testPointsToDistanceVolume( makeRandomPoints( params, 100 ), params );
 }
@@ -210,7 +210,7 @@ TEST( MRCuda, PointsToDistanceVolumePinned )
 
     const auto getBits = [&] ( size_t partLayers )
     {
-        const auto oldLimit = Cuda::setCudaMemoryLimit( partLayers * 1024 * 1024 * sizeof( float ) );
+        const auto oldLimit = Cuda::setCudaMemoryLimit( partLayers * Cuda::minVolumePartMemory( { 1024, 1024, 1 } ) );
         MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
         std::array<BitSet::Blocks, 2> res;
         EXPECT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, 0, [&] ( const IsoVolumePart& part ) -> Expected<void>

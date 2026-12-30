@@ -88,7 +88,7 @@ Expected<Vector3i> ComputeToolDistance::prepare( const Vector3i& dims, const Pol
     }
 
     const auto layerSize = (size_t)dims.x * dims.y;
-    const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );
+    const auto bufferSize = maxVolumePartSize( dims );
     CUDA_LOGE_RETURN_UNEXPECTED( impl_->output.resize( bufferSize ) );
 
     return Vector3i { dims.x, dims.y, int( bufferSize / layerSize ) };
@@ -111,7 +111,7 @@ Expected<Vector3i> ComputeToolDistance::prepare( const Vector3i& dims, const Pol
     impl_->toolBox = toolProfile.getBoundingBox();
 
     const auto layerSize = (size_t)dims.x * dims.y;
-    const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), dims, sizeof( float ) );
+    const auto bufferSize = maxVolumePartSize( dims );
     CUDA_LOGE_RETURN_UNEXPECTED( impl_->output.resize( bufferSize ) );
 
     return Vector3i { dims.x, dims.y, int( bufferSize / layerSize ) };

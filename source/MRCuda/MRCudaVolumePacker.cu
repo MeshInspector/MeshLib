@@ -5,10 +5,11 @@
 namespace MR::Cuda
 {
 
-constexpr int maxThreadsPerBlock = 128;
+constexpr int cWarpSize = 32;
+constexpr int cWarpsPerBlock = 4;
 constexpr float cQuietNan = std::numeric_limits<float>::quiet_NaN();
 
-/// the voxels processed by one thread
+/// the voxels processed by one warp; its threads take adjacent voxels, which GPU reads much faster than distant ones
 struct VoxelGroup
 {
     int z;
@@ -51,93 +52,87 @@ __device__ bool findCrossings( VoxelCrossing& res, const VolumePartData& part, i
     return found;
 }
 
-/// returns the bits of the voxels in Skip blocks, among at most 64 voxels [begin, end) of the layer
-__device__ uint64_t findInvalidsByBlocks( const VolumePartData& part, int z, int begin, int end )
+__device__ bool isInSkipBlock( const VolumePartData& part, int z, int pos )
 {
     if ( !part.blockStates )
-        return 0;
+        return false;
     constexpr int s = cVoxelBlockSize;
     const auto blockDims = GridPart{ part.dims, part.zBegin, part.zBegin + part.dims.z }.blockDims();
-    const auto* layerStates = part.blockStates + size_t( blockDims.x ) * blockDims.y * ( ( part.zBegin + z ) / s - part.zBegin / s );
-    uint64_t res = 0;
-    for ( int pos = begin; pos < end; )
-    {
-        const int x = pos % part.dims.x;
-        const int y = pos / part.dims.x;
-        const int numInBlock = min( min( s - x % s, part.dims.x - x ), end - pos );
-        if ( layerStates[x / s + blockDims.x * ( y / s )] == VoxelBlockState::Skip )
-            res |= ( ( uint64_t( 1 ) << numInBlock ) - 1 ) << ( pos - begin );
-        pos += numInBlock;
-    }
-    return res;
+    const int3 block{ pos % part.dims.x / s, pos / part.dims.x / s, ( part.zBegin + z ) / s - part.zBegin / s };
+    return part.blockStates[block.x + size_t( blockDims.x ) * ( block.y + size_t( blockDims.y ) * block.z )] == VoxelBlockState::Skip;
 }
 
 __global__ void packVolumeBitsKernelImpl( VolumePartData part, uint64_t* __restrict__ invalids, uint64_t* __restrict__ lowerIso, uint64_t* __restrict__ groupCrossings )
 {
-    const size_t groupIndex = size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
+    const size_t groupIndex = size_t( blockIdx.x ) * blockDim.y + threadIdx.y;
     if ( groupIndex >= part.groupCount() )
         return;
     const VoxelGroup group( part, groupIndex );
+    const int lane = threadIdx.x;
     const float* layer = part.values + size_t( group.z ) * part.layerSize();
     size_t word = size_t( group.z ) * part.layerWords() + group.begin / VolumePartData::cWordSize;
 
     uint64_t numCrossings = 0;
-    for ( int pos = group.begin; pos < group.end; ++word )
+    for ( int wordBegin = group.begin; wordBegin < group.end; wordBegin += VolumePartData::cWordSize, ++word )
     {
-        const int wordEnd = min( pos + VolumePartData::cWordSize, group.end );
-        uint64_t invalid = findInvalidsByBlocks( part, group.z, pos, wordEnd );
+        uint64_t invalid = 0;
         uint64_t lower = 0;
-        for ( uint64_t bit = 1; pos < wordEnd; bit <<= 1, ++pos )
+        for ( int shift = 0; shift < VolumePartData::cWordSize; shift += cWarpSize )
         {
-            if ( invalid & bit )
-                continue;
-            if ( isNaN( layer[pos] ) )
-                invalid |= bit;
-            else if ( layer[pos] < part.iso )
-                lower |= bit;
+            const int pos = wordBegin + shift + lane;
+            const bool inLayer = pos < group.end;
+            const bool valid = inLayer && !isInSkipBlock( part, group.z, pos ) && !isNaN( layer[pos] );
             VoxelCrossing crossing;
-            if ( findCrossings( crossing, part, group.z, pos ) )
-                ++numCrossings;
+            const bool crossed = valid && findCrossings( crossing, part, group.z, pos );
+            invalid |= uint64_t( __ballot_sync( ~0u, inLayer && !valid ) ) << shift;
+            lower |= uint64_t( __ballot_sync( ~0u, valid && layer[pos] < part.iso ) ) << shift;
+            numCrossings += __popc( __ballot_sync( ~0u, crossed ) );
         }
-        invalids[word] = invalid;
-        lowerIso[word] = lower;
+        if ( lane == 0 )
+        {
+            invalids[word] = invalid;
+            lowerIso[word] = lower;
+        }
     }
-    groupCrossings[groupIndex] = numCrossings;
+    if ( lane == 0 )
+        groupCrossings[groupIndex] = numCrossings;
 }
 
 __global__ void packVolumeCrossingsKernelImpl( VolumePartData part, const uint64_t* __restrict__ invalids, const uint64_t* __restrict__ groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* __restrict__ res )
 {
-    const size_t groupIndex = groupBegin + size_t( blockIdx.x ) * blockDim.x + threadIdx.x;
+    const size_t groupIndex = groupBegin + size_t( blockIdx.x ) * blockDim.y + threadIdx.y;
     if ( groupIndex >= groupEnd )
         return;
     const VoxelGroup group( part, groupIndex );
+    const int lane = threadIdx.x;
+    const uint32_t previousLanes = ( 1u << lane ) - 1;
     const uint64_t* layerInvalids = invalids + size_t( group.z ) * part.layerWords();
     VoxelCrossing* out = res + ( groupOffsets[groupIndex] - groupOffsets[groupBegin] );
     VoxelCrossing* const outEnd = out + ( groupOffsets[groupIndex + 1] - groupOffsets[groupIndex] );
-    for ( int wordBegin = group.begin; out < outEnd; wordBegin += VolumePartData::cWordSize )
+    for ( int pos = group.begin + lane; out < outEnd; pos += cWarpSize )
     {
-        const bool allInvalid = ~layerInvalids[wordBegin / VolumePartData::cWordSize] == 0;
+        const bool allInvalid = ~layerInvalids[pos / VolumePartData::cWordSize] == 0;
         if ( allInvalid )
             continue;
-        for ( int pos = wordBegin; pos < wordBegin + VolumePartData::cWordSize && out < outEnd; ++pos )
-        {
-            VoxelCrossing crossing;
-            if ( findCrossings( crossing, part, group.z, pos ) )
-                *out++ = crossing;
-        }
+        VoxelCrossing crossing;
+        const bool crossed = pos < group.end && findCrossings( crossing, part, group.z, pos );
+        const uint32_t crossedLanes = __ballot_sync( ~0u, crossed );
+        if ( crossed )
+            out[__popc( crossedLanes & previousLanes )] = crossing;
+        out += __popc( crossedLanes );
     }
 }
 
 void packVolumeBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings )
 {
-    const auto numBlocks = (unsigned int)( ( part.groupCount() + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    packVolumeBitsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, lowerIso, groupCrossings );
+    const auto numBlocks = (unsigned int)( ( part.groupCount() + cWarpsPerBlock - 1 ) / cWarpsPerBlock );
+    packVolumeBitsKernelImpl<<< numBlocks, dim3( cWarpSize, cWarpsPerBlock ) >>>( part, invalids, lowerIso, groupCrossings );
 }
 
 void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* invalids, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res )
 {
-    const auto numBlocks = (unsigned int)( ( groupEnd - groupBegin + maxThreadsPerBlock - 1 ) / maxThreadsPerBlock );
-    packVolumeCrossingsKernelImpl<<< numBlocks, maxThreadsPerBlock >>>( part, invalids, groupOffsets, groupBegin, groupEnd, res );
+    const auto numBlocks = (unsigned int)( ( groupEnd - groupBegin + cWarpsPerBlock - 1 ) / cWarpsPerBlock );
+    packVolumeCrossingsKernelImpl<<< numBlocks, dim3( cWarpSize, cWarpsPerBlock ) >>>( part, invalids, groupOffsets, groupBegin, groupEnd, res );
 }
 
 } // namespace MR::Cuda

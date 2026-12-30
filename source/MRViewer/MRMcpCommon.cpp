@@ -11,8 +11,7 @@
 #include "MRViewer/MRViewer.h"
 
 #include <algorithm>
-#include <atomic>
-#include <thread>
+#include <future>
 
 namespace MR::Mcp
 {
@@ -110,16 +109,11 @@ Expected<void> finishByCallback( const std::function<Expected<void>( std::functi
 {
     if ( !getResult )
         getResult = emptyResult;
-    auto done = std::make_shared<std::atomic<bool>>( false ); // outlives this call if the main thread is busy
-    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { *done = true; } ); } ) )
-    const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
-    while ( !*done )
-    {
-        if ( std::chrono::steady_clock::now() > deadline )
-            return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", cMainThreadTimeout.count() ) ) );
-        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
-        MR_RETURN_IF_UNEXPECTED( runOnMainThread( [] {} ) ) // an error if the application quits
-    }
+    auto done = std::make_shared<std::promise<void>>(); // outlives this call if the main thread is busy
+    auto future = done->get_future();
+    MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { done->set_value(); } ); } ) )
+    if ( future.wait_for( cMainThreadTimeout ) != std::future_status::ready )
+        return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", cMainThreadTimeout.count() ) ) );
     onDone( getResult() );
     return {};
 }

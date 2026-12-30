@@ -4,6 +4,7 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRMesh/MRBase64.h"
 #include "MRMesh/MRBox.h"
+#include "MRMesh/MRFinally.h"
 #include "MRMesh/MRIOParsing.h"
 #include "MRMesh/MRImage.h"
 #include "MRMesh/MRImageLoad.h"
@@ -33,15 +34,12 @@
 
 #include <array>
 #include <cctype>
-#include <chrono>
-#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <thread>
-#include <vector>
 
 namespace MR::Mcp
 {
@@ -348,65 +346,6 @@ static Expected<void> mcpViewerCaptureScreenshot( const nlohmann::json& args, On
     return takeScreenshot( "viewer_captureScreenshot", args, screenshotToJson, std::move( onDone ) );
 }
 
-// viewer events with pauses and waits for the UI between them
-class InputSequence
-{
-public:
-    InputSequence( float intervalSeconds, OnToolDone onDone )
-        : interval_( std::lround( intervalSeconds * 1e6f ) ), onDone_( std::move( onDone ) ) {}
-
-    void addEvent( std::string name, ViewerEventCallback cb ) { steps_.push_back( { StepType::Event, std::move( name ), std::move( cb ) } ); }
-
-    void addPause()
-    {
-        if ( interval_.count() > 0 )
-            steps_.push_back( { StepType::Pause } );
-    }
-
-    void addWaitForUi() { steps_.push_back( { StepType::WaitForUi } ); }
-
-    // the events are queued in order even if the main thread gets busy, then only waiting for it stops
-    static void send( const std::shared_ptr<InputSequence>& self )
-    {
-        while ( self->nextStep_ < self->steps_.size() )
-        {
-            auto& step = self->steps_[self->nextStep_++];
-            if ( step.type == StepType::Event )
-            {
-                getViewerInstance().emplaceEvent( std::move( step.name ), std::move( step.cb ) );
-            }
-            else if ( step.type == StepType::Pause )
-            {
-                std::this_thread::sleep_for( self->interval_ );
-            }
-            else if ( self->res_ && self->res_->empty() )
-            {
-                (void)callAfterInput( [self] ( Expected<nlohmann::json> res )
-                {
-                    self->res_ = std::move( res );
-                    send( self );
-                } );
-                return;
-            }
-        }
-        self->onDone_( std::move( self->res_ ) );
-    }
-
-private:
-    enum class StepType { Event, Pause, WaitForUi };
-    struct Step
-    {
-        StepType type;
-        std::string name = {};
-        ViewerEventCallback cb = {};
-    };
-    std::vector<Step> steps_;
-    size_t nextStep_ = 0;
-    std::chrono::microseconds interval_;
-    Expected<nlohmann::json> res_ = nlohmann::json::object(); // not empty if the main thread is busy
-    OnToolDone onDone_;
-};
-
 static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToolDone onDone )
 {
     MR_RETURN_IF_UNEXPECTED( requireOpenGL( "viewer_sendMouseEvent" ) )
@@ -436,48 +375,64 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
         return unexpected( "`steps` is accepted only with `scroll`." );
     if ( type != "move" && type != "scroll" && !args.contains( "button" ) )
         return unexpected( fmt::format( "`{}` requires `button` (`left`/`right`/`middle`).", type ) );
+    auto pause = [interval]
+    {
+        if ( interval > 0 )
+            std::this_thread::sleep_for( std::chrono::microseconds( std::lround( interval * 1e6f ) ) ); // not duration<float>: it rounds away when added to now()
+    };
 
     // mouseMove between hover-resolve and click matters for many plugins; follow the pattern used
     // by Python UI tests in test_ui/scenarios/scenario_helpers.py.
     const bool hasXY = args.contains( "x" ) && args.contains( "y" );
-    InputSequence seq( interval, std::move( onDone ) );
     // ImGui widgets see the modifiers during this call's events too, e.g. Ctrl+click in the scene list
     if ( mods )
-        seq.addEvent( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
-    auto addMove = [&] ( Vector2i p )
+        v.emplaceEvent( "mcp hold modifiers", [mods] { setImGuiModifiers( gKeyboardMods | mods ); } );
+    MR_FINALLY
     {
-        seq.addEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
+        if ( mods )
+            v.emplaceEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
     };
-    auto addMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
+    // the events are queued in order even if the main thread gets busy, then only waiting for it stops
+    Expected<nlohmann::json> res = nlohmann::json::object(); // not empty if the main thread is busy
+    auto waitFrames = [&res]
+    {
+        if ( res && res->empty() )
+            (void)callAfterInput( [&res] ( Expected<nlohmann::json> r ) { res = std::move( r ); } );
+    };
+    auto postMove = [&v] ( Vector2i p )
+    {
+        v.emplaceEvent( "mcp mouseMove", [&v, p]{ v.mouseMove( p.x, p.y ); } );
+    };
+    auto postMoves = [&] ( size_t first ) // through the points of `path` from `first`, then waits for the UI
     {
         for ( size_t i = first; i < path.size(); ++i )
         {
             if ( i > 0 )
-                seq.addPause();
-            addMove( path[i] );
+                pause();
+            postMove( path[i] );
         }
-        seq.addWaitForUi();
+        waitFrames();
     };
-    auto addMoveToXY = [&]
+    auto doMove = [&]
     {
-        addMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
-        seq.addWaitForUi();
+        postMove( { args.at( "x" ).get<int>(), args.at( "y" ).get<int>() } );
+        waitFrames();
     };
-    auto addButton = [&] ( bool down, MouseButton btn )
+    auto postButton = [&] ( bool down, MouseButton btn )
     {
         if ( down )
-            seq.addEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
+            v.emplaceEvent( "mcp mouseDown", [&v, btn, mods]{ v.mouseDown( btn, mods | gKeyboardMods ); } );
         else
-            seq.addEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
-        seq.addWaitForUi();
+            v.emplaceEvent( "mcp mouseUp", [&v, btn, mods]{ v.mouseUp( btn, mods | gKeyboardMods ); } );
+        waitFrames();
     };
 
     if ( type == "move" )
     {
         if ( !path.empty() )
-            addMoves( 0 );
+            postMoves( 0 );
         else if ( hasXY )
-            addMoveToXY();
+            doMove();
         else
             return unexpected( "`move` requires `x` and `y`, or `path`." );
     }
@@ -489,35 +444,33 @@ static Expected<void> mcpViewerSendMouseEvent( const nlohmann::json& args, OnToo
         for ( int i = 0; i < steps; ++i )
         {
             if ( i > 0 )
-                seq.addPause();
-            seq.addEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
+                pause();
+            v.emplaceEvent( "mcp mouseScroll", [&v, delta]{ v.mouseScroll( delta ); } );
         }
-        seq.addWaitForUi();
+        waitFrames();
     }
     else if ( type == "drag" )
     {
         if ( path.size() < 2 )
             return unexpected( "`drag` requires `path` with at least 2 points." );
         const auto btn = parseMouseButton( args["button"].get<std::string>() );
-        addMove( path.front() );
-        seq.addWaitForUi();
-        addButton( true, btn );
-        addMoves( 1 );
-        addButton( false, btn );
+        postMove( path.front() );
+        waitFrames();
+        postButton( true, btn );
+        postMoves( 1 );
+        postButton( false, btn );
     }
     else // `down`, `up` or `click`
     {
         const auto btn = parseMouseButton( args["button"].get<std::string>() );
         if ( hasXY )
-            addMoveToXY();
+            doMove();
         if ( type == "down" || type == "click" )
-            addButton( true, btn );
+            postButton( true, btn );
         if ( type == "up" || type == "click" )
-            addButton( false, btn );
+            postButton( false, btn );
     }
-    if ( mods )
-        seq.addEvent( "mcp release modifiers", [] { setImGuiModifiers( gKeyboardMods ); } );
-    InputSequence::send( std::make_shared<InputSequence>( std::move( seq ) ) );
+    onDone( std::move( res ) );
     return {};
 }
 

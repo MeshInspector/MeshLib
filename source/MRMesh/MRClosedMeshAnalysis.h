@@ -42,7 +42,8 @@ struct ComponentPlacement
     bool insideOut = false;
 
     /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out,
-    /// or the component is completely in contact with the others and has negative volume.
+    /// or the component is completely in contact with the others and has negative volume (so an exactly duplicated cavity is included too,
+    /// because it cannot be distinguished from a cavity completely filled by an inside-out solid).
     /// If there is a component with positive volume, then the components crossing the others are not included here,
     /// because they can be channels or parts of a cavity
     FaceBitSet insideOutComponents;
@@ -60,7 +61,7 @@ struct ComponentPlacementSettings
 /// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;
 /// nearly degenerate and long narrow triangles are skipped where possible, because the winding number is imprecise near them.
 /// The parts closer to each other than the tolerance are considered touching. The tolerance is about 1e-5 of mesh size plus 2e-6 of the distance
-/// from the origin, so if a mesh is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
+/// from the origin, so if a mesh with touching or crossing parts is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
 /// move such a mesh closer to the origin first
 [[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh, const ComponentPlacementSettings& settings = {} );
 

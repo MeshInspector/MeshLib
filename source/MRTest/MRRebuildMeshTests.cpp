@@ -136,6 +136,11 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
     const auto sphere = makeUVSphere( 1, 32, 32 );
     check( "sphere and its inside-out copy", { sphere, insideOut( sphere ) }, float( sphere.volume() ), 1 );
 
+    // the inside-out component is in contact with two solids at once
+    check( "inside-out on overlapping boxes", { makeCube( Vector3f( 2, 2, 2 ), o ), makeCube( Vector3f( 2, 2, 2 ), Vector3f( 1, 0.5f, 0 ) ),
+        insideOut( makeCube( Vector3f( 0.8f, 1.1f, 1 ), Vector3f( 1.1f, 0.7f, 2 ) ) ) }, 13.88f, 1 );
+    check( "inside-out on identical cubes", { cube( 2, o ), cube( 2, o ), insideOut( cube( 1, Vector3f( 0, 0, 1.5f ) ) ) }, 9, 1 );
+
     auto selfCrossing = makeUVSphere( 1, 16, 16 );
     selfCrossing.points[0_v] *= -1.05f;
     check( "self-crossing inside-out", { insideOut( selfCrossing ), cube( 2, shift ) }, 8 + float( selfCrossing.volume() ), 2 );

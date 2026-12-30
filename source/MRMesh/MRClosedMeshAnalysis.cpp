@@ -173,9 +173,9 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
 
     const auto& tree = mesh.getAABBTree();
     const auto& dipoles = mesh.getDipoles();
-    // the triangles in contact with another component are not decided or not inside-out
-    FaceBitSet decided( mesh.topology.faceSize() ), insideOut( mesh.topology.faceSize() );
-    std::atomic<bool> anyHidden{ false }, anyTouching{ false }, anyInsideOut{ false };
+    // a triangle in contact with another component can be not decided or look correct in an inside-out component
+    FaceBitSet decided( mesh.topology.faceSize() ), insideOut( mesh.topology.faceSize() ), contact( mesh.topology.faceSize() );
+    std::atomic<bool> anyHidden{ false }, anyInsideOut{ false };
     const auto checkTriangles = [&] ( const FaceBitSet& faces, const ProgressCallback& cb )
     {
         return BitSetParallelFor( faces, [&] ( FaceId f )
@@ -193,7 +193,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
             if ( average < -0.25f )
                 insideOut.set( f );
             if ( std::abs( behind - front - 1 ) > 0.5f )
-                anyTouching.store( true, std::memory_order_relaxed );
+                contact.set( f );
             if ( !reliable.test( f ) )
                 return;
             if ( average > 0.75f && behind > 1.5f )
@@ -232,22 +232,24 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
 
     const auto decidedAreas = MeshComponents::getRegionAreas( { mesh, &decided }, comps, numComps );
     const auto insideOutAreas = MeshComponents::getRegionAreas( { mesh, &insideOut }, comps, numComps );
+    const auto freeAreas = MeshComponents::getRegionAreas( { mesh, &( decided -= contact ) }, comps, numComps );
+    const auto freeInsideOutAreas = MeshComponents::getRegionAreas( { mesh, &( insideOut -= contact ) }, comps, numComps );
     VolumeSigns signs;
-    if ( settings.selfColliding || std::any_of( begin( decidedAreas ), end( decidedAreas ), [] ( double area ) { return area <= 0; } ) )
+    if ( settings.selfColliding )
         signs = findVolumeSigns( mesh, comps, numComps, tolerance );
     RegionBitSet flip( numComps );
     for ( RegionId i( 0 ); i < numComps; ++i )
     {
         if ( decidedAreas[i] <= 0 )
         {
-            // the component is completely in contact with the others
-            flip.set( i, signs.negative.test( i ) );
+            // the component is completely in contact with the others, or without collisions it is only thinner than the tolerance
+            flip.set( i, settings.selfColliding && signs.negative.test( i ) );
             continue;
         }
         // a component not crossing itself has both correct and inside-out triangles only if it crosses the others,
         // it is not found above if they cross exactly along the edges of triangles
         if ( settings.selfColliding && !selfCrossing.test( i )
-            && std::min( insideOutAreas[i], decidedAreas[i] - insideOutAreas[i] ) > 0.01 * decidedAreas[i] )
+            && std::min( freeInsideOutAreas[i], freeAreas[i] - freeInsideOutAreas[i] ) > 0.01 * decidedAreas[i] )
         {
             res.crossing = true;
             crossingOthers.set( i );
@@ -262,7 +264,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
         if ( flip.test( comps[f] ) )
             res.insideOutComponents.set( f );
     res.hidden = anyHidden;
-    res.touching = anyTouching;
+    res.touching = contact.any();
     res.insideOut = anyInsideOut;
     return res;
 }

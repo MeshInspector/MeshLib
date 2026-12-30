@@ -147,6 +147,10 @@ TEST( MRMesh, ComponentPlacement )
     }
     check( "3x3x3 cubes", grid, { .numFlipped = 12, .negative = true } );
 
+    // in contact with two solids at once, an inside-out component has the triangles looking correct
+    check( "inside-out on overlapping boxes", { box( { 2, 2, 2 }, { 1, 1, 1 } ), box( { 2, 2, 2 }, { 2, 1.5f, 1 } ), insideOut( box( { 0.8f, 1.1f, 1 }, { 1.5f, 1.25f, 2.5f } ) ) },
+        { .hidden = true, .insideOut = true, .numFlipped = 12, .negative = true } );
+
     // flat components can have small volume of any sign
     check( "cavity and flat box", { cube, insideOut( box( { 0.5f, 0.5f, 0.5f }, o ) ), insideOut( box( { 100, 100, 0.0005f }, { 0, 0, 5 } ) ) }, { .negative = true } );
 
@@ -155,6 +159,16 @@ TEST( MRMesh, ComponentPlacement )
 
     // a solid and an inside-out component crossing each other cannot be distinguished from a channel
     check( "crossing inside-out", { bar, insideOut( box( { 1, 3, 0.5f }, o ) ) }, { .hidden = true, .insideOut = true, .negative = true } );
+}
+
+// very far from the origin the walls are thinner than the tolerance
+TEST( MRMesh, ComponentPlacementFarFromOrigin )
+{
+    const Vector3f center( 2e5f, 0, 0 );
+    const auto mesh = unite( { box( { 20, 20, 10 }, center ), insideOut( box( { 19.5f, 19.5f, 9.5f }, center ) ) } );
+    const auto res = findComponentPlacement( mesh, { .selfColliding = false } );
+    ASSERT_TRUE( res.has_value() );
+    EXPECT_TRUE( res->insideOutComponents.none() );
 }
 
 } // namespace MR

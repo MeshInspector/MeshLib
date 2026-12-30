@@ -237,7 +237,7 @@ static Expected<nlohmann::json> mcpSceneGetObjectInfo( const nlohmann::json& arg
     } );
 }
 
-static Expected<nlohmann::json> mcpSceneSetObjectState( const nlohmann::json& args )
+static Expected<void> mcpSceneSetObjectState( const nlohmann::json& args, OnToolDone onDone )
 {
     auto done = runOnMainThread( [&]() -> Expected<void>
     {
@@ -342,11 +342,10 @@ static Expected<nlohmann::json> mcpSceneSetObjectState( const nlohmann::json& ar
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
-    return nlohmann::json::object();
+    return finishAfterFrames( nlohmann::json::object(), std::move( onDone ) );
 }
 
-static Expected<nlohmann::json> mcpSceneRemoveObject( const nlohmann::json& args )
+static Expected<void> mcpSceneRemoveObject( const nlohmann::json& args, OnToolDone onDone )
 {
     auto done = runOnMainThread( [&]() -> Expected<void>
     {
@@ -357,8 +356,7 @@ static Expected<nlohmann::json> mcpSceneRemoveObject( const nlohmann::json& args
         return {};
     } );
     MR_RETURN_IF_UNEXPECTED( done )
-    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
-    return nlohmann::json::object();
+    return finishAfterFrames( nlohmann::json::object(), std::move( onDone ) );
 }
 
 // Registered mesh-format media types, with `application/octet-stream` for the
@@ -434,7 +432,7 @@ static Expected<nlohmann::json> mcpSceneGetObject( const nlohmann::json& args )
     } );
 }
 
-static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
+static Expected<void> mcpSceneAddObject( const nlohmann::json& args, OnToolDone onDone )
 {
     auto addedIds = runOnMainThread( [&]() -> Expected<std::vector<uint64_t>>
     {
@@ -492,8 +490,7 @@ static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
         return ids;
     } );
     MR_RETURN_IF_UNEXPECTED( addedIds )
-    MR_RETURN_IF_UNEXPECTED( waitFramesAfterInput() )
-    return nlohmann::json::object( { { "ids", std::move( *addedIds ) } } );
+    return finishAfterFrames( nlohmann::json::object( { { "ids", std::move( *addedIds ) } } ), std::move( onDone ) );
 }
 
 static constexpr std::string_view kSceneIdSemantics =

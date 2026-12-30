@@ -76,27 +76,27 @@ static Expected<nlohmann::json> mcpToolListAllUiEntries( const nlohmann::json& a
 }
 
 // Drain any TestEngine status messages emitted during a just-dispatched UI action and surface
-// them as a tool error. Call on the GUI thread (as `after` of `waitFramesAfterInput`) because TE state isn't thread-safe.
+// them as a tool error, or return `{}`. Call on the GUI thread (as `getResult` of `callAfterInput`) because TE state isn't thread-safe.
 // Non-static so MRToolsMcp.cpp's `tools_action` handler can reuse it across TUs.
-Expected<void> surfaceTestEngineStatusMessages()
+Expected<nlohmann::json> surfaceTestEngineStatusMessages()
 {
     const auto msgs = UI::TestEngine::consumeStatusMessages();
     if ( msgs.empty() )
-        return {};
+        return nlohmann::json::object();
     std::string joined = msgs.front();
     for ( size_t i = 1; i < msgs.size(); ++i )
         joined += '\n' + msgs[i];
     return unexpected( std::move( joined ) );
 }
 
-static Expected<nlohmann::json> mcpToolPressButton( const nlohmann::json& args )
+static Expected<void> mcpToolPressButton( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
     MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::pressButton( path ); } ) );
     // Non-empty = disabled status; surface to MCP as an error (empty = OK, click simulated).
     if ( !status.empty() )
         return unexpected( fmt::format( "pressButton {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
-    return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
+    return callAfterInput( std::move( onDone ), surfaceTestEngineStatusMessages );
 }
 
 static Expected<nlohmann::json> mcpToolStageFileDialogPaths( const nlohmann::json& args )
@@ -131,14 +131,14 @@ static Expected<nlohmann::json> mcpToolReadValue( const nlohmann::json& args )
 }
 
 template <typename T>
-static Expected<nlohmann::json> mcpToolWriteValue( const nlohmann::json& args )
+static Expected<void> mcpToolWriteValue( const nlohmann::json& args, OnToolDone onDone )
 {
     const auto path = args.at( "path" ).get<std::vector<std::string>>();
     MR_TRY_ASSIGN( status, runOnMainThread( [&] { return UI::TestEngine::Control::writeValue<T>( path, T( args.at( "value" ) ) ); } ) );
     // Non-empty = disabled status; surface to MCP as an error (empty = OK, write simulated).
     if ( !status.empty() )
         return unexpected( fmt::format( "writeValue {}: {}", UI::TestEngine::Control::pathToString( path ), status ) );
-    return inputResult( waitFramesAfterInput( surfaceTestEngineStatusMessages ) );
+    return callAfterInput( std::move( onDone ), surfaceTestEngineStatusMessages );
 }
 
 // Prepended to every path-accepting tool's `desc`. One place defines the vocabulary;

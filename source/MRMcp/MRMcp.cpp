@@ -171,11 +171,11 @@ enum class RpcErrorCode : int
 };
 
 // Calls the tool and turns exceptions into errors: tools do not throw, but e.g. a library they use may.
-Expected<nlohmann::json> callTool( const std::string& toolId, const Server::ToolFunc& func, const nlohmann::json& args )
+Expected<void> callTool( const std::string& toolId, const Server::WaitingToolFunc& func, const nlohmann::json& args, const OnToolDone& onDone )
 {
     try
     {
-        return func( args );
+        return func( args, onDone );
     }
     catch ( const std::system_error& e )
     {
@@ -447,6 +447,17 @@ Server::~Server() = default;
 bool Server::addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
     ToolEffect effect )
 {
+    return addTool( std::move( id ), std::move( name ), std::move( desc ), std::move( inputSchema ), std::move( outputSchema ),
+        [func = std::move( func )]( const nlohmann::json& args, const OnToolDone& onDone ) -> Expected<void>
+        {
+            onDone( func( args ) );
+            return {};
+        }, effect );
+}
+
+bool Server::addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, WaitingToolFunc func,
+    ToolEffect effect )
+{
     if ( !state_ )
     {
         state_ = std::make_unique<State>();
@@ -477,15 +488,22 @@ bool Server::addTool( std::string id, std::string name, std::string desc, Schema
         const auto prepared = prepareArgs( id, args, schema );
         if ( !prepared )
             return toolErrorResult( prepared.error() );
-        auto res = callTool( id, inner, *prepared );
-        if ( !res )
+        nlohmann::json out;
+        const OnToolDone finish = [&]( Expected<nlohmann::json> res )
         {
+            if ( res )
+            {
+                out = std::move( *res );
+                return;
+            }
             // Telemetry gets the tool id only, never the error text (unbounded, may carry object names or file paths).
             TelemetrySignal( "MCP Tool Failed: " + id );
             spdlog::warn( "MCP tool `{}` failed: {}", id, res.error() );
-            return toolErrorResult( res.error() );
-        }
-        return std::move( *res );
+            out = toolErrorResult( res.error() );
+        };
+        if ( auto res = callTool( id, inner, *prepared, finish ); !res )
+            finish( unexpected( std::move( res.error() ) ) );
+        return out;
     };
     fastmcpp::tools::Tool tool( id, std::move( schemaJson ), std::move( outputSchema ).asJson(), std::move( wrapped ), name, desc, {} );
     nlohmann::json annotations = { { "title", name } };

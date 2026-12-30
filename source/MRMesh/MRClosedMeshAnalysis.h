@@ -41,7 +41,8 @@ struct ComponentPlacement
     /// some triangles are oriented inside-out and do not bound a cavity
     bool insideOut = false;
 
-    /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out.
+    /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out,
+    /// or the component is completely in contact with the others and has negative volume.
     /// If there is a component with positive volume, then the components crossing the others are not included here,
     /// because they can be channels or parts of a cavity
     FaceBitSet insideOutComponents;

@@ -133,6 +133,9 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
     }
     check( "plates", plates, 6, 1 );
 
+    const auto sphere = makeUVSphere( 1, 32, 32 );
+    check( "sphere and its inside-out copy", { sphere, insideOut( sphere ) }, float( sphere.volume() ), 1 );
+
     auto selfCrossing = makeUVSphere( 1, 16, 16 );
     selfCrossing.points[0_v] *= -1.05f;
     check( "self-crossing inside-out", { insideOut( selfCrossing ), cube( 2, shift ) }, 8 + float( selfCrossing.volume() ), 2 );

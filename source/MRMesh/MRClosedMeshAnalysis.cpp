@@ -31,6 +31,37 @@ float findTolerance( const MeshPart& mp )
     return res + 2e-6f * box.diagonal();
 }
 
+struct VolumeSigns
+{
+    RegionBitSet negative, positive; ///< flat components with the volume within rounding errors are in none of them
+};
+
+VolumeSigns findVolumeSigns( const MeshPart& mp, const Face2RegionMap& comps, int numComps, float tolerance )
+{
+    MR_TIMER;
+    VolumeSigns res{ RegionBitSet( numComps ), RegionBitSet( numComps ) };
+    const auto& faces = mp.mesh.topology.getFaceIds( mp.region );
+    if ( faces.none() )
+        return res;
+    const Vector3d origin( mp.mesh.triCenter( faces.find_first() ) );
+    Vector<double, RegionId> volumes( numComps, 0.0 ); // multiplied by 6
+    for ( auto f : faces )
+    {
+        const auto ps = mp.mesh.getTriPoints( f );
+        volumes[comps[f]] += mixed( Vector3d( ps[0] ) - origin, Vector3d( ps[1] ) - origin, Vector3d( ps[2] ) - origin );
+    }
+    const auto areas = MeshComponents::getRegionAreas( mp, comps, numComps );
+    for ( RegionId i( 0 ); i < numComps; ++i )
+    {
+        const auto limit = 6 * tolerance * areas[i];
+        if ( volumes[i] < -limit )
+            res.negative.set( i );
+        else if ( volumes[i] > limit )
+            res.positive.set( i );
+    }
+    return res;
+}
+
 /// whether two triangles really cross each other: each of them continues at least by the tolerance on both sides of the other one near the middle
 /// of their common segment. It is computed in double, because the rounding error of a plane grows with the distance from its triangle
 bool doTrianglesCross( const Mesh& mesh, const FaceFace& ff, float tolerance )
@@ -88,16 +119,9 @@ bool doTrianglesCross( const Mesh& mesh, const FaceFace& ff, float tolerance )
 ClosedPartInfo getClosedPartInfo( const MeshPart& mp )
 {
     MR_TIMER;
-    ClosedPartInfo res;
-    FaceBitSet component;
-    const auto volume = MeshComponents::getLargestComponentVolume( mp, MeshComponents::VolumeSelection::Negative,
-        MeshComponents::FaceIncidence::PerEdge, nullptr, &component, &res.numComponents );
-    if ( volume < 0 )
-    {
-        ++res.numComponents;
-        res.anyNegativeVolume = -volume > findTolerance( mp ) * mp.mesh.area( component );
-    }
-    return res;
+    const auto [comps, numComps] = MeshComponents::getAllComponentsMap( mp );
+    const auto signs = findVolumeSigns( mp, comps, numComps, findTolerance( mp ) );
+    return { .numComponents = numComps, .anyNegativeVolume = signs.negative.any() };
 }
 
 Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const ComponentPlacementSettings& settings )
@@ -122,31 +146,29 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
             reliable.reset( f );
     } );
 
-    RegionBitSet notFlippable( numComps );
+    RegionBitSet crossingOthers( numComps ), selfCrossing( numComps );
     if ( settings.selfColliding )
     {
         const auto pairs = findSelfCollidingTriangles( { mesh, &nonDegenerate }, subprogress( settings.progress, 0.0f, 0.5f ) );
         if ( !pairs )
             return unexpected( std::move( pairs.error() ) );
-        RegionBitSet crossingOthers( numComps );
         for ( const auto& ff : *pairs )
         {
             const auto aComp = comps[ff.aFace];
             const auto bComp = comps[ff.bFace];
-            if ( res.crossing && ( aComp == bComp || ( crossingOthers.test( aComp ) && crossingOthers.test( bComp ) ) ) )
+            if ( aComp == bComp ? selfCrossing.test( aComp ) : ( crossingOthers.test( aComp ) && crossingOthers.test( bComp ) ) )
                 continue; // nothing new
             if ( !doTrianglesCross( mesh, ff, tolerance ) )
                 continue;
             res.crossing = true;
-            if ( aComp != bComp )
+            if ( aComp == bComp )
+                selfCrossing.set( aComp );
+            else
             {
                 crossingOthers.set( aComp );
                 crossingOthers.set( bComp );
             }
         }
-        // an inside-out solid crossing other components cannot be distinguished from a channel in a solid, or from overlapping cavities
-        if ( crossingOthers.any() && MeshComponents::getLargestComponentVolume( mesh, MeshComponents::VolumeSelection::Positive ) > 0 )
-            notFlippable = std::move( crossingOthers );
     }
 
     const auto& tree = mesh.getAABBTree();
@@ -210,9 +232,34 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
 
     const auto decidedAreas = MeshComponents::getRegionAreas( { mesh, &decided }, comps, numComps );
     const auto insideOutAreas = MeshComponents::getRegionAreas( { mesh, &insideOut }, comps, numComps );
+    VolumeSigns signs;
+    if ( settings.selfColliding || std::any_of( begin( decidedAreas ), end( decidedAreas ), [] ( double area ) { return area <= 0; } ) )
+        signs = findVolumeSigns( mesh, comps, numComps, tolerance );
+    RegionBitSet flip( numComps );
+    for ( RegionId i( 0 ); i < numComps; ++i )
+    {
+        if ( decidedAreas[i] <= 0 )
+        {
+            // the component is completely in contact with the others
+            flip.set( i, signs.negative.test( i ) );
+            continue;
+        }
+        // a component not crossing itself has both correct and inside-out triangles only if it crosses the others,
+        // it is not found above if they cross exactly along the edges of triangles
+        if ( settings.selfColliding && !selfCrossing.test( i )
+            && std::min( insideOutAreas[i], decidedAreas[i] - insideOutAreas[i] ) > 0.01 * decidedAreas[i] )
+        {
+            res.crossing = true;
+            crossingOthers.set( i );
+        }
+        flip.set( i, insideOutAreas[i] > 0.5 * decidedAreas[i] );
+    }
+    // an inside-out solid crossing other components cannot be distinguished from a channel in a solid, or from overlapping cavities
+    if ( signs.positive.any() )
+        flip -= crossingOthers;
     res.insideOutComponents.resize( mesh.topology.faceSize() );
     for ( auto f : validFaces )
-        if ( insideOutAreas[comps[f]] > 0.5 * decidedAreas[comps[f]] && !notFlippable.test( comps[f] ) )
+        if ( flip.test( comps[f] ) )
             res.insideOutComponents.set( f );
     res.hidden = anyHidden;
     res.touching = anyTouching;

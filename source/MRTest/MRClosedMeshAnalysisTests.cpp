@@ -59,12 +59,14 @@ TEST( MRMesh, ComponentPlacement )
         SCOPED_TRACE( name );
         const Mesh mesh = unite( parts );
         std::mt19937 gen( 7 );
-        std::uniform_real_distribution<float> rnd( -1.0f, 1.0f );
+        // unlike std::uniform_real_distribution, it gives the same numbers on all platforms
+        const auto rnd = [&gen] { return 2 * float( double( gen() ) / double( gen.max() ) ) - 1; };
         for ( int i = 0; i < 20; ++i )
         {
             SCOPED_TRACE( i );
-            const Vector3f axis( rnd( gen ), rnd( gen ), 2 );
-            const float angle = 3 * rnd( gen );
+            const float x = rnd(), y = rnd();
+            const Vector3f axis( x, y, 2 );
+            const float angle = 3 * rnd();
             const float dist = i < 10 ? 0.0f : 100.0f;
             Mesh m = mesh;
             m.transform( AffineXf3f( Matrix3f::rotation( axis, angle ), dist * axis.normalized() ) );
@@ -134,6 +136,22 @@ TEST( MRMesh, ComponentPlacement )
         check( "crossed cylinders", { lying, turned( Vector3f::plusX(), cylinder, { 0, 0, 2 * facetDist - depth } ) }, expected );
         check( "cylinder lies on plate", { box( { 10, 10, 1 }, o ), turned( Vector3f::plusY(), cylinder, { 0, 0, 0.5f + facetDist - depth } ) }, expected );
     }
+
+    // components completely in contact with the others
+    check( "cube and its inside-out copy", { cube, insideOut( cube ) }, { .numFlipped = 12, .negative = true } );
+    std::vector<Mesh> grid;
+    for ( int i = 0; i < 27; ++i )
+    {
+        auto c = box( { 1, 1, 1 }, { float( i % 3 ), float( i / 3 % 3 ), float( i / 9 ) } );
+        grid.push_back( i == 13 ? insideOut( std::move( c ) ) : std::move( c ) );
+    }
+    check( "3x3x3 cubes", grid, { .numFlipped = 12, .negative = true } );
+
+    // flat components can have small volume of any sign
+    check( "cavity and flat box", { cube, insideOut( box( { 0.5f, 0.5f, 0.5f }, o ) ), insideOut( box( { 100, 100, 0.0005f }, { 0, 0, 5 } ) ) }, { .negative = true } );
+
+    // crossing exactly along the edges of triangles
+    check( "cut cube", { box( { 3, 3, 3 }, o ), insideOut( box( { 3, 3, 6 }, { 0, 0, 2.5f } ) ) }, { .hidden = true, .insideOut = true, .negative = true } );
 
     // a solid and an inside-out component crossing each other cannot be distinguished from a channel
     check( "crossing inside-out", { bar, insideOut( box( { 1, 3, 0.5f }, o ) ) }, { .hidden = true, .insideOut = true, .negative = true } );

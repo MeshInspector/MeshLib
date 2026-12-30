@@ -142,7 +142,7 @@ MR_BIND_IGNORE MRMESH_API Expected<Mesh> doSelfBoolean( const Mesh& mesh, FaceMa
 /// returns the faces of a closed mesh, cut along its self-intersections, that bound the union of its solids:
 /// with winding number 0 in front of them and 1 behind; surfaces that touch or coincide are told apart by the exact predicates, as in the cut
 /// \param src the mesh before the cut, without multiple edges and vertices of degree 2
-/// \param cut the mesh after \ref cutMesh, which has filled all cut faces
+/// \param cut the mesh cut by \ref cutMesh, where the holes of the cut are filled or have one face each
 /// \param paths \ref CutMeshResult::resultCut of this cut: the contours of all crossings on both sheets, the open ones prolonged to the vertices where they end
 /// \param new2Old \ref CutMeshParameters::new2OldMap of this cut
 /// \param converters used to find the self-intersections

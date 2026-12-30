@@ -551,7 +551,7 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
         reverse( res );
         return res;
     };
-    // both sheets keep their faces on the same side of a pair of path edges or on none
+    // at a pair of path edges, the sheets keep their faces on opposite sides, or both keep none
     auto stitchKeptSides = [&] ( const EdgePath& pathF, const EdgePath& pathS )
     {
         EdgePath withoutLeft, withoutRight;

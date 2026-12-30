@@ -6,7 +6,6 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRBox.h>
 #include <MRMesh/MRMatrix3.h>
-#include <MRMesh/MRAddNoise.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <MRMesh/MRRegionBoundary.h>
 #include <MRMesh/MRMakeSphereMesh.h>
@@ -1011,7 +1010,7 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
 {
     auto sphere = [] ( float r, const Vector3f& center = {} )
     {
-        auto res = makeSphere( { .radius = r, .numMeshVertices = 2000 } );
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 500 } );
         res.transform( AffineXf3f::translation( center ) );
         return res;
     };
@@ -1081,6 +1080,10 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
     check( { &island, &outer }, outer.volume(), 1 );
     check( { &innerCavity, &cavity, &outer }, outer.volume() + cavity.volume(), 2 );
 
+    // nothing stays of two triangles glued along all edges
+    const auto pillow = Mesh::fromTriangles( { Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) }, { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } );
+    check( { &pillow }, 0 );
+
     // the common block of crossing beams has no input vertex
     const auto beamA = makeCube( { 10, 2, 2 }, { -5, -1, -1 } ), beamB = makeCube( { 2, 10, 1 }, { -1, -5, -0.5f } );
     check( { &beamA, &beamB }, unite( beamA, beamB ).volume(), 1 );
@@ -1125,12 +1128,16 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
     check( { &eight }, positiveVolume, 1 );
 
     // spheres with moved vertices cross themselves along contours that end at vertices, where several of them can meet
-    for ( unsigned seed = 0; seed < 10; ++seed )
+    std::mt19937 rng;
+    for ( int i = 0; i < 10; ++i )
     {
         auto rough = makeSphere( { .radius = 1, .numMeshVertices = 200 } );
-        ASSERT_TRUE( addNoise( rough, nullptr, { .sigma = 0.15f, .seed = seed } ).has_value() );
+        for ( auto& p : rough.points )
+            for ( int k = 0; k < 3; ++k )
+                p[k] += float( rng() % 1000 ) / 2000 - 0.25f;
         const auto res = doSelfBoolean( rough, nullptr, true );
         ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.checkValidity() );
         EXPECT_TRUE( res->topology.isClosed() );
         EXPECT_GT( res->volume(), 2 ); // the main body
         // it has no other winding numbers than 0 and 1, so it stays the same

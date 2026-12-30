@@ -377,6 +377,8 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
     const auto regions = MeshComponents::getAllComponentsMap( cut, MeshComponents::PerEdge, &pathEdges );
     const auto& regionOf = regions.first;
     const int numRegions = regions.second;
+    if ( numRegions == 0 )
+        return {}; // an empty mesh has no box below
 
     struct Link
     {

@@ -463,7 +463,7 @@ static Expected<nlohmann::json> mcpSceneAddObject( const nlohmann::json& args )
             overrideName = args.at( "name" ).get<std::string>();
             const auto bytes = args["bytes"].get<std::string>();
             if ( !isBase64( bytes ) )
-                return unexpected( "`bytes` is not a valid base64 string. It must have no other characters, such as line breaks or a `data:...;base64,` prefix." );
+                return unexpected( "`bytes` is not a valid base64 string: it is truncated or has other characters, such as line breaks or a `data:...;base64,` prefix." );
             const auto decoded = decode64( bytes );
 
             tmp.emplace();
@@ -655,7 +655,7 @@ MR_ON_INIT{
         /*name*/"Add scene object from file or bytes",
         /*desc*/std::string( kSceneIdSemantics ) +
                 "Load one or more objects into the scene. Pass either `filePath` (server-side path to an STL/OBJ/PLY/etc. "
-                "file), or `bytes` (base64 payload) + `extension` (e.g. `\"stl\"`) + `name` (display name). Optional "
+                "file), or `bytes` (base64 payload without line breaks) + `extension` (e.g. `\"stl\"`) + `name` (display name). Optional "
                 "`parentId` (default = scene root). Returns `{ids: [uint64...]}` — loaders can produce multiple objects "
                 "for scene files (.mru, glTF). Undoable.",
         /*input_schema*/Schema::Object{}

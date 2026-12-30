@@ -33,6 +33,10 @@ struct UniteManyMeshesParams
     /// useful on meshes with many coincident surfaces 
     /// (useRandomShifts used for same issue)
     bool fixDegenerations{ false };
+
+    /// Eliminate the degeneracies with the size of only a few last digits of float coordinates after each boolean step,
+    /// see BooleanParameters::fixTinyDegeneracies; it does not depend on maxAllowedError and moves no remaining vertices
+    bool fixTinyDegeneracies{ true };
     
     /// Max allowed random shifts in each direction, and max allowed deviation after degeneration fixing
     /// not used if both flags (useRandomShifts,fixDegenerations) are false

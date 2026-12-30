@@ -74,13 +74,13 @@ import pytest
                   }}, id="touchBdVertices_false"),
     pytest.param({"name": "optimizeVertexPos_false",
                   "params": {
-                      "optimizeVertexPos": False,
+                      "collapsePosition": "BetterEnd",
                       "maxError": 0.05
 
                   }}, id="optimizeVertexPos_false"),
     pytest.param({"name": "optimizeVertexPos_true",
                   "params": {
-                      "optimizeVertexPos": True,
+                      "collapsePosition": "Optimized",
                       "maxError": 0.05
                   }}, id="optimizeVertexPos_true"),
 ])
@@ -100,6 +100,8 @@ def test_decimate(tmp_path, dec_params):
     for key in dec_params["params"].keys():
         if key == "strategy":
             settings.strategy = mrmeshpy.DecimateStrategy.__members__[dec_params["params"]["strategy"]]
+        elif key == "collapsePosition":
+            settings.collapsePosition = mrmeshpy.CollapsePosition.__members__[dec_params["params"]["collapsePosition"]]
         else:
             settings.__setattr__(key, dec_params["params"][key])
     settings.packMesh = True

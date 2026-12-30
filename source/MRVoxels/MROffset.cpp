@@ -41,6 +41,35 @@ float suggestVoxelSize( const MeshPart & mp, float approxNumVoxels )
 namespace
 {
 
+/// appends the next part to the volume, which last z-layer is repeated in the part;
+/// invalid voxels are not supported, and volume.invalids remains empty to save memory
+void appendIsoPart( IsoVolumePart& volume, const IsoVolumePart& part )
+{
+    MR_TIMER;
+    const auto layerSize = size_t( part.dims.x ) * part.dims.y;
+    const auto layerWords = ( layerSize + BitSet::bits_per_block - 1 ) / BitSet::bits_per_block;
+    const auto zOffset = std::max( volume.dims.z - 1, 0 );
+    const auto voxelOffset = layerSize * zOffset;
+    volume.dims = part.dims + Vector3i( 0, 0, zOffset );
+    volume.voxelSize = part.voxelSize;
+    assert( std::all_of( part.invalids.begin(), part.invalids.end(), [] ( auto word ) { return word == 0; } ) );
+    volume.lowerIso.resize( layerWords * zOffset );
+    volume.lowerIso.insert( volume.lowerIso.end(), part.lowerIso.begin(), part.lowerIso.end() );
+
+    // the part knows more crossings of the repeated layer
+    auto& crossings = volume.crossings;
+    while ( !crossings.empty() && crossings.back().voxel >= VoxelId( voxelOffset ) )
+        crossings.pop_back();
+    const auto oldSize = crossings.size();
+    crossings.resizeNoInit( oldSize + part.crossings.size(), ReserveMode::Grow );
+    ParallelFor( part.crossings, [&] ( size_t i )
+    {
+        auto& c = crossings[oldSize + i];
+        c = part.crossings[i];
+        c.voxel += voxelOffset;
+    } );
+}
+
 /// returns the average number of narrow triangles, which bounding boxes are not farther from a point of the offset surface than the mesh itself,
 /// so all of them are considered in the search for the closest triangle;
 /// it is large if there are many long narrow triangles not parallel to coordinate axes
@@ -141,6 +170,32 @@ Expected<FloatGrid> makeOffsetGrid( const MeshPart& mp, float offset, const Offs
     volParams.dist.signMode = signMode;
     volParams.onlyIsoSurface = true;
 
+    if ( const auto fwnByIsoParts = std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn );
+        fwnByIsoParts && signMode == SignDetectionMode::HoleWindingRule )
+    {
+        const AffineXf3f gridToMeshXf( Matrix3f::scale( voxelSize ), voxelSize * Vector3f( minCoord ) );
+        IsoVolumePart volume;
+        const auto addPart = [&volume] ( const IsoVolumePart& part ) -> Expected<void>
+        {
+            appendIsoPart( volume, part );
+            return {};
+        };
+        if ( auto res = fwnByIsoParts->calcFromGridWithDistancesByIsoParts( addPart, offset, volParams.vol.voxelSize, volParams.vol.dimensions,
+            gridToMeshXf, volParams.dist, subprogress( cb, 0.0f, 0.8f ) ); !res )
+            return unexpected( std::move( res.error() ) );
+        auto grid = isoVolumeToSparseGrid( volume,
+        {
+            .minCoord = minCoord,
+            .scale = 1 / voxelSize,
+            .lower = volParams.dist.minDist / voxelSize,
+            .upper = volParams.dist.maxDist / voxelSize,
+            .cb = subprogress( cb, 0.8f, 1.0f )
+        } );
+        if ( !grid )
+            return unexpectedOperationCanceled();
+        return grid;
+    }
+
     std::function<bool( const Vector3i&, int )> sameInBlock;
     const float prepared = signMode == SignDetectionMode::OpenVDB ? 0.6f : 0.2f;
     const auto volume = meshToDistanceFunctionVolumeWithBlocks( mp, volParams, subprogress( cb, 0.0f, prepared ), sameInBlock );
@@ -196,8 +251,9 @@ Expected<Mesh> offsetMesh( const MeshPart & mp, float offset, const OffsetParame
 
     float voxelSize = params.voxelSize;
     bool useShell = params.signDetectionMode == SignDetectionMode::Unsigned;
-    // the winding numbers from params.fwn are computed for all voxels after the distances
-    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule && ( params.fwn || mp.region );
+    // if params.fwn cannot compute the distances by parts, then its winding numbers are computed for all voxels after the distances
+    bool signPostprocess = params.signDetectionMode == SignDetectionMode::HoleWindingRule &&
+        ( ( params.fwn && !std::dynamic_pointer_cast<IFastWindingNumberByIsoParts>( params.fwn ) ) || mp.region );
 
     if ( useShell )
         offset = std::abs( offset );

@@ -1,7 +1,7 @@
 #include "MRCudaBasic.cuh"
 #include "MRCudaMath.cuh"
 #include "MRCudaPointCloud.cuh"
-#include "MRCudaFastWindingNumber.cuh" // for GridPart and VoxelBlockState
+#include "MRCudaGridPart.cuh"
 
 namespace MR
 {

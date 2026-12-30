@@ -956,8 +956,9 @@ Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastL
                     if ( vx[6] != vx[7] )
                         findNei( 6, []( auto && s ) { return (bool)s[(int)NeighborDir::X]; } );
 
-                    // ensure consistent nan voxel
-                    if ( atLeastOneNan && voxelValid )
+                    // skip the cube if some point of its triangles is missing: it is so near invalid voxels,
+                    // and just below the first layer of a part, if the previous part has other values in that layer
+                    if ( ( atLeastOneNan || z == firstLayer ) && voxelValid )
                     {
                         const auto& plan = cTriangleTable[voxelConfiguration];
                         for ( int i = 0; i < plan.size() && voxelValid; i += 3 )

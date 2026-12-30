@@ -30,7 +30,7 @@ namespace MR
     if ( it != map.end() )
     {
         res = it->second;
-        if ( src.odd() )
+        if ( res && src.odd() )
             res = res.sym();
     }
     return res;

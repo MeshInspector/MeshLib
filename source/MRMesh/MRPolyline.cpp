@@ -331,7 +331,7 @@ template<typename V>
 EdgeId Polyline<V>::splitEdge( EdgeId e, const V & newVertPos )
 {
     EdgeId newe = topology.splitEdge( e );
-    points.autoResizeAt( topology.org( e ) ) = newVertPos;
+    points.autoResizeSet( topology.org( e ), newVertPos );
     return newe;
 }
 

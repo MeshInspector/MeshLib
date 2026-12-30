@@ -34,6 +34,20 @@ enum class DecimatePartsMode
     AABBTree
 };
 
+/// Defines where the vertex remaining after an edge collapse is located
+enum class CollapsePosition
+{
+    /// in the point minimizing local shape change
+    Optimized,
+    /// in the end of the edge with the smaller error, so the remaining vertices do not move
+    BetterEnd,
+    /// in any end of the edge, so the remaining vertices do not move as well; then quadratic forms are not computed for the whole mesh,
+    /// which is much faster if only few edges are to be collapsed;
+    /// it is the same as BetterEnd if the forms are necessary for another reason: strategy is not ShortestEdgeFirst,
+    /// or any of adjustCollapse, vertForms, finite maxError is given
+    AnyEnd
+};
+
 /**
  * \struct MR::DecimateSettings
  * \brief Parameters structure for MR::decimateMesh
@@ -82,9 +96,8 @@ struct DecimateSettings
     /// if true, then the sum is weighted, and the weight is equal to the angle of adjacent triangle at the vertex divided on PI (to get one after summing all 3 vertices of the triangle)
     bool angleWeightedDistToPlane = false;
 
-    /// if true then after each edge collapse the position of remaining vertex is optimized to
-    /// minimize local shape change, if false then the edge is collapsed in one of its vertices, which keeps its position
-    bool optimizeVertexPos = true;
+    /// where the vertex remaining after an edge collapse is located
+    CollapsePosition collapsePosition = CollapsePosition::Optimized;
 
     /// Limit on the number of deleted vertices
     int maxDeletedVertices = INT_MAX;
@@ -153,12 +166,25 @@ struct DecimateSettings
     /// if valid (rem) is given then dest(del) = dest(rem) and their origins are in different ends of collapsing edge, (rem) shall take the place of (del)
     std::function<void( EdgeId del, EdgeId rem )> onEdgeDel;
 
+    /// if this function returns false, then the edge is not flipped in the current state of the mesh, but it still can be collapsed;
+    /// it is called only for the edges satisfying all other conditions of flipping, and can be called many times for each edge;
+    /// it can be called from many threads in parallel and must be thread-safe;
+    /// if twinMap is given, then the function must return the same value for both twin edges
+    std::function<bool( UndirectedEdgeId ue )> canFlip;
+
+    /// this function is called immediately before each flip of an edge, when its left and right triangles are not changed yet;
+    /// the flip keeps the ids of the edge and of both triangles;
+    /// if twinMap is given, then the function is called for both twin edges;
+    /// if subdivideParts > 1, then it can be called from many threads in parallel
+    std::function<void( UndirectedEdgeId ue )> preFlip;
+
     /**
      * \brief  If not null, then vertex quadratic forms are stored there;
      * if on input the vector is not empty then initialization is skipped in favor of values from there;
      * on output: quadratic form for each remaining vertex is returned there.
      * If null, then the forms may be not computed if only zero-length edges are collapsed without moving vertices
-     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, optimizeVertexPos = false, no adjustCollapse), since they do not affect the result
+     * (ShortestEdgeFirst, maxCollapsibleEdgeLen = 0, not CollapsePosition::Optimized, no adjustCollapse), since they do not affect the result;
+     * see also CollapsePosition::AnyEnd
      */
     Vector<QuadraticForm3f, VertId> * vertForms = nullptr;
 

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "MRBitSet.h"
 #include "MRVector.h"
 #include "MRExpected.h"
 #include "MRId.h"
+#include "MRPch/MRBindingMacros.h"
 #include <array>
 
 namespace MR
@@ -74,7 +76,8 @@ struct BooleanResultMapper
     /// Returns undirected edges bitset of result mesh corresponding input one
     MRMESH_API UndirectedEdgeBitSet map( const UndirectedEdgeBitSet& oldBS, MapObject obj ) const;
 
-    /// Returns only new faces that are created during boolean operation
+    /// Returns only new faces that are created during boolean operation,
+    /// including both faces of each edge flipped because of BooleanParameters::fixTinyDegeneracies
     MRMESH_API FaceBitSet newFaces() const;
 
     /// returns updated oldBS leaving only faces that has corresponding ones in result mesh
@@ -86,15 +89,19 @@ struct BooleanResultMapper
     struct Maps
     {
         /// "after cut" faces to "origin" faces
-        /// this map is not 1-1, but N-1
+        /// this map is not 1-1, but N-1;
+        /// if an edge of a needle face was flipped (see BooleanParameters::fixTinyDegeneracies), then the needle maps to the origin of the other face of the edge
         FaceMap cut2origin;
         /// "after cut" faces to "after stitch" faces (1-1)
         FaceMap cut2newFaces;
+        /// "after cut" faces changed by the flips of their edges (see BooleanParameters::fixTinyDegeneracies), including not cut ones
+        FaceBitSet flippedFaces;
         /// "origin" edges to "after stitch" edges
-        /// this map is 1-1, but N-1 after the collapse of zero-length edges: two edges of a deleted triangle map to one edge
+        /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: two edges of a deleted triangle map to one edge;
+        /// a flipped edge maps to invalid edge
         WholeEdgeMap old2newEdges;
         /// "origin" vertices to "after stitch" vertices
-        /// this map is 1-1, but N-1 after the collapse of zero-length edges: a merged vertex maps to the remaining one
+        /// this map is 1-1, but N-1 after the collapse of zero-length or tiny edges: a merged vertex maps to the remaining one
         VertMap old2newVerts;
     };
     std::array<Maps, size_t( MapObject::Count )> maps;
@@ -127,6 +134,17 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     BooleanResultMapper* mapper = nullptr,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
+
+/// returns the faces of a closed mesh, cut along its self-intersections, that bound the union of its solids:
+/// with winding number 0 in front of them and 1 behind; surfaces that touch or coincide are told apart by the exact predicates, as in the cut
+/// \param src the mesh before the cut, without multiple edges and vertices of degree 2
+/// \param cut the mesh after \ref cutMesh, which has filled all cut faces
+/// \param paths \ref CutMeshResult::resultCut of this cut: the contours of all crossings on both sheets, the open ones prolonged to the vertices where they end
+/// \param new2Old \ref CutMeshParameters::new2OldMap of this cut
+/// \param converters used to find the self-intersections
+/// \note: actually this function is meant to be internal
+MR_BIND_IGNORE MRMESH_API FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vector<EdgePath>& paths,
+    const FaceMap& new2Old, const CoordinateConverters& converters );
 
 /// \}
 

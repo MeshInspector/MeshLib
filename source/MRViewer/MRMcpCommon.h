@@ -71,7 +71,7 @@ Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohman
 Expected<void> finishAfterFrames( nlohmann::json res, OnToolDone onDone );
 
 // Calls `start` on the main thread, which returns an error or makes sure that `done` is called there once, now or later;
-// passes to `onDone` what `getResult` returns after that (`{}` without `getResult`)
+// passes to `onDone` what `getResult` returns after that (`{}` without `getResult`), called on the thread of the tool, not on the main thread as in `callAfterInput`
 Expected<void> finishByCallback( const std::function<Expected<void>( std::function<void()> done )>& start, OnToolDone onDone,
     std::function<Expected<nlohmann::json>()> getResult = {} );
 

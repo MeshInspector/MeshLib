@@ -19,6 +19,11 @@ EMSCRIPTEN_BINDINGS( meshlib_decimate )
         .value( "PackedMesh", DecimatePartsMode::PackedMesh )
         .value( "AABBTree", DecimatePartsMode::AABBTree );
 
+    emscripten::enum_<CollapsePosition>( "CollapsePosition" )
+        .value( "Optimized", CollapsePosition::Optimized )
+        .value( "BetterEnd", CollapsePosition::BetterEnd )
+        .value( "AnyEnd", CollapsePosition::AnyEnd );
+
     emscripten::value_object<DecimateResult>( "DecimateResult" )
         .field( "vertsDeleted", &DecimateResult::vertsDeleted )
         .field( "facesDeleted", &DecimateResult::facesDeleted )
@@ -37,7 +42,7 @@ EMSCRIPTEN_BINDINGS( meshlib_decimate )
         .property( "tinyEdgeLength", &DecimateSettings::tinyEdgeLength )
         .property( "stabilizer", &DecimateSettings::stabilizer )
         .property( "angleWeightedDistToPlane", &DecimateSettings::angleWeightedDistToPlane )
-        .property( "optimizeVertexPos", &DecimateSettings::optimizeVertexPos )
+        .property( "collapsePosition", &DecimateSettings::collapsePosition )
         .property( "maxDeletedVertices", &DecimateSettings::maxDeletedVertices )
         .property( "maxDeletedFaces", &DecimateSettings::maxDeletedFaces )
         .property( "collapseNearNotFlippable", &DecimateSettings::collapseNearNotFlippable )

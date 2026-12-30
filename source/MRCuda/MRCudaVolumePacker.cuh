@@ -2,6 +2,7 @@
 
 #include "MRCudaBasic.cuh"
 #include "MRCudaMath.cuh"
+#include "MRCudaGridPart.cuh"
 
 namespace MR::Cuda
 {
@@ -23,6 +24,8 @@ struct VolumePartData
     const float* values;
     int3 dims;
     float iso;
+    const VoxelBlockState* blockStates = nullptr; ///< optional, see VolumePacker::pack
+    int zBegin = 0;
 
     __host__ __device__ int layerSize() const { return dims.x * dims.y; }
     __host__ __device__ int layerWords() const { return ( layerSize() + cWordSize - 1 ) / cWordSize; }
@@ -34,7 +37,7 @@ struct VolumePartData
 /// finds invalid and lower than iso voxels, and the number of voxels with crossings in each group
 void packVolumeBitsKernel( VolumePartData part, uint64_t* invalids, uint64_t* lowerIso, uint64_t* groupCrossings );
 
-/// writes in \p res all crossings of the groups [groupBegin, groupEnd), given the number of crossings before each group
-void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res );
+/// writes in \p res all crossings of the groups [groupBegin, groupEnd), given the invalid voxels and the number of crossings before each group
+void packVolumeCrossingsKernel( VolumePartData part, const uint64_t* invalids, const uint64_t* groupOffsets, size_t groupBegin, size_t groupEnd, VoxelCrossing* res );
 
 } // namespace MR::Cuda

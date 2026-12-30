@@ -81,7 +81,7 @@ jobs:
           key: ${{ steps.versions.outputs.prefix }}${{ hashFiles('.github/workflows/msvc-iterator-abi.yml') }}
           restore-keys: ${{ steps.versions.outputs.prefix }}
 
-      # Use the stock triplet and only MRMesh dependencies. The Windows PCH includes gtest.
+      # Use the stock triplet and only MRMesh dependencies.
       - name: Install x64-windows dependencies
         shell: cmd
         run: |
@@ -90,7 +90,7 @@ jobs:
           call vcpkg\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
           vcpkg\vcpkg.exe install --triplet x64-windows ^
             boost-algorithm boost-exception boost-serialization boost-signals2 boost-spirit boost-stacktrace ^
-            eigen3 fmt gtest jsoncpp libzip mimalloc parallel-hashmap spdlog tbb tl-expected zlib zlib-ng
+            eigen3 fmt jsoncpp libzip mimalloc parallel-hashmap spdlog tbb tl-expected zlib zlib-ng
 
       # Keep dependencies even if the source or consumer fails to build.
       - uses: actions/cache/save@v5

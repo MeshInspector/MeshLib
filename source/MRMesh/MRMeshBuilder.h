@@ -98,7 +98,9 @@ struct UniteCloseParams
     /// if true, only vertices from this region can be affected
     VertBitSet* region = nullptr;
 
-    /// if true - try to duplicates non-manifold vertices instead of removing faces
+    /// if true - try to duplicate non-manifold vertices instead of removing faces;
+    /// any vertex of a triangle changed by uniting can be duplicated, even outside of `region`, and its duplicate can replace it in other triangles too;
+    /// the duplicates are given in `optionalDuplications`, but not in `optionalVertOldToNew`
     bool duplicateNonManifold = false;
 
     /// is the mapping of vertices: before -> after

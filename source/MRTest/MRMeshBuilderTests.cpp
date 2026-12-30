@@ -5,6 +5,7 @@
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRUnorientedTriangle.h>
 #include <MRMesh/MRMakeSphereMesh.h>
+#include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRTriMesh.h>
 #include <MRMesh/MRRingIterator.h>
@@ -832,6 +833,57 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     // still valid after the failures
     EXPECT_TRUE( topology.checkValidity() );
     EXPECT_EQ( topology.numValidFaces(), 2 );
+}
+
+// two cubes touching corner to corner: the united vertex is duplicated, and no face is lost
+TEST( MRMesh, uniteCloseVerticesTwoClosedFans )
+{
+    auto mesh = makeCube();
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1.0f ), Vector3f::diagonal( 0.5f ) ) );
+
+    std::vector<VertDuplication> dups;
+    EXPECT_EQ( uniteCloseVertices( mesh, { .uniteOnlyBd = false, .duplicateNonManifold = true, .optionalDuplications = &dups } ), 1 );
+    ASSERT_EQ( dups.size(), 1 );
+    EXPECT_EQ( mesh.points[dups[0].dupVert], mesh.points[dups[0].srcVert] );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 24 );
+    EXPECT_EQ( mesh.topology.numValidVerts(), 16 );
+    EXPECT_EQ( mesh.topology.findNumHoles(), 0 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
+}
+
+// the triangles changed by uniting form three separate chains around vertex 9, but all its triangles form one closed fan, so it is not duplicated
+TEST( MRMesh, uniteCloseVerticesKeepsNeighbors )
+{
+    Triangulation t = { { 0_v, 1_v, 2_v }, { 3_v, 4_v, 5_v }, { 6_v, 7_v, 8_v } };
+    for ( int i = 0; i < 9; ++i )
+        t.push_back( { 9_v, VertId( 10 + i ), VertId( 10 + ( i + 1 ) % 9 ) } );
+    Mesh mesh;
+    mesh.topology = fromTriangles( t );
+    for ( int i = 0; i < 19; ++i )
+        mesh.points.push_back( Vector3f( float( i ), 0.0f, 0.0f ) );
+    for ( int i : { 0, 3, 6 } )
+        mesh.points[VertId( 10 + i )] = mesh.points[VertId( i )];
+
+    EXPECT_EQ( uniteCloseVertices( mesh, { .duplicateNonManifold = true } ), 3 );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 12 );
+    EXPECT_EQ( mesh.topology.numValidVerts(), 19 - 3 );
+}
+
+// a closed fan around vertex 0, which must be duplicated together with its united neighbors to keep all faces
+TEST( MRMesh, uniteCloseVerticesCommonNeighbor )
+{
+    Triangulation t;
+    for ( int i = 0; i < 8; ++i )
+        t.push_back( { 0_v, VertId( 1 + i ), VertId( 1 + ( i + 1 ) % 8 ) } );
+    Mesh mesh;
+    mesh.topology = fromTriangles( t );
+    for ( int i = 0; i < 9; ++i )
+        mesh.points.push_back( Vector3f( float( i ), 0.0f, 0.0f ) );
+    mesh.points[5_v] = mesh.points[1_v];
+
+    EXPECT_EQ( uniteCloseVertices( mesh, { .duplicateNonManifold = true } ), 1 );
+    EXPECT_EQ( mesh.topology.numValidFaces(), 8 );
+    EXPECT_TRUE( mesh.topology.checkValidity() );
 }
 
 } //namespace MeshBuilder

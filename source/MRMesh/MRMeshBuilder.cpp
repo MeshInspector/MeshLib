@@ -2,6 +2,7 @@
 #include "MRIdentifyVertices.h"
 #include "MRRingIterator.h"
 #include "MRCloseVertices.h"
+#include "MRRegionBoundary.h"
 #include "MRBuffer.h"
 #include "MRUnorientedTriangle.h"
 #include "MRphmap.h"
@@ -680,8 +681,22 @@ int uniteCloseVertices( Mesh& mesh, const UniteCloseParams& params /*= {} */ )
     }
     if ( params.duplicateNonManifold )
     {
+        VertBitSet dupCandidates( mesh.topology.vertSize() );
+        for ( auto f : region )
+            for ( auto v : t[f] )
+                dupCandidates.set( v );
+        const auto unchangedFaces = getIncidentFaces( mesh.topology, dupCandidates ); // the changed ones are already deleted
+        for ( auto f : unchangedFaces )
+            t[f] = mesh.topology.getTriVerts( f );
+        auto candidateFaces = region | unchangedFaces;
         std::vector<MeshBuilder::VertDuplication> localDups;
-        duplicateNonManifoldVertices( t, &region, &localDups, lastValidVert );
+        duplicateNonManifoldVertices( t, &candidateFaces, &localDups, lastValidVert, {}, &dupCandidates );
+        for ( auto f : unchangedFaces )
+            if ( t[f] != mesh.topology.getTriVerts( f ) ) // a vertex was duplicated
+            {
+                mesh.topology.deleteFace( f );
+                region.set( f );
+            }
         if ( !localDups.empty() )
         {
             mesh.points.resizeNoInit( localDups.back().dupVert + 1 );

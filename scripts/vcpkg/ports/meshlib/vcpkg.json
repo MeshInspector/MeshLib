@@ -1,6 +1,6 @@
 {
   "name": "meshlib",
-  "version-date": "2026-12-29",
+  "version-date": "2026-12-30",
   "description": "MeshLib 3D geometry processing library: MRMesh, its C++ core",
   "homepage": "https://meshlib.io",
   "license": "LicenseRef-MeshLib",
@@ -14,7 +14,6 @@
     "boost-stacktrace",
     "eigen3",
     "fmt",
-    "gtest",
     "jsoncpp",
     "libzip",
     "mimalloc",

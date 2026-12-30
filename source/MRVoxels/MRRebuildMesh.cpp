@@ -25,8 +25,8 @@ struct AutoSignMode
     std::optional<Mesh> mesh; ///< if set, it must be used instead of the input: the copy of the region and/or the mesh with inside-out components flipped
 };
 
-/// whether some triangles cross or touch each other, not counting the contacts only near degenerate triangles:
-/// such a triangle and its neighbors always lie on one another
+/// whether some triangles cross or touch each other, not counting the contacts between a degenerate triangle and its neighbors:
+/// they lie on one another if the triangle has zero area
 Expected<bool> hasCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress )
 {
     MR_TIMER;
@@ -69,7 +69,7 @@ Expected<bool> hasCollisionsOrTouches( const MeshPart& mp, const ProgressCallbac
         return false;
     };
     for ( const auto& ff : *pairs )
-        if ( !degenerate->test( ff.aFace ) && !degenerate->test( ff.bFace ) && !nearSameCluster( ff ) )
+        if ( !nearSameCluster( ff ) )
             return true;
     return false;
 }

@@ -161,7 +161,7 @@ TEST( MRMesh, RebuildMeshDegenerateTriangles )
         EXPECT_TRUE( rebuilt.has_value() );
         if ( rebuilt )
         {
-            EXPECT_NEAR( rebuilt->volume(), mesh.volume(), 0.02f * mesh.volume() );
+            EXPECT_NEAR( rebuilt->volume(), mesh.volume(), 0.03f * mesh.volume() );
         }
         return res;
     };
@@ -186,6 +186,23 @@ TEST( MRMesh, RebuildMeshDegenerateTriangles )
     touching.splitEdge( 0_e, touching.orgPnt( 0_e ) );
     touching.invalidateCaches();
     EXPECT_EQ( selectedMode( touching ), SignDetectionMode::HoleWindingRule );
+    // the vertex of a pyramid is inside a very thin triangle of the cube
+    Mesh thin = makeCube();
+    for ( auto f : thin.topology.getValidFaces() )
+    {
+        const auto c = thin.triCenter( f );
+        if ( c.z > 0.49f && c.y < 0 )
+        {
+            thin.splitFace( f, Vector3f( 0, -0.4991f, 0.5f ) );
+            break;
+        }
+    }
+    thin.invalidateCaches();
+    EXPECT_EQ( selectedMode( thin ), SignDetectionMode::ProjectionNormal );
+    const Vector3f apex( 0, -0.4996f, 0.5f );
+    thin.addMesh( Mesh::fromTriangles( { apex, apex + Vector3f( 1, 0, 1 ), apex + Vector3f( -1, 1, 1 ), apex + Vector3f( -1, -1, 1 ) },
+        { { 0_v, 2_v, 1_v }, { 0_v, 3_v, 2_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v } } ) );
+    EXPECT_EQ( selectedMode( thin ), SignDetectionMode::HoleWindingRule );
     Mesh farTouching = mesh;
     farTouching.addMesh( makeCube( Vector3f::diagonal( 0.2f ), Vector3f( 2, 0, 0 ) ) );
     farTouching.addMesh( makeCube( Vector3f::diagonal( 0.2f ), Vector3f( 2, 0, 0.2f ) ) );

@@ -69,7 +69,7 @@ static Expected<void> computeSignedDistances( float* volume, const Vector3i& dim
     const auto layerSize = (size_t)dims.x * dims.y;
     assert( chunk.offset % layerSize == 0 && chunk.size % layerSize == 0 );
 
-    GridPart part;
+    MeshGridPart part;
     part.dims = fromVec( dims );
     part.zBegin = int( chunk.offset / layerSize );
     part.zEnd = int( ( chunk.offset + chunk.size ) / layerSize );

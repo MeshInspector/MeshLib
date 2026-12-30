@@ -124,6 +124,7 @@
     <ClInclude Include="MRCudaFastWindingNumber.cuh" />
     <ClInclude Include="MRCudaFastWindingNumber.h" />
     <ClInclude Include="MRCudaFloat.cuh" />
+    <ClInclude Include="MRCudaGridPart.cuh" />
     <ClInclude Include="MRCudaMath.cuh" />
     <ClInclude Include="MRCudaMeshDistanceMap.cuh" />
     <ClInclude Include="MRCudaMeshDistanceMap.h" />

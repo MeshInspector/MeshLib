@@ -19,7 +19,7 @@ struct VoxelCrossing
 struct VolumePartData
 {
     static constexpr int cWordSize = 64;
-    static constexpr int cGroupSize = 64 * cWordSize; ///< the voxels for one thread, all from the same z-layer
+    static constexpr int cGroupSize = 64 * cWordSize; ///< the voxels for one warp, all from the same z-layer
 
     const float* values;
     int3 dims;

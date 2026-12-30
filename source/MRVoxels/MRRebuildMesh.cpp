@@ -61,7 +61,14 @@ Expected<Mesh> rebuildMesh( const MeshPart& inMp, const RebuildMeshSettings& set
     std::optional<Mesh> subMesh;
     if ( settings.preSubdivide && genOffsetParams.signDetectionMode != SignDetectionMode::OpenVDB ) // OpenVDB slows down with more input triangles
     {
-        if ( auto maybeMesh = copySubdividePackMesh( mp, settings.voxelSize, subprogress( progress, 0.0f, 0.1f ) ) )
+        const auto subdivideProgress = subprogress( progress, 0.0f, 0.1f );
+        if ( autoModeMesh ) // it is already a copy
+        {
+            subMesh = std::move( autoModeMesh );
+            if ( auto res = subdividePackMesh( *subMesh, settings.voxelSize, subdivideProgress ); !res )
+                return unexpected( std::move( res.error() ) );
+        }
+        else if ( auto maybeMesh = copySubdividePackMesh( mp, settings.voxelSize, subdivideProgress ) )
             subMesh = std::move( *maybeMesh );
         else
             return unexpected( std::move( maybeMesh.error() ) );

@@ -229,6 +229,25 @@ TEST( MRMesh, RebuildMeshCavityInContact )
     }
 }
 
+// the copy of the region and/or with flipped components made in Auto mode is subdivided in place
+TEST( MRMesh, RebuildMeshSubdivideCorrected )
+{
+    Mesh mesh = insideOut( makeCube() );
+    const auto region = mesh.topology.getValidFaces();
+    RebuildMeshSettings settings;
+    settings.voxelSize = 0.03f;
+    auto res = rebuildMesh( mesh, settings );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_NEAR( res->volume(), 1, 0.02f );
+    EXPECT_LT( mesh.volume(), 0 ); // the input is not changed
+    EXPECT_EQ( mesh.topology.numValidFaces(), 12 );
+
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f() ) );
+    res = rebuildMesh( MeshPart( mesh, &region ), settings );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_NEAR( res->volume(), 1, 0.02f );
+}
+
 // an open region of a closed mesh must keep its orientation
 TEST( MRMesh, RebuildMeshOpenRegion )
 {

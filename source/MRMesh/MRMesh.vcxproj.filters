@@ -468,6 +468,9 @@
     <ClInclude Include="MRDenseBox.h">
       <Filter>Source Files\Math</Filter>
     </ClInclude>
+    <ClInclude Include="MRClosedMeshAnalysis.h">
+      <Filter>Source Files\Components</Filter>
+    </ClInclude>
     <ClInclude Include="MRMeshComponents.h">
       <Filter>Source Files\Components</Filter>
     </ClInclude>
@@ -1822,6 +1825,9 @@
     </ClCompile>
     <ClCompile Include="MRDenseBox.cpp">
       <Filter>Source Files\Math</Filter>
+    </ClCompile>
+    <ClCompile Include="MRClosedMeshAnalysis.cpp">
+      <Filter>Source Files\Components</Filter>
     </ClCompile>
     <ClCompile Include="MRMeshComponents.cpp">
       <Filter>Source Files\Components</Filter>

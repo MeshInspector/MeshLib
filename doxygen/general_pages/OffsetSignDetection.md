@@ -40,7 +40,7 @@ MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetM
     return MR::SignDetectionMode::ProjectionNormal;
 }
 ```
-This check does not detect inside-out parts, or parts lying completely inside other parts.
+This check does not detect inside-out parts, or parts lying completely inside other parts. For a closed mesh they can be found with \ref MR::findComponentPlacement, and cavities with \ref MR::getClosedPartInfo.
 
 \ref MR::rebuildMesh makes a similar choice by itself if `signMode` is `SignDetectionModeShort::Auto`, but it also flips inside-out components of a closed mesh, and selects `HoleWindingRule` if some components are touching, or some solid components are lying inside other solids. For Smooth offset it selects `OpenVDB` for closed meshes without self-intersections (touching is allowed) and cavities. Inside-out components crossing the others are flipped only if no component has positive volume, e.g. in a completely inside-out mesh. Otherwise they are not flipped, because they can be channels or parts of a cavity.
 

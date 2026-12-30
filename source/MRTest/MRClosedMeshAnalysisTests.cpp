@@ -1,0 +1,122 @@
+#include <MRMesh/MRClosedMeshAnalysis.h>
+#include <MRMesh/MRAffineXf3.h>
+#include <MRMesh/MRBox.h>
+#include <MRMesh/MRCube.h>
+#include <MRMesh/MRCylinder.h>
+#include <MRMesh/MRMatrix3.h>
+#include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshCollide.h>
+#include <gtest/gtest.h>
+#include <random>
+
+namespace MR
+{
+
+namespace
+{
+
+Mesh box( const Vector3f& size, const Vector3f& center )
+{
+    return makeCube( size, center - 0.5f * size );
+}
+
+Mesh rod( float length, const Vector3f& base )
+{
+    auto res = makeCylinder( 1, length, 64 );
+    res.transform( AffineXf3f::translation( base ) );
+    return res;
+}
+
+Mesh insideOut( Mesh mesh )
+{
+    mesh.topology.flipOrientation();
+    return mesh;
+}
+
+Mesh unite( const std::vector<Mesh>& parts )
+{
+    Mesh res;
+    for ( const auto& p : parts )
+        res.addMesh( p );
+    return res;
+}
+
+} // anonymous namespace
+
+// the results must not depend on rounding errors, so on the orientation and location of the mesh
+TEST( MRMesh, ComponentPlacement )
+{
+    struct Properties
+    {
+        bool hidden = false; // or crossing
+        bool insideOut = false;
+        int numFlipped = 0; // the number of triangles in inside-out components
+        bool negative = false;
+    };
+    const auto check = [] ( const char* name, const std::vector<Mesh>& parts, const Properties& expected )
+    {
+        SCOPED_TRACE( name );
+        const Mesh mesh = unite( parts );
+        std::mt19937 gen( 7 );
+        std::uniform_real_distribution<float> rnd( -1.0f, 1.0f );
+        for ( int i = 0; i < 20; ++i )
+        {
+            SCOPED_TRACE( i );
+            const Vector3f axis( rnd( gen ), rnd( gen ), 2 );
+            const float angle = 3 * rnd( gen );
+            const float dist = i < 10 ? 0.0f : 100.0f;
+            Mesh m = mesh;
+            m.transform( AffineXf3f( Matrix3f::rotation( axis, angle ), dist * axis.normalized() ) );
+
+            const auto partInfo = getClosedPartInfo( m );
+            EXPECT_EQ( partInfo.numComponents, int( parts.size() ) );
+            EXPECT_EQ( partInfo.anyNegativeVolume, expected.negative );
+
+            const auto colliding = findSelfCollidingTriangles( m, nullptr, {}, nullptr, true );
+            ASSERT_TRUE( colliding.has_value() );
+            for ( bool selfColliding : { true, false } )
+            {
+                if ( *colliding && !selfColliding )
+                    continue;
+                SCOPED_TRACE( selfColliding );
+                const auto res = findComponentPlacement( m, { .selfColliding = selfColliding } );
+                ASSERT_TRUE( res.has_value() );
+                EXPECT_EQ( res->hidden || res->crossing, expected.hidden );
+                EXPECT_EQ( res->insideOut, expected.insideOut );
+                EXPECT_EQ( int( res->insideOutComponents.count() ), expected.numFlipped );
+            }
+        }
+    };
+
+    const Vector3f o;
+    const auto cube = box( { 1, 1, 1 }, o ), plate = box( { 3, 3, 1 }, o ), bar = box( { 3, 1, 1 }, o ), block = box( { 40, 40, 40 }, o );
+    check( "cube", { cube }, {} );
+    check( "inside-out", { insideOut( cube ) }, { .insideOut = true, .numFlipped = 12, .negative = true } );
+    check( "separate, one inside-out", { cube, insideOut( box( { 1, 1, 1 }, { 3, 0, 0 } ) ) }, { .insideOut = true, .numFlipped = 12, .negative = true } );
+    check( "cavity", { plate, insideOut( box( { 0.5f, 0.5f, 0.5f }, o ) ) }, { .negative = true } );
+    check( "cavity touches top", { plate, insideOut( box( { 1, 1, 0.5f }, { 0, 0, 0.25f } ) ) }, { .negative = true } );
+    check( "solid in solid", { plate, box( { 0.5f, 0.5f, 0.5f }, o ) }, { .hidden = true } );
+
+    check( "touching cubes", { cube, box( { 1, 1, 1 }, { 0, 0, 1 } ) }, {} );
+    check( "cube on plate", { plate, box( { 1, 1, 1 }, { 0, 0, 1 } ) }, {} );
+    check( "crossed bars", { bar, box( { 1, 3, 1 }, { 0, 0, 1 } ) }, {} );
+    check( "cylinder on plate", { plate, rod( 1, { 0.1f, 0, 0.5f } ) }, {} );
+
+    for ( float depth : { 0.3f, 0.002f } )
+    {
+        check( "cube in plate", { plate, box( { 1, 1, 1 }, { 0, 0, 1 - depth } ) }, { .hidden = true } );
+        check( "overlapping bars", { bar, box( { 1, 3, 1 }, { 0, 0, 1 - depth } ) }, { .hidden = true } );
+        check( "overlapping corners", { cube, box( { 1, 1, 1 }, Vector3f::diagonal( 1 - depth ) ) }, { .hidden = true } );
+    }
+
+    // long narrow triangles
+    check( "rod beside block", { block, rod( 1000, { 30, 0, 0 } ) }, {} );
+    check( "rod beside hollow block", { block, insideOut( box( { 20, 20, 20 }, o ) ), rod( 1000, { 30, 0, 0 } ) }, { .negative = true } );
+    check( "rod through block", { block, rod( 1000, { 3, 2, -500 } ) }, { .hidden = true } );
+    check( "rod in block", { box( { 40, 40, 1100 }, o ), rod( 1000, { 3, 2, -500 } ) }, { .hidden = true } );
+
+    // a solid and an inside-out component crossing each other cannot be distinguished from a channel
+    check( "crossing inside-out", { bar, insideOut( box( { 1, 3, 0.5f }, o ) ) }, { .hidden = true, .insideOut = true, .negative = true } );
+}
+
+} // namespace MR

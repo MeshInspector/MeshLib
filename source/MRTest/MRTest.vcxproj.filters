@@ -166,6 +166,9 @@
     <ClCompile Include="MRMeshTopologyTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRClosedMeshAnalysisTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRMeshComponentsTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

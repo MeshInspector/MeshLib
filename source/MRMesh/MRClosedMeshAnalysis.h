@@ -1,0 +1,65 @@
+#pragma once
+
+#include "MRMeshFwd.h"
+#include "MRBitSet.h"
+#include "MRExpected.h"
+#include "MRProgressCallback.h"
+
+namespace MR
+{
+
+/// \defgroup ClosedMeshAnalysisGroup Closed Mesh Analysis
+/// \brief finds the properties of a closed mesh important for the choice of \ref SignDetectionMode, see \ref OffsetSignDetection
+/// \ingroup MeshAlgorithmGroup
+/// \{
+
+struct ClosedPartInfo
+{
+    int numComponents = 0;
+    /// at least one component has negative volume: it is a cavity or an inside-out part;
+    /// flat components, which can have small volume of any sign because of rounding errors, are not considered
+    bool anyNegativeVolume = false;
+};
+
+/// computes the number of components and the signs of their volumes
+/// \param mp must be closed, and its region must not include deleted faces
+[[nodiscard]] MRMESH_API ClosedPartInfo getClosedPartInfo( const MeshPart& mp );
+
+/// the location of the components of a closed mesh relative to each other
+struct ComponentPlacement
+{
+    /// some triangles really cross each other, and not only touch or cross because of rounding errors
+    bool crossing = false;
+
+    /// some triangles are inside another part of the mesh, and not only touch it;
+    /// if (crossing) is true, then this can be false even if some triangles are partially inside another part
+    bool hidden = false;
+
+    /// some checked triangles lie on the triangles of another part; it is set only if this was found during the other checks
+    bool touching = false;
+
+    /// some triangles are oriented inside-out and do not bound a cavity
+    bool insideOut = false;
+
+    /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out.
+    /// If there is a component with positive volume, then the components crossing the others are not included here,
+    /// because they can be channels or parts of a cavity
+    FaceBitSet insideOutComponents;
+};
+
+struct ComponentPlacementSettings
+{
+    /// set it to false only if it is known that the mesh has neither self-intersections nor touching triangles
+    /// (see \ref findSelfCollidingTriangles with touchIsIntersection = true), then the function works much faster
+    bool selfColliding = true;
+
+    ProgressCallback progress;
+};
+
+/// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;
+/// nearly degenerate and long narrow triangles are skipped where possible, because the winding number is imprecise near them
+[[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh, const ComponentPlacementSettings& settings = {} );
+
+/// \}
+
+} // namespace MR

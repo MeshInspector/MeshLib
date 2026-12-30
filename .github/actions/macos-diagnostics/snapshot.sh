@@ -24,6 +24,9 @@ echo "--- uptime & load averages ---"
 uptime
 echo "--- top processes by CPU ---"
 ps -Ao %cpu,%mem,etime,comm -r | head -16
+echo "--- fseventsd: pid, %cpu, rss KB, elapsed (on our Macs it sometimes spins and leaks) ---"
+fsev_pid=$(pgrep -x fseventsd | head -1)
+[ -n "$fsev_pid" ] && ps -o pid=,%cpu=,rss=,etime= -p "$fsev_pid"
 echo "--- vm_stat: memory pages ---"
 vm_stat | head -8
 echo "--- swap usage ---"

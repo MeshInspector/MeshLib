@@ -82,7 +82,7 @@ TEST( MRCuda, SweptVolumeSameDistancesInAllParts )
     tool.diameter = 0.5f;
     tool.cutter.type = EndMillCutter::Type::Ball;
 
-    const Vector3i dims( 40, 34, 26 );
+    const Vector3i dims( 40, 34, 25 ); // the parts below cover all layers
     const float voxelSize = 0.07f; // the positions of voxels are not exact in floats
     const Vector3f origin( -0.31f, -0.27f, -0.23f );
     const float padding = 3 * voxelSize;

@@ -335,7 +335,7 @@ TEST( MRMesh, MarchingCubesByPartsDifferentCommonLayer )
         }
         const auto mesh = mesher.finalize();
         ASSERT_TRUE( mesh.has_value() );
-        EXPECT_GT( mesh->tris.size(), 0 );
+        EXPECT_EQ( mesh->tris.size(), size_t( 54 ) ); // without the cubes below that voxel
     }
 }
 

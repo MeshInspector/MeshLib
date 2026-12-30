@@ -80,7 +80,12 @@ jobs:
       # Debug and Release of the port and of its dependencies, as for any port of a standard triplet
       - name: Install the port
         shell: cmd
-        run: C:\vcpkg\vcpkg.exe install --triplet x64-windows --x-manifest-root=examples/cpp-examples/vcpkg --x-install-root=%GITHUB_WORKSPACE%\vcpkg_installed --x-abi-tools-use-exact-versions
+        run: |
+          C:\vcpkg\vcpkg.exe install ^
+            --triplet x64-windows ^
+            --x-manifest-root=examples/cpp-examples/vcpkg ^
+            --x-install-root=%GITHUB_WORKSPACE%\vcpkg_installed ^
+            --x-abi-tools-use-exact-versions
 
       # Before the consumer, so that a failure in it does not cost the dependencies again
       - name: Save vcpkg binary cache
@@ -97,11 +102,20 @@ jobs:
         run: |
           call "${{ env.VC_PATH }}\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
           for %%c in (Debug Release) do (
-            cmake -S examples/cpp-examples/vcpkg -B build\%%c -GNinja -DCMAKE_BUILD_TYPE=%%c -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit 1
+            cmake -S examples/cpp-examples/vcpkg -B build\%%c -GNinja ^
+              -DCMAKE_BUILD_TYPE=%%c ^
+              -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
+              -DVCPKG_TARGET_TRIPLET=x64-windows ^
+              -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed ^
+              -DVCPKG_MANIFEST_INSTALL=OFF || exit 1
             cmake --build build\%%c || exit 1
             build\%%c\MeshLibVcpkgTest.exe || exit 1
           )
-          cmake -S examples/cpp-examples/vcpkg -B build\VS -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed -DVCPKG_MANIFEST_INSTALL=OFF || exit /b 1
+          cmake -S examples/cpp-examples/vcpkg -B build\VS ^
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
+            -DVCPKG_TARGET_TRIPLET=x64-windows ^
+            -DVCPKG_INSTALLED_DIR=%GITHUB_WORKSPACE%\vcpkg_installed ^
+            -DVCPKG_MANIFEST_INSTALL=OFF || exit /b 1
           for %%c in (Debug Release) do (
             cmake --build build\VS --config %%c || exit 1
             build\VS\%%c\MeshLibVcpkgTest.exe || exit 1

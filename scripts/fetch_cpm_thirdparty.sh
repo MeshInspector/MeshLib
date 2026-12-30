@@ -3,7 +3,7 @@
 # This script downloads thirdparty sources with CPM from `thirdparty/cpm` without building them
 # Usage: ./scripts/fetch_cpm_thirdparty.sh [PACKAGE...]
 # Fetches the given packages (all of thirdparty/cpm/package-lock.cmake by default) into CPM_SOURCE_CACHE.
-# The sources of each package are available at `<CPM_SOURCE_CACHE>/<package>/current`.
+# The sources of each package are available at `thirdparty_sources/<package>/current`.
 
 set -eo pipefail
 

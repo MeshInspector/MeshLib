@@ -285,7 +285,7 @@ DEPS_BASE_DIR :=
 DEPS_INCLUDE_DIR :=
 DEPS_LIB_DIR :=
 # Filled by `fetch_cpm_thirdparty.sh`, make sure to call it before.
-CPM_SOURCE_CACHE := $(or $(CPM_SOURCE_CACHE),$(makefile_dir)../../thirdparty_sources)
+CPM_SOURCE_CACHE := $(makefile_dir)../../thirdparty_sources
 else
 DEPS_BASE_DIR := $(or $(MESHLIB_THIRDPARTY_ROOT_DIR),$(if $(wildcard installed/.),installed,.))
 DEPS_INCLUDE_DIR := $(DEPS_BASE_DIR)/include

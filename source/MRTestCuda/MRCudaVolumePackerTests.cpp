@@ -2,6 +2,7 @@
 #ifndef MRCUDA_NO_VOXELS
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaTest.h>
+#include <MRMesh/MRChunkIterator.h>
 #include <MRMesh/MRFinally.h>
 #include <MRMesh/MRIsNaN.h>
 #include <MRMesh/MRTriMesh.h>
@@ -15,14 +16,25 @@
 
 using namespace MR;
 
-TEST( MRCuda, LargeVolumePartSize )
+TEST( MRCuda, FastestVolumePartSize )
 {
-    const Vector3i wideDims{ 10500, 10500, 50 }; // 10 layers take more than 4 GiB
-    if ( Cuda::getCudaSafeMemoryLimit() <= Cuda::minVolumePartMemory( wideDims ) )
-        GTEST_SKIP() << "Not enough free GPU memory for parts larger than 4 GiB";
+    const size_t layerSize = 1024 * 1024; // 4 MiB
+    const auto numParts = [&] ( int numLayers )
+    {
+        return chunkCount( numLayers * layerSize, Cuda::maxVolumePartSize( { 1024, 1024, numLayers } ), layerSize ); // with one common layer
+    };
+    EXPECT_EQ( numParts( 63 ), 1 );
+    EXPECT_EQ( numParts( 64 ), 2 ); // 256 MiB
+    EXPECT_EQ( numParts( 256 ), 4 ); // 1 GiB
+    EXPECT_EQ( numParts( 1024 ), 8 ); // 4 GiB
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 4096, 4096, 20 } ), 10 * 16 * layerSize ); // at least 10 layers
 
-    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
-    EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
+    const auto oldMemory = Cuda::setVolumePartMemory( 100 * layerSize * sizeof( float ) );
+    MR_FINALLY { Cuda::setVolumePartMemory( oldMemory ); };
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 256 } ), 100 * layerSize );
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 50 } ), 50 * layerSize );
+    Cuda::setVolumePartMemory( 1 );
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 256 } ), 10 * layerSize );
 }
 
 TEST( MRCuda, VolumePartSize )

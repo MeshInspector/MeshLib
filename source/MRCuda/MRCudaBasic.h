@@ -63,8 +63,14 @@ MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, siz
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector2i& blockDims, size_t elementBytes );
 [[deprecated( "Use maxVolumePartSize" )]] MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& blockDims, size_t elementBytes );
 
+/// Sets how many bytes of voxels (floats) to compute at once in offset, swept volume, winding numbers in a grid, and fusion of point clouds;
+/// a part has at least 10 layers of voxels, and it is smaller than requested if there is not enough free GPU memory.
+/// By default (0) the size of a part is selected automatically by the size of the volume. The resulting meshes slightly depend on it.
+/// Returns the previous value
+MRCUDA_API size_t setVolumePartMemory( size_t bytes );
+
 /// Returns how many voxels of a volume of floats to compute at once: whole layers that fit in getCudaSafeMemoryLimit() together with the states of voxel blocks,
-/// but at most 4 GiB of floats or 10 layers, whichever is larger; 0 if not even one layer fits
+/// but not more than set by setVolumePartMemory() or selected automatically; 0 if not even one layer fits
 [[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t maxVolumePartSize( const Vector3i& dims );
 
 /// Returns GPU memory in bytes for a part of 10 layers, or for the whole volume if it has fewer

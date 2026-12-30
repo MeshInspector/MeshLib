@@ -883,7 +883,6 @@ Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastL
                         if ( hasInvalidVoxels )
                             ivx[i] = invalids_[z + i / 4].test( posXY + cVoxelNeighborsIndexAdd[i % 4] );
                     }
-                    [[maybe_unused]] bool atLeastOneNan = false;
                     for ( int i = 0; i < cVoxelNeighbors.size(); ++i )
                     {
                         bool voxelValueLowerIso = vx[i];
@@ -914,8 +913,6 @@ Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastL
                                 voxelValid = false;
                                 break;
                             }
-                            if ( !atLeastOneNan && neighIndex > 0 )
-                                atLeastOneNan = true;
                             vx[i] = voxelValueLowerIso;
                         }
                         if ( voxelValueLowerIso )
@@ -956,8 +953,9 @@ Expected<void> VolumeMesher::triangulateCubesBetween_( int firstLayer, int lastL
                     if ( vx[6] != vx[7] )
                         findNei( 6, []( auto && s ) { return (bool)s[(int)NeighborDir::X]; } );
 
-                    // ensure consistent nan voxel
-                    if ( atLeastOneNan && voxelValid )
+                    // skip the cube if some point of its triangles is missing: it is so near invalid voxels,
+                    // and if the parts of the volume give different values for the voxels of their common layer
+                    if ( voxelValid )
                     {
                         const auto& plan = cTriangleTable[voxelConfiguration];
                         for ( int i = 0; i < plan.size() && voxelValid; i += 3 )

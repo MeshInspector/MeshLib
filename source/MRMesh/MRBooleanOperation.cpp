@@ -398,7 +398,7 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
     // the first region of every connected component stands for it, and the winding numbers are found relative to that region
     Vector<RegionId, RegionId> componentOf( numRegions );
     Vector<int, RegionId> relativeWinding( numRegions );
-    std::vector<RegionId> reached;
+    Vector<RegionId> reached;
     for ( RegionId first( 0 ); first < componentOf.endId(); ++first )
     {
         if ( componentOf[first] )

@@ -68,11 +68,16 @@ Expected<void> FastWindingNumber::calcFromGrid( std::vector<float>& res, const V
 
 float FastWindingNumber::calcWithDistances( const Vector3f& p, const DistanceToMeshOptions& options )
 {
-    auto resSq = findProjection( p, mesh_, options.maxDistSq, nullptr, options.minDistSq ).distSq;
-    if ( options.nullOutsideMinMax && ( resSq < options.minDistSq || resSq >= options.maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
+    const auto minDistSq = options.minDistSq();
+    const auto maxDistSq = options.maxDistSq();
+    const auto resSq = findProjection( p, mesh_, maxDistSq, nullptr, minDistSq ).distSq;
+    if ( options.nullOutsideMinMax && ( resSq < minDistSq || resSq >= maxDistSq ) ) // note that resSq == minDistSq (e.g. == 0) is a valid situation
         return cQuietNan;
     const auto sign = calc_( p, options.windingNumberBeta ) > options.windingNumberThreshold ? -1.f : +1.f;
-    return sign * std::sqrt( resSq );
+    const auto res = sign * std::sqrt( resSq );
+    if ( options.nullOutsideMinMax && ( res < options.minDist || res > options.maxDist ) )
+        return cQuietNan; // the distance has the other sign
+    return res;
 }
 
 Expected<void> FastWindingNumber::calcFromGridWithDistances( VoxelScalars& res, const Vector3i& dims, const AffineXf3f& gridToMeshXf, const DistanceToMeshOptions& options, const ProgressCallback& cb )

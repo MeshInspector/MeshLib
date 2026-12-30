@@ -4,6 +4,7 @@
 #include "MRMesh/MRAffineXf3.h"
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRProgressCallback.h"
+#include "MRMesh/MRSeparationPoint.h"
 #include "MRMesh/MRSignDetectionMode.h"
 #include "MRMesh/MRExpected.h"
 #include <climits>
@@ -97,7 +98,8 @@ class MarchingCubesByParts
 {
 public:
     /// prepares convention for given volume dimensions and given parameters
-    /// \param layersPerBlock all z-slices of the volume will be partitioned on blocks of given size to process blocks in parallel (0 means auto-select layersPerBlock)
+    /// \param layersPerBlock all z-slices of the volume will be partitioned on blocks of given size to process blocks in parallel (0 means one slice per block);
+    /// with CachingMode::Normal every block loads one more slice, so small blocks are not efficient then
     MRVOXELS_API explicit MarchingCubesByParts( const Vector3i & dims, const MarchingCubesParams& params, int layersPerBlock = 0 );
 
     MRVOXELS_API ~MarchingCubesByParts();
@@ -110,8 +112,11 @@ public:
     /// the last z-layer of the previous part and the first z-layer of the next part
     MRVOXELS_API int nextZ() const;
 
-    /// adds one more part of volume into consideration, with first z=nextZ()
+    /// triangulates one more part of volume, with first z=nextZ()
     MRVOXELS_API Expected<void> addPart( const SimpleVolume& part );
+
+    /// same as \ref addPart for a part already reduced with the same iso-value as in the parameters
+    MRVOXELS_API Expected<void> addIsoPart( const IsoVolumePart& part );
 
     /// finishes processing and outputs produced trimesh
     MRVOXELS_API Expected<TriMesh> finalize();

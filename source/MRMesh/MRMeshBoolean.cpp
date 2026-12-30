@@ -7,11 +7,8 @@
 #include "MRTimer.h"
 #include "MRAffineXf3.h"
 #include "MRLog.h"
-#include "MRFillContour.h"
 #include "MRPrecisePredicates3.h"
-#include "MRRegionBoundary.h"
-#include "MRMeshComponents.h"
-#include "MRMeshCollide.h"
+#include "MRRingIterator.h"
 #include "MRMeshBuilder.h"
 #include "MRParallelFor.h"
 #include "MRBitSetParallelFor.h"
@@ -22,6 +19,10 @@
 #include "MRMeshFillHole.h"
 #include "MRMeshFixer.h"
 #include "MRAABBTree.h"
+#include "MRphmap.h"
+#include "MRMapEdge.h"
+#include "MRComputeBoundingBox.h"
+#include <cfloat>
 #include <limits>
 #include <optional>
 
@@ -30,54 +31,6 @@ namespace MR
 
 namespace
 {
-
-enum class EdgeTriComponent
-{
-    Edge,
-    Tri,
-};
-
-Vector3f findEdgeTriIntersectionPoint( const Mesh& edgeMesh, EdgeId edge, const Mesh& triMesh, FaceId tri,
-                                       const CoordinateConverters& converters,
-                                       const AffineXf3f* rigidB2A = nullptr,
-                                       EdgeTriComponent meshBComponent = EdgeTriComponent::Edge )
-{
-    Vector3f ev0, ev1;
-    ev0 = edgeMesh.orgPnt( edge );
-    ev1 = edgeMesh.destPnt( edge );
-
-    Vector3f fv0, fv1, fv2;
-    triMesh.getTriPoints( tri, fv0, fv1, fv2 );
-
-    if ( rigidB2A )
-    {
-        const auto& xf = *rigidB2A;
-        switch ( meshBComponent )
-        {
-        case EdgeTriComponent::Edge:
-            ev0 = xf( ev0 );
-            ev1 = xf( ev1 );
-            break;
-        case EdgeTriComponent::Tri:
-            fv0 = xf( fv0 );
-            fv1 = xf( fv1 );
-            fv2 = xf( fv2 );
-            break;
-        }
-    }
-
-    return findTriangleSegmentIntersectionPrecise( fv0, fv1, fv2, ev0, ev1, converters );
-}
-
-void gatherEdgeInfo( const MeshTopology& topology, EdgeId e, FaceBitSet& faces, VertBitSet& orgs, VertBitSet& dests )
-{
-    if ( auto l = topology.left( e ) )
-        faces.set( l );
-    if ( auto r = topology.right( e ) )
-        faces.set( r );
-    orgs.set( topology.org( e ) );
-    dests.set( topology.dest( e ) );
-}
 
 // removes the closed contours of two points, which have zero area, as their two segments coincide
 void removeTwoPointLoops( ContinuousContours& contours )
@@ -125,6 +78,131 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     for ( auto t : res )
         split( t.sym() );
     return res;
+}
+
+/// returns the largest absolute coordinate in given box, or zero if the box is invalid
+float maxAbsCoord( const Box3f& box )
+{
+    float res = 0;
+    if ( box.valid() )
+        for ( int i = 0; i < 3; ++i )
+            res = std::max( { res, std::abs( box.min[i] ), std::abs( box.max[i] ) } );
+    return res;
+}
+
+/// returns the edge in the place of given one after the changes
+EdgeId getNewEdge( const TinyDegeneraciesResult& changes, EdgeId e )
+{
+    return e && changes.edgeMap.contains( e.undirected() ) ? mapEdge( changes.edgeMap, e ) : e;
+}
+
+/// updates the maps of one input mesh after the changes made in the boolean's result with given topology
+void updateMaps( BooleanResultMapper::Maps& maps, const MeshTopology& topology, const TinyDegeneraciesResult& changes )
+{
+    if ( !changes.faceMap.empty() )
+    {
+        struct CutFace
+        {
+            FaceId id, origin;
+        };
+        HashMap<FaceId, CutFace> cutFaces; // of all triangles in faceMap
+        for ( const auto& [flipped, source] : changes.faceMap )
+            for ( auto f : { flipped, source } )
+                cutFaces[f] = {};
+        ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
+        {
+            if ( f < maps.cut2origin.size() )
+                if ( auto it = cutFaces.find( maps.cut2newFaces[f] ); it != cutFaces.end() )
+                    it->second = { f, maps.cut2origin[f] }; // no races: cut2newFaces is 1-1
+        } );
+        for ( const auto& [flipped, source] : changes.faceMap )
+        {
+            if ( auto cutFlipped = cutFaces[flipped].id )
+            {
+                assert( cutFaces[source].id ); // from the same input mesh, since the cut edges are not flipped
+                maps.cut2origin[cutFlipped] = cutFaces[source].origin;
+                maps.flippedFaces.autoResizeSet( cutFlipped );
+            }
+        }
+    }
+    ParallelFor( maps.cut2newFaces, [&] ( FaceId f )
+    {
+        if ( auto& nf = maps.cut2newFaces[f]; nf && !topology.hasFace( nf ) )
+            nf = {};
+    } );
+    ParallelFor( maps.old2newEdges, [&] ( UndirectedEdgeId ue )
+    {
+        maps.old2newEdges[ue] = getNewEdge( changes, maps.old2newEdges[ue] );
+    } );
+    ParallelFor( maps.old2newVerts, [&] ( VertId v )
+    {
+        if ( auto& nv = maps.old2newVerts[v] )
+        {
+            nv = getAt( changes.vertMap, nv, nv );
+            if ( !topology.hasVert( nv ) )
+                nv = {}; // a tetrahedron with all vertices at one point is deleted completely
+        }
+    } );
+}
+
+/// eliminates tiny degeneracies of the boolean's result as BooleanParameters require: otherwise the next boolean with this mesh breaks the ties
+/// of coincident vertices by other vertex ids than this boolean did, or finds the triangles folded onto each other;
+/// updates the maps of the mapper and the cut edges
+void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<EdgeLoop>& cutEdges )
+{
+    if ( !params.collapseZeroLengthEdges && !params.fixTinyDegeneracies )
+        return;
+    MR_TIMER;
+    const auto& topology = mesh.topology;
+
+    TinyDegeneraciesSettings settings;
+    // only the vicinity of the cuts is checked, which is much faster than to check the whole large mesh;
+    // but with forceCut the cuts of two meshes are not stitched, and cutEdges has only one of them
+    VertBitSet cutVerts;
+    if ( !params.forceCut )
+    {
+        cutVerts.resize( topology.vertSize() );
+        for ( const auto& loop : cutEdges )
+        {
+            for ( auto e : loop )
+                cutVerts.set( topology.org( e ) );
+            if ( !loop.empty() )
+                cutVerts.set( topology.dest( loop.back() ) ); // the last vertex of not closed path
+        }
+        settings.region = &cutVerts;
+    }
+
+    // a few last digits of float coordinates
+    const float tinyLength = params.fixTinyDegeneracies
+        ? 2 * FLT_EPSILON * maxAbsCoord( params.forceCut ? mesh.computeBoundingBox() : computeBoundingBox( mesh.points, cutVerts ) ) : 0.0f;
+    settings.maxEdgeLen = tinyLength;
+
+    // the edges between the parts of two meshes keep their places
+    UndirectedEdgeBitSet notFlippable;
+    if ( params.fixTinyDegeneracies )
+    {
+        settings.maxNeedleHeight = tinyLength;
+        notFlippable.resize( topology.undirectedEdgeSize() );
+        for ( const auto& loop : cutEdges )
+            for ( auto e : loop )
+                notFlippable.set( e.undirected() );
+        settings.notFlippable = &notFlippable;
+    }
+
+    const auto changes = eliminateTinyDegeneracies( mesh, settings );
+    if ( !changes.changed() )
+        return;
+
+    if ( params.mapper )
+        for ( auto& maps : params.mapper->maps )
+            updateMaps( maps, topology, changes );
+    for ( auto& loop : cutEdges )
+    {
+        for ( auto& e : loop )
+            e = getNewEdge( changes, e );
+        std::erase( loop, EdgeId{} );
+    }
+    std::erase_if( cutEdges, []( const EdgeLoop& loop ) { return loop.empty(); } );
 }
 
 bool isOneThread()
@@ -184,6 +262,17 @@ BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperati
     params.forceCut = true;
     auto res = boolean( meshA, meshB, operation, params );
     MeshBuilder::uniteCloseVertices( res.mesh, { .duplicateNonManifold = true } );
+    if ( params.mapper )
+    {
+        for ( auto& m : params.mapper->maps )
+        {
+            ParallelFor( m.cut2newFaces, [&] ( FaceId f )
+            {
+                if ( auto& nf = m.cut2newFaces[f]; nf && !res.mesh.topology.hasFace( nf ) )
+                    nf = {};
+            } );
+        }
+    }
     FillHoleParams fhp;
     fhp.metric = getMinAreaMetric( res.mesh );
     fillHoles( res.mesh, res.mesh.topology.findHoleRepresentiveEdges(), fhp );
@@ -527,10 +616,7 @@ static PreciseCollisionResult findIntersections( const Mesh& a, const Mesh& b, c
     Box3f common = boxA.intersection( boxB );
     Box3f both = boxA;
     both.include( boxB );
-    float maxAbs = 0;
-    for ( int i = 0; i < 3; ++i )
-        maxAbs = std::max( { maxAbs, std::abs( both.min[i] ), std::abs( both.max[i] ) } );
-    const Vector3f margin = Vector3f::diagonal( 1e-5f * maxAbs + std::numeric_limits<float>::min() );
+    const Vector3f margin = Vector3f::diagonal( 1e-5f * maxAbsCoord( both ) + std::numeric_limits<float>::min() );
     common.min -= margin;
     common.max += margin;
     if ( !common.valid() )
@@ -789,7 +875,9 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     if ( params.outPreCutA || params.outPreCutB )
         return {};
 
-    intParams.optionalOutCut = params.outCutEdges;
+    std::vector<EdgeLoop> myCutEdges;
+    std::vector<EdgeLoop>& outCutEdges = params.outCutEdges ? *params.outCutEdges : myCutEdges;
+    intParams.optionalOutCut = &outCutEdges;
     intParams.graphCutSeparation = params.forceCut;
     intParams.converters = &converters;
     // do operation
@@ -803,6 +891,7 @@ BooleanResult booleanImpl( Mesh&& meshA, Mesh&& meshB, BooleanOperation operatio
     {
         result.mesh = std::move( res.value() );
         convertIntFloatAllVerts( result.mesh, converters );
+        fixDegeneracies( result.mesh, params, outCutEdges );
     }
     else
         result.errorString = res.error();
@@ -814,136 +903,29 @@ Expected<BooleanResultPoints> getBooleanPoints( const Mesh& meshA, const Mesh& m
 {
     MR_TIMER;
 
+    BooleanResultMapper mapper;
+    const auto res = boolean( meshA, meshB, operation, rigidB2A, &mapper );
+    if ( !res.valid() )
+        return unexpected( res.errorString );
+
     BooleanResultPoints result;
-    result.meshAVerts.resize( meshA.topology.lastValidVert() + 1 );
-    result.meshBVerts.resize( meshB.topology.lastValidVert() + 1 );
-
-    const auto converters = getVectorConverters( meshA, meshB, rigidB2A );
-    const auto intersections = findCollidingEdgeTrisPrecise( meshA, meshB, converters.toInt, rigidB2A );
-    result.intersectionPoints.reserve( intersections.size() );
-
-    FaceBitSet collFacesA, collFacesB;
-    VertBitSet destVertsA, destVertsB, orgVertsA, orgVertsB;
-    collFacesA.resize( meshA.topology.lastValidFace() + 1 );
-    collFacesB.resize( meshB.topology.lastValidFace() + 1 );
-    orgVertsA.resize( meshA.topology.lastValidVert() + 1 );
-    orgVertsB.resize( meshB.topology.lastValidVert() + 1 );
-    destVertsA.resize( meshA.topology.lastValidVert() + 1 );
-    destVertsB.resize( meshB.topology.lastValidVert() + 1 );
-    for ( const auto& et : intersections )
+    auto newVerts = res.mesh.topology.getValidVerts(); // all except for the vertices of the input meshes
+    const auto findKeptVerts = [&]( const Mesh& mesh, BooleanResultMapper::MapObject obj )
     {
-        if ( et.isEdgeATriB() )
-        {
-            gatherEdgeInfo( meshA.topology, et.edge, collFacesA, orgVertsA, destVertsA );
-            collFacesB.set( et.tri() );
-
-            const auto isect = findEdgeTriIntersectionPoint( meshA, et.edge, meshB, et.tri(), converters, rigidB2A, EdgeTriComponent::Tri );
-            result.intersectionPoints.emplace_back( isect );
-        }
-        else
-        {
-            gatherEdgeInfo( meshB.topology, et.edge, collFacesB, orgVertsB, destVertsB );
-            collFacesA.set( et.tri() );
-
-            const auto isect = findEdgeTriIntersectionPoint( meshB, et.edge, meshA, et.tri(), converters, rigidB2A, EdgeTriComponent::Edge );
-            result.intersectionPoints.emplace_back( isect );
-        }
-    }
-
-    if ( orgVertsA.intersects( destVertsA ) || orgVertsB.intersects( destVertsB ) )
-    {
-        // in this case we are not able to detect inside outside correctly
-        BooleanResultMapper mapper;
-        auto boolRes = MR::boolean( meshA, meshB, operation, rigidB2A, &mapper );
-        if ( !boolRes.valid() )
-            return unexpected( boolRes.errorString );
-
-        if ( !mapper.maps[int( BooleanResultMapper::MapObject::A )].old2newVerts.empty() )
-            for ( auto v : meshA.topology.getValidVerts() )
+        VertBitSet kept( mesh.topology.vertSize() );
+        const auto& old2new = mapper.maps[int( obj )].old2newVerts;
+        for ( auto v : mesh.topology.getValidVerts() )
+            if ( auto n = getAt( old2new, v ) )
             {
-                auto vn = mapper.maps[int( BooleanResultMapper::MapObject::A )].old2newVerts[v];
-                if ( vn.valid() )
-                    result.meshAVerts.set( v );
+                kept.set( v );
+                newVerts.reset( n );
             }
-
-        if ( !mapper.maps[int( BooleanResultMapper::MapObject::B )].old2newVerts.empty() )
-            for ( auto v : meshB.topology.getValidVerts() )
-            {
-                auto vn = mapper.maps[int( BooleanResultMapper::MapObject::B )].old2newVerts[v];
-                if ( vn.valid() )
-                    result.meshBVerts.set( v );
-            }
-
-        return result;
-    }
-
-    auto collBordersA = findLeftBoundary( meshA.topology, collFacesA );
-    auto collBordersB = findLeftBoundary( meshB.topology, collFacesB );
-
-    const bool needInsidePartA = ( operation == BooleanOperation::Intersection || operation == BooleanOperation::InsideA || operation == BooleanOperation::DifferenceBA );
-    const bool needInsidePartB = ( operation == BooleanOperation::Intersection || operation == BooleanOperation::InsideB || operation == BooleanOperation::DifferenceAB );
-
-    if ( operation != BooleanOperation::InsideB && operation != BooleanOperation::OutsideB )
-    {
-        std::erase_if( collBordersA, [&] ( const EdgeLoop& edgeLoop )
-        {
-            return needInsidePartA != destVertsA.test( meshA.topology.dest( edgeLoop.front() ) );
-        } );
-
-        collFacesA = fillContourLeft( meshA.topology, collBordersA );
-        result.meshAVerts = getInnerVerts( meshA.topology, collFacesA );
-
-        // reset outer
-        result.meshAVerts -= ( needInsidePartA ? destVertsA : orgVertsA );
-
-        const auto aComponents = MeshComponents::getAllComponents(meshA);
-
-        for ( const auto& aComponent : aComponents )
-        {
-            const auto aComponentVerts = getInnerVerts( meshA.topology, aComponent );
-            if ( aComponentVerts.intersects( result.meshAVerts ) )
-                continue;
-            const bool inside = isInside( MeshPart( meshA, &aComponent ), MeshPart( meshB ), rigidB2A );
-            if ( needInsidePartA == inside )
-            {
-                result.meshAVerts |= aComponentVerts;
-            }
-        }
-    }
-
-    if ( operation != BooleanOperation::InsideA && operation != BooleanOperation::OutsideA )
-    {
-        std::erase_if( collBordersB, [&] ( const EdgeLoop& edgeLoop )
-        {
-            return needInsidePartB != destVertsB.test( meshB.topology.dest( edgeLoop.front() ) );
-        } );
-
-        collFacesB = fillContourLeft(meshB.topology, collBordersB);
-        result.meshBVerts = getInnerVerts( meshB.topology, collFacesB );
-
-        // reset outer
-        result.meshBVerts -= ( needInsidePartB ? destVertsB : orgVertsB );
-
-        const auto bComponents = MeshComponents::getAllComponents(meshB);
-        std::optional<AffineXf3f> rigidA2B;
-        if ( rigidB2A )
-            rigidA2B = rigidB2A->inverse();
-
-        for ( const auto& bComponent : bComponents )
-        {
-            const auto bComponentVerts = getInnerVerts( meshB.topology, bComponent );
-            if ( bComponentVerts.intersects( result.meshBVerts ) )
-                continue;
-
-            const bool inside = isInside( MeshPart( meshB, &bComponent ), MeshPart( meshA ), rigidA2B ? &*rigidA2B : nullptr );
-
-            if ( needInsidePartB == inside  )
-            {
-                result.meshBVerts |= bComponentVerts;
-            }
-        }
-    }
-
+        return kept;
+    };
+    result.meshAVerts = findKeptVerts( meshA, BooleanResultMapper::MapObject::A );
+    result.meshBVerts = findKeptVerts( meshB, BooleanResultMapper::MapObject::B );
+    for ( auto v : newVerts )
+        result.intersectionPoints.push_back( res.mesh.points[v] );
     return result;
 }
 

@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <tbb/global_control.h>
+
 #include <fstream>
 
 namespace MR
@@ -229,6 +231,11 @@ TEST( MRMesh, DicomFolderWithUnsupportedFile )
     const auto prevUnit = UnitSettings::getModelLengthUnit();
     UnitSettings::setModelLengthUnit( LengthUnit::millimeters );
     auto res = makeObjectTreeFromFolder( tmpFolder, true, [] ( float ) { return true; } );
+    {
+        // without TBB workers the calling thread must load the files itself
+        tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
+        EXPECT_TRUE( makeObjectTreeFromFolder( tmpFolder, true, [] ( float ) { return true; } ).has_value() );
+    }
     UnitSettings::setModelLengthUnit( prevUnit );
     ASSERT_TRUE( res.has_value() ) << res.error();
     auto voxels = std::dynamic_pointer_cast<ObjectVoxels>( res->obj );

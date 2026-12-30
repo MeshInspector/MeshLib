@@ -34,10 +34,13 @@ Expected<std::shared_ptr<Object>> resolveId( uint64_t id )
     return unexpected( fmt::format( "No object with id {}. Call scene_listObjectTree to enumerate.", id ) );
 }
 
-Color parseColor( const nlohmann::json& j, std::string_view field )
+Schema::Array colorSchema()
 {
-    if ( !j.is_array() || ( j.size() != 3 && j.size() != 4 ) )
-        throw std::runtime_error( fmt::format( "`{}` must be a 3- or 4-element array of floats in [0,1]", field ) );
+    return { Schema::Number{}, 3, 4 };
+}
+
+Color parseColor( const nlohmann::json& j )
+{
     const float r = j[0].get<float>();
     const float g = j[1].get<float>();
     const float b = j[2].get<float>();
@@ -45,54 +48,50 @@ Color parseColor( const nlohmann::json& j, std::string_view field )
     return Color{ r, g, b, a }; // the float ctor clamps to [0, 1]
 }
 
-std::runtime_error busyError( std::string_view what )
+std::string busyError( std::string_view what )
 {
-    return std::runtime_error( fmt::format( "{}. If MeshInspector is still running an action started by an earlier call, "
-        "wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false, then retry.", what ) );
+    return fmt::format( "{}. If MeshInspector is still running an action started by an earlier call, "
+        "wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false, then retry.", what );
 }
 
-void runOnMainThread( const std::function<void()>& func )
+Expected<void> runOnMainThread( const std::function<void()>& func )
 {
-    try
-    {
-        CommandLoop::runCommandFromGUIThread( func, cMainThreadTimeout );
-    }
-    catch ( const CommandLoop::StartTimeout& e )
-    {
-        throw busyError( e.what() );
-    }
+    MR_TRY_ASSIGN( started, CommandLoop::tryRunCommandFromGUIThread( func, cMainThreadTimeout ) );
+    if ( !started )
+        return unexpected( busyError( fmt::format( "The main thread is busy: it did not start the command within {} seconds", cMainThreadTimeout.count() ) ) );
+    return {};
 }
 
-std::string waitFramesAfterInput( const std::function<void()>& after )
+Expected<std::string> waitFramesAfterInput( const std::function<Expected<void>()>& after )
 {
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
     auto run = [&] ( const std::function<void()>& func )
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>( deadline - std::chrono::steady_clock::now() );
-        CommandLoop::runCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
+        return CommandLoop::tryRunCommandFromGUIThread( func, std::max( left, std::chrono::milliseconds( 0 ) ) );
     };
-    try
-    {
-        for ( int i = 0; i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
-            run( [] {} );
-        if ( after )
-            run( after );
-    }
-    catch ( const CommandLoop::StartTimeout& )
-    {
+    Expected<bool> started = true;
+    for ( int i = 0; started && *started && i < getViewerInstance().forceRedrawMinimumIncrementAfterEvents; ++i )
+        started = run( [] {} );
+    Expected<void> afterRes;
+    if ( after && started && *started )
+        started = run( [&] { afterRes = after(); } );
+    MR_RETURN_IF_UNEXPECTED( started )
+    if ( !*started )
         return fmt::format( "The input was delivered, but MeshInspector's main thread is still busy after {} seconds, "
             "probably with the action the input started. Wait with `ui_progressStatus {{waitSeconds: 20}}` until `busy` is false "
             "before the next call.",
             cMainThreadTimeout.count() );
-    }
+    MR_RETURN_IF_UNEXPECTED( afterRes )
     return {};
 }
 
-nlohmann::json inputResult( std::string busy )
+Expected<nlohmann::json> inputResult( Expected<std::string> busy )
 {
-    if ( busy.empty() )
+    MR_RETURN_IF_UNEXPECTED( busy )
+    if ( busy->empty() )
         return nlohmann::json::object();
-    return nlohmann::json::object( { { "busy", std::move( busy ) } } );
+    return nlohmann::json::object( { { "busy", std::move( *busy ) } } );
 }
 
 } // namespace MR::Mcp

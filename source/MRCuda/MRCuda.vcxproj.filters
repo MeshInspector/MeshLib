@@ -28,6 +28,9 @@
     <CudaCompile Include="MRCudaSweptVolume.cu">
       <Filter>SweptVolumes</Filter>
     </CudaCompile>
+    <CudaCompile Include="MRCudaVolumePacker.cu">
+      <Filter>Utilities</Filter>
+    </CudaCompile>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="MRCudaTest.cpp">
@@ -68,6 +71,9 @@
     </ClCompile>
     <ClCompile Include="MRCudaSweptVolume.cpp">
       <Filter>SweptVolumes</Filter>
+    </ClCompile>
+    <ClCompile Include="MRCudaVolumePacker.cpp">
+      <Filter>Utilities</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -154,6 +160,12 @@
       <Filter>Utilities</Filter>
     </ClInclude>
     <ClInclude Include="MRCudaPipeline.hpp">
+      <Filter>Utilities</Filter>
+    </ClInclude>
+    <ClInclude Include="MRCudaVolumePacker.cuh">
+      <Filter>Utilities</Filter>
+    </ClInclude>
+    <ClInclude Include="MRCudaVolumePacker.h">
       <Filter>Utilities</Filter>
     </ClInclude>
     <ClInclude Include="MRCudaPolylineProject.cuh">

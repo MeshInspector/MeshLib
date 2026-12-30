@@ -424,6 +424,12 @@ private:
     Matrix4f viewM_;
     Matrix4f projM_;
 
+    // objects are drawn and points are projected relative to localOrigin_, the point the camera looks at, because float matrices
+    // with large translations round every point (near 3e6 to a multiple of 0.25): viewM_( p ) == localViewM_( p - localOrigin_ );
+    // it is stored because params_.cameraTranslation can be changed before the next setupView()
+    Vector3f localOrigin_;
+    Matrix4f localViewM_;
+
 public:
     /// returns orthonormal matrix with translation
     [[nodiscard]] MRVIEWER_API AffineXf3f getUnscaledViewXf() const;
@@ -467,6 +473,22 @@ public:
     // Z [0.f,1.f] - 0.f is Dnear, 1.f is Dfar
     MRVIEWER_API Vector3f unprojectFromViewportSpace( const Vector3f& viewportPoint ) const;
     MRVIEWER_API std::vector<Vector3f> unprojectFromViewportSpace( const std::vector<Vector3f>& viewportPoints ) const;
+
+    // Far from world origin (e.g. in georeferenced data) points in world space are rounded (near 3e6 to a multiple of 0.25).
+    // To project the points of an object precisely, convert them not in world space but in local space:
+    // it is world space shifted to have the point the camera looked at during last setupView() in the origin
+
+    /// given transformation from object space to world space, returns the transformation from object space to local space
+    [[nodiscard]] AffineXf3f getLocalXf( const AffineXf3f& objectToWorldXf ) const { return { objectToWorldXf.A, objectToWorldXf.b - localOrigin_ }; }
+    /// same as getCameraPoint(), but in local space
+    [[nodiscard]] MRVIEWER_API Vector3f getLocalCameraPoint() const;
+    /// returns the clipping plane in local space
+    [[nodiscard]] Plane3f getLocalClippingPlane() const // computed in double not to move the plane when localOrigin_ changes
+        { return { params_.clippingPlane.n, float( -Plane3d( params_.clippingPlane ).distance( Vector3d( localOrigin_ ) ) ) }; }
+    /// same as projectToClipSpace, but for the point in local space
+    [[nodiscard]] MRVIEWER_API Vector3f projectLocalToClipSpace( const Vector3f& localPoint ) const;
+    /// same as projectToViewportSpace, but for the point in local space
+    [[nodiscard]] MRVIEWER_API Vector3f projectLocalToViewportSpace( const Vector3f& localPoint ) const;
 
     // conversations between clip space and viewport space
     // clip space: XYZ [-1.f, 1.f], X axis from left(-1.f) to right(1.f), Y axis from bottom(-1.f) to top(1.f),
@@ -617,21 +639,25 @@ private:
     void setRotationPivot_( const Vector3f& point ) { needRedraw_ |= rotationPivot_ != point; rotationPivot_ = point; }
     /// finds world point of pickable objects visible in the viewport, which is the closest to the mouse cursor in viewport space
     std::optional<Vector3f> findVisiblePointClosestToMouse_() const;
-    // initializes view matrix based on camera position
+    // computes viewM_, localViewM_ and localOrigin_ from current camera parameters
     void setupViewMatrix_();
-    // returns world space to camera space transformation
-    AffineXf3f getViewXf_() const;
 
     // initializes proj matrix based on camera angle and viewport rectangle size
     void setupProjMatrix_();
     // initializes view and proj matrix for static view objects (like corner axes)
     void setupAxesViewProjMatrix_();
 
-    // use this matrix to convert world 3d point to clip point
+    // use this matrix to convert 3d point relative to localOrigin_ to clip point
     // clip space: XYZ [-1.f, 1.f], X axis from left(-1.f) to right(1.f), X axis from bottom(-1.f) to top(1.f),
     // Z axis from Dnear(-1.f) to Dfar(1.f)
-    Matrix4f getFullViewportMatrix() const { return projM_ * viewM_; }
-    Matrix4f getFullViewportInversedMatrix() const;
+    Matrix4f getLocalViewportMatrix_() const { return projM_ * localViewM_; }
+    Matrix4f getLocalViewportInversedMatrix_() const;
+
+    // same as getBaseRenderParams, but for drawing relative to localOrigin_
+    BaseRenderParams getLocalBaseRenderParams_( const Matrix4f& projM ) const
+        { return { localViewM_, projM, id, toVec4<int>( viewportRect_ ) }; }
+    // converts the point from viewport space to the space of the object with given transformation to world space
+    Vector3f unprojectToObjectSpace_( const Vector3f& viewportPoint, const AffineXf3f& objectToWorldXf ) const;
 
     ViewportRectangle viewportRect_;
 

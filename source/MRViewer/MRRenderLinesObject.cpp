@@ -311,6 +311,8 @@ void RenderLinesObject::calcAndBindLength_( const ModelRenderParams& params, GLu
             accumScreenLength = glBuffer.prepareBuffer<float>( res.x * res.y );
             std::fill( accumScreenLength.data(), accumScreenLength.data() + accumScreenLength.size(), 0.0f );
             lineIndicesSize_ = numL;
+            const auto& viewport = getViewerInstance().viewport( params.viewportId );
+            const auto modelToClip = params.projMatrix * params.viewMatrix * params.modelMatrix;
             auto validVerts = topology.getValidVerts();
             while ( validVerts.any() )
             {
@@ -320,8 +322,8 @@ void RenderLinesObject::calcAndBindLength_( const ModelRenderParams& params, GLu
                 {
                     validVerts.reset( oid );
                     auto did = topology.dest( e );
-                    auto o = getViewerInstance().viewport( params.viewportId ).projectToViewportSpace( params.modelMatrix( polyline->points[oid] ) );
-                    auto d = getViewerInstance().viewport( params.viewportId ).projectToViewportSpace( params.modelMatrix( polyline->points[did] ) );
+                    auto o = viewport.clipSpaceToViewportSpace( modelToClip( polyline->points[oid] ) );
+                    auto d = viewport.clipSpaceToViewportSpace( modelToClip( polyline->points[did] ) );
                     accumScreenLength[e] = accumScreenLength[topology.next( e )];
                     accumScreenLength[e.sym()] = accumScreenLength[e] + MR::distance( to2dim( o ), to2dim( d ) );
                     if ( !validVerts.test( did ) )

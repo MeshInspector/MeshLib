@@ -51,6 +51,10 @@ MRCUDA_API size_t getCudaAvailableMemory();
 /// Returns maximum safe amount of free GPU memory that will be used for dynamic-sized buffers
 MRCUDA_API size_t getCudaSafeMemoryLimit();
 
+/// Makes getCudaSafeMemoryLimit() return not more than given number of bytes, e.g. to test the processing of large data by parts;
+/// returns the previous value, which is the maximum of size_t (no limitation) by default
+MRCUDA_API MR_BIND_IGNORE size_t setCudaMemoryLimit( size_t bytes );
+
 /// Returns maximum buffer size in elements that can be allocated with given memory limit
 MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, size_t elementBytes );
 
@@ -58,6 +62,14 @@ MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, siz
 /// The size is aligned to the block dimensions
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector2i& blockDims, size_t elementBytes );
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& blockDims, size_t elementBytes );
+
+/// Returns true if pinning a host buffer saves more time than it takes, when so many parts are copied to it one after another
+[[nodiscard]] MRCUDA_API MR_BIND_IGNORE bool isPinningFaster( size_t bufferBytes, size_t numParts );
+
+/// Pins host memory to copy it to and from GPU faster; if it fails, the memory can be used as is.
+/// The memory must be unpinned before it is freed; unpinning does nothing if the memory was not pinned
+MRCUDA_API MR_BIND_IGNORE void pinHostMemory( void* data, size_t bytes );
+MRCUDA_API MR_BIND_IGNORE void unpinHostMemory( void* data );
 
 } //namespace Cuda
 

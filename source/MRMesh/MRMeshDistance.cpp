@@ -9,12 +9,16 @@
 namespace MR
 {
 
-std::optional<float> signedDistanceToMesh( const MeshPart& mp, const Vector3f& p, const SignedDistanceToMeshOptions& op )
+std::optional<float> signedDistanceToMesh( const MeshPart& mp, const Vector3f& p, const SignedDistanceToMeshOptions& options )
 {
-    assert( op.signMode != SignDetectionMode::OpenVDB );
+    assert( options.signMode != SignDetectionMode::OpenVDB );
 
-    auto minDistSq = op.minDistSq;
-    auto maxDistSq = op.maxDistSq;
+    auto op = options;
+    if ( op.signMode == SignDetectionMode::Unsigned )
+        op.minDist = std::max( op.minDist, 0.0f );
+
+    auto minDistSq = op.minDistSq();
+    auto maxDistSq = op.maxDistSq();
     if ( !op.nullOutsideMinMax && op.signMode == SignDetectionMode::ProjectionNormal )
     {
         // if the sign is determined by the normal at projection point then projection point must be found precisely
@@ -54,6 +58,8 @@ std::optional<float> signedDistanceToMesh( const MeshPart& mp, const Vector3f& p
 
     default: ; //nothing
     }
+    if ( op.nullOutsideMinMax && ( dist < op.minDist || dist > op.maxDist ) )
+        return {}; // the distance has the other sign
     return dist;
 }
 

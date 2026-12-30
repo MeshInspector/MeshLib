@@ -32,3 +32,12 @@ struct UndirectedEdgeUndirectedEdge
 /// \}
 
 } // namespace MR
+
+template <>
+struct std::hash<MR::FaceFace>
+{
+    size_t operator()( const MR::FaceFace& ff ) const noexcept
+    {
+        return 17 * size_t( ff.aFace ) + 23 * size_t( ff.bFace );
+    }
+};

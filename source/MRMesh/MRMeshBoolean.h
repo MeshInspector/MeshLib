@@ -112,7 +112,9 @@ struct BooleanParameters
     /// Optional precut output of meshB, if present - does not perform boolean and just return them
     BooleanPreCutResult* outPreCutB = nullptr;
     
-    /// Optional output cut edges of booleaned meshes 
+    /// Optional output cut edges of booleaned meshes;
+    /// if collapseZeroLengthEdges or fixTinyDegeneracies is set, then a loop can pass one edge there and back after the collapse,
+    /// and the loops with all edges deleted by the collapse are not returned
     std::vector<EdgeLoop>* outCutEdges = nullptr;
     
     /// By default produce valid operation on disconnected components
@@ -129,6 +131,19 @@ struct BooleanParameters
     /// so a chain of booleans with the same converters does not move the vertices already rounded by the previous booleans;
     /// returns an error if a mesh is out of the integer range of the converters
     const CoordinateConverters* converters = nullptr;
+
+    /// if true, the edges of the result with both ends at the same point (e.g. cut vertices rounded to one point of the integer grid) are collapsed
+    /// where it keeps the mesh manifold; this moves no point and deletes only triangles of zero area, and a vertex merged into another one is mapped to it;
+    /// only the edges at the cuts are checked (all edges if forceCut is set), so zero-length edges can remain elsewhere;
+    /// if both this and fixTinyDegeneracies are false, no edges are collapsed, and the next boolean with the result can fail because of them
+    bool collapseZeroLengthEdges = true;
+
+    /// if true, the degeneracies at the cuts (everywhere if forceCut is set) with the size of only a few last digits of float coordinates are eliminated:
+    /// all so short edges are collapsed as described above (whatever collapseZeroLengthEdges is), and the longest edges of the triangles with so small height
+    /// (needles) are flipped, except for the cut edges; the remaining vertices do not move, and the surface deviates within the same limit;
+    /// it is recommended for long chains of booleans, where new cuts pass almost exactly via the vertices and edges of old cuts;
+    /// \ref BooleanResultMapper::Maps::cut2origin changes for the needles, and flipped edges have no counterparts in the original meshes
+    bool fixTinyDegeneracies = false;
 
     ProgressCallback cb = {};
 };
@@ -168,7 +183,7 @@ MRMESH_API BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, Boo
 /// or of those split at the multiple edges, which keep their ids for one part
 MRMESH_API Expected<Mesh> selfBoolean( const Mesh& mesh, FaceMap* new2Old = nullptr );
 
-/// returns intersection contours of given meshes
+/// returns intersection contours of given meshes; can return none for crossing meshes if one of them has a face that is not a triangle
 MRMESH_API Contours3f findIntersectionContours( const Mesh& meshA, const Mesh& meshB, const AffineXf3f* rigidB2A = nullptr );
 
 /// vertices and points representing mesh intersection result
@@ -183,12 +198,14 @@ struct BooleanResultPoints
  *
  * \ingroup BooleanGroup
  * Returns vertices and intersection points of mesh that is result of boolean operation of mesh `A` and mesh `B`.
- * Can be used as fast alternative for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
+ * Calls boolean() and returns only the points, for cases where the mesh topology can be ignored (bounding box, convex hull, etc.)
+ * If boolean() merges several input vertices in one (see BooleanParameters::collapseZeroLengthEdges), all of them are returned
  * \param meshA Input mesh `A`
  * \param meshB Input mesh `B`
  * \param operation Boolean operation to perform
  * \param rigidB2A Transform from mesh `B` space to mesh `A` space
  */
+ [[deprecated( "Use boolean() with BooleanResultMapper" )]]
  MRMESH_API Expected<BooleanResultPoints,std::string> getBooleanPoints( const Mesh& meshA, const Mesh& meshB, BooleanOperation operation,
                                                                const AffineXf3f* rigidB2A = nullptr );
 

@@ -245,6 +245,84 @@ struct ClosestPointRes
     float3 proj;
 };
 
+// whether x is closer to p than y; more accurate for far p than the comparison of two squared distances
+__device__ inline bool closer( const float3& x, const float3& y, const float3& p )
+{
+    return dot( x - y, ( x - p ) + ( y - p ) ) < 0;
+}
+
+// finds the point of a thin triangle closest to p in coordinates relative to vertex a (including the returned point):
+// the rounding errors of a + ab * t would be too large for comparison of the points on the edges if p is far;
+// first the closest point on the edges is found, which is accurate in any triangle, and then it is shifted inside the triangle if necessary;
+// abNum = dot( ab, ap ), acNum = dot( ac, ap ), bcNum = dot( ac - ab, bp )
+__device__ inline ClosestPointRes closestPointInThinTriangle( const float3& ap, const float3& ab, const float3& ac,
+    float abNum, float acNum, float bcNum, float abSq, float acSq )
+{
+    // the position in [0,1] on the edge closest to p
+    auto param = []( float num, float den )
+    {
+        return num <= 0 ? 0.f : num >= den ? 1.f : num / den;
+    };
+    const float3 bc = ac - ab;
+    const float bcSq = lengthSq( bc );
+    const float tab = param( abNum, abSq );
+    const float tac = param( acNum, acSq );
+    const float tbc = param( bcNum, bcSq );
+
+    // the closest edge is ab, ac or bc; its point at t is the closest on the edges
+    float3 proj = ab * tab;
+    float t = tab;
+    float3 edge = ab;
+    float edgeSq = abSq;
+    float3 opp = ac; // from the start of the edge to the opposite vertex
+    bool isAb = true, isBc = false;
+    const float3 onAc = ac * tac;
+    if ( closer( onAc, proj, ap ) )
+    {
+        proj = onAc;
+        t = tac;
+        edge = ac;
+        edgeSq = acSq;
+        opp = ab;
+        isAb = false;
+    }
+    const float3 onBc = ab + bc * tbc;
+    if ( closer( onBc, proj, ap ) )
+    {
+        proj = onBc;
+        t = tbc;
+        edge = bc;
+        edgeSq = bcSq;
+        opp = ab * -1.f;
+        isAb = false;
+        isBc = true;
+    }
+
+    float o = 0; // barycentric coordinate of the opposite vertex
+    // even if t is 0 or 1, the point can be not the closest in the triangle: near an obtuse vertex both short edges are almost equally far
+    if ( edgeSq > 0 )
+    {
+        const float foot = dot( edge, opp ) / edgeSq; // the position of the projection of the opposite vertex on the edge
+        const float3 height = opp - edge * foot;
+        const float shift = dot( height, ap - proj );
+        if ( shift > 0 )
+        {
+            // do not leave the triangle even if the direction is wrong because of rounding errors
+            o = shift / lengthSq( height );
+            if ( foot > 0 )
+                o = fminf( o, t / foot );
+            if ( foot < 1 )
+                o = fminf( o, ( 1 - t ) / ( 1 - foot ) );
+            proj = proj + height * o;
+            t = fmaxf( t - foot * o, 0.f );
+        }
+    }
+    if ( isBc )
+        return { { fmaxf( 1 - t - o, 0.f ), t }, proj };
+    return { isAb ? float2{ t, o } : float2{ o, t }, proj };
+}
+
+// GPU analog of CPU closestPointInTriangle, see the comments there
 __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const float3& a, const float3& b, const float3& c )
 {
     const float3 ab = b - a;
@@ -269,20 +347,33 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
         return { { 0, 1 }, c };
 
     const float vc = d1 * d4 - d3 * d2;
+    const float vb = d5 * d2 - d1 * d6;
+    const float va = d3 * d6 - d5 * d4;
+    const float sum = va + vb + vc; // the squared doubled area of the triangle
+
+    // in a thin triangle the rounding errors in va, vb, vc are too large relative to their values
+    const float abSq = lengthSq( ab );
+    const float acSq = lengthSq( ac );
+    const float edgesSq = abSq + acSq;
+    if ( sum <= 1e-3f * edgesSq * edgesSq )
+    {
+        ClosestPointRes res = closestPointInThinTriangle( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
+        res.proj = a + res.proj;
+        return res;
+    }
+
     if ( vc <= 0 && d1 >= 0 && d3 <= 0 )
     {
         const float v = d1 / ( d1 - d3 );
         return { { v, 0 }, a + ab * v };
     }
 
-    const float vb = d5 * d2 - d1 * d6;
     if ( vb <= 0 && d6 <= 0 && d2 >= 0 )
     {
         const float v = d2 / ( d2 - d6 );
         return { { 0, v }, a + ac * v };
     }
 
-    const float va = d3 * d6 - d5 * d4;
     if ( va <= 0 )
     {
         if ( d4 < d3 )
@@ -295,7 +386,14 @@ __device__ inline ClosestPointRes closestPointInTriangle( const float3& p, const
         return { { 1 - v, v }, b + ( c - b ) * v };
     }
 
-    const float denom = 1 / ( va + vb + vc );
+    if ( vb <= 0 || vc <= 0 ) // floating-point rounding errors
+    {
+        ClosestPointRes res = closestPointInThinTriangle( ap, ab, ac, d1, d2, d4 - d3, abSq, acSq );
+        res.proj = a + res.proj;
+        return res;
+    }
+
+    const float denom = 1 / sum;
     const float v = vb * denom;
     const float w = vc * denom;
     return { { v, w }, a + ab * v + ac * w };

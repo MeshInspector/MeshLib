@@ -77,12 +77,12 @@ TEST( MRMesh, ComponentPlacement )
 
             const auto colliding = findSelfCollidingTriangles( m, nullptr, {}, nullptr, true );
             ASSERT_TRUE( colliding.has_value() );
-            for ( bool selfColliding : { true, false } )
+            for ( auto selfCollisions : { SelfCollisions::Possible, SelfCollisions::Absent } )
             {
-                if ( *colliding && !selfColliding )
+                if ( *colliding && selfCollisions == SelfCollisions::Absent )
                     continue;
-                SCOPED_TRACE( selfColliding );
-                const auto res = findComponentPlacement( m, { .selfColliding = selfColliding } );
+                SCOPED_TRACE( int( selfCollisions ) );
+                const auto res = findComponentPlacement( m, selfCollisions );
                 ASSERT_TRUE( res.has_value() );
                 EXPECT_EQ( res->hidden || res->crossing, expected.hidden );
                 EXPECT_EQ( res->insideOut, expected.insideOut );
@@ -166,7 +166,7 @@ TEST( MRMesh, ComponentPlacementFarFromOrigin )
 {
     const Vector3f center( 2e5f, 0, 0 );
     const auto mesh = unite( { box( { 20, 20, 10 }, center ), insideOut( box( { 19.5f, 19.5f, 9.5f }, center ) ) } );
-    const auto res = findComponentPlacement( mesh, { .selfColliding = false } );
+    const auto res = findComponentPlacement( mesh, SelfCollisions::Absent );
     ASSERT_TRUE( res.has_value() );
     EXPECT_TRUE( res->insideOutComponents.none() );
 }

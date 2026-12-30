@@ -49,13 +49,11 @@ struct ComponentPlacement
     FaceBitSet insideOutComponents;
 };
 
-struct ComponentPlacementSettings
+/// what is known about the collisions of mesh triangles before the analysis
+enum class SelfCollisions
 {
-    /// set it to false only if it is known that the mesh has neither self-intersections nor touching triangles
-    /// (see \ref findSelfCollidingTriangles with touchIsIntersection = true), then the function works much faster
-    bool selfColliding = true;
-
-    ProgressCallback progress;
+    Possible, ///< nothing is known, or there are some collisions
+    Absent    ///< the mesh has neither self-intersections nor touching triangles (see \ref findSelfCollidingTriangles with touchIsIntersection = true)
 };
 
 /// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;
@@ -63,7 +61,9 @@ struct ComponentPlacementSettings
 /// The parts closer to each other than the tolerance are considered touching. The tolerance is about 1e-5 of mesh size plus 2e-6 of the distance
 /// from the origin, so if a mesh with touching or crossing parts is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
 /// move such a mesh closer to the origin first
-[[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh, const ComponentPlacementSettings& settings = {} );
+/// \param selfCollisions the function works much faster with SelfCollisions::Absent
+[[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh,
+    SelfCollisions selfCollisions = SelfCollisions::Possible, const ProgressCallback& progress = {} );
 
 /// \}
 

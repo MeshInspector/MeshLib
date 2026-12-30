@@ -105,7 +105,8 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
 
     if ( mp.region )
         res.mesh.emplace().addMeshPart( mp );
-    const auto placement = findComponentPlacement( res.mesh ? *res.mesh : mp.mesh, { .selfColliding = *colliding, .progress = subprogress( progress, 0.4f, 1.0f ) } );
+    const auto placement = findComponentPlacement( res.mesh ? *res.mesh : mp.mesh,
+        *colliding ? SelfCollisions::Possible : SelfCollisions::Absent, subprogress( progress, 0.4f, 1.0f ) );
     if ( !placement )
         return unexpected( std::move( placement.error() ) );
 

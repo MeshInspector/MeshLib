@@ -124,9 +124,10 @@ ClosedPartInfo getClosedPartInfo( const MeshPart& mp )
     return { .numComponents = numComps, .anyNegativeVolume = signs.negative.any() };
 }
 
-Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const ComponentPlacementSettings& settings )
+Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfCollisions selfCollisions, const ProgressCallback& progress )
 {
     MR_TIMER;
+    const bool selfColliding = selfCollisions != SelfCollisions::Absent;
 
     ComponentPlacement res;
     const auto& validFaces = mesh.topology.getValidFaces();
@@ -147,9 +148,9 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
     } );
 
     RegionBitSet crossingOthers( numComps ), selfCrossing( numComps );
-    if ( settings.selfColliding )
+    if ( selfColliding )
     {
-        const auto pairs = findSelfCollidingTriangles( { mesh, &nonDegenerate }, subprogress( settings.progress, 0.0f, 0.5f ) );
+        const auto pairs = findSelfCollidingTriangles( { mesh, &nonDegenerate }, subprogress( progress, 0.0f, 0.5f ) );
         if ( !pairs )
             return unexpected( std::move( pairs.error() ) );
         for ( const auto& ff : *pairs )
@@ -212,7 +213,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
         if ( !hasReliable.test( comps[f] ) )
             facesToCheck.set( f );
 
-    if ( !settings.selfColliding )
+    if ( !selfColliding )
     {
         // the winding numbers on two sides of a component are the same in all its triangles, except for the triangles in contact with other components
         Vector<std::pair<float, FaceId>, RegionId> largest( numComps, { -1.0f, FaceId{} } );
@@ -221,13 +222,13 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
         FaceBitSet samples( mesh.topology.faceSize() );
         for ( const auto& areaFace : largest )
             samples.set( areaFace.second );
-        if ( !checkTriangles( samples, subprogress( settings.progress, 0.5f, 0.6f ) ) )
+        if ( !checkTriangles( samples, subprogress( progress, 0.5f, 0.6f ) ) )
             return unexpectedOperationCanceled();
         for ( auto f : validFaces )
             if ( decided.test( largest[comps[f]].second ) )
                 facesToCheck.reset( f );
     }
-    if ( !checkTriangles( facesToCheck, subprogress( settings.progress, 0.6f, 1.0f ) ) )
+    if ( !checkTriangles( facesToCheck, subprogress( progress, 0.6f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
     const auto decidedAreas = MeshComponents::getRegionAreas( { mesh, &decided }, comps, numComps );
@@ -235,7 +236,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
     const auto freeAreas = MeshComponents::getRegionAreas( { mesh, &( decided -= contact ) }, comps, numComps );
     const auto freeInsideOutAreas = MeshComponents::getRegionAreas( { mesh, &( insideOut -= contact ) }, comps, numComps );
     VolumeSigns signs;
-    if ( settings.selfColliding )
+    if ( selfColliding )
         signs = findVolumeSigns( mesh, comps, numComps, tolerance );
     RegionBitSet flip( numComps );
     for ( RegionId i( 0 ); i < numComps; ++i )
@@ -243,12 +244,12 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, const Com
         if ( decidedAreas[i] <= 0 )
         {
             // the component is completely in contact with the others, or without collisions it is only thinner than the tolerance
-            flip.set( i, settings.selfColliding && signs.negative.test( i ) );
+            flip.set( i, selfColliding && signs.negative.test( i ) );
             continue;
         }
         // a component not crossing itself has both correct and inside-out triangles only if it crosses the others,
         // it is not found above if they cross exactly along the edges of triangles
-        if ( settings.selfColliding && !selfCrossing.test( i )
+        if ( selfColliding && !selfCrossing.test( i )
             && std::min( freeInsideOutAreas[i], freeAreas[i] - freeInsideOutAreas[i] ) > 0.01 * decidedAreas[i] )
         {
             res.crossing = true;

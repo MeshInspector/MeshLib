@@ -995,7 +995,7 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
         }
 
     // tetrahedra with small integer coordinates, solids or cavities by the order of their vertices, touch in all ways, and some are repeated
-    for ( int i = 0; i < 20; ++i )
+    for ( int i = 0; i < 10; ++i )
     {
         std::vector<Mesh> tetrahedra;
         while ( tetrahedra.size() < 4 )

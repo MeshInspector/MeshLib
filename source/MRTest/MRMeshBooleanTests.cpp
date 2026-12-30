@@ -893,7 +893,7 @@ TEST( MRMesh, FindWindingBoundary )
         return res;
     };
     std::mt19937 rng;
-    // the absolute winding numbers are found at the vertices with the largest x, so all is repeated for cyclic permutations of the coordinates
+    // the rays go along the shortest side of the box, or along x if all are equal, so all is repeated for cyclic permutations of the coordinates
     auto check = [&] ( Mesh mesh, int numAxes = 3 )
     {
         for ( int axis = 0; axis < numAxes; ++axis )

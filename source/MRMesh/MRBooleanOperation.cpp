@@ -207,14 +207,16 @@ PreciseVertCoords preciseVert( const Mesh& mesh, VertId v, const ConvertToIntVec
     return { v, conv( mesh.points[v] ) };
 }
 
-/// returns the winding number just outside the group of crossing components with v, which is its vertex with the largest x: by the crossings of a ray along x
-int windingNumberOutside( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+/// returns the winding number just outside the group of crossing components with v, which is its outermost vertex along the axis: by the crossings of a ray along it
+int windingNumberOutside( const Mesh& mesh, const PreciseVertCoords& v, int axis, const ConvertToIntVector& conv )
 {
     const auto& tree = mesh.getAABBTree();
-    const PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), { cOutside, v.pt.y, v.pt.z } };
+    PreciseVertCoords outside{ VertId( mesh.topology.vertSize() ), v.pt };
+    outside.pt[axis] = cOutside;
     const auto p = mesh.points[v.id];
     const auto gap = float( 2 / conv.invRange ); // different floats can be rounded to one integer
-    const Box3f rayBox( p - Vector3f::diagonal( gap ), { FLT_MAX, p.y + gap, p.z + gap } );
+    Box3f rayBox( p - Vector3f::diagonal( gap ), p + Vector3f::diagonal( gap ) );
+    rayBox.max[axis] = FLT_MAX;
     auto boxOk = [&] ( const Box3f& b ) { return rayBox.intersects( b ); };
     auto boxesOk = [&] ( const AABBTree::SimdBoxes& b ) { return simdBoxesIntersect( b, rayBox ); };
     int res = 0;
@@ -230,11 +232,12 @@ int windingNumberOutside( const Mesh& mesh, const PreciseVertCoords& v, const Co
     return res;
 }
 
-/// finds an edge with the outside next to both its faces, given the vertex of its component with the largest x:
-/// all neighbors of v are on one side of the line from v along y, so it is the first edge of v around that line
-EdgeId findOutermostEdge( const Mesh& mesh, const PreciseVertCoords& v, const ConvertToIntVector& conv )
+/// finds an edge with the outside next to both its faces, given the outermost vertex of its component along the axis:
+/// all neighbors of v are on one side of the line from v along the next axis, so it is the first edge of v around that line
+EdgeId findOutermostEdge( const Mesh& mesh, const PreciseVertCoords& v, int axis, const ConvertToIntVector& conv )
 {
-    const PreciseVertCoords onLine{ VertId( mesh.topology.vertSize() ), { v.pt.x, cOutside, v.pt.z } };
+    PreciseVertCoords onLine{ VertId( mesh.topology.vertSize() ), v.pt };
+    onLine.pt[( axis + 1 ) % 3] = cOutside;
     auto res = mesh.topology.edgeWithOrg( v.id );
     for ( auto e : orgRing0( mesh.topology, res ) )
         if ( orient3d( { v, onLine, preciseVert( mesh, mesh.topology.dest( res ), conv ), preciseVert( mesh, mesh.topology.dest( e ), conv ) } ) )
@@ -426,12 +429,16 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
         ++numGroups;
     }
 
-    // the vertex of every group with the largest x: with the smallest id among equal, as the exact predicates perturb it the most
+    // the rays go along the shortest side of the mesh, where they meet fewer other components
+    const auto size = src.getBoundingBox().size();
+    const int axis = int( std::min_element( begin( size ), end( size ) ) - begin( size ) );
+
+    // the outermost vertex of every group along the axis: with the smallest id among equal, as the exact predicates perturb it the most
     Vector<PreciseVertCoords> outermost( numGroups );
     for ( auto v : src.topology.getValidVerts() )
     {
         auto& o = outermost[groupOf[regionOf[topology.left( topology.edgeWithOrg( v ) )]]];
-        if ( const auto p = preciseVert( src, v, conv ); !o.id || p.pt.x > o.pt.x )
+        if ( const auto p = preciseVert( src, v, conv ); !o.id || p.pt[axis] > o.pt[axis] )
             o = p;
     }
 
@@ -439,11 +446,11 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
     ParallelFor( firstNumber, [&] ( size_t g )
     {
         const auto& v = outermost[g];
-        const auto e = findOutermostEdge( src, v, conv );
+        const auto e = findOutermostEdge( src, v, axis, conv );
         auto dest = [&] ( EdgeId x ) { return preciseVert( src, src.topology.dest( x ), conv ); };
         const bool convex = orient3d( { v, dest( e ), dest( src.topology.next( e ) ), dest( src.topology.prev( e ) ) } );
         // the outside is in front of the faces of a convex edge, and behind the faces of a concave one
-        const int numberInFront = windingNumberOutside( src, v, conv ) - ( convex ? 0 : 1 );
+        const int numberInFront = windingNumberOutside( src, v, axis, conv ) - ( convex ? 0 : 1 );
 
         EdgeId cutE; // the piece of e with the origin in v
         for ( auto x : orgRing( topology, v.id ) )

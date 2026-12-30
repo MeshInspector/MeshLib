@@ -131,10 +131,11 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
 
 /// finds the boundary of the points with positive winding number in a closed mesh cut along its self-intersections:
 /// the faces with winding number 0 in front of them and 1 behind; surfaces that touch or coincide are told apart by the exact predicates as in the cut
-/// \param src the mesh before the cut
+/// \param src the mesh before the cut, without multiple edges
 /// \param cut the mesh after \ref cutMesh, with any faces in the holes along the paths
-/// \param paths \ref CutMeshResult::resultCut of the contours from \ref orderSelfIntersectionContours: a pair of closed paths for each contour, one on every sheet,
-/// or, for an open contour, one closed path along both sheets and an empty one, as in selfBoolean
+/// \param paths \ref CutMeshResult::resultCut just as \ref cutMesh returned it for the contours from \ref orderSelfIntersectionContours
+/// - a pair of closed paths for each contour, one on every sheet,
+/// - or, for an open contour, one closed path along both sheets and an empty one, as in selfBoolean
 /// \param new2Old the faces of src for the faces of cut
 /// \param converters used to find the self-intersections
 /// \note: actually this function is meant to be internal

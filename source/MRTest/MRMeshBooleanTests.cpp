@@ -16,6 +16,7 @@
 #include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRIntersectionContour.h>
+#include <MRMesh/MRContoursCut.h>
 #include <MRMesh/MRAABBTree.h>
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRConstants.h>
@@ -869,6 +870,138 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_NEAR( volumes[1], std::sqrt( 3. ) / 6, 1e-6 );
 
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
+}
+
+// the part of closed meshes left by findWindingBoundary has winding number 1 exactly where the winding number of the whole mesh is positive
+TEST( MRMesh, FindWindingBoundary )
+{
+    auto findBoundary = [] ( const Mesh& mesh )
+    {
+        const auto converters = getVectorConverters( mesh );
+        auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt ) );
+        OneMeshContours meshContours;
+        getOneMeshIntersectionContours( mesh, mesh, contours, &meshContours, nullptr, converters, nullptr, nullptr, true );
+        for ( auto& c : contours )
+            if ( !isClosed( c ) ) // meshContours have the vertices at both ends of it
+            {
+                c.insert( c.begin(), c.front() );
+                c.push_back( c.back() );
+            }
+        const SortIntersectionsData sortData{ mesh, contours, converters.toInt, nullptr, 0, false };
+        auto cut = mesh;
+        FaceMap new2Old;
+        const auto cutRes = cutMesh( cut, meshContours,
+            { .sortData = &sortData, .new2OldMap = &new2Old, .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( cutRes.fbsWithContourIntersections.none() );
+        cut.deleteFaces( cut.topology.getValidFaces() - findWindingBoundary( mesh, cut, cutRes.resultCut, new2Old, converters ) );
+        return cut;
+    };
+    std::mt19937 rng;
+    auto check = [&] ( Mesh mesh )
+    {
+        for ( int axis = 0; axis < 3; ++axis ) // the function treats the axes differently
+        {
+            const auto boundary = findBoundary( mesh );
+            const auto box = mesh.computeBoundingBox();
+            for ( int i = 0; i < 20; ++i )
+            {
+                Vector3f p;
+                for ( int k = 0; k < 3; ++k )
+                    p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
+                if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
+                {
+                    EXPECT_NEAR( boundary.calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
+                }
+            }
+            for ( auto& p : mesh.points )
+                p = Vector3f( p.y, p.z, p.x );
+            mesh.invalidateCaches();
+        }
+    };
+    auto join = [] ( const std::vector<Mesh>& meshes )
+    {
+        Mesh res;
+        for ( const auto& m : meshes )
+            res.addMesh( m );
+        return res;
+    };
+    auto sphere = [] ( float r, const Vector3f& center = {} )
+    {
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 300 } );
+        res.transform( AffineXf3f::translation( center ) );
+        return res;
+    };
+    auto cavity = [&] ( float r, const Vector3f& center = {} )
+    {
+        auto res = sphere( r, center );
+        res.topology.flipOrientation();
+        return res;
+    };
+
+    // without crossings: a solid in a solid in a cavity of a solid, and a cavity in a cavity outside of everything
+    check( join( { sphere( 1 ), sphere( 1.5f ), cavity( 2 ), sphere( 2.5f ), cavity( 1, { 4, 0, 0 } ), cavity( 0.5f, { 4, 0, 0 } ) } ) );
+    // three spheres in a cavity, whose contours cross
+    check( join( { cavity( 3 ), sphere( 1 ), sphere( 1, { 1, 0, 0 } ), sphere( 1, { 0.5f, 0.8f, 0 } ) } ) );
+    // a ring with a figure eight in its section crosses itself
+    check( makeTorusWithSelfIntersections( 1, 0.3f, 32, 18 ) );
+
+    // faces that partly coincide: of boxes with a common corner, and of boxes on opposite sides of a plane
+    const auto box = makeCube( Vector3f::diagonal( 1 ), Vector3f() ), bigBox = makeCube( Vector3f::diagonal( 4 ), Vector3f() );
+    check( join( { box, bigBox } ) );
+    check( join( { bigBox, box } ) );
+    check( join( { box, makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) ) } ) );
+    // a box in a bigger one at its side, which is nearer than a step of the integer coordinates
+    auto nearBox = bigBox;
+    for ( auto& p : nearBox.points )
+        if ( p.y == 0 )
+            p.y = 1e-10f;
+    check( join( { makeCube( Vector3f::diagonal( 3 ), Vector3f( 0.5f, 0, 0.5f ) ), nearBox } ) );
+
+    auto tetrahedron = [] ( VertCoords points ) { return Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } ); };
+    // a tetrahedron in the box touches its side by a vertex
+    const auto touching = tetrahedron( { { 1, 0.5f, 0.5f }, { 0.1f, 0.1f, 0.1f }, { 0.1f, 0.9f, 0.1f }, { 0.1f, 0.5f, 0.9f } } );
+    check( join( { touching, box } ) );
+    check( join( { box, touching } ) );
+
+    // a box with a ninth vertex out of a side by less than a step of the integer coordinates, or on an edge with a triangle without area,
+    // and with all shifts of the vertex ids
+    const Vector3f overSide( 1e-10f, 0.5f, 0.5f ), onEdge( 0, 0.5f, 0 );
+    const auto cube = makeCube( Vector3f::diagonal( 1 ), Vector3f( -1, 0, 0 ) );
+    auto splitSide = cube, splitAtEdge = cube;
+    splitSide.splitEdge( findProjection( overSide, cube ).mtp( cube.topology ).onEdge( cube.topology ).e, overSide );
+    splitAtEdge.splitFace( findProjection( onEdge, cube ).proj.face, onEdge );
+    for ( const auto& split : { splitSide, splitAtEdge } )
+        for ( int shift = 0; shift < 9; ++shift )
+        {
+            auto id = [&] ( VertId v ) { return VertId( ( v + shift ) % 9 ); };
+            VertCoords points( 9 );
+            for ( auto v : split.topology.getValidVerts() )
+                points[id( v )] = split.points[v];
+            auto tris = split.topology.getTriangulation();
+            for ( auto& vs : tris )
+                vs = { id( vs[0] ), id( vs[1] ), id( vs[2] ) };
+            check( Mesh::fromTriangles( std::move( points ), tris ) );
+        }
+
+    // tetrahedra with small integer coordinates, solids or cavities by the order of their vertices, touch in all ways, and some are repeated
+    for ( int i = 0; i < 20; ++i )
+    {
+        std::vector<Mesh> tetrahedra;
+        while ( tetrahedra.size() < 4 )
+        {
+            VertCoords points( 4 );
+            do
+            {
+                for ( auto& p : points )
+                    p = { float( rng() % 3 ), float( rng() % 3 ), float( rng() % 3 ) };
+            } while ( mixed( points[1_v] - points[0_v], points[2_v] - points[0_v], points[3_v] - points[0_v] ) == 0 );
+            tetrahedra.push_back( tetrahedra.empty() || rng() % 4 ? tetrahedron( points ) : Mesh( tetrahedra.back() ) );
+        }
+        auto mesh = join( tetrahedra );
+        check( mesh );
+        mesh.transform( AffineXf3f::translation( Vector3f::diagonal( float( 1 << 17 ) ) ) ); // where a unit is 64 steps of float
+        check( mesh );
+    }
 }
 
 // two crossing cones with apexes 8_v and 9_v at one position, where the cuts of their faces cross: only the perturbation of the apexes tells

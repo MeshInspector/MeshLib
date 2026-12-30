@@ -63,6 +63,12 @@ MRCUDA_API size_t maxBufferSize( size_t availableBytes, size_t elementCount, siz
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector2i& blockDims, size_t elementBytes );
 MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& blockDims, size_t elementBytes );
 
+/// Returns how many voxels of a volume to compute at once: whole layers, with one float for each voxel and the states of voxel blocks in GPU memory
+[[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t maxVolumePartSize( const Vector3i& dims );
+
+/// Returns GPU memory in bytes that must be available to compute a volume by parts
+[[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t minVolumePartMemory( const Vector3i& dims );
+
 /// Returns true if pinning a host buffer saves more time than it takes, when so many parts are copied to it one after another
 [[nodiscard]] MRCUDA_API MR_BIND_IGNORE bool isPinningFaster( size_t bufferBytes, size_t numParts );
 

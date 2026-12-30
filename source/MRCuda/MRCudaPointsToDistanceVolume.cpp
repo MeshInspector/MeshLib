@@ -22,9 +22,6 @@ namespace MR
 namespace Cuda
 {
 
-/// at least so many layers of voxels must fit in GPU memory
-constexpr size_t cMinLayerCount = 10;
-
 static Expected<void> computeDistances( float* volume, const PointCloudData& cloud, const MR::PointsToDistanceVolumeParams& params, Chunk chunk,
     DynamicArray<VoxelBlockState>& states )
 {
@@ -68,7 +65,7 @@ Expected<MR::SimpleVolumeMinMax> pointsToDistanceVolume( const PointCloud& cloud
         return unexpected( std::move( cudaCloud.error() ) );
 
     const auto totalSize = (size_t)params.dimensions.x * params.dimensions.y * params.dimensions.z;
-    const auto bufferSize = maxBufferSizeAlignedByBlock( getCudaSafeMemoryLimit(), params.dimensions, sizeof( float ) );
+    const auto bufferSize = maxVolumePartSize( params.dimensions );
 
     DynamicArrayF cudaVolume;
     CUDA_LOGE_RETURN_UNEXPECTED( cudaVolume.resize( bufferSize ) );
@@ -106,9 +103,7 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
 
     const auto layerSize = (size_t)params.dimensions.x * params.dimensions.y;
     const auto totalSize = layerSize * params.dimensions.z;
-    // larger parts are slower: their buffers take longer to allocate, and CPU and GPU work less in parallel
-    const auto maxPartBytes = std::max( size_t( 4 ) << 30, cMinLayerCount * layerSize * sizeof( float ) );
-    const auto bufferSize = maxBufferSizeAlignedByBlock( std::min( getCudaSafeMemoryLimit(), maxPartBytes ), params.dimensions, sizeof( float ) );
+    const auto bufferSize = maxVolumePartSize( params.dimensions );
     if ( bufferSize != totalSize )
     {
         spdlog::debug(
@@ -158,10 +153,7 @@ MRCUDA_API Expected<void> pointsToDistanceVolumeByParts( const PointCloud& cloud
 
 size_t pointsToDistanceVolumeMemory( const PointCloud& cloud, const Vector3i& dims, const VertNormals* ptNormals )
 {
-    return
-        pointCloudHeapBytes( cloud, true, ptNormals )
-        + std::min( (size_t)dims.z, cMinLayerCount ) * dims.x * dims.y * sizeof( float )
-    ;
+    return pointCloudHeapBytes( cloud, true, ptNormals ) + minVolumePartMemory( dims );
 }
 
 bool ComputePointsToDistanceVolume::canCompute( const PointCloud& cloud, const MR::PointsToDistanceVolumeParams& params ) const

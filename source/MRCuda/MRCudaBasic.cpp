@@ -1,5 +1,6 @@
 #include "MRCudaBasic.h"
 #include "MRCudaBasic.hpp"
+#include "MRCudaGridPart.cuh"
 
 #include "MRCuda.cuh"
 
@@ -13,6 +14,7 @@
 #include <dlfcn.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 
@@ -261,6 +263,29 @@ size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& block
 {
     const auto layerSize = (size_t)blockDims.x * blockDims.y;
     return std::min( availableBytes / elementBytes / layerSize, (size_t)blockDims.z ) * layerSize;
+}
+
+/// at least so many layers of voxels must fit in GPU memory
+static constexpr size_t cMinLayerCount = 10;
+
+/// returns GPU memory for one layer of voxels and one layer of blocks: n layers of voxels intersect at most n layers of blocks
+static size_t volumeLayerMemory( const Vector3i& dims )
+{
+    constexpr int s = cVoxelBlockSize;
+    return size_t( dims.x ) * dims.y * sizeof( float ) + size_t( ( dims.x + s - 1 ) / s ) * ( ( dims.y + s - 1 ) / s ) * sizeof( VoxelBlockState );
+}
+
+size_t maxVolumePartSize( const Vector3i& dims )
+{
+    const auto layerSize = size_t( dims.x ) * dims.y;
+    // larger parts are slower: their buffers take longer to allocate, and CPU and GPU work less in parallel
+    const auto fastLayerCount = ( size_t( 4 ) << 30 ) / ( layerSize * sizeof( float ) );
+    return std::min( { getCudaSafeMemoryLimit() / volumeLayerMemory( dims ), std::max( fastLayerCount, cMinLayerCount ), size_t( dims.z ) } ) * layerSize;
+}
+
+size_t minVolumePartMemory( const Vector3i& dims )
+{
+    return std::min( size_t( dims.z ), cMinLayerCount ) * volumeLayerMemory( dims );
 }
 
 bool isPinningFaster( size_t bufferBytes, size_t numParts )

@@ -1,6 +1,8 @@
 #include <MRCuda/config.h>
 #ifndef MRCUDA_NO_VOXELS
+#include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaTest.h>
+#include <MRMesh/MRFinally.h>
 #include <MRMesh/MRIsNaN.h>
 #include <MRMesh/MRTriMesh.h>
 #include <MRMesh/MRVolumeIndexer.h>
@@ -12,6 +14,22 @@
 #include <random>
 
 using namespace MR;
+
+TEST( MRCuda, VolumePartSize )
+{
+    const Vector3i dims{ 130, 110, 45 };
+    const size_t layerSize = 130 * 110;
+    EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 45 * layerSize );
+
+    const auto oldLimit = Cuda::setCudaMemoryLimit( Cuda::minVolumePartMemory( dims ) );
+    MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
+    EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 10 * layerSize );
+    Cuda::setCudaMemoryLimit( 10 * layerSize * sizeof( float ) ); // no memory for the states of voxel blocks
+    EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 9 * layerSize );
+    Cuda::setCudaMemoryLimit( oldLimit );
+
+    EXPECT_LE( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // not more than 4 GiB
+}
 
 // the parts packed on GPU must give the same mesh as the whole volume
 TEST( MRCuda, VolumePacker )

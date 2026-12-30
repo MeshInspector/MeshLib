@@ -21,6 +21,7 @@ namespace MR
 struct UniteReducerBaseParams
 {
     bool fixDegeneracies = false;
+    bool fixTinyDegeneracies = true;
     float maxError = 1e-5f;
     bool mergeMode = false;
     bool forceCut = false;
@@ -47,6 +48,7 @@ Expected<Mesh> unitePairOfMeshes( Mesh&& a, Mesh&& b, const UnitePairOfMehsesPar
     params.rigidB2A = unitePairParams.shift ? &xf : nullptr;
     params.mapper = unitePairParams.commonParams.fixDegeneracies || unitePairParams.mapper ? &mapper_ : nullptr;
     params.mergeAllNonIntersectingComponents = unitePairParams.commonParams.mergeMode;
+    params.fixTinyDegeneracies = unitePairParams.commonParams.fixTinyDegeneracies;
     if ( const auto conv = unitePairParams.commonParams.converters )
     {
         Box3d box( a.computeBoundingBox() );
@@ -404,6 +406,7 @@ Expected<Mesh> uniteManyMeshes(
     // parallel reduce unite merged meshes
     UniteReducerParams urParams;
     urParams.commonParams.fixDegeneracies = params.fixDegenerations;
+    urParams.commonParams.fixTinyDegeneracies = params.fixTinyDegeneracies;
     urParams.commonParams.forceCut = params.forceCut;
     urParams.commonParams.maxError = params.maxAllowedError;
     urParams.commonParams.mergeMode = mergeNestedComponents;

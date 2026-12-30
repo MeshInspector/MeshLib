@@ -146,6 +146,50 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
     check( "self-crossing inside-out", { insideOut( selfCrossing ), cube( 2, shift ) }, 8 + float( selfCrossing.volume() ), 2 );
 }
 
+// the neighbors of degenerate triangles lie on one another, but it must not switch to slow HoleWindingRule
+TEST( MRMesh, RebuildMeshDegenerateTriangles )
+{
+    const auto selectedMode = [] ( const Mesh& mesh )
+    {
+        auto res = SignDetectionMode::Unsigned;
+        RebuildMeshSettings settings;
+        settings.voxelSize = 0.1f;
+        settings.decimate = false;
+        settings.preSubdivide = false;
+        settings.onSignDetectionModeSelected = [&] ( SignDetectionMode mode ) { res = mode; };
+        const auto rebuilt = rebuildMesh( mesh, settings );
+        EXPECT_TRUE( rebuilt.has_value() );
+        if ( rebuilt )
+        {
+            EXPECT_NEAR( rebuilt->volume(), mesh.volume(), 0.02f * mesh.volume() );
+        }
+        return res;
+    };
+
+    Mesh mesh = makeUVSphere( 1, 32, 32 );
+    EXPECT_EQ( selectedMode( mesh ), SignDetectionMode::ProjectionNormal );
+    for ( FaceId f : { 100_f, 700_f, 701_f } )
+    {
+        const auto e = mesh.topology.edgeWithLeft( f );
+        mesh.splitEdge( e, mesh.orgPnt( e ) ); // two triangles with coinciding vertices
+    }
+    EXPECT_EQ( selectedMode( mesh ), SignDetectionMode::ProjectionNormal );
+
+    Mesh separate = mesh;
+    separate.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f( 2, 0, 0 ) ) );
+    EXPECT_EQ( selectedMode( separate ), SignDetectionMode::ProjectionNormal );
+
+    // real contacts are still found
+    Mesh touching = makeCube();
+    touching.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f( 0.5f, -0.5f, -0.5f ) ) );
+    touching.splitEdge( 0_e, touching.orgPnt( 0_e ) );
+    EXPECT_EQ( selectedMode( touching ), SignDetectionMode::HoleWindingRule );
+    Mesh farTouching = mesh;
+    farTouching.addMesh( makeCube( Vector3f::diagonal( 0.2f ), Vector3f( 2, 0, 0 ) ) );
+    farTouching.addMesh( makeCube( Vector3f::diagonal( 0.2f ), Vector3f( 2, 0, 0.2f ) ) );
+    EXPECT_EQ( selectedMode( farTouching ), SignDetectionMode::HoleWindingRule );
+}
+
 // rounding errors make the cavity colliding or not colliding with the top of the box, depending on the rotation
 TEST( MRMesh, RebuildMeshCavityInContact )
 {

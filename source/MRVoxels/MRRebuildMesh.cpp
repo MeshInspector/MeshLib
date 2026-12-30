@@ -5,8 +5,10 @@
 #include "MRMesh/MRMapEdge.h"
 #include "MRMesh/MRMeshDecimate.h"
 #include "MRMesh/MRMeshCollide.h"
+#include "MRMesh/MRMeshFixer.h"
 #include "MRMesh/MRRegionBoundary.h"
 #include "MRMesh/MRTimer.h"
+#include "MRMesh/MRUnionFind.h"
 #include "MRMesh/MRMeshSubdivide.h"
 #include "MRMesh/MRMeshTotalAngle.h"
 #include <optional>
@@ -22,6 +24,55 @@ struct AutoSignMode
     SignDetectionMode mode = SignDetectionMode::HoleWindingRule;
     std::optional<Mesh> mesh; ///< if set, it must be used instead of the input: the copy of the region and/or the mesh with inside-out components flipped
 };
+
+/// whether some triangles cross or touch each other, not counting the contacts only near degenerate triangles:
+/// such a triangle and its neighbors always lie on one another
+Expected<bool> hasCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress )
+{
+    MR_TIMER;
+    auto colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.4f ), nullptr, true );
+    if ( !colliding || !*colliding )
+        return colliding;
+
+    const auto degenerate = findDegenerateFaces( mp, 1e5f, subprogress( progress, 0.4f, 0.45f ) );
+    if ( !degenerate )
+        return unexpected( std::move( degenerate.error() ) );
+    if ( degenerate->none() )
+        return true;
+
+    colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.45f, 0.7f ) );
+    if ( !colliding || *colliding )
+        return colliding;
+
+    const auto pairs = findSelfCollidingTriangles( mp, subprogress( progress, 0.7f, 1.0f ), nullptr, true );
+    if ( !pairs )
+        return unexpected( std::move( pairs.error() ) );
+
+    const auto& topology = mp.mesh.topology;
+    UnionFind<VertId> clusters( topology.vertSize() ); // of the vertices of adjacent degenerate triangles
+    VertBitSet clusterVerts( topology.vertSize() );
+    for ( auto f : *degenerate )
+    {
+        const auto vs = topology.getTriVerts( f );
+        clusters.unite( vs[0], vs[1] );
+        clusters.unite( vs[0], vs[2] );
+        for ( auto v : vs )
+            clusterVerts.set( v );
+    }
+    const auto nearSameCluster = [&] ( const FaceFace& ff )
+    {
+        for ( auto a : topology.getTriVerts( ff.aFace ) )
+            if ( clusterVerts.test( a ) )
+                for ( auto b : topology.getTriVerts( ff.bFace ) )
+                    if ( clusterVerts.test( b ) && clusters.united( a, b ) )
+                        return true;
+        return false;
+    };
+    for ( const auto& ff : *pairs )
+        if ( !degenerate->test( ff.aFace ) && !degenerate->test( ff.bFace ) && !nearSameCluster( ff ) )
+            return true;
+    return false;
+}
 
 /// selects the fastest safe method for given closed mesh; the region must not include deleted faces
 Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode, const ProgressCallback& progress )
@@ -40,7 +91,8 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
 
     // signs of ProjectionNormal are unreliable near touching triangles as well, and OpenVDB unites touching solids correctly
     const bool touchIsCollision = closed && ( !smooth || partInfo.anyNegativeVolume );
-    const auto colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.4f ), nullptr, touchIsCollision );
+    const auto collisionProgress = subprogress( progress, 0.0f, 0.4f );
+    const auto colliding = touchIsCollision ? hasCollisionsOrTouches( mp, collisionProgress ) : findSelfCollidingTriangles( mp, nullptr, collisionProgress );
     if ( !colliding )
         return unexpected( std::move( colliding.error() ) );
 

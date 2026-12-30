@@ -2185,12 +2185,12 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
             mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
         return res;
     }
-    if ( params.facesToFill && !badFaces.any() )
+    if ( params.facesToSkip && badFaces.none() )
     {
-        const auto toFill = params.facesToFill( preRes.paths );
+        const auto facesToSkip = params.facesToSkip( preRes.paths );
         size_t n = 0;
         for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
-            if ( toFill.test( mesh.topology.left( holeRepresentativeEdges[i] ) ) )
+            if ( !facesToSkip.test( mesh.topology.left( holeRepresentativeEdges[i] ) ) )
             {
                 holeRepresentativeEdges[n] = holeRepresentativeEdges[i];
                 if ( !oldFaces.empty() )

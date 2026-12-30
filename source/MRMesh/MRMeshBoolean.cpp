@@ -80,6 +80,30 @@ EdgePath cutAlongEdges( Mesh& mesh, const EdgePath& edges, EdgeId firstNewEdge,
     return res;
 }
 
+/// a loop closed through fold vertices goes back along itself: leaves its first half in the loop and returns the second half reversed
+EdgePath splitOffWayBack( EdgePath& loop )
+{
+    EdgePath res( loop.begin() + loop.size() / 2, loop.end() );
+    loop.resize( res.size() );
+    reverse( res );
+    return res;
+}
+
+/// stitches two sheets that keep their faces on opposite sides of a common contour, given by its paths on both, except where neither has faces left
+void stitchKeptSides( MeshTopology& topology, const EdgePath& pathF, const EdgePath& pathS )
+{
+    EdgePath withoutLeft, withoutRight;
+    for ( size_t i = 0; i < pathF.size(); ++i )
+    {
+        if ( topology.isLoneEdge( pathF[i] ) )
+            continue;
+        const bool leftKept = topology.left( pathF[i] ).valid();
+        withoutLeft.push_back( leftKept ? pathF[i].sym() : pathF[i] );
+        withoutRight.push_back( leftKept ? pathS[i].sym() : pathS[i] );
+    }
+    stitchContours( topology, withoutLeft, withoutRight );
+}
+
 /// returns the largest absolute coordinate in given box, or zero if the box is invalid
 float maxAbsCoord( const Box3f& box )
 {
@@ -442,16 +466,14 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     const VertId firstNewVert( mesh.topology.vertSize() );
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
-    FaceBitSet facesToDelete; // in front of which the winding number is not 0, with their holes not filled
+    // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
     CutMeshParameters cutParams{ .sortData = &sortData, .new2OldMap = outNew2Old || onlyWindingBoundary ? &new2Old : nullptr,
-        // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
         .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings };
+    FaceBitSet facesToDelete;
     if ( onlyWindingBoundary )
-        cutParams.facesToFill = [&] ( const std::vector<EdgePath>& paths )
+        cutParams.facesToSkip = [&] ( const std::vector<EdgePath>& paths )
         {
-            auto kept = findWindingBoundary( *srcMesh, mesh, paths, new2Old, converters );
-            facesToDelete = mesh.topology.getValidFaces() - kept;
-            return kept;
+            return facesToDelete = mesh.topology.getValidFaces() - findWindingBoundary( *srcMesh, mesh, paths, new2Old, converters );
         };
     auto cutRes = cutMesh( mesh, intContours, cutParams );
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
@@ -505,29 +527,56 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
             return unexpected( "Self-Boolean has nested intersections split differently on the sheets" );
     }
 
-    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    if ( outNew2Old )
+    {
+        new2Old.resize( mesh.topology.faceSize() );
+        if ( !split2Old.empty() )
+            ParallelFor( new2Old, [&] ( FaceId f ) { new2Old[f] = getAt( split2Old, new2Old[f], new2Old[f] ); } );
+        *outNew2Old = std::move( new2Old );
+    }
+
     Vector<int> numEdgesBefore( cutRes.resultCut.size() + 1 );
     for ( int c = 0; c < cutRes.resultCut.size(); ++c )
         numEdgesBefore[c + 1] = numEdgesBefore[c] + int( cutRes.resultCut[c].size() ); // empty for the dropped contours
     const size_t cutEdges = numEdgesBefore.back();
+    const int numPairs = int( contours.size() / 2 );
     const bool everyVertexLeftOnce = leftOnce.count() == cutEdges; // then no two pairs change the same half-edge, vertex or face
+    const bool manyCutEdges = cutEdges >= 512; // otherwise the tasks cost more than they save
+    const bool inParallel = everyVertexLeftOnce && manyCutEdges && numPairs > 1 && !isOneThread();
+
     if ( onlyWindingBoundary )
     {
-        mesh.deleteFaces( facesToDelete ); // then every edge of the paths has at most one face, and they need no cut before the stitch
+        mesh.deleteFaces( facesToDelete ); // on one side of every path edge at least, so the sheets need no cut before the stitches
         if ( !everyVertexLeftOnce )
-            duplicateMultiHoleVertices( mesh ); // where contours cross or meet at a fold vertex, separate parts with a common vertex can remain
+            duplicateMultiHoleVertices( mesh ); // where contours cross or meet at a fold vertex, separate parts can have a common vertex
+        auto stitchPair = [&] ( int pair )
+        {
+            auto& pathF = cutRes.resultCut[2 * pair];
+            auto& pathS = cutRes.resultCut[2 * pair + 1];
+            if ( pathS.empty() )
+                pathS = splitOffWayBack( pathF );
+            stitchKeptSides( mesh.topology, pathF, pathS );
+        };
+        if ( inParallel )
+        {
+            mesh.topology.stopUpdatingValids();
+            ParallelFor( 0, numPairs, stitchPair );
+            mesh.topology.computeValidsFromEdges(); // the stitches have deleted vertices
+        }
+        else
+            for ( int pair = 0; pair < numPairs; ++pair )
+                stitchPair( pair );
+        return mesh;
     }
-    const size_t numNewEdges = onlyWindingBoundary ? 0 : cutEdges;
-    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * numNewEdges );
-    mesh.topology.vertReserve( mesh.topology.vertSize() + numNewEdges );
-    mesh.points.reserve( mesh.topology.vertSize() + numNewEdges );
-    const auto firstCutEdge = mesh.topology.makeEdges( int( numNewEdges ) );
+
+    // the cuts below give every edge of the paths a new edge and about every vertex of them a new vertex
+    mesh.topology.edgeReserve( mesh.topology.edgeSize() + 2 * cutEdges );
+    mesh.topology.vertReserve( mesh.topology.vertSize() + cutEdges );
+    mesh.points.reserve( mesh.topology.vertSize() + cutEdges );
+    const auto firstCutEdge = mesh.topology.makeEdges( int( cutEdges ) );
     const VertId firstCutVert( mesh.topology.vertSize() );
     EdgeBitSet holes( mesh.topology.edgeSize() ); // of the cuts below, until the stitches close them
 
-    const int numPairs = int( contours.size() / 2 );
-    const bool manyCutEdges = cutEdges >= 512; // otherwise the tasks cost more than they save
-    const bool inParallel = everyVertexLeftOnce && manyCutEdges && numPairs > 1 && !isOneThread();
     auto cut = [&] ( int c )
     {
         const int n = numEdgesBefore[c];
@@ -543,61 +592,34 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
         assert( !inParallel || nextVert == firstCutVert + numEdgesBefore[c + 1] );
         return newEdges;
     };
-    // the second half of a loop closed through fold vertices goes back along the first one: leaves only the first half in the loop and returns the other reversed
-    auto splitOffWayBack = [] ( EdgePath& loop )
-    {
-        EdgePath res( loop.begin() + loop.size() / 2, loop.end() );
-        loop.resize( res.size() );
-        reverse( res );
-        return res;
-    };
-    // at a pair of path edges, the sheets keep their faces on opposite sides, or both keep none
-    auto stitchKeptSides = [&] ( const EdgePath& pathF, const EdgePath& pathS )
-    {
-        EdgePath withoutLeft, withoutRight;
-        for ( size_t i = 0; i < pathF.size(); ++i )
-        {
-            const bool leftKept = mesh.topology.left( pathF[i] ).valid();
-            if ( !leftKept && !mesh.topology.right( pathF[i] ) )
-                continue;
-            withoutLeft.push_back( leftKept ? pathF[i].sym() : pathF[i] );
-            withoutRight.push_back( leftKept ? pathS[i].sym() : pathS[i] );
-        }
-        stitchContours( mesh.topology, withoutLeft, withoutRight );
-    };
     auto cutAndStitch = [&] ( int pair )
     {
         const int f = 2 * pair, s = f + 1;
         if ( changes[f].dropped )
             return;
-        auto& leftLoopF = cutRes.resultCut[f];
-        auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
-        const bool oneLoop = contours[s].empty(); // closed through fold vertices
-        if ( onlyWindingBoundary )
+        if ( !contours[s].empty() ) // isClosed( contours[f] )
         {
-            if ( oneLoop )
-                leftLoopS = splitOffWayBack( leftLoopF );
-            stitchKeptSides( leftLoopF, leftLoopS );
-            return;
-        }
-        auto rightLoopF = cut( f );
-        if ( oneLoop )
-        {
-            const auto leftWayBack = splitOffWayBack( leftLoopF ), rightWayBack = splitOffWayBack( rightLoopF );
-            stitchContours( mesh.topology, leftLoopF, leftWayBack );
-            stitchContours( mesh.topology, rightWayBack, rightLoopF );
+            const auto& leftLoopF = cutRes.resultCut[f];
+            auto rightLoopF = cut( f );
+            const auto& leftLoopS = cutRes.resultCut[s]; // rotated and reversed above to go along leftLoopF
+            auto rightLoopS = cut( s );
+            stitchContours( mesh.topology, leftLoopF, rightLoopS );
+            stitchContours( mesh.topology, leftLoopS, rightLoopF );
         }
         else
         {
-            const auto rightLoopS = cut( s );
-            stitchContours( mesh.topology, leftLoopF, rightLoopS );
-            stitchContours( mesh.topology, leftLoopS, rightLoopF );
+            auto& leftFirstLoop = cutRes.resultCut[f];
+            auto rightFirstLoop = cut( f );
+            const auto leftSecondPart = splitOffWayBack( leftFirstLoop );
+            const auto rightSecondPart = splitOffWayBack( rightFirstLoop );
+            stitchContours( mesh.topology, leftFirstLoop, leftSecondPart );
+            stitchContours( mesh.topology, rightSecondPart, rightFirstLoop );
         }
     };
     if ( inParallel )
     {
         mesh.topology.stopUpdatingValids();
-        mesh.topology.vertResize( mesh.topology.vertSize() + numNewEdges );
+        mesh.topology.vertResize( mesh.topology.vertSize() + cutEdges );
         if ( mesh.points.size() < mesh.topology.vertSize() )
             mesh.points.resizeNoInit( mesh.topology.vertSize() );
         ParallelFor( 0, numPairs, cutAndStitch );
@@ -606,14 +628,6 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
     else
         for ( int pair = 0; pair < numPairs; ++pair )
             cutAndStitch( pair );
-
-    if ( outNew2Old )
-    {
-        new2Old.resize( mesh.topology.faceSize() );
-        if ( !split2Old.empty() )
-            ParallelFor( new2Old, [&] ( FaceId f ) { new2Old[f] = getAt( split2Old, new2Old[f], new2Old[f] ); } );
-        *outNew2Old = std::move( new2Old );
-    }
     return mesh;
 }
 

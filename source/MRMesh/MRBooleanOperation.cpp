@@ -367,6 +367,8 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
 {
     MR_TIMER;
     assert( src.topology.isClosed() );
+    if ( src.topology.numValidFaces() == 0 )
+        return {};
     const auto& conv = converters.toInt;
     const auto& topology = cut.topology;
     // the winding number in front of a surface changes only where other surfaces cross it, so it is the same in a region between the paths
@@ -377,8 +379,6 @@ FaceBitSet findWindingBoundary( const Mesh& src, const Mesh& cut, const std::vec
     const auto regions = MeshComponents::getAllComponentsMap( cut, MeshComponents::PerEdge, &pathEdges );
     const auto& regionOf = regions.first;
     const int numRegions = regions.second;
-    if ( numRegions == 0 )
-        return {}; // an empty mesh has no box below
 
     struct Link
     {

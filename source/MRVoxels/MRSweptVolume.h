@@ -61,10 +61,11 @@ public:
     /// \return Maximum dimensions that can be processed at once (e.g. due to memory limits)
     virtual Expected<Vector3i> prepare( const Vector3i& dims, const Polyline3& toolpath, const Polyline2& toolProfile ) = 0;
 
-    /// Compute tool distance
+    /// Compute tool distance in dims.z layers of the voxel grid starting from layer zBegin
+    /// \param origin the origin of the whole grid; the distance in a voxel must not depend on the part containing it
     virtual Expected<void> computeToolDistance(
         VoxelScalars& output,
-        const Vector3i& dims, float voxelSize, const Vector3f& origin,
+        const Vector3i& dims, int zBegin, float voxelSize, const Vector3f& origin,
         float padding
     ) const = 0;
     // TODO: async
@@ -77,7 +78,7 @@ public:
     /// Same as \ref computeToolDistance, but outputs only the data necessary for Marching Cubes with given iso-value
     virtual Expected<void> computeToolDistanceIsoPart(
         IsoVolumePart& output,
-        const Vector3i& dims, float voxelSize, const Vector3f& origin,
+        const Vector3i& dims, int zBegin, float voxelSize, const Vector3f& origin,
         float padding, float iso
     ) const = 0;
 };

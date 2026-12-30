@@ -2,6 +2,7 @@
 #ifndef MRCUDA_NO_VOXELS
 #include <MRCuda/MRCudaSweptVolume.h>
 #include <MRMesh/MRCylinder.h>
+#include <MRMesh/MREndMill.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRPolyline.h>
 #include <MRVoxels/MRSweptVolume.h>
@@ -34,8 +35,8 @@ struct SmallFloatParts : IComputeToolDistance
     SmallParts impl;
     Expected<Vector3i> prepare( const Vector3i& dims, const Polyline3& toolpath, const EndMillTool& toolSpec ) override { return impl.prepare( dims, toolpath, toolSpec ); }
     Expected<Vector3i> prepare( const Vector3i& dims, const Polyline3& toolpath, const Polyline2& toolProfile ) override { return impl.prepare( dims, toolpath, toolProfile ); }
-    Expected<void> computeToolDistance( VoxelScalars& output, const Vector3i& dims, float voxelSize, const Vector3f& origin, float padding ) const override
-        { return impl.computeToolDistance( output, dims, voxelSize, origin, padding ); }
+    Expected<void> computeToolDistance( VoxelScalars& output, const Vector3i& dims, int zBegin, float voxelSize, const Vector3f& origin, float padding ) const override
+        { return impl.computeToolDistance( output, dims, zBegin, voxelSize, origin, padding ); }
 };
 
 } // namespace
@@ -69,6 +70,37 @@ TEST( MRCuda, SweptVolumeByToolMesh )
         ASSERT_EQ( gpuMesh->points.size(), floatMesh->points.size() );
         for ( auto v = 0_v; v < gpuMesh->points.size(); ++v )
             ASSERT_NEAR( distance( gpuMesh->points[v], floatMesh->points[v] ), 0.f, 1e-5f );
+    }
+}
+
+// neighbor parts have a common layer, and Marching Cubes needs the same distances there from both of them
+TEST( MRCuda, SweptVolumeSameDistancesInAllParts )
+{
+    const Polyline3 path( Contour3f{ { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.3f, 0.1f }, { 2.1f, 1.0f, 0.5f }, { 0.2f, 1.7f, 0.0f } } );
+    EndMillTool tool;
+    tool.length = 1;
+    tool.diameter = 0.5f;
+    tool.cutter.type = EndMillCutter::Type::Ball;
+
+    const Vector3i dims( 40, 34, 25 ); // the parts below cover all layers
+    const float voxelSize = 0.07f; // the positions of voxels are not exact in floats
+    const Vector3f origin( -0.31f, -0.27f, -0.23f );
+    const float padding = 3 * voxelSize;
+    const size_t layerSize = size_t( dims.x ) * dims.y;
+
+    Cuda::ComputeToolDistance comp;
+    ASSERT_TRUE( comp.prepare( dims, path, tool ) );
+    VoxelScalars whole( layerSize * dims.z );
+    ASSERT_TRUE( comp.computeToolDistance( whole, dims, 0, voxelSize, origin, padding ) );
+    EXPECT_TRUE( std::any_of( whole.vec.begin(), whole.vec.end(), [] ( float v ) { return v < 0; } ) );
+    EXPECT_TRUE( std::any_of( whole.vec.begin(), whole.vec.end(), [] ( float v ) { return v > 0; } ) );
+
+    constexpr int cPartLayers = 4;
+    VoxelScalars part( layerSize * cPartLayers );
+    for ( int zBegin = 0; zBegin + cPartLayers <= dims.z; zBegin += cPartLayers - 1 )
+    {
+        ASSERT_TRUE( comp.computeToolDistance( part, { dims.x, dims.y, cPartLayers }, zBegin, voxelSize, origin, padding ) );
+        ASSERT_TRUE( std::equal( part.vec.begin(), part.vec.end(), whole.vec.begin() + layerSize * zBegin ) ) << "zBegin=" << zBegin;
     }
 }
 

@@ -205,7 +205,7 @@ inline std::pair<int, int> sharedVertex( const VertId av[3], const VertId bv[3] 
     return { -1, -1 };
 }
 
-/// finds all pairs, or only their faces (the returned bool is then meaningless), or with both outputs null stops at the first collision
+/// finds all pairs, or only their faces, or with both outputs null stops at the first collision
 static Expected<bool> findSelfCollisions(
     const MeshPart& mp,
     std::vector<FaceFace> * outCollidingPairs,
@@ -394,7 +394,7 @@ static Expected<bool> findSelfCollisions(
     if ( !reportProgress( cb, 1.0f ) )
         return unexpectedOperationCanceled();
 
-    return cols > 0;
+    return outCollidingFaces ? outCollidingFaces->any() : cols > 0;
 }
 
 Expected<bool> findSelfCollidingTriangles( const MeshPart& mp, std::vector<FaceFace> * outCollidingPairs, ProgressCallback cb,

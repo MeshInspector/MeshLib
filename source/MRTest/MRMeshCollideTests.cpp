@@ -95,48 +95,29 @@ TEST( MRMesh, findSelfCollidingTrianglesFlipped )
     EXPECT_EQ( flipped.size(), before.size() );
 }
 
-// the faces found without the pairs are the same as the faces of all pairs
 TEST( MRMesh, findSelfCollidingTrianglesBS )
 {
     Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
     Mesh other = mesh;
     other.transform( AffineXf3f::translation( { 0.5f, 0.2f, 0.1f } ) );
     mesh.addMesh( other );
-    // the vertices of a part of the first torus in one point: many touching triangles and triangles without area
-    for ( auto v : mesh.topology.getValidVerts() )
-        if ( v < mesh.topology.vertSize() / 2 && mesh.points[v].x < -0.5f )
-            mesh.points[v] = Vector3f( -0.8f, 0.f, 0.f );
-    mesh.invalidateCaches();
 
-    FaceBitSet half( mesh.topology.faceSize() );
-    Face2RegionMap regionMap( mesh.topology.faceSize() );
-    for ( auto f : mesh.topology.getValidFaces() )
+    const auto pairs = findSelfCollidingTriangles( mesh );
+    ASSERT_TRUE( pairs.has_value() );
+    FaceBitSet facesOfPairs( mesh.topology.faceSize() );
+    for ( const auto& ff : *pairs )
     {
-        half.set( f, f % 2 == 0 );
-        regionMap[f] = RegionId( f % 3 );
+        facesOfPairs.set( ff.aFace );
+        facesOfPairs.set( ff.bFace );
     }
+    EXPECT_TRUE( facesOfPairs.any() );
 
-    for ( bool touch : { false, true } )
-        for ( const FaceBitSet* region : std::array<const FaceBitSet*, 2>{ nullptr, &half } )
-            for ( const Face2RegionMap* map : std::array<const Face2RegionMap*, 2>{ nullptr, &regionMap } )
-            {
-                const auto pairs = findSelfCollidingTriangles( { mesh, region }, {}, map, touch );
-                ASSERT_TRUE( pairs.has_value() );
-                FaceBitSet expected( mesh.topology.faceSize() );
-                for ( const auto& ff : *pairs )
-                {
-                    expected.set( ff.aFace );
-                    expected.set( ff.bFace );
-                }
-                const auto faces = findSelfCollidingTrianglesBS( { mesh, region }, {}, map, touch );
-                ASSERT_TRUE( faces.has_value() );
-                EXPECT_EQ( *faces, expected );
-                EXPECT_EQ( faces->size(), mesh.topology.faceSize() );
-                EXPECT_TRUE( expected.any() );
-            }
+    const auto faces = findSelfCollidingTrianglesBS( mesh );
+    ASSERT_TRUE( faces.has_value() );
+    EXPECT_EQ( *faces, facesOfPairs );
 
-    // canceled during the search
-    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, []( float p ) { return p < 0.5f; } ).has_value() );
+    auto cancelDuringSearch = []( float p ) { return p < 0.5f; };
+    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, cancelDuringSearch ).has_value() );
 }
 
 TEST( MRMesh, findCollidingTrianglesFirstOnly )

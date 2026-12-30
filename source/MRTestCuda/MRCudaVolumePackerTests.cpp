@@ -15,15 +15,18 @@
 
 using namespace MR;
 
-TEST( MRCuda, VolumePartSize )
+TEST( MRCuda, LargeVolumePartSize )
 {
     const Vector3i wideDims{ 10500, 10500, 50 }; // 10 layers take more than 4 GiB
-    if ( Cuda::getCudaSafeMemoryLimit() > Cuda::minVolumePartMemory( wideDims ) )
-    {
-        EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
-        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
-    }
+    if ( Cuda::getCudaSafeMemoryLimit() <= Cuda::minVolumePartMemory( wideDims ) )
+        GTEST_SKIP() << "Not enough free GPU memory for parts larger than 4 GiB";
 
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
+    EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
+}
+
+TEST( MRCuda, VolumePartSize )
+{
     const Vector3i dims{ 130, 110, 45 };
     const size_t layerSize = 130 * 110;
     EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 45 * layerSize );

@@ -98,6 +98,15 @@
 #include "MRPch/MRJson.h"
 #include "MRPch/MRSpdlog.h"
 
+#ifdef _WIN32
+#include "MRWin32MessageHandler.h"
+#include "MRPch/MRWinapi.h"
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <dwmapi.h>
+#pragma comment( lib, "dwmapi.lib" )
+#endif
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #define GLFW_INCLUDE_ES3
@@ -426,12 +435,28 @@ static void glfw_drop_callback( [[maybe_unused]] GLFWwindow *window, int count, 
     viewer->postEmptyEvent();
 }
 
+#ifdef _WIN32
+// Windows keeps the title bar light even in dark mode, unless the application asks otherwise
+static void applySystemThemeToTitleBar( HWND hwnd )
+{
+    DWORD lightTheme = 1;
+    DWORD size = sizeof( lightTheme );
+    RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &lightTheme, &size );
+    const BOOL dark = lightTheme == 0;
+    DwmSetWindowAttribute( hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof( dark ) );
+}
+#endif
+
 namespace MR
 {
 
 struct Viewer::Connections
 {
     std::vector<boost::signals2::scoped_connection> uiUpdateConnections;
+#ifdef _WIN32
+    std::shared_ptr<Win32MessageHandler> winMsgHandler;
+#endif
 };
 
 void Viewer::emplaceEvent( std::string name, ViewerEventCallback cb, bool skipable )
@@ -965,6 +990,21 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     if ( params.showMRVersionInTitle )
         windowTitle->setVersion( GetMRVersionString() );
 
+#ifdef _WIN32
+    const auto winHandle = glfwGetWin32Window( window );
+    applySystemThemeToTitleBar( winHandle );
+    connections_->winMsgHandler = Win32MessageHandler::getHandler( winHandle );
+    if ( connections_->winMsgHandler )
+    {
+        connections_->winMsgHandler->onMessage.connect( [] ( HWND hwnd, UINT message, WPARAM, LPARAM )
+        {
+            if ( message == WM_SETTINGCHANGE )
+                applySystemThemeToTitleBar( hwnd );
+            return false;
+        } );
+    }
+#endif
+
     // Register callbacks
     glfwSetKeyCallback( window, glfw_key_callback );
     glfwSetCursorPosCallback( window, glfw_mouse_move );
@@ -1281,6 +1321,10 @@ void Viewer::launchShut()
     touchpadController_->reset();
 
     dragDropAdvancedHandler_.reset();
+
+#ifdef _WIN32
+    connections_->winMsgHandler.reset();
+#endif
 
     glfwDestroyWindow( window );
     glfwTerminate();

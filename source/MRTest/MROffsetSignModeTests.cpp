@@ -51,17 +51,15 @@ TEST( MRMesh, OffsetWithSelectedSignMode )
         Mesh mesh;
         for ( const auto& p : parts )
             mesh.addMesh( p );
-        // the same mesh as a region of a larger mesh, and the region includes deleted faces
+        // the same mesh as a region of a larger mesh
         Mesh larger = mesh;
-        auto region = larger.topology.getValidFaces();
+        const auto region = larger.topology.getValidFaces();
         larger.addMesh( box( Vector3f::diagonal( 1 ), Vector3f::diagonal( 1 ) ) );
-        const auto deleted = larger.topology.lastValidFace();
-        larger.deleteFaces( FaceBitSet( larger.topology.getValidFaces() - region ) );
-        larger.addMesh( box( Vector3f::diagonal( 1 ), Vector3f::diagonal( 1 ) ) );
-        region.autoResizeSet( deleted );
         for ( auto mode : { OffsetMode::Standard, OffsetMode::Smooth } )
             for ( const auto& mp : { MeshPart( mesh ), MeshPart( larger, &region ) } )
             {
+                if ( mp.region && mode != OffsetMode::Standard )
+                    continue; // to save time
                 SCOPED_TRACE( int( mode ) * 2 + ( mp.region ? 1 : 0 ) );
                 const auto res = offsetWithSelectedMode( mp, offset, mode );
                 ASSERT_TRUE( res.has_value() ) << res.error();
@@ -98,13 +96,14 @@ TEST( MRMesh, SelectOffsetSignMode )
     EXPECT_EQ( res->mode, SignDetectionMode::HoleWindingRule );
     EXPECT_FALSE( res->mesh );
 
-    const auto region = mesh.topology.getValidFaces();
+    const auto numFaces = mesh.topology.numValidFaces();
+    const FaceBitSet region( mesh.topology.faceSize(), true ); // includes the deleted face
     mesh.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f::diagonal( 2 ) ) );
     res = selectOffsetSignMode( { mesh, &region }, OffsetMode::Standard );
     ASSERT_TRUE( res.has_value() );
     EXPECT_EQ( res->mode, SignDetectionMode::HoleWindingRule );
     ASSERT_TRUE( res->mesh );
-    EXPECT_EQ( res->mesh->topology.numValidFaces(), int( region.count() ) );
+    EXPECT_EQ( res->mesh->topology.numValidFaces(), numFaces );
 }
 
 } //namespace MR

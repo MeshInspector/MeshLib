@@ -51,6 +51,35 @@ TEST( MRMesh, findSelfCollidingTriangles )
     EXPECT_TRUE( *maybeColl );
 }
 
+TEST( MRMesh, hasSelfCollisionsOrTouches )
+{
+    // an open mesh: two coplanar triangles
+    Mesh mesh = Mesh::fromTriangles( { { 0.f, 0.f, 0.f }, { 1.f, 1.f, 0.f }, { 0.f, 1.f, 0.f }, { -1.f, 0.f, 0.f } },
+        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v } } );
+    EXPECT_FALSE( hasSelfCollisionsOrTouches( mesh ).value() );
+
+    // two triangles with coinciding vertices between them
+    const auto e = mesh.topology.findEdge( 0_v, 2_v );
+    ASSERT_TRUE( e );
+    mesh.splitEdge( e, mesh.orgPnt( e ) );
+    mesh.invalidateCaches();
+    EXPECT_TRUE( findSelfCollidingTriangles( mesh, nullptr, {}, nullptr, true ).value() );
+    EXPECT_FALSE( hasSelfCollisionsOrTouches( mesh ).value() );
+
+    // other parts touching or crossing the first triangle
+    for ( float z : { 0.f, -0.5f } )
+    {
+        SCOPED_TRACE( z );
+        Mesh two = mesh;
+        two.addMesh( Mesh::fromTriangles( { { 0.3f, 0.7f, z }, { 0.3f, 0.8f, 1.f }, { 0.4f, 0.7f, 1.f } }, { { 0_v, 1_v, 2_v } } ) );
+        EXPECT_TRUE( hasSelfCollisionsOrTouches( two ).value() );
+        EXPECT_FALSE( hasSelfCollisionsOrTouches( { two, &mesh.topology.getValidFaces() } ).value() );
+    }
+
+    // cancellation
+    EXPECT_FALSE( hasSelfCollisionsOrTouches( mesh, [] ( float ) { return false; } ).has_value() );
+}
+
 // the self-collisions take the vertices of the triangles from the tree of the mesh, which keeps them in the order of getTriVerts,
 // also after the flip of the orientation
 TEST( MRMesh, findSelfCollidingTrianglesFlipped )

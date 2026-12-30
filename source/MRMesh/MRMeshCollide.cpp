@@ -8,9 +8,11 @@
 #include "MRTriMath.h"
 #include "MRTriDist.h"
 #include "MRExpected.h"
+#include "MRMeshFixer.h"
 #include "MRMeshProject.h"
 #include "MRPrecisePredicates3.h"
 #include "MRRingIterator.h"
+#include "MRUnionFind.h"
 
 #include <algorithm>
 #include <atomic>
@@ -414,6 +416,54 @@ Expected<FaceBitSet> findSelfCollidingTrianglesBS( const MeshPart& mp, ProgressC
     }
 
     return res;
+}
+
+Expected<bool> hasSelfCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress )
+{
+    MR_TIMER;
+    auto colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.4f ), nullptr, true );
+    if ( !colliding || !*colliding )
+        return colliding;
+
+    const auto degenerate = findDegenerateFaces( mp, 1e5f, subprogress( progress, 0.4f, 0.45f ) );
+    if ( !degenerate )
+        return unexpected( std::move( degenerate.error() ) );
+    if ( degenerate->none() )
+        return true;
+
+    colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.45f, 0.7f ) );
+    if ( !colliding || *colliding )
+        return colliding;
+
+    const auto pairs = findSelfCollidingTriangles( mp, subprogress( progress, 0.7f, 1.0f ), nullptr, true );
+    if ( !pairs )
+        return unexpected( std::move( pairs.error() ) );
+
+    const auto& topology = mp.mesh.topology;
+    UnionFind<VertId> clusters( topology.vertSize() ); // of the vertices of adjacent degenerate triangles
+    VertBitSet clusterVerts( topology.vertSize() );
+    for ( auto f : *degenerate )
+    {
+        const auto vs = topology.getTriVerts( f );
+        clusters.unite( vs[0], vs[1] );
+        clusters.unite( vs[0], vs[2] );
+        for ( auto v : vs )
+            clusterVerts.set( v );
+    }
+    // the triangles around a degenerate triangle lie on one another even if they do not share an edge
+    const auto nearSameCluster = [&] ( const FaceFace& ff )
+    {
+        for ( auto a : topology.getTriVerts( ff.aFace ) )
+            if ( clusterVerts.test( a ) )
+                for ( auto b : topology.getTriVerts( ff.bFace ) )
+                    if ( clusterVerts.test( b ) && clusters.united( a, b ) )
+                        return true;
+        return false;
+    };
+    for ( const auto& ff : *pairs )
+        if ( !nearSameCluster( ff ) )
+            return true;
+    return false;
 }
 
 bool isInside( const MeshPart & a, const MeshPart & b, const AffineXf3f * rigidB2A )

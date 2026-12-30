@@ -40,7 +40,13 @@ MR_BIND_OVERLOAD_SUFFIX() [[nodiscard]] MRMESH_API Expected<std::vector<FaceFace
 [[nodiscard]] MRMESH_API Expected<FaceBitSet> findSelfCollidingTrianglesBS( const MeshPart & mp, ProgressCallback cb = {},
     const Face2RegionMap* regionMap = nullptr, ///< if regionMap is provided then only self-intersections within a region are returned
     bool touchIsIntersection = false ); ///< if true then treat touching faces as self-intersections too
- 
+
+/// returns whether some triangles of the mesh or of the region cross or touch each other (as \ref findSelfCollidingTriangles with touchIsIntersection = true),
+/// but does not count the contacts between a degenerate triangle (aspect ratio at least 1e5) and its neighbors,
+/// because they lie on one another if the triangle has zero area.
+/// The degenerate triangles outside the region are not considered, so the contacts of their neighbors in the region are counted
+[[nodiscard]] MRMESH_API Expected<bool> hasSelfCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress = {} );
+
 /**
  * \brief checks that arbitrary mesh part A is inside of closed mesh part B
  * \param rigidB2A rigid transformation from B-mesh space to A mesh space, nullptr considered as identity transformation

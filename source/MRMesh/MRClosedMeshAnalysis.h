@@ -53,7 +53,7 @@ struct ComponentPlacement
 enum class SelfCollisions
 {
     Possible, ///< nothing is known, or there are some collisions
-    Absent    ///< the mesh has neither self-intersections nor touching triangles (see \ref findSelfCollidingTriangles with touchIsIntersection = true)
+    Absent    ///< the mesh has neither self-intersections nor touching triangles (see \ref hasSelfCollisionsOrTouches)
 };
 
 /// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;

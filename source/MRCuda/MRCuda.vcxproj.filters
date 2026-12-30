@@ -162,6 +162,9 @@
     <ClInclude Include="MRCudaPipeline.hpp">
       <Filter>Utilities</Filter>
     </ClInclude>
+    <ClInclude Include="MRCudaGridPart.cuh">
+      <Filter>Utilities</Filter>
+    </ClInclude>
     <ClInclude Include="MRCudaVolumePacker.cuh">
       <Filter>Utilities</Filter>
     </ClInclude>

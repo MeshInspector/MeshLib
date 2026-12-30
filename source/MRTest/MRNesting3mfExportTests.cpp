@@ -129,6 +129,59 @@ TEST( MRIOExtras, Nesting3mfFullMeshesDecimated )
     }
 }
 
+// with unscaleFullMeshes, the saved meshes have no scale and the slices stay scaled
+TEST( MRIOExtras, Nesting3mfFullMeshesUnscaled )
+{
+    const auto torus = makeTorus( 10.f, 2.f, 16, 8 );
+    const AffineXf3f xf( Matrix3f::rotation( Vector3f( 1, 1, 0 ).normalized(), 0.5f ), Vector3f( 30, 20, 5 ) );
+    const auto expandedXf = AffineXf3f::xfAround( Matrix3f::scale( 1.1f, 1.2f, 1.3f ), torus.computeBoundingBox( &xf ).min ) * xf;
+    Nesting::Nesting3mfParams params;
+    params.meshes = { { &torus, expandedXf }, { &torus, expandedXf * AffineXf3f::linear( Matrix3f::scale( -2, 3, 1 ) ) } };
+    params.fullMeshes = true;
+
+    UniqueTemporaryFolder folder;
+    ASSERT_TRUE( bool( folder ) );
+    const auto path = folder / "nest.3mf";
+    VertCoords slicePoints[2][2];
+    for ( bool unscale : { false, true } )
+    {
+        SCOPED_TRACE( unscale );
+        params.unscaleFullMeshes = unscale;
+        auto exported = Nesting::exportNesting3mf( path, params );
+        ASSERT_TRUE( exported.has_value() ) << exported.error();
+        auto loaded = deserializeObjectTreeFrom3mf( path );
+        ASSERT_TRUE( loaded.has_value() ) << loaded.error();
+
+        const auto objs = getAllObjectsInTree<ObjectMesh>( *loaded->obj );
+        const auto slices = getAllObjectsInTree<ObjectLines>( *loaded->obj );
+        ASSERT_EQ( objs.size(), 2 );
+        ASSERT_EQ( slices.size(), 2 );
+        for ( int i = 0; i < 2; ++i )
+            slicePoints[unscale][i] = slices[i]->polylinePtr()->points;
+        if ( !unscale )
+            continue;
+
+        const auto resXf = objs[0]->worldXf();
+        for ( auto v : torus.topology.getValidVerts() )
+            EXPECT_LT( distance( resXf( objs[0]->meshPtr()->points[v] ), xf( torus.points[v] ) ), 1e-3f );
+        // the scale and the mirroring of the part itself: the shape is of the original mesh
+        EXPECT_NEAR( objs[1]->meshPtr()->area(), torus.area(), 1e-3 * torus.area() );
+        EXPECT_NEAR( objs[1]->meshPtr()->volume(), torus.volume(), 1e-3 * torus.volume() );
+        // and the slices are its horizontal sections: its z is proportional to z of the scaled mesh
+        const auto& scaledXf = params.meshes.back().xf;
+        const auto scaledBox = torus.computeBoundingBox( &scaledXf );
+        const auto savedBox = objs[1]->meshPtr()->computeBoundingBox();
+        const auto zRatio = scaledBox.size().z / savedBox.size().z;
+        for ( auto v : torus.topology.getValidVerts() )
+            EXPECT_NEAR( ( objs[1]->meshPtr()->points[v].z - savedBox.min.z ) * zRatio, scaledXf( torus.points[v] ).z - scaledBox.min.z, 5e-3f );
+    }
+    for ( int i = 0; i < 2; ++i )
+    {
+        EXPECT_FALSE( slicePoints[0][i].empty() );
+        EXPECT_EQ( slicePoints[0][i], slicePoints[1][i] );
+    }
+}
+
 // a null mesh is allowed with and without fullMeshes
 TEST( MRIOExtras, Nesting3mfNullMesh )
 {

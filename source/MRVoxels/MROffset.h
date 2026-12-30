@@ -45,7 +45,9 @@ struct OffsetParameters : BaseShellParameters
 
     /// defines particular implementation of IFastWindingNumber interface that will compute windings;
     /// if it is not specified, then \ref offsetMesh, \ref mcOffsetMesh and \ref sharpOffsetMesh compute windings on CPU, for whole blocks of voxels where possible
-    /// (only for a mesh region, \ref offsetMesh uses default FastWindingNumber)
+    /// (only for a mesh region, \ref offsetMesh uses default FastWindingNumber);
+    /// in \ref offsetMesh, if it implements IFastWindingNumberByIsoParts (as the one from MRCuda), then the distances are computed by it as well, except for a mesh region;
+    /// in \ref mcOffsetMesh and \ref sharpOffsetMesh, the distances are computed by any implementation
     /// this only used if signDetectionMode == SignDetectionMode::HoleWindingRule, otherwise it is ignored
     /// providing this will disable memoryEfficient (as if memoryEfficient == false)
     std::shared_ptr<IFastWindingNumber> fwn;
@@ -53,9 +55,9 @@ struct OffsetParameters : BaseShellParameters
     /// use FunctionVolume for voxel grid representation:
     ///  - memory consumption for voxel storage is approx. (dims.z / (2 * thread_count)) lesser
     ///  - computations are about 15% slower (because some z-layers are computed twice)
-    /// this setting is ignored (as if memoryEfficient == false) if
-    ///  a) signDetectionMode = SignDetectionMode::OpenVDB, or
-    ///  b) \ref fwn is provided (CUDA computations require full memory storage)
+    /// this setting is ignored if
+    ///  a) signDetectionMode = SignDetectionMode::OpenVDB (FunctionVolume is typically used for the offsets larger than 2 voxels, and never for the others), or
+    ///  b) \ref fwn is provided, then as if memoryEfficient == false (CUDA computations require full memory storage)
     /// used only by \ref mcOffsetMesh and \ref sharpOffsetMesh methods
     bool memoryEfficient = true;
 };
@@ -84,7 +86,8 @@ struct SharpOffsetParameters : OffsetParameters
     int maxDeletedComponentFaces = 50;
 };
 
-/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB or our implementation otherwise),
+/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB, or our implementation otherwise;
+/// for the offsets larger than 2 voxels, OpenVDB typically finds only the signs, and the distances are computed by our implementation),
 /// signDetectionMode = Unsigned | OpenVDB | HoleWindingRule,
 /// and then converts back using OpenVDB library (dual marching cubes),
 /// so result mesh is always closed
@@ -110,7 +113,8 @@ struct McOffsetMeshOutputs
     AffineXf3f* gridToMeshXf = nullptr;
 };
 
-/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB or our implementation otherwise)
+/// Offsets mesh by converting it to distance field in voxels (using OpenVDB library if SignDetectionMode::OpenVDB, or our implementation otherwise;
+/// for the offsets larger than 2 voxels, OpenVDB typically finds only the signs, and the distances are computed by our implementation)
 /// and back using standard Marching Cubes, as opposed to Dual Marching Cubes in offsetMesh(...)
 [[nodiscard]] MRVOXELS_API Expected<Mesh> mcOffsetMesh( const MeshPart& mp, float offset,
     const OffsetParameters& params = {}, const McOffsetMeshOutputs& outputs = {} );

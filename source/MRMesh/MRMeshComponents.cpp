@@ -615,10 +615,7 @@ ComponentsFaces getAllComponentsFaces( const Face2RegionMap& componentsMap, int 
                     f( row[c], face );
                 }
         };
-        if ( numChunks > 1 )
-            ParallelFor( size_t( 0 ), numChunks, processChunk );
-        else
-            processChunk( 0 );
+        ParallelFor( size_t( 0 ), numChunks, processChunk );
     };
     forEachFace( []( int & count, FaceId ) { ++count; } );
 

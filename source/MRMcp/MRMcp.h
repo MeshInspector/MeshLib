@@ -78,6 +78,14 @@ namespace Schema
                 { "items", std::move( elemSchema ).asJson() },
             } ) )
         {}
+
+        /// An array with a limited number of elements, e.g. `Array( Number{}, 3, 3 )` for a 3D vector.
+        Array( Base elemSchema, std::size_t minSize, std::size_t maxSize )
+            : Array( std::move( elemSchema ) )
+        {
+            json["minItems"] = minSize;
+            json["maxItems"] = maxSize;
+        }
     };
 
     /// A schema matching any of the given schemas, e.g. a number or an array of numbers.
@@ -165,8 +173,10 @@ public:
     MRMCP_API Server& operator=( Server&& );
     MRMCP_API ~Server();
 
-    /// Those functions are allowed to throw, that's how you report errors to the MCP.
-    using ToolFunc = std::function<nlohmann::json( const nlohmann::json& args )>;
+    /// The arguments are already checked against the input schema of the tool, so the tool itself needs to check only what the schema
+    /// does not express, e.g. that an optional argument is present before reading it.
+    /// Report errors by returning `unexpected( "message" )`. Tools should not throw, but exceptions are turned into errors too.
+    using ToolFunc = std::function<Expected<nlohmann::json>( const nlohmann::json& args )>;
 
     /// Registers a new tool.
     /// @param id An arbitrary function name, e.g. `foo.bar`.

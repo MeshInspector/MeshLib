@@ -95,6 +95,31 @@ TEST( MRMesh, findSelfCollidingTrianglesFlipped )
     EXPECT_EQ( flipped.size(), before.size() );
 }
 
+TEST( MRMesh, findSelfCollidingTrianglesBS )
+{
+    Mesh mesh = makeTorus( 1.0f, 0.3f, 32, 16 );
+    Mesh other = mesh;
+    other.transform( AffineXf3f::translation( { 0.5f, 0.2f, 0.1f } ) );
+    mesh.addMesh( other );
+
+    const auto pairs = findSelfCollidingTriangles( mesh );
+    ASSERT_TRUE( pairs.has_value() );
+    FaceBitSet facesOfPairs( mesh.topology.faceSize() );
+    for ( const auto& ff : *pairs )
+    {
+        facesOfPairs.set( ff.aFace );
+        facesOfPairs.set( ff.bFace );
+    }
+    EXPECT_TRUE( facesOfPairs.any() );
+
+    const auto faces = findSelfCollidingTrianglesBS( mesh );
+    ASSERT_TRUE( faces.has_value() );
+    EXPECT_EQ( *faces, facesOfPairs );
+
+    auto cancelDuringSearch = []( float p ) { return p < 0.5f; };
+    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, cancelDuringSearch ).has_value() );
+}
+
 TEST( MRMesh, findCollidingTrianglesFirstOnly )
 {
     const Mesh a = makeTorus( 2, 1, 32, 32 );

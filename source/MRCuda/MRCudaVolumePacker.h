@@ -15,7 +15,10 @@ namespace MR::Cuda
 class VolumePacker
 {
 public:
-    Expected<void> pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso );
+    /// \param blockStates optional, for speed: the states of the blocks containing the layers [zBegin, zBegin + dims.z) of the grid, in the order of GridPart;
+    ///     all voxels of Skip blocks must be NaN
+    Expected<void> pack( IsoVolumePart& res, const DynamicArrayF& volume, const Vector3i& dims, const Vector3f& voxelSize, float iso,
+        const VoxelBlockState* blockStates = nullptr, int zBegin = 0 );
 
 private:
     DynamicArrayU64 invalids_;

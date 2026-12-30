@@ -17,6 +17,7 @@
 #include <MRMesh/MRRingIterator.h>
 #include <MRMesh/MREdgeIterator.h>
 #include <MRMesh/MRIntersectionContour.h>
+#include <MRMesh/MRContoursCut.h>
 #include <MRMesh/MRAABBTree.h>
 #include <MRMesh/MRMeshComponents.h>
 #include <MRMesh/MRConstants.h>
@@ -27,6 +28,8 @@
 #include <MRMesh/MRUniteManyMeshes.h>
 #include <MRMesh/MRMovementBuildBody.h>
 #include <MRMesh/MRFixSelfIntersections.h>
+#include <MRMesh/MRClosestPointInTriangle.h>
+#include <MRMesh/MRLineSegm.h>
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -871,6 +874,138 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
+// the part of closed meshes left by findWindingBoundary has winding number 1 exactly where the winding number of the whole mesh is positive
+TEST( MRMesh, FindWindingBoundary )
+{
+    auto findBoundary = [] ( const Mesh& mesh )
+    {
+        const auto converters = getVectorConverters( mesh );
+        auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt ) );
+        OneMeshContours meshContours;
+        getOneMeshIntersectionContours( mesh, mesh, contours, &meshContours, nullptr, converters, nullptr, nullptr, true );
+        for ( auto& c : contours )
+            if ( !isClosed( c ) ) // meshContours have the vertices at both ends of it
+            {
+                c.insert( c.begin(), c.front() );
+                c.push_back( c.back() );
+            }
+        const SortIntersectionsData sortData{ mesh, contours, converters.toInt, nullptr, 0, false };
+        auto cut = mesh;
+        FaceMap new2Old;
+        const auto cutRes = cutMesh( cut, meshContours,
+            { .sortData = &sortData, .new2OldMap = &new2Old, .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+        EXPECT_TRUE( cutRes.fbsWithContourIntersections.none() );
+        cut.deleteFaces( cut.topology.getValidFaces() - findWindingBoundary( mesh, cut, cutRes.resultCut, new2Old, converters ) );
+        return cut;
+    };
+    std::mt19937 rng;
+    auto check = [&] ( Mesh mesh )
+    {
+        for ( int axis = 0; axis < 3; ++axis ) // the function treats the axes differently
+        {
+            const auto boundary = findBoundary( mesh );
+            const auto box = mesh.computeBoundingBox();
+            for ( int i = 0; i < 20; ++i )
+            {
+                Vector3f p;
+                for ( int k = 0; k < 3; ++k )
+                    p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
+                if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
+                {
+                    EXPECT_NEAR( boundary.calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
+                }
+            }
+            for ( auto& p : mesh.points )
+                p = Vector3f( p.y, p.z, p.x );
+            mesh.invalidateCaches();
+        }
+    };
+    auto join = [] ( const std::vector<Mesh>& meshes )
+    {
+        Mesh res;
+        for ( const auto& m : meshes )
+            res.addMesh( m );
+        return res;
+    };
+    auto sphere = [] ( float r, const Vector3f& center = {} )
+    {
+        auto res = makeSphere( { .radius = r, .numMeshVertices = 300 } );
+        res.transform( AffineXf3f::translation( center ) );
+        return res;
+    };
+    auto cavity = [&] ( float r, const Vector3f& center = {} )
+    {
+        auto res = sphere( r, center );
+        res.topology.flipOrientation();
+        return res;
+    };
+
+    // without crossings: a solid in a solid in a cavity of a solid, and a cavity in a cavity outside of everything
+    check( join( { sphere( 1 ), sphere( 1.5f ), cavity( 2 ), sphere( 2.5f ), cavity( 1, { 4, 0, 0 } ), cavity( 0.5f, { 4, 0, 0 } ) } ) );
+    // three spheres in a cavity, whose contours cross
+    check( join( { cavity( 3 ), sphere( 1 ), sphere( 1, { 1, 0, 0 } ), sphere( 1, { 0.5f, 0.8f, 0 } ) } ) );
+    // a ring with a figure eight in its section crosses itself
+    check( makeTorusWithSelfIntersections( 1, 0.3f, 32, 18 ) );
+
+    // faces that partly coincide: of boxes with a common corner, and of boxes on opposite sides of a plane
+    const auto box = makeCube( Vector3f::diagonal( 1 ), Vector3f() ), bigBox = makeCube( Vector3f::diagonal( 4 ), Vector3f() );
+    check( join( { box, bigBox } ) );
+    check( join( { bigBox, box } ) );
+    check( join( { box, makeCube( Vector3f::diagonal( 1 ), Vector3f( 0, 0, 1 ) ) } ) );
+    // a box in a bigger one at its side, which is nearer than a step of the integer coordinates
+    auto nearBox = bigBox;
+    for ( auto& p : nearBox.points )
+        if ( p.y == 0 )
+            p.y = 1e-10f;
+    check( join( { makeCube( Vector3f::diagonal( 3 ), Vector3f( 0.5f, 0, 0.5f ) ), nearBox } ) );
+
+    auto tetrahedron = [] ( VertCoords points ) { return Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } ); };
+    // a tetrahedron in the box touches its side by a vertex
+    const auto touching = tetrahedron( { { 1, 0.5f, 0.5f }, { 0.1f, 0.1f, 0.1f }, { 0.1f, 0.9f, 0.1f }, { 0.1f, 0.5f, 0.9f } } );
+    check( join( { touching, box } ) );
+    check( join( { box, touching } ) );
+
+    // a box with a ninth vertex out of a side by less than a step of the integer coordinates, or on an edge with a triangle without area,
+    // and with all shifts of the vertex ids
+    const Vector3f overSide( 1e-10f, 0.5f, 0.5f ), onEdge( 0, 0.5f, 0 );
+    const auto cube = makeCube( Vector3f::diagonal( 1 ), Vector3f( -1, 0, 0 ) );
+    auto splitSide = cube, splitAtEdge = cube;
+    splitSide.splitEdge( findProjection( overSide, cube ).mtp( cube.topology ).onEdge( cube.topology ).e, overSide );
+    splitAtEdge.splitFace( findProjection( onEdge, cube ).proj.face, onEdge );
+    for ( const auto& split : { splitSide, splitAtEdge } )
+        for ( int shift = 0; shift < 9; ++shift )
+        {
+            auto id = [&] ( VertId v ) { return VertId( ( v + shift ) % 9 ); };
+            VertCoords points( 9 );
+            for ( auto v : split.topology.getValidVerts() )
+                points[id( v )] = split.points[v];
+            auto tris = split.topology.getTriangulation();
+            for ( auto& vs : tris )
+                vs = { id( vs[0] ), id( vs[1] ), id( vs[2] ) };
+            check( Mesh::fromTriangles( std::move( points ), tris ) );
+        }
+
+    // tetrahedra with small integer coordinates, solids or cavities by the order of their vertices, touch in all ways, and some are repeated
+    for ( int i = 0; i < 20; ++i )
+    {
+        std::vector<Mesh> tetrahedra;
+        while ( tetrahedra.size() < 4 )
+        {
+            VertCoords points( 4 );
+            do
+            {
+                for ( auto& p : points )
+                    p = { float( rng() % 3 ), float( rng() % 3 ), float( rng() % 3 ) };
+            } while ( mixed( points[1_v] - points[0_v], points[2_v] - points[0_v], points[3_v] - points[0_v] ) == 0 );
+            tetrahedra.push_back( tetrahedra.empty() || rng() % 4 ? tetrahedron( points ) : Mesh( tetrahedra.back() ) );
+        }
+        auto mesh = join( tetrahedra );
+        check( mesh );
+        mesh.transform( AffineXf3f::translation( Vector3f::diagonal( float( 1 << 17 ) ) ) ); // where a unit is 64 steps of float
+        check( mesh );
+    }
+}
+
 // the boundary of the union of solids without the cavities, which are components with negative volume
 TEST( MRMesh, SelfBooleanWindingBoundary )
 {
@@ -1003,121 +1138,6 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
         ASSERT_TRUE( again.has_value() ) << again.error();
         EXPECT_NEAR( again->volume(), res->volume(), 1e-4 * res->volume() );
         EXPECT_NEAR( again->area(), res->area(), 1e-3 * res->area() );
-    }
-}
-
-// the absolute winding numbers are found at the vertices with the largest x, where surfaces can touch or have faces without area:
-// so all is repeated for cyclic permutations of the coordinates
-TEST( MRMesh, SelfBooleanWindingBoundaryAtOutermostVertex )
-{
-    std::mt19937 rng;
-    // the input faces with parts in the result
-    auto keptFaces = [] ( const Mesh& res, const FaceMap& new2Old )
-    {
-        FaceBitSet kept( new2Old.size() );
-        for ( auto f : res.topology.getValidFaces() )
-            kept.set( new2Old[f] );
-        return kept;
-    };
-    auto check = [&] ( Mesh mesh )
-    {
-        for ( int axis = 0; axis < 3; ++axis )
-        {
-            FaceMap new2Old;
-            const auto res = doSelfBoolean( mesh, &new2Old, true );
-            ASSERT_TRUE( res.has_value() ) << res.error();
-            EXPECT_TRUE( res->topology.checkValidity() );
-            EXPECT_TRUE( res->topology.isClosed() );
-
-            // inside are the points with positive winding number, by the sum of the solid angles of all triangles
-            const auto box = mesh.computeBoundingBox();
-            for ( int i = 0; i < 20; ++i )
-            {
-                Vector3f p;
-                for ( int k = 0; k < 3; ++k )
-                    p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
-                if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
-                {
-                    EXPECT_NEAR( res->calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
-                }
-            }
-
-            // the same faces stay far from the origin, where a unit is 16 steps of float
-            auto moved = mesh;
-            for ( auto& p : moved.points )
-                p += Vector3f::diagonal( float( 1 << 19 ) );
-            moved.invalidateCaches();
-            FaceMap movedNew2Old;
-            const auto movedRes = doSelfBoolean( moved, &movedNew2Old, true );
-            ASSERT_TRUE( movedRes.has_value() ) << movedRes.error();
-            EXPECT_EQ( keptFaces( *movedRes, movedNew2Old ), keptFaces( *res, new2Old ) );
-
-            for ( auto& p : mesh.points )
-                p = Vector3f( p.y, p.z, p.x );
-            mesh.invalidateCaches();
-        }
-    };
-    const auto box = makeCube( Vector3f::diagonal( 1 ), Vector3f() );
-
-    // an octahedron in the box touches its side by a vertex
-    const auto octahedron = Mesh::fromTriangles( { { 1, 0.5f, 0.5f }, { 0.5f, 0.75f, 0.5f }, { 0.5f, 0.5f, 0.75f }, { 0.5f, 0.25f, 0.5f }, { 0.5f, 0.5f, 0.25f }, { 0.25f, 0.5f, 0.5f } },
-        { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 4_v }, { 0_v, 4_v, 1_v }, { 5_v, 2_v, 1_v }, { 5_v, 3_v, 2_v }, { 5_v, 4_v, 3_v }, { 5_v, 1_v, 4_v } } );
-    for ( bool boxFirst : { false, true } )
-    {
-        auto mesh = boxFirst ? box : octahedron;
-        mesh.addMesh( boxFirst ? octahedron : box );
-        check( mesh );
-    }
-
-    // a box in a bigger one at its side, which is nearer than a step of the integer coordinates
-    auto boxes = makeCube( Vector3f::diagonal( 1 ), Vector3f( 1, 0, 1 ) );
-    auto bigBox = makeCube( Vector3f::diagonal( 4 ), Vector3f() );
-    for ( auto& p : bigBox.points )
-        if ( p.y == 0 )
-            p.y = 1e-10f;
-    boxes.addMesh( bigBox );
-    check( boxes );
-
-    // a box with a triangle without area on an edge, for all shifts of the vertex ids
-    const std::array<Vector3f, 9> corners{ Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 1, 1, 0 ), Vector3f( 0, 1, 0 ), Vector3f( 0, 0, 1 ),
-        Vector3f( 1, 0, 1 ), Vector3f( 1, 1, 1 ), Vector3f( 0, 1, 1 ), Vector3f( 1, 0.5f, 0 ) };
-    const int tris[14][3] = { { 0, 8, 1 }, { 0, 2, 8 }, { 0, 3, 2 }, { 1, 8, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 }, { 1, 2, 6 }, { 1, 6, 5 },
-        { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
-    for ( int shift = 0; shift < 9; ++shift )
-    {
-        VertCoords points( 9 );
-        for ( int i = 0; i < 9; ++i )
-            points[VertId( ( i + shift ) % 9 )] = corners[i];
-        Triangulation t;
-        for ( const auto& vs : tris )
-            t.push_back( { VertId( ( vs[0] + shift ) % 9 ), VertId( ( vs[1] + shift ) % 9 ), VertId( ( vs[2] + shift ) % 9 ) } );
-        check( Mesh::fromTriangles( std::move( points ), t ) );
-    }
-
-    // tetrahedra and cavities with small integer coordinates touch in all ways, and some are repeated
-    for ( int set = 0; set < 20; ++set )
-    {
-        Mesh mesh, tetrahedron;
-        for ( int i = 0; i < 4; ++i )
-        {
-            if ( i == 0 || rng() % 4 != 0 )
-            {
-                double volume6 = 0;
-                VertCoords points( 4 );
-                while ( volume6 == 0 )
-                {
-                    for ( auto& p : points )
-                        for ( int k = 0; k < 3; ++k )
-                            p[k] = float( rng() % 5 );
-                    volume6 = mixed( Vector3d( points[1_v] - points[0_v] ), Vector3d( points[2_v] - points[0_v] ), Vector3d( points[3_v] - points[0_v] ) );
-                }
-                tetrahedron = Mesh::fromTriangles( std::move( points ), { { 0_v, 2_v, 1_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 0_v, 3_v, 2_v } } );
-                if ( ( volume6 < 0 ) != ( i > 0 && rng() % 4 == 0 ) )
-                    tetrahedron.topology.flipOrientation();
-            }
-            mesh.addMesh( tetrahedron );
-        }
-        check( mesh );
     }
 }
 
@@ -1566,6 +1586,32 @@ TEST( MRMesh, BooleanResultMapper )
     EXPECT_EQ( mapsB.cut2origin.size(), 320 );
 }
 
+TEST( MRMesh, BooleanResultMapperNewFaces )
+{
+    BooleanResultMapper mapper;
+    auto& maps = mapper.maps[int( BooleanResultMapper::MapObject::A )];
+    // faces 2 and 3 have the origin 0, but face 0 is not changed: possible with forceCut
+    for ( int origin : { 0, 1, 0, 0 } )
+    {
+        maps.cut2newFaces.push_back( FaceId( maps.cut2origin.size() ) );
+        maps.cut2origin.push_back( FaceId( origin ) );
+    }
+    FaceBitSet expected( 4 );
+    expected.set( 2_f );
+    expected.set( 3_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // no other face has the origin 1
+    maps.flippedFaces.autoResizeSet( 1_f );
+    expected.set( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+
+    // deleted after the flip
+    maps.cut2newFaces[1_f] = {};
+    expected.reset( 1_f );
+    EXPECT_EQ( mapper.newFaces(), expected );
+}
+
 // the tests of the functions deprecated since cutMesh connects lone contours itself
 MR_SUPPRESS_WARNING_PUSH
 MR_SUPPRESS_WARNING( "-Wdeprecated-declarations", 4996 )
@@ -1901,6 +1947,140 @@ TEST( MRMesh, BooleanNoZeroLengthEdges )
             EXPECT_EQ( topology.dest( loop[i] ), topology.org( loop[( i + 1 ) % loop.size()] ) );
         }
     }
+}
+
+// a ball without rotation cuts a box many times, so the new cuts pass almost exactly via the vertices and edges of the old ones;
+// the short edges and needle triangles there must not make the next cuts fail, and the elements of the result must be on the elements they are mapped from
+TEST( MRMesh, BooleanChainMilling )
+{
+    struct Setup
+    {
+        int numBallVerts = 0;
+        float step = 0;
+        int numCuts = 0;
+    };
+    bool flipped = false;
+    for ( const auto& [numBallVerts, step, numCuts] : { Setup{ 200, 0.3f, 60 }, Setup{ 500, 0.8f, 46 }, Setup{ 80, 0.8f, 64 } } )
+    {
+        const auto ball = makeSphere( { .radius = 1, .numMeshVertices = numBallVerts } );
+        const int nx = int( 12 / step + 1e-3f ) + 1;
+        auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+        for ( int i = 0; i < numCuts; ++i )
+        {
+            const int iy = i / nx;
+            const int ix = iy % 2 ? nx - 1 - i % nx : i % nx; // zigzag
+            const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * step, 2 + float( iy ) * step, 10.7f ) );
+            BooleanResultMapper mapper;
+            std::vector<EdgeLoop> cut;
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB, { .rigidB2A = &xf, .mapper = &mapper, .outCutEdges = &cut,
+                .fixTinyDegeneracies = true } );
+            ASSERT_TRUE( res.valid() ) << numBallVerts << " vertices, cut " << i << ": " << res.errorString;
+            const auto& mesh = res.mesh;
+            const auto& topology = mesh.topology;
+            ASSERT_TRUE( topology.checkValidity() );
+            EXPECT_EQ( topology.findNumHoles(), 0 );
+
+            constexpr double eps = 1e-4;
+            FaceBitSet mappedFaces( topology.faceSize() );
+            const auto newFaces = mapper.newFaces();
+            for ( auto obj : { BooleanResultMapper::MapObject::A, BooleanResultMapper::MapObject::B } )
+            {
+                const bool isA = obj == BooleanResultMapper::MapObject::A;
+                const auto& old = isA ? stock : ball;
+                auto oldPnt = [&] ( VertId v ) { return Vector3d( isA ? old.points[v] : xf( old.points[v] ) ); };
+
+                const auto new2old = mapper.getNew2OldFaceMap( obj );
+                for ( auto f : topology.getValidFaces() )
+                {
+                    const auto of = f < new2old.size() ? new2old[f] : FaceId{};
+                    if ( !of )
+                        continue;
+                    EXPECT_FALSE( mappedFaces.test_set( f ) );
+                    const auto vs = old.topology.getTriVerts( of );
+                    const Vector3d center( mesh.triCenter( f ) );
+                    const auto a = oldPnt( vs[0] ), b = oldPnt( vs[1] ), c = oldPnt( vs[2] );
+                    EXPECT_LT( ( closestPointInTriangle( center, a, b, c ).first - center ).length(), eps );
+                    if ( newFaces.test( f ) )
+                        continue;
+                    // not new face is the same triangle as before
+                    const auto nvs = topology.getTriVerts( f );
+                    for ( const auto& p : { a, b, c } )
+                    {
+                        EXPECT_TRUE( std::any_of( nvs.begin(), nvs.end(), [&] ( VertId v ) { return ( Vector3d( mesh.points[v] ) - p ).length() < eps; } ) );
+                    }
+                }
+
+                const auto& maps = mapper.getMaps( obj );
+                flipped = flipped || maps.flippedFaces.any();
+                for ( auto ue : undirectedEdges( old.topology ) )
+                {
+                    const auto e = ue < maps.old2newEdges.size() ? maps.old2newEdges[ue] : EdgeId{};
+                    if ( !e )
+                        continue;
+                    ASSERT_TRUE( topology.hasEdge( e ) );
+                    const LineSegm3d segm( oldPnt( old.topology.org( ue ) ), oldPnt( old.topology.dest( ue ) ) );
+                    for ( auto v : { topology.org( e ), topology.dest( e ) } )
+                    {
+                        const Vector3d p( mesh.points[v] );
+                        EXPECT_LT( ( closestPointOnLineSegm( p, segm ) - p ).length(), eps );
+                    }
+                }
+                for ( auto v : old.topology.getValidVerts() )
+                {
+                    const auto nv = v < maps.old2newVerts.size() ? maps.old2newVerts[v] : VertId{};
+                    if ( !nv )
+                        continue;
+                    ASSERT_TRUE( topology.hasVert( nv ) );
+                    EXPECT_LT( ( Vector3d( mesh.points[nv] ) - oldPnt( v ) ).length(), eps );
+                }
+            }
+            EXPECT_EQ( mappedFaces.count(), topology.numValidFaces() );
+
+            for ( const auto& loop : cut )
+            {
+                for ( size_t j = 0; j < loop.size(); ++j )
+                {
+                    ASSERT_TRUE( topology.hasEdge( loop[j] ) );
+                    EXPECT_EQ( topology.dest( loop[j] ), topology.org( loop[( j + 1 ) % loop.size()] ) );
+                }
+            }
+            stock = std::move( res.mesh );
+        }
+    }
+    EXPECT_TRUE( flipped );
+}
+
+// fixTinyDegeneracies does not need collapseZeroLengthEdges
+TEST( MRMesh, BooleanDegeneracyOptions )
+{
+    const auto ball = makeSphere( { .radius = 1, .numMeshVertices = 80 } );
+    auto stock = makeCube( Vector3f( 16, 9, 10 ), Vector3f() );
+    int numZeroCollapsed = 0, numTinyCollapsed = 0;
+    for ( int i = 0; i < 40; ++i )
+    {
+        const int iy = i / 16;
+        const int ix = iy % 2 ? 15 - i % 16 : i % 16; // zigzag
+        const auto xf = AffineXf3f::translation( Vector3f( 2 + float( ix ) * 0.8f, 2 + float( iy ) * 0.8f, 10.7f ) );
+        auto cut = [&] ( bool zero, bool tiny )
+        {
+            auto res = boolean( stock, ball, BooleanOperation::DifferenceAB,
+                { .rigidB2A = &xf, .collapseZeroLengthEdges = zero, .fixTinyDegeneracies = tiny } );
+            EXPECT_TRUE( res.valid() ) << "cut " << i << ": " << res.errorString;
+            EXPECT_TRUE( res.mesh.topology.checkValidity() );
+            return std::move( res.mesh );
+        };
+        const auto none = cut( false, false );
+        const auto zero = cut( true, false );
+        const auto tiny = cut( false, true );
+        const int numVerts = none.topology.numValidVerts();
+        numZeroCollapsed += numVerts - zero.topology.numValidVerts();
+        numTinyCollapsed += numVerts - tiny.topology.numValidVerts();
+        EXPECT_LE( tiny.topology.numValidVerts(), zero.topology.numValidVerts() );
+
+        stock = cut( true, true );
+        EXPECT_EQ( stock, tiny );
+    }
+    EXPECT_GT( numTinyCollapsed, numZeroCollapsed );
 }
 
 // if all edges of a cut loop have zero length, then the loop disappears instead of becoming empty

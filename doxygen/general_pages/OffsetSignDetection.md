@@ -18,7 +18,7 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
 
  - The default mode is `OpenVDB`. It is suitable for closed meshes only.
  - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), or to offset a mesh with large holes in any direction, [heal it first](\ref OffsetSignDetection_Shrink).
- - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes in Standard and Sharpening offsets.
+ - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes.
 
 The same choice in C++:
 ```cpp
@@ -102,7 +102,7 @@ These fields of \ref MR::OffsetParameters are used only in this mode:
 ## Healing Before Offset: Self-Intersections and Large Holes {#OffsetSignDetection_Shrink}
 
 The modes above decide where the inside is, but the distance is still measured to the triangles of the input mesh:
- - In every mode except `OpenVDB` it is measured to **all** triangles, including those hidden inside the solid. With `HoleWindingRule` they do not affect a positive offset, but with a negative one the result is cut around them. `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
+ - It is measured to **all** triangles, including those hidden inside the solid. With `HoleWindingRule` and `OpenVDB` they do not affect a positive offset, but with `HoleWindingRule` and a negative offset the result is cut around them. In negative offsets, `OpenVDB` ignores most of the hidden triangles, but still loses some volume near the lines where the parts cross; the smaller the voxels, the smaller the loss.
  - There are no triangles in a hole, so the surface that closes it stays in place both for positive and for negative offsets. For example, if a cube without the top face is offset by `HoleWindingRule`, the middle of the new top stays at the height of the hole.
 
 In both cases, remove the hidden triangles and close the holes by a zero offset first, and then offset the result:
@@ -125,20 +125,22 @@ Offset of a closed mesh with 244 thousand triangles by 2% of its diagonal, with 
 
 | Mode | Standard | Smooth |
 |---|---|---|
-| `Unsigned` | 0.28 s | 0.23 s |
-| `OpenVDB` | 0.86 s | 0.83 s |
-| `ProjectionNormal` | 0.28 s | not supported |
-| `OddCrossings` | 0.20 s | not supported |
-| `HoleWindingRule` | 0.20 s | 0.18 s |
-| `HoleWindingRule` with CUDA | 0.15 s | 1.05 s |
+| `Unsigned` | 0.24 s | 0.21 s |
+| `OpenVDB` | 0.50 s | 0.50 s |
+| `ProjectionNormal` | 0.25 s | not supported |
+| `OddCrossings` | 0.17 s | not supported |
+| `HoleWindingRule` | 0.19 s | 0.17 s |
+| `HoleWindingRule` with CUDA | 0.08 s | 0.13 s |
 
 The ratios depend on the mesh and the voxel size, so measure on your own data if the speed is important. The offsets smaller than a few voxels take more time in `HoleWindingRule` mode: with zero Smooth offset it is about as fast as `OpenVDB` for this mesh, and up to 2.5 times slower for simple meshes with few triangles.
 
-If the triangles are much larger than a voxel, subdividing the mesh first can speed up all modes except `OpenVDB`. \ref MR::rebuildMesh does it by default.
+If the triangles are much larger than a voxel, subdividing the mesh first can speed up the offset. \ref MR::rebuildMesh does it by default in all modes except `OpenVDB`.
+
+Many long triangles much narrower than a voxel, as in a cylinder with a thousand sectors, slow down all modes, because their bounding boxes overlap one another. `OpenVDB` is less sensitive to them than the other modes.
 
 ### CUDA {#OffsetSignDetection_Cuda}
 
-Only `HoleWindingRule` is accelerated, and only in Standard and Sharpening offsets: Smooth offset is faster on CPU, without `fwn`. Assign an object from the `MRCuda` library to `fwn`:
+Only `HoleWindingRule` is accelerated. In Smooth offset, CUDA helps mostly with the offsets smaller than a few voxels; the larger ones can be as fast on CPU, without `fwn`. Assign an object from the `MRCuda` library to `fwn`:
 ```cpp
 #include <MRCuda/MRCudaBasic.h>
 #include <MRCuda/MRCudaFastWindingNumber.h>

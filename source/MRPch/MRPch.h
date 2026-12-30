@@ -42,8 +42,6 @@
 #include <fmt/chrono.h>
 #endif
 
-#include <gtest/gtest.h>
-
 #ifdef _WIN32
 #pragma warning(push)
 #pragma warning(disable:4355) //'this': used in base member initializer list

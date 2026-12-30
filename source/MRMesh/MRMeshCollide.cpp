@@ -421,21 +421,22 @@ Expected<FaceBitSet> findSelfCollidingTrianglesBS( const MeshPart& mp, ProgressC
 Expected<bool> hasSelfCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress )
 {
     MR_TIMER;
-    auto colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.4f ), nullptr, true );
+    const auto [touchesCb, degenerateCb, crossingsCb, pairsCb] = splitProgress( progress, 0.4f, 0.45f, 0.7f );
+    auto colliding = findSelfCollidingTriangles( mp, nullptr, touchesCb, nullptr, true );
     if ( !colliding || !*colliding )
         return colliding;
 
-    const auto degenerate = findDegenerateFaces( mp, 1e5f, subprogress( progress, 0.4f, 0.45f ) );
+    const auto degenerate = findDegenerateFaces( mp, 1e5f, degenerateCb );
     if ( !degenerate )
         return unexpected( std::move( degenerate.error() ) );
     if ( degenerate->none() )
         return true;
 
-    colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.45f, 0.7f ) );
+    colliding = findSelfCollidingTriangles( mp, nullptr, crossingsCb );
     if ( !colliding || *colliding )
         return colliding;
 
-    const auto pairs = findSelfCollidingTriangles( mp, subprogress( progress, 0.7f, 1.0f ), nullptr, true );
+    const auto pairs = findSelfCollidingTriangles( mp, pairsCb, nullptr, true );
     if ( !pairs )
         return unexpected( std::move( pairs.error() ) );
 

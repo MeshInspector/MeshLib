@@ -128,6 +128,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
 {
     MR_TIMER;
     const bool selfColliding = selfCollisions != SelfCollisions::Absent;
+    const auto [collisionsCb, samplesCb, trianglesCb] = splitProgress( progress, 0.5f, 0.6f );
 
     ComponentPlacement res;
     const auto& validFaces = mesh.topology.getValidFaces();
@@ -150,7 +151,7 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
     RegionBitSet crossingOthers( numComps ), selfCrossing( numComps );
     if ( selfColliding )
     {
-        const auto pairs = findSelfCollidingTriangles( { mesh, &nonDegenerate }, subprogress( progress, 0.0f, 0.5f ) );
+        const auto pairs = findSelfCollidingTriangles( { mesh, &nonDegenerate }, collisionsCb );
         if ( !pairs )
             return unexpected( std::move( pairs.error() ) );
         for ( const auto& ff : *pairs )
@@ -222,13 +223,13 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
         FaceBitSet samples( mesh.topology.faceSize() );
         for ( const auto& areaFace : largest )
             samples.set( areaFace.second );
-        if ( !checkTriangles( samples, subprogress( progress, 0.5f, 0.6f ) ) )
+        if ( !checkTriangles( samples, samplesCb ) )
             return unexpectedOperationCanceled();
         for ( auto f : validFaces )
             if ( decided.test( largest[comps[f]].second ) )
                 facesToCheck.reset( f );
     }
-    if ( !checkTriangles( facesToCheck, subprogress( progress, 0.6f, 1.0f ) ) )
+    if ( !checkTriangles( facesToCheck, trianglesCb ) )
         return unexpectedOperationCanceled();
 
     const auto decidedAreas = MeshComponents::getRegionAreas( { mesh, &decided }, comps, numComps );

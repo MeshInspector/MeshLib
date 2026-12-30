@@ -40,8 +40,8 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
 
     // signs of ProjectionNormal are unreliable near touching triangles as well, and OpenVDB unites touching solids correctly
     const bool touchIsCollision = closed && ( !smooth || partInfo.anyNegativeVolume );
-    const auto collisionProgress = subprogress( progress, 0.0f, 0.4f );
-    const auto colliding = touchIsCollision ? hasSelfCollisionsOrTouches( mp, collisionProgress ) : findSelfCollidingTriangles( mp, nullptr, collisionProgress );
+    const auto [collisionsCb, placementCb] = splitProgress( progress, 0.4f );
+    const auto colliding = touchIsCollision ? hasSelfCollisionsOrTouches( mp, collisionsCb ) : findSelfCollidingTriangles( mp, nullptr, collisionsCb );
     if ( !colliding )
         return unexpected( std::move( colliding.error() ) );
 
@@ -55,7 +55,7 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
     if ( mp.region )
         res.mesh.emplace().addMeshPart( mp );
     const auto placement = findComponentPlacement( res.mesh ? *res.mesh : mp.mesh,
-        *colliding ? SelfCollisions::Possible : SelfCollisions::Absent, subprogress( progress, 0.4f, 1.0f ) );
+        *colliding ? SelfCollisions::Possible : SelfCollisions::Absent, placementCb );
     if ( !placement )
         return unexpected( std::move( placement.error() ) );
 

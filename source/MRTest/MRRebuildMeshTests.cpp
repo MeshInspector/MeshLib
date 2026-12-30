@@ -173,6 +173,7 @@ TEST( MRMesh, RebuildMeshDegenerateTriangles )
         const auto e = mesh.topology.edgeWithLeft( f );
         mesh.splitEdge( e, mesh.orgPnt( e ) ); // two triangles with coinciding vertices
     }
+    mesh.invalidateCaches();
     EXPECT_EQ( selectedMode( mesh ), SignDetectionMode::ProjectionNormal );
 
     Mesh separate = mesh;
@@ -183,6 +184,7 @@ TEST( MRMesh, RebuildMeshDegenerateTriangles )
     Mesh touching = makeCube();
     touching.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f( 0.5f, -0.5f, -0.5f ) ) );
     touching.splitEdge( 0_e, touching.orgPnt( 0_e ) );
+    touching.invalidateCaches();
     EXPECT_EQ( selectedMode( touching ), SignDetectionMode::HoleWindingRule );
     Mesh farTouching = mesh;
     farTouching.addMesh( makeCube( Vector3f::diagonal( 0.2f ), Vector3f( 2, 0, 0 ) ) );

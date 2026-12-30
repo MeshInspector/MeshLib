@@ -7,11 +7,12 @@
 #include "MRMesh.h"
 #include "MRMeshCollide.h"
 #include "MRMeshComponents.h"
-#include "MRPlane3.h"
 #include "MRTimer.h"
 #include "MRVector.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cfloat>
 
 namespace MR
 {
@@ -30,31 +31,56 @@ float findTolerance( const MeshPart& mp )
     return res + 2e-6f * box.diagonal();
 }
 
-/// whether two triangles have a common segment longer than the tolerance, and each of them has vertices on both sides of the other one
+/// whether two triangles really cross each other: each of them continues at least by the tolerance on both sides of the other one near the middle
+/// of their common segment. It is computed in double, because the rounding error of a plane grows with the distance from its triangle
 bool doTrianglesCross( const Mesh& mesh, const FaceFace& ff, float tolerance )
 {
-    const auto aPlane = mesh.getPlane3f( ff.aFace );
-    const auto bPlane = mesh.getPlane3f( ff.bFace );
-    const auto dir = cross( Vector3d( aPlane.n ), Vector3d( bPlane.n ) ).normalized();
-    // the projection on dir of the segment where f crosses the plane
-    const auto crossSegment = [&] ( FaceId f, const Plane3f& plane )
+    std::array<Triangle3d, 2> tris;
+    std::array<Vector3d, 2> normals;
+    for ( int k = 0; k < 2; ++k )
     {
-        Box1d res;
-        const auto ps = mesh.getTriPoints( f );
-        const Vector3d dists( plane.distance( ps[0] ), plane.distance( ps[1] ), plane.distance( ps[2] ) );
-        const auto [minDist, maxDist] = std::minmax( { dists.x, dists.y, dists.z } );
-        if ( minDist >= -tolerance || maxDist <= tolerance )
-            return res;
+        const auto ps = mesh.getTriPoints( k == 0 ? ff.aFace : ff.bFace );
+        tris[k] = { Vector3d( ps[0] ), Vector3d( ps[1] ), Vector3d( ps[2] ) };
+        normals[k] = cross( tris[k][1] - tris[k][0], tris[k][2] - tris[k][0] ).normalized();
+    }
+    auto dir = cross( normals[0], normals[1] );
+    const auto sinAngle = dir.length();
+    if ( sinAngle <= 0 )
+        return false;
+    dir /= sinAngle;
+
+    Box1d common( -DBL_MAX, DBL_MAX ); // the projection of common segment on dir
+    Vector3d linePoint; // some point on both planes
+    for ( int k = 0; k < 2; ++k )
+    {
+        const auto& t = tris[k];
+        const auto& n = normals[1 - k];
+        const auto& o = tris[1 - k][0];
+        const Vector3d dists( dot( n, t[0] - o ), dot( n, t[1] - o ), dot( n, t[2] - o ) );
+        Box1d segment;
         for ( int i = 0; i < 3; ++i )
         {
             const int j = ( i + 1 ) % 3;
-            if ( ( dists[i] < 0 ) != ( dists[j] < 0 ) )
-                res.include( dot( dir, dists[j] * Vector3d( ps[i] ) - dists[i] * Vector3d( ps[j] ) ) / ( dists[j] - dists[i] ) );
+            if ( ( dists[i] < 0 ) == ( dists[j] < 0 ) )
+                continue;
+            linePoint = ( dists[j] * t[i] - dists[i] * t[j] ) / ( dists[j] - dists[i] );
+            segment.include( dot( dir, linePoint ) );
         }
-        return res;
-    };
-    const auto common = crossSegment( ff.aFace, bPlane ).intersection( crossSegment( ff.bFace, aPlane ) );
-    return common.valid() && common.size() > tolerance; // the edges of touching parts can have one common point
+        common.intersect( segment );
+    }
+    if ( !common.valid() )
+        return false;
+
+    const auto middle = linePoint + ( common.center() - dot( dir, linePoint ) ) * dir;
+    for ( const auto& t : tris )
+        for ( int i = 0; i < 3; ++i )
+        {
+            const auto& a = t[i];
+            const auto edge = t[( i + 1 ) % 3] - a;
+            if ( cross( edge, middle - a ).length() * sinAngle <= tolerance * edge.length() )
+                return false;
+        }
+    return true;
 }
 
 } // anonymous namespace

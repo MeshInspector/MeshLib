@@ -7,6 +7,7 @@
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshCollide.h>
 #include <gtest/gtest.h>
+#include <cmath>
 #include <random>
 
 namespace MR
@@ -114,6 +115,25 @@ TEST( MRMesh, ComponentPlacement )
     check( "rod beside hollow block", { block, insideOut( box( { 20, 20, 20 }, o ) ), rod( 1000, { 30, 0, 0 } ) }, { .negative = true } );
     check( "rod through block", { block, rod( 1000, { 3, 2, -500 } ) }, { .hidden = true } );
     check( "rod in block", { box( { 40, 40, 1100 }, o ), rod( 1000, { 3, 2, -500 } ) }, { .hidden = true } );
+
+    // rounding errors are larger far from narrow triangles
+    const auto turned = [] ( const Vector3f& axis, const Mesh& mesh, const Vector3f& shift )
+    {
+        Mesh res = mesh;
+        res.transform( AffineXf3f( Matrix3f::rotation( axis, PI2_F ), shift ) );
+        return res;
+    };
+    const auto facetDist = std::cos( PI_F / 32 );
+    auto cylinder = makeCylinder( 1, 20, 32 );
+    cylinder.transform( AffineXf3f( Matrix3f::rotation( Vector3f::plusZ(), PI_F / 32 ), Vector3f( 0, 0, -10 ) ) ); // the facets are perpendicular to the axes
+    const auto lying = turned( Vector3f::plusY(), cylinder, o );
+    for ( float depth : { 0.0f, 0.1f } )
+    {
+        const Properties expected{ .hidden = depth > 0 };
+        check( "narrow bars", { box( { 100, 0.5f, 0.5f }, o ), box( { 0.5f, 100, 0.5f }, { 0, 0, 0.5f - depth } ) }, expected );
+        check( "crossed cylinders", { lying, turned( Vector3f::plusX(), cylinder, { 0, 0, 2 * facetDist - depth } ) }, expected );
+        check( "cylinder lies on plate", { box( { 10, 10, 1 }, o ), turned( Vector3f::plusY(), cylinder, { 0, 0, 0.5f + facetDist - depth } ) }, expected );
+    }
 
     // a solid and an inside-out component crossing each other cannot be distinguished from a channel
     check( "crossing inside-out", { bar, insideOut( box( { 1, 3, 0.5f }, o ) ) }, { .hidden = true, .insideOut = true, .negative = true } );

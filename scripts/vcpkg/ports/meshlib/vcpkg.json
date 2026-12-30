@@ -3,7 +3,7 @@
   "version-date": "2026-12-29",
   "description": "MeshLib 3D geometry processing library: MRMesh, its C++ core",
   "homepage": "https://meshlib.io",
-  "license": null,
+  "license": "LicenseRef-MeshLib",
   "supports": "windows & x64 & !mingw & !uwp & !static",
   "dependencies": [
     "boost-algorithm",

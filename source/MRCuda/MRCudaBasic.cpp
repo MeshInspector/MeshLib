@@ -265,20 +265,20 @@ size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& block
     return std::min( availableBytes / elementBytes / layerSize, (size_t)blockDims.z ) * layerSize;
 }
 
-/// at least so many layers of voxels must fit in GPU memory
+/// a part has fewer layers of voxels only if more do not fit in GPU memory, or if the whole volume is smaller
 static constexpr size_t cMinLayerCount = 10;
 
 /// returns GPU memory for one layer of voxels and one layer of blocks: n layers of voxels intersect at most n layers of blocks
 static size_t volumeLayerMemory( const Vector3i& dims )
 {
-    constexpr int s = cVoxelBlockSize;
-    return size_t( dims.x ) * dims.y * sizeof( float ) + size_t( ( dims.x + s - 1 ) / s ) * ( ( dims.y + s - 1 ) / s ) * sizeof( VoxelBlockState );
+    const GridPart layer{ { dims.x, dims.y, dims.z }, 0, 1 };
+    return size_t( dims.x ) * dims.y * sizeof( float ) + layer.numBlocks() * sizeof( VoxelBlockState );
 }
 
 size_t maxVolumePartSize( const Vector3i& dims )
 {
     const auto layerSize = size_t( dims.x ) * dims.y;
-    // larger parts are slower: their buffers take longer to allocate, and CPU and GPU work less in parallel
+    // larger parts are slower: their buffers take longer to allocate, and in cudaPipeline CPU and GPU work less in parallel
     const auto fastLayerCount = ( size_t( 4 ) << 30 ) / ( layerSize * sizeof( float ) );
     return std::min( { getCudaSafeMemoryLimit() / volumeLayerMemory( dims ), std::max( fastLayerCount, cMinLayerCount ), size_t( dims.z ) } ) * layerSize;
 }

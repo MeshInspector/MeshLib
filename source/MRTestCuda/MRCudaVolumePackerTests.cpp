@@ -28,11 +28,11 @@ TEST( MRCuda, VolumePartSize )
     EXPECT_EQ( Cuda::maxVolumePartSize( dims ), 9 * layerSize );
     Cuda::setCudaMemoryLimit( oldLimit );
 
-    EXPECT_LE( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // not more than 4 GiB
-    const Vector3i wideDims{ 12000, 12000, 50 }; // 10 layers take more than 4 GiB
+    const Vector3i wideDims{ 10500, 10500, 50 }; // 10 layers take more than 4 GiB
     if ( Cuda::getCudaSafeMemoryLimit() > Cuda::minVolumePartMemory( wideDims ) )
     {
-        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 12000 ) * 12000 );
+        EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 5000 } ), size_t( 1 ) << 30 ); // exactly 4 GiB
+        EXPECT_EQ( Cuda::maxVolumePartSize( wideDims ), 10 * size_t( 10500 ) * 10500 );
     }
 }
 

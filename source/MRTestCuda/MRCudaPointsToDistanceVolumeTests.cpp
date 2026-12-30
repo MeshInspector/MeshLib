@@ -210,8 +210,7 @@ TEST( MRCuda, PointsToDistanceVolumePinned )
 
     const auto getBits = [&] ( size_t partLayers )
     {
-        // one layer of floats and one layer of voxel blocks
-        const auto oldLimit = Cuda::setCudaMemoryLimit( partLayers * ( 1024 * 1024 * sizeof( float ) + 256 * 256 ) );
+        const auto oldLimit = Cuda::setCudaMemoryLimit( partLayers * Cuda::minVolumePartMemory( { 1024, 1024, 1 } ) );
         MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
         std::array<BitSet::Blocks, 2> res;
         EXPECT_TRUE( Cuda::ComputePointsToDistanceVolume{}.computeByIsoParts( cloud, params, 0, [&] ( const IsoVolumePart& part ) -> Expected<void>

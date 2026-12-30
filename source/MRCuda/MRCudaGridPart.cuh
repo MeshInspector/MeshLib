@@ -1,7 +1,6 @@
 #pragma once
 
-#include "MRCudaBasic.cuh"
-#include "MRCudaMath.cuh"
+#include "MRCuda.cuh"
 
 namespace MR::Cuda
 {
@@ -13,12 +12,12 @@ constexpr int cVoxelBlockSize = 4;
 enum class VoxelBlockState : char
 {
     Skip,       ///< no voxel has a distance in the requested range
-    TooClose,   ///< all voxels are not farther from the mesh than the minimal distance, only if MeshGridPart::onlyIsoSurface
+    TooClose,   ///< all voxels are not farther from the mesh than the minimal distance
     Compute,    ///< nothing, both distance and sign must be found for each voxel
     Outside,    ///< all voxels are outside of the mesh
     Inside,     ///< all voxels are inside the mesh
-    FarOutside, ///< all voxels are outside of the mesh, and not closer to it than the maximal distance or (only if onlyIsoSurface) not near the iso-surface
-    FarInside   ///< all voxels are inside the mesh, and not closer to it than the maximal distance or (only if onlyIsoSurface) not near the iso-surface
+    FarOutside, ///< all voxels are outside of the mesh, and their exact distances are not necessary
+    FarInside   ///< all voxels are inside the mesh, and their exact distances are not necessary
 };
 
 /// some layers of a three-dimensional grid, and the blocks containing them;

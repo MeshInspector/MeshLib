@@ -56,27 +56,38 @@ TEST( MRCuda, FastWindingNumberFromGrid )
     FastWindingNumber cpu( torus );
     Cuda::FastWindingNumber gpu( torus );
 
-    std::vector<float> cpuWn, gpuWn;
+    std::vector<float> cpuWn;
     ASSERT_TRUE( cpu.calcFromGrid( cpuWn, dims, xf, 2, {} ) );
-    auto r = gpu.calcFromGrid( gpuWn, dims, xf, 2, {} );
-    ASSERT_TRUE( r ) << r.error();
-    ASSERT_EQ( gpuWn.size(), numVoxels );
-    for ( size_t i = 0; i < numVoxels; ++i )
-        ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
-
-    VoxelScalars parts;
-    r = gpu.calcFromGridByParts( [&] ( VoxelScalars&& data, const Vector3i&, int zOffset ) -> Expected<void>
+    for ( int numParts : { 1, 2 } )
     {
-        EXPECT_EQ( parts.size(), size_t( dims.x ) * dims.y * zOffset );
-        parts.vec.insert( parts.vec.end(), data.begin(), data.end() );
-        return {};
-    }, dims, xf, 2, 0, {} );
-    ASSERT_TRUE( r ) << r.error();
-    ASSERT_EQ( parts.size(), numVoxels );
-    for ( size_t i = 0; i < numVoxels; ++i )
-        ASSERT_EQ( parts.vec[i], gpuWn[i] ) << "voxel " << i;
+        // 7 of 12 layers fit in the memory in case of two parts
+        const auto oldLimit = Cuda::setCudaMemoryLimit( numParts == 1 ? SIZE_MAX : dims.x * dims.y * sizeof( float ) * 15 / 2 );
+        MR_FINALLY { Cuda::setCudaMemoryLimit( oldLimit ); };
 
-    r = gpu.calcFromGridByParts( [] ( VoxelScalars&&, const Vector3i&, int ) -> Expected<void> { ADD_FAILURE(); return {}; },
+        std::vector<float> gpuWn;
+        auto r = gpu.calcFromGrid( gpuWn, dims, xf, 2, {} );
+        ASSERT_TRUE( r ) << r.error();
+        ASSERT_EQ( gpuWn.size(), numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
+            ASSERT_NEAR( gpuWn[i], cpuWn[i], 1e-3f ) << "voxel " << i;
+
+        VoxelScalars parts;
+        int partIndex = 0;
+        r = gpu.calcFromGridByParts( [&] ( VoxelScalars&& data, const Vector3i&, int zOffset ) -> Expected<void>
+        {
+            ++partIndex;
+            EXPECT_EQ( parts.size(), size_t( dims.x ) * dims.y * zOffset );
+            parts.vec.insert( parts.vec.end(), data.begin(), data.end() );
+            return {};
+        }, dims, xf, 2, 0, {} );
+        ASSERT_TRUE( r ) << r.error();
+        EXPECT_EQ( partIndex, numParts );
+        ASSERT_EQ( parts.size(), numVoxels );
+        for ( size_t i = 0; i < numVoxels; ++i )
+            ASSERT_EQ( parts.vec[i], gpuWn[i] ) << "voxel " << i;
+    }
+
+    auto r = gpu.calcFromGridByParts( [] ( VoxelScalars&&, const Vector3i&, int ) -> Expected<void> { ADD_FAILURE(); return {}; },
         dims, xf, 2, 0, [] ( float v ) { return v < 0.7f; } ); // canceled right after the first part is computed
     EXPECT_FALSE( r );
 

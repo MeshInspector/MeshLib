@@ -454,9 +454,6 @@ namespace MR
 struct Viewer::Connections
 {
     std::vector<boost::signals2::scoped_connection> uiUpdateConnections;
-#ifdef _WIN32
-    std::shared_ptr<Win32MessageHandler> winMsgHandler;
-#endif
 };
 
 void Viewer::emplaceEvent( std::string name, ViewerEventCallback cb, bool skipable )
@@ -990,21 +987,6 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     if ( params.showMRVersionInTitle )
         windowTitle->setVersion( GetMRVersionString() );
 
-#ifdef _WIN32
-    const auto winHandle = glfwGetWin32Window( window );
-    applySystemThemeToTitleBar( winHandle );
-    connections_->winMsgHandler = Win32MessageHandler::getHandler( winHandle );
-    if ( connections_->winMsgHandler )
-    {
-        connections_->winMsgHandler->onMessage.connect( [] ( HWND hwnd, UINT message, WPARAM, LPARAM )
-        {
-            if ( message == WM_SETTINGCHANGE )
-                applySystemThemeToTitleBar( hwnd );
-            return false;
-        } );
-    }
-#endif
-
     // Register callbacks
     glfwSetKeyCallback( window, glfw_key_callback );
     glfwSetCursorPosCallback( window, glfw_mouse_move );
@@ -1073,6 +1055,21 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     touchpadController_->connect( this );
     touchpadController_->initialize( window );
     spdlog::info( "TouchpadController created" );
+
+#ifdef _WIN32
+    const auto winHandle = glfwGetWin32Window( window );
+    applySystemThemeToTitleBar( winHandle );
+    // touchpadController_ owns this handler until the window is destroyed
+    if ( auto msgHandler = Win32MessageHandler::getHandler( winHandle ) )
+    {
+        msgHandler->onMessage.connect( [] ( HWND hwnd, UINT message, WPARAM, LPARAM )
+        {
+            if ( message == WM_SETTINGCHANGE )
+                applySystemThemeToTitleBar( hwnd );
+            return false;
+        } );
+    }
+#endif
 
     dragDropAdvancedHandler_ = getDragDropHandler( window );
     return true;
@@ -1321,10 +1318,6 @@ void Viewer::launchShut()
     touchpadController_->reset();
 
     dragDropAdvancedHandler_.reset();
-
-#ifdef _WIN32
-    connections_->winMsgHandler.reset();
-#endif
 
     glfwDestroyWindow( window );
     glfwTerminate();

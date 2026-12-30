@@ -1585,8 +1585,8 @@ TEST( MRMesh, UpdateCollidingEdgeTrisPrecise )
 
 MR_SUPPRESS_WARNING_POP
 
-// checks that each face of the united mesh lies in the plane of its source face
-static void checkNew2OldFaces( const Mesh& res, const Vector<ObjFaceId, FaceId>& new2old, const std::vector<const Mesh*>& srcMeshes )
+// checks that each face of the united mesh lies in the plane of its source face, and optionally that each source mesh has faces in it
+static void checkNew2OldFaces( const Mesh& res, const Vector<ObjFaceId, FaceId>& new2old, const std::vector<const Mesh*>& srcMeshes, bool allSrcPresent = true )
 {
     ASSERT_EQ( new2old.size(), res.topology.faceSize() );
     Vector<int, ObjId> numFacesPerSrc( srcMeshes.size() );
@@ -1602,6 +1602,8 @@ static void checkNew2OldFaces( const Mesh& res, const Vector<ObjFaceId, FaceId>&
         for ( auto v : res.topology.getTriVerts( f ) )
             EXPECT_NEAR( dot( n, res.points[v] - p0 ), 0.0f, 1e-4f );
     }
+    if ( !allSrcPresent )
+        return;
     for ( auto num : numFacesPerSrc )
         EXPECT_GT( num, 0 );
 }
@@ -1748,6 +1750,36 @@ TEST( MRMesh, UniteManyMeshesOneGrid )
     EXPECT_EQ( numMoved, 0 );
 }
 
+
+// without fixTinyDegeneracies, a boolean in the middle of the chain fails on both grids with "Bad contour" error
+TEST( MRMesh, UniteManyMeshesSphereGrid )
+{
+    auto testGrid = [] ( const Mesh& sphere, int size, double step )
+    {
+        std::vector<Mesh> spheres;
+        for ( int x = 0; x < size; ++x )
+            for ( int y = 0; y < size; ++y )
+                for ( int z = 0; z < size; ++z )
+                {
+                    spheres.push_back( sphere );
+                    spheres.back().transform( AffineXf3f::translation( Vector3f( step * Vector3d( x, y, z ) ) ) );
+                }
+        std::vector<const Mesh*> meshes;
+        for ( const auto& s : spheres )
+            meshes.push_back( &s );
+
+        Vector<ObjFaceId, FaceId> new2old;
+        const auto res = uniteManyMeshes( meshes, { .new2oldFaces = &new2old } );
+        ASSERT_TRUE( res.has_value() ) << res.error();
+        EXPECT_TRUE( res->topology.isClosed() );
+        checkNew2OldFaces( *res, new2old, meshes, false ); // some spheres are completely inside the others
+        const auto selfCollidingTris = findSelfCollidingTrianglesBS( *res );
+        ASSERT_TRUE( selfCollidingTris.has_value() );
+        EXPECT_EQ( selfCollidingTris->count(), 0 );
+    };
+    testGrid( makeUVSphere( 1.0f, 32, 32 ), 3, 1.0 );
+    testGrid( makeSphere( { .radius = 0.7f, .numMeshVertices = 1000 } ), 5, 0.7 );
+}
 
 // a cut through the pole of a sphere, where many of its vertices are, rounds several cut vertices to one point:
 // boolean collapses the edges between them, so the next boolean does not break the ties of these vertices by other ids

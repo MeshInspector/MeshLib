@@ -58,7 +58,10 @@ struct ComponentPlacementSettings
 };
 
 /// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;
-/// nearly degenerate and long narrow triangles are skipped where possible, because the winding number is imprecise near them
+/// nearly degenerate and long narrow triangles are skipped where possible, because the winding number is imprecise near them.
+/// The parts closer to each other than the tolerance are considered touching. The tolerance is about 1e-5 of mesh size plus 2e-6 of the distance
+/// from the origin, so if a mesh is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
+/// move such a mesh closer to the origin first
 [[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh, const ComponentPlacementSettings& settings = {} );
 
 /// \}

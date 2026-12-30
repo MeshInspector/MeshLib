@@ -104,6 +104,28 @@ TEST( MRMesh, SelectOffsetSignMode )
     EXPECT_EQ( res->mode, SignDetectionMode::HoleWindingRule );
     ASSERT_TRUE( res->mesh );
     EXPECT_EQ( res->mesh->topology.numValidFaces(), numFaces );
+
+    // a closed region with deleted faces: its copy must be returned with any mode
+    mesh = makeCube();
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f::diagonal( 2 ) ) );
+    mesh.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f::diagonal( 4 ) ) );
+    FaceBitSet deleted( mesh.topology.faceSize() );
+    deleted.set( 12_f, 12, true );
+    mesh.deleteFaces( deleted );
+    const FaceBitSet two( 24, true );
+    for ( auto mode : { OffsetMode::Standard, OffsetMode::Smooth } )
+    {
+        SCOPED_TRACE( int( mode ) );
+        res = selectOffsetSignMode( { mesh, &two }, mode );
+        ASSERT_TRUE( res.has_value() );
+        EXPECT_NE( res->mode, SignDetectionMode::HoleWindingRule );
+        ASSERT_TRUE( res->mesh );
+        EXPECT_EQ( res->mesh->topology.numValidFaces(), 12 );
+        const auto offset = offsetWithSelectedMode( { mesh, &two }, 0.3f, mode );
+        ASSERT_TRUE( offset.has_value() ) << offset.error();
+        const float volume = expandedBoxVolume( Vector3f::diagonal( 1 ), 0.3f );
+        EXPECT_NEAR( offset->volume(), volume, 0.03f * volume );
+    }
 }
 
 } //namespace MR

@@ -15,9 +15,11 @@ Expected<OffsetSignMode> selectOffsetSignMode( const MeshPart& inMp, OffsetMode 
 
     MeshPart mp = inMp;
     FaceBitSet validRegion;
+    bool deletedFaces = false; // in the region, they are not supported by offset functions
     if ( mp.region )
     {
-        validRegion = *mp.region & mp.mesh.topology.getValidFaces(); // the region can include deleted faces
+        validRegion = *mp.region & mp.mesh.topology.getValidFaces();
+        deletedFaces = validRegion.count() != mp.region->count();
         mp.region = &validRegion;
     }
 
@@ -51,10 +53,10 @@ Expected<OffsetSignMode> selectOffsetSignMode( const MeshPart& inMp, OffsetMode 
 
     if ( !partInfo.anyNegativeVolume && ( *colliding || smooth || partInfo.numComponents <= 1 ) )
     {
-        if ( *colliding )
-            copyRegion(); // HoleWindingRule does not support regions
-        else
+        if ( !*colliding )
             res.mode = fastMode;
+        if ( *colliding || deletedFaces ) // HoleWindingRule does not support regions
+            copyRegion();
         return res;
     }
 

@@ -17,7 +17,7 @@ struct OffsetSignMode
     SignDetectionMode mode = SignDetectionMode::HoleWindingRule;
 
     /// if set, then this whole mesh must be offset instead of the input: it is the copy of the input with inside-out components flipped
-    /// and/or the copy of the input region
+    /// and/or the copy of the input region without deleted faces
     std::optional<Mesh> mesh;
 };
 

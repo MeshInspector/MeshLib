@@ -76,6 +76,8 @@ Expected<Mesh> rebuildMesh( const MeshPart& inMp, const RebuildMeshSettings& set
     }
     else if ( mp.region && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
         subMesh.emplace().addMeshPart( mp ); // otherwise the winding numbers would be computed for the whole mesh
+    if ( subMesh )
+        mp = MeshPart( *subMesh );
 
     const float postprocessDuration =
         ( settings.decimate ? 0.3f : 0.0f ) +
@@ -89,13 +91,13 @@ Expected<Mesh> rebuildMesh( const MeshPart& inMp, const RebuildMeshSettings& set
     genOffsetParams.windingNumberThreshold = settings.windingNumberThreshold;
     genOffsetParams.windingNumberBeta = settings.windingNumberBeta;
     if ( settings.fwnFactory && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
-        genOffsetParams.fwn = settings.fwnFactory( subMesh ? *subMesh : mp.mesh );
+        genOffsetParams.fwn = settings.fwnFactory( mp.mesh );
     genOffsetParams.callBack = offsetProgress;
 
     UndirectedEdgeBitSet sharpEdges;
     genOffsetParams.outSharpEdges = &sharpEdges;
 
-    auto resMesh = generalOffsetMesh( subMesh ? *subMesh : mp, 0.0f, genOffsetParams );
+    auto resMesh = generalOffsetMesh( mp, 0.0f, genOffsetParams );
     if ( !resMesh.has_value() )
         return resMesh;
 

@@ -362,6 +362,7 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
         auto& cs = contours[s];
         auto clearPair = [&]
         {
+            assert( !onlyWindingBoundary ); // the winding numbers need all contours
             cs.clear();
             cf.clear();
             changes[f].dropped = changes[s].dropped = true;

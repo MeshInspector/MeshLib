@@ -9,7 +9,7 @@ namespace MR
 {
 
 /// \defgroup ClosedMeshAnalysisGroup Closed Mesh Analysis
-/// \brief finds the properties of a closed mesh important for the choice of \ref SignDetectionMode, see \ref OffsetSignDetection
+/// \brief finds the properties of a closed mesh important for the choice of \ref SignDetectionMode
 /// \ingroup MeshAlgorithmGroup
 /// \{
 

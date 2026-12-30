@@ -14,8 +14,6 @@
 #include "MRMesh/MRTimer.h"
 #include "MRPch/MRSpdlog.h"
 
-#include <algorithm>
-
 namespace MR
 {
 

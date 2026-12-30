@@ -315,7 +315,7 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
     const auto iterCount = chunkCount( totalSize, bufferSize, layerSize * layerOverlap );
     // not spdlog::debug to see it in Release logs
     spdlog::info(
-        "{}: Required memory: {}, available memory: {}, iterations: {}",
+        "{}: Required memory: {}, memory of one part: {}, iterations: {}",
         logPrefix,
         bytesString( totalSize * sizeof( float ) ),
         bytesString( bufferSize * sizeof( float ) ),

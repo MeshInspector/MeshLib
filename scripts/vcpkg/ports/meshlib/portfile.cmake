@@ -4,16 +4,15 @@ vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO MeshInspector/MeshLib
-    REF 13ae9cc6875696c2585f1d77b0b8d9eb404355e8
-    SHA512 300b8f8f8877b0760b1aa9fda86fd6451d79805fd00d076402826b2872193cde58c72d927621afb591a9be457962eb8433b1900f03546c6ea26de0b56846bc3f
+    REF cbeef4db398a73ba5755597e75c1d48230aade88
+    SHA512 07baa3a0b5d21b34907f1eb2dd9831cebc50a31f3380957247ae4a430454e481a4359ff515a5de67b097752cf6d475f120f2c0db5285d500ffa93e619cfcffa5
     HEAD_REF master
 )
 
 # MeshLib takes the version of its CMake package from the environment
 set(ENV{MR_VERSION} 3.2.1)
 
-# Only MRMesh is built. Its precompiled header stays on, as in every Windows build of MeshLib;
-# it includes gtest/gtest.h, hence the gtest dependency.
+# Only MRMesh is built.
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     # MRMesh/config_cmake.h is configured into the source tree

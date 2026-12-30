@@ -7,6 +7,7 @@
 #include <MRMesh/MRMeshComponents.h>
 #include <MRVoxels/MRRebuildMesh.h>
 #include <gtest/gtest.h>
+#include <algorithm>
 
 namespace MR
 {
@@ -58,7 +59,7 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
             res.topology.flipOrientation();
         return res;
     };
-    const auto check = [] ( const char* name, std::initializer_list<Mesh> parts, float volume, int numComponents )
+    const auto check = [] ( const char* name, std::initializer_list<Mesh> parts, float volume, int numComponents, float smoothVoxelSize = 0.11f )
     {
         SCOPED_TRACE( name );
         Mesh mesh;
@@ -76,8 +77,8 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
                     continue; // to save time
                 SCOPED_TRACE( int( mode ) * 2 + ( mp.region ? 1 : 0 ) );
                 RebuildMeshSettings settings;
-                // with this size no voxels are exactly on hidden triangles, where the distance is zero and the sign depends on rounding errors
-                settings.voxelSize = 0.11f;
+                // with size 0.11 no voxels are exactly on hidden triangles, where the distance is zero and HoleWindingRule depends on rounding errors
+                settings.voxelSize = mode == OffsetMode::Smooth ? smoothVoxelSize : 0.11f;
                 settings.offsetMode = mode;
                 settings.decimate = false;
                 settings.preSubdivide = false;
@@ -94,12 +95,51 @@ TEST( MRMesh, RebuildMeshAutoSignMode )
     check( "separate", { cube( 2, o ), cube( 2, shift ) }, 16, 2 );
     check( "cavity", { cube( 2, o ), cube( 1, o, true ) }, 7, 2 );
     check( "solid in cavity", { cube( 2, o ), cube( 1.5f, o, true ), cube( 1, o ) }, 8 - 3.375f + 1, 3 );
-    check( "solid in solid", { cube( 2, o ), cube( 1, o ) }, 8, 1 );
-    check( "touching", { cube( 2, o ), cube( 2, Vector3f( 2, 0, 0 ) ) }, 16, 1 );
+    check( "solid in solid", { cube( 2, o ), cube( 1, o ) }, 8, 1, 0.125f );
+    check( "touching", { cube( 2, o ), cube( 2, Vector3f( 2, 0, 0 ) ) }, 16, 1, 0.125f );
+    check( "touching inside-out", { cube( 2, o ), cube( 2, Vector3f( 2, 0, 0 ), true ) }, 16, 1, 0.125f );
     check( "overlapping", { cube( 2, o ), cube( 2, Vector3f( 1.03f, 0.3f, 0.3f ) ) }, 16 - 0.97f * 1.7f * 1.7f, 1 );
     check( "inside-out", { cube( 2, o, true ) }, 8, 1 );
     check( "inside-out with cavity", { cube( 2, o, true ), cube( 1, o ) }, 7, 2 );
     check( "one part inside-out", { cube( 2, o ), cube( 2, shift, true ) }, 16, 2 );
+    check( "overlapping cavities", { cube( 2, o ), cube( 1, o, true ), cube( 0.5f, Vector3f( 0.4f, 0.03f, 0.03f ), true ) }, 7 - 0.15f * 0.25f, 2 );
+    const auto channel = makeCube( Vector3f( 0.5f, 0.5f, 1 ), Vector3f( -0.25f, -0.25f, 0.47f ) );
+    auto flippedChannel = channel;
+    flippedChannel.topology.flipOrientation();
+    check( "cavity with channel", { cube( 2, o ), cube( 1.2f, o, true ), flippedChannel }, 8 - 1.728f - 0.4f * 0.25f, 1 );
+    check( "inside-out and overlapping", { cube( 2, o ), cube( 2, Vector3f( 1.03f, 0.3f, 0.3f ) ), cube( 2, Vector3f( 0, 4, 0 ), true ) },
+        24 - 0.97f * 1.7f * 1.7f, 2 );
+}
+
+// an open region of a closed mesh must keep its orientation
+TEST( MRMesh, RebuildMeshOpenRegion )
+{
+    auto mesh = makeCube( Vector3f::diagonal( 2 ), Vector3f::diagonal( -1 ) );
+    auto cavity = makeCube( Vector3f::diagonal( 1 ), Vector3f::diagonal( -0.5f ) );
+    cavity.topology.flipOrientation();
+    mesh.addMesh( cavity );
+    // the cavity without its upper side
+    FaceBitSet region( mesh.topology.faceSize() );
+    for ( auto f : mesh.topology.getValidFaces() )
+    {
+        const auto c = mesh.triCenter( f );
+        if ( std::max( { std::abs( c.x ), std::abs( c.y ), std::abs( c.z ) } ) < 0.6f && c.z < 0.49f )
+            region.set( f );
+    }
+    ASSERT_EQ( region.count(), 10 );
+
+    RebuildMeshSettings settings;
+    settings.voxelSize = 0.11f;
+    settings.decimate = false;
+    settings.preSubdivide = false;
+    const auto res = rebuildMesh( MeshPart( mesh, &region ), settings );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    // the normals of the bottom look inside the cavity
+    float bottomDirArea = 0;
+    for ( auto f : res->topology.getValidFaces() )
+        if ( res->triCenter( f ).z < -0.4f )
+            bottomDirArea += res->dirDblArea( f ).z;
+    EXPECT_GT( bottomDirArea, 1.0f );
 }
 
 } //namespace MR

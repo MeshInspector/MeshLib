@@ -33,27 +33,27 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
 {
     MR_TIMER;
 
-    // signs of ProjectionNormal are unreliable near touching triangles as well
-    const auto selfColliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.5f ), nullptr, true );
-    if ( !selfColliding )
-        return unexpected( std::move( selfColliding.error() ) );
-
-    const auto [face2comp, numComps] = MeshComponents::getAllComponentsMap( mp );
-    const Vector3d center( mp.mesh.computeBoundingBox( mp.region ).center() );
-    Vector<double, RegionId> volumes( numComps, 0.0 );
-    for ( auto f : mp.mesh.topology.getFaceIds( mp.region ) )
-    {
-        const auto [a, b, c] = mp.mesh.getTriPoints( f );
-        volumes[face2comp[f]] += mixed( Vector3d( a ) - center, Vector3d( b ) - center, Vector3d( c ) - center );
-    }
-    // a cavity or an inside-out component
-    const bool anyNegative = std::any_of( begin( volumes ), end( volumes ), [] ( double v ) { return v < 0; } );
-
     AutoSignMode res;
-    const auto fastMode = offsetMode == OffsetMode::Smooth ? SignDetectionMode::OpenVDB : SignDetectionMode::ProjectionNormal;
-    if ( !anyNegative && ( *selfColliding || numComps <= 1 ) )
+    const bool smooth = offsetMode == OffsetMode::Smooth;
+    const auto fastMode = smooth ? SignDetectionMode::OpenVDB : SignDetectionMode::ProjectionNormal;
+
+    // the volume and the winding numbers of an open region have no meaning
+    const bool closed = !mp.region || findLeftBoundary( mp.mesh.topology, *mp.region ).empty();
+
+    // a cavity or an inside-out component
+    int numOtherComps = 0;
+    const bool anyNegative = closed && MeshComponents::getLargestComponentVolume( mp, MeshComponents::VolumeSelection::Negative,
+        MeshComponents::FaceIncidence::PerEdge, nullptr, nullptr, &numOtherComps ) < 0;
+
+    // signs of ProjectionNormal are unreliable near touching triangles as well, and OpenVDB unites touching solids correctly
+    const bool touchIsCollision = closed && ( !smooth || anyNegative );
+    const auto colliding = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.4f ), nullptr, touchIsCollision );
+    if ( !colliding )
+        return unexpected( std::move( colliding.error() ) );
+
+    if ( !anyNegative && ( *colliding || smooth || !closed || numOtherComps <= 1 ) )
     {
-        if ( !*selfColliding )
+        if ( !*colliding )
             res.mode = fastMode;
         return res;
     }
@@ -62,11 +62,24 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
     if ( mp.region )
         part.addMeshPart( mp );
     const Mesh& mesh = mp.region ? part : mp.mesh;
-    const auto partFace2comp = mp.region ? MeshComponents::getAllComponentsMap( mesh ).first : Face2RegionMap{};
-    const auto& comps = mp.region ? partFace2comp : face2comp;
+    const auto [comps, numComps] = MeshComponents::getAllComponentsMap( mesh );
+
+    bool anyCrossing = false; // not only touching
+    RegionBitSet notFlippable( numComps );
+    if ( *colliding )
+    {
+        const auto crossing = findSelfCollidingTrianglesBS( mesh, subprogress( progress, 0.4f, 0.7f ) );
+        if ( !crossing )
+            return unexpected( std::move( crossing.error() ) );
+        anyCrossing = crossing->any();
+        // an inside-out solid crossing other components cannot be distinguished from a channel in a solid, or from overlapping cavities
+        if ( anyCrossing && MeshComponents::getLargestComponentVolume( mesh, MeshComponents::VolumeSelection::Positive ) > 0 )
+            for ( auto f : *crossing )
+                notFlippable.set( comps[f] );
+    }
 
     FaceBitSet samples = mesh.topology.getValidFaces();
-    if ( !*selfColliding )
+    if ( !*colliding )
     {
         // the winding numbers on two sides of a component are the same in all its triangles
         Vector<std::pair<float, FaceId>, RegionId> largest( numComps, { -1.0f, FaceId{} } );
@@ -86,7 +99,7 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
     if ( !BitSetParallelFor( samples, [&] ( FaceId f )
     {
         windings[f] = calcFastWindingNumber( dipoles, tree, mesh, mesh.triCenter( f ), 2, f );
-    }, subprogress( progress, 0.5f, 1.0f ) ) )
+    }, subprogress( progress, 0.7f, 1.0f ) ) )
         return unexpectedOperationCanceled();
 
     bool hidden = false;
@@ -100,7 +113,7 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
 
     FaceBitSet flipFaces( mesh.topology.faceSize() );
     for ( auto f : mesh.topology.getValidFaces() )
-        if ( insideOutAreas[comps[f]] > 0 )
+        if ( insideOutAreas[comps[f]] > 0 && !notFlippable.test( comps[f] ) )
             flipFaces.set( f );
     if ( flipFaces.any() )
     {
@@ -110,10 +123,15 @@ Expected<AutoSignMode> selectSignMode( const MeshPart& mp, OffsetMode offsetMode
         res.fixedMesh->invalidateCaches();
     }
 
-    if ( *selfColliding || hidden )
-        return res;
-    // after flipping, some components can be inside the others, and OpenVDB fills all cavities
-    if ( numComps <= 1 || ( flipFaces.none() && !( anyNegative && offsetMode == OffsetMode::Smooth ) ) )
+    if ( smooth )
+    {
+        // OpenVDB fills all cavities
+        const bool anyCavity = MeshComponents::getLargestComponentVolume( res.fixedMesh ? *res.fixedMesh : mesh, MeshComponents::VolumeSelection::Negative ) < 0;
+        if ( !anyCrossing && !anyCavity )
+            res.mode = fastMode;
+    }
+    // after flipping, some components can be inside the others
+    else if ( !*colliding && !hidden && ( numComps <= 1 || flipFaces.none() ) )
         res.mode = fastMode;
     return res;
 }

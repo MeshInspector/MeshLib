@@ -102,8 +102,7 @@ TEST( MRMesh, findSelfCollidingTrianglesBS )
     Mesh other = mesh;
     other.transform( AffineXf3f::translation( { 0.5f, 0.2f, 0.1f } ) );
     mesh.addMesh( other );
-    const FaceId firstOther( mesh.topology.faceSize() / 2 );
-    // the vertices of one half of the first torus in one point: many touching triangles and triangles without area
+    // the vertices of a part of the first torus in one point: many touching triangles and triangles without area
     for ( auto v : mesh.topology.getValidVerts() )
         if ( v < mesh.topology.vertSize() / 2 && mesh.points[v].x < -0.5f )
             mesh.points[v] = Vector3f( -0.8f, 0.f, 0.f );
@@ -114,7 +113,7 @@ TEST( MRMesh, findSelfCollidingTrianglesBS )
     for ( auto f : mesh.topology.getValidFaces() )
     {
         half.set( f, f % 2 == 0 );
-        regionMap[f] = RegionId( f < firstOther ? 0 : 1 );
+        regionMap[f] = RegionId( f % 3 );
     }
 
     for ( bool touch : { false, true } )
@@ -132,10 +131,12 @@ TEST( MRMesh, findSelfCollidingTrianglesBS )
                 const auto faces = findSelfCollidingTrianglesBS( { mesh, region }, {}, map, touch );
                 ASSERT_TRUE( faces.has_value() );
                 EXPECT_EQ( *faces, expected );
-                EXPECT_TRUE( expected.any() || ( map && !touch ) );
+                EXPECT_EQ( faces->size(), mesh.topology.faceSize() );
+                EXPECT_TRUE( expected.any() );
             }
 
-    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, []( float ) { return false; } ).has_value() );
+    // canceled during the search
+    EXPECT_FALSE( findSelfCollidingTrianglesBS( mesh, []( float p ) { return p < 0.5f; } ).has_value() );
 }
 
 TEST( MRMesh, findCollidingTrianglesFirstOnly )

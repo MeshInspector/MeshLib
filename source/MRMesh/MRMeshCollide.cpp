@@ -205,9 +205,7 @@ inline std::pair<int, int> sharedVertex( const VertId av[3], const VertId bv[3] 
     return { -1, -1 };
 }
 
-/// puts all self-collisions in outCollidingPairs, or only their faces in outCollidingFaces (with a bit for every face of the mesh) without
-/// storing the pairs, which can be billions if many triangles touch at one point; the returned bool has no meaning with outCollidingFaces;
-/// if both are nullptr then returns with true as soon as first collision is found
+/// finds all pairs, or only their faces (the returned bool is then meaningless), or with both outputs null stops at the first collision
 static Expected<bool> findSelfCollisions(
     const MeshPart& mp,
     std::vector<FaceFace> * outCollidingPairs,

@@ -24,6 +24,18 @@ echo "--- uptime & load averages ---"
 uptime
 echo "--- top processes by CPU ---"
 ps -Ao %cpu,%mem,etime,comm -r | head -16
+echo "--- fseventsd: pid, %cpu, rss KB, elapsed; call stacks if it is busy (needs root) ---"
+fsev_pid=$(pgrep -x fseventsd | head -1)
+if [ -n "$fsev_pid" ]; then
+  ps -o pid=,%cpu=,rss=,etime= -p "$fsev_pid"
+  fsev_cpu=$(ps -o %cpu= -p "$fsev_pid" | tr -d ' ')
+  if [ "${fsev_cpu%%[.,]*}" -ge 50 ]; then
+    fsev_out="${RUNNER_TEMP:-/tmp}/fseventsd.sample.txt"
+    rm -f "$fsev_out"
+    sudo -n sample "$fsev_pid" 3 -file "$fsev_out" || sample "$fsev_pid" 3 -file "$fsev_out" || true
+    [ -f "$fsev_out" ] && head -300 "$fsev_out"
+  fi
+fi
 echo "--- vm_stat: memory pages ---"
 vm_stat | head -8
 echo "--- swap usage ---"

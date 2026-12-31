@@ -20,27 +20,27 @@ Voxel-based offsets (\ref MR::generalOffsetMesh, \ref MR::mcOffsetMesh, \ref MR:
  - To **shrink** a mesh with self-intersections or overlapping parts (negative offset), or to offset a mesh with large holes in any direction, [heal it first](\ref OffsetSignDetection_Shrink).
  - If you have an NVIDIA GPU, `HoleWindingRule` [with CUDA](\ref OffsetSignDetection_Cuda) is about as fast as the simpler modes.
 
-The same choice in C++:
+For a zero or positive offset, \ref MR::selectOffsetSignMode checks the mesh and selects the mode in C++:
 ```cpp
 #include <MRMesh/MRMesh.h>
-#include <MRMesh/MRMeshCollide.h>
 #include <MRVoxels/MROffset.h>
+#include <MRVoxels/MROffsetSignMode.h>
 
-MR::SignDetectionMode chooseSignDetectionMode( const MR::Mesh& mesh, MR::OffsetMode mode )
-{
-    // or Unsigned to get a shell around an open surface
-    if ( mode == MR::OffsetMode::Smooth || !mesh.topology.isClosed() )
-        return MR::SignDetectionMode::HoleWindingRule;
-
-    // passing nullptr stops the search at the first found collision
-    const auto selfIntersecting = MR::findSelfCollidingTriangles( mesh, nullptr );
-    if ( !selfIntersecting || *selfIntersecting )
-        return MR::SignDetectionMode::HoleWindingRule;
-
-    return MR::SignDetectionMode::ProjectionNormal;
-}
+auto selected = MR::selectOffsetSignMode( mesh, params.mode );
+if ( !selected )
+    return MR::unexpected( selected.error() );
+params.signDetectionMode = selected->mode;
+return MR::generalOffsetMesh( selected->mesh ? *selected->mesh : mesh, offset, params );
 ```
-\ref MR::rebuildMesh makes a similar choice by itself if `signMode` is `SignDetectionModeShort::Auto`, but for Smooth offset of a closed mesh without self-intersections it selects `OpenVDB`, which fills internal cavities. This check does not detect inside-out parts, or parts lying completely inside other parts.
+ - It selects `ProjectionNormal`, or `OpenVDB` for Smooth offset, if this is safe. Otherwise it selects `HoleWindingRule`: if the mesh has holes or self-intersections, for an open region of a closed mesh in Smooth offset, if some solids are touching or lying inside other solids in Standard and Sharpening offsets, or if there are cavities in Smooth offset. For the Smooth offsets larger than a few voxels, `HoleWindingRule` can be used instead of the selected `OpenVDB`, which can be slower.
+ - If a closed mesh has inside-out components, then `selected->mesh` is its copy with these components flipped. Inside-out components crossing the others are flipped only if no component has positive volume, e.g. in a completely inside-out mesh without cavities. Otherwise they are not flipped, because they can be channels or parts of a cavity.
+ - It never selects `Unsigned`: do it yourself if you need a shell around an open surface.
+ - The selected mode can be not enough if the mesh has large holes, and for a negative offset also if it has overlapping, touching or nested solids: [heal such a mesh first](\ref OffsetSignDetection_Shrink).
+ - In Smooth offset, a cavity between touching solids is filled if no component of the mesh has negative volume after the inside-out ones are corrected.
+
+\ref MR::rebuildMesh uses the same function if `signMode` is `SignDetectionModeShort::Auto`.
+
+To make your own choice, use the functions that it is based on: \ref MR::hasSelfCollisionsOrTouches for any mesh, and for closed meshes \ref MR::findComponentPlacement, which finds inside-out parts and the parts lying inside other parts, and a faster function \ref MR::getClosedPartInfo, which only tells whether the mesh has cavities or inside-out parts, without distinguishing them.
 
 ## How the Modes Differ {#OffsetSignDetection_Compare}
 

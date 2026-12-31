@@ -22,6 +22,7 @@ struct RebuildMeshSettings
     /// The user is responsible for setting some positive value here
     float voxelSize = 0;
 
+    /// in Auto mode, inside-out components of a closed mesh are flipped first
     SignDetectionModeShort signMode = SignDetectionModeShort::Auto;
 
     /// whether to construct closed mesh in signMode = SignDetectionModeShort::HoleWindingNumber
@@ -42,7 +43,8 @@ struct RebuildMeshSettings
     float windingNumberBeta = 2;
 
     /// makes the implementation of IFastWindingNumber interface that will compute windings for the mesh actually converted in voxels,
-    /// which is the subdivided copy of the input mesh if \ref preSubdivide is on; it is called only if the windings are required.
+    /// which is the subdivided copy of the input mesh if \ref preSubdivide is on, and the copy of the region if a region is given;
+    /// it is called only if the windings are required.
     /// If it is not specified, then the windings are computed on CPU, for whole blocks of voxels where possible
     std::function<std::shared_ptr<IFastWindingNumber>( const Mesh& )> fwnFactory;
 
@@ -67,7 +69,8 @@ struct RebuildMeshSettings
 };
 
 /// fixes all types of issues in input mesh (degenerations, holes, self-intersections, etc.)
-/// by first converting mesh in voxel representation, and then backward
+/// by first converting mesh in voxel representation, and then backward;
+/// if a region is given, then the winding numbers are computed only from its triangles; deleted faces in it are ignored
 [[nodiscard]] MRVOXELS_API Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& settings );
 
 struct MeshFromVoxelsPostProcessingParams

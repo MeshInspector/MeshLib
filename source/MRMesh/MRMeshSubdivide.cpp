@@ -282,30 +282,38 @@ Expected<Mesh> copySubdividePackMesh( const MeshPart & mp, float voxelSize, cons
     if ( !reportProgress( cb, 0.25f ) )
         return unexpectedOperationCanceled();
 
+    if ( auto res = subdividePackMesh( subMesh, voxelSize, subprogress( cb, 0.25f, 1.0f ) ); !res )
+        return unexpected( std::move( res.error() ) );
+    return subMesh;
+}
+
+Expected<void> subdividePackMesh( Mesh & mesh, float voxelSize, const ProgressCallback & cb )
+{
+    MR_TIMER;
+
     // smaller edge lengths require too much space and time for subdivision,
     // larger edge lengths do not give significant benefits in AABB-tree optimized searches
     const float approxMaxEdgeLen = 5 * voxelSize;
 
-    // subdivide copied mesh
+    const auto [subdivideCb, packCb] = splitProgress( cb, 0.65f );
     SubdivideSettings subSettings
     {
         .maxEdgeLen = approxMaxEdgeLen,
-        .maxEdgeSplits = int( subMesh.area() / sqr( approxMaxEdgeLen ) ),
+        .maxEdgeSplits = int( mesh.area() / sqr( approxMaxEdgeLen ) ),
         // flips are necessary for good triangles in planar regions, but with a larger value here (0.1f)
         // they also happened between the facets of a cylinder, changing its volume by up to 0.5%
         .maxDeviationAfterFlip = 0.03f * voxelSize,
-        .progressCallback = subprogress( cb, 0.25f, 0.75f )
+        .progressCallback = subdivideCb
     };
-    subdivideMesh( subMesh, subSettings );
-    if ( !reportProgress( cb, 0.75f ) )
+    subdivideMesh( mesh, subSettings );
+    if ( !reportProgress( subdivideCb, 1.0f ) )
         return unexpectedOperationCanceled();
 
-    // pack subdivided mesh
-    subMesh.packOptimally();
-    if ( !reportProgress( cb, 1.0f ) )
+    mesh.packOptimally();
+    if ( !reportProgress( packCb, 1.0f ) )
         return unexpectedOperationCanceled();
 
-    return subMesh;
+    return {};
 }
 
 int subdivideMesh( ObjectMeshData & data, const SubdivideSettings & settings )

@@ -107,6 +107,7 @@
     <ClInclude Include="MRVoxelsVolumeAccess.h" />
     <ClInclude Include="MRVoxelsApplyTransform.h" />
     <ClInclude Include="MRVoxelsVolumeCachingAccessor.h" />
+    <ClInclude Include="MRVoxelBlockStates.hpp" />
     <ClInclude Include="MRVoxelFilter.h" />
     <ClInclude Include="MRWeightedPointsShell.h" />
     <ClInclude Include="MRFillingSurface.h" />

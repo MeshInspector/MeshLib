@@ -1,4 +1,5 @@
 #include "MRMeshToDistanceVolume.h"
+#include "MRVoxelBlockStates.hpp"
 #include "MRVDBConversions.h"
 #include "MRVDBFloatGrid.h"
 #include "MRMesh/MRIsNaN.h"
@@ -101,12 +102,6 @@ FloatGrid makeInsideGrid( const MeshPart& mp, const DistanceVolumeParams& params
     return meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ), params.voxelSize, 0.5f, params.cb );
 }
 
-/// the volume is divided on cubic blocks with this number of voxels along each side
-constexpr int cBlockSize = 4;
-
-/// the size of the largest blocks, which are subdivided only if necessary
-constexpr int cTopBlockSize = 8 * cBlockSize;
-
 /// what is known about all voxels of a block
 enum class BlockState : char
 {
@@ -119,47 +114,13 @@ enum class BlockState : char
     FarInside   ///< all voxels are inside the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
 };
 
-/// most of top blocks have the same state everywhere, so the memory for the states of small blocks is allocated only in the others
-struct BlockStates
-{
-    struct TopBlock
-    {
-        BlockState state = BlockState::Skip; ///< of the whole top block if parts is null
-        std::unique_ptr<std::array<BlockState, 512>> parts;
-    };
-    VolumeIndexer indexer; ///< of top blocks
-    Vector<TopBlock, VoxelId> tops;
+using BlockStates = VoxelBlockStates<BlockState>;
 
-    /// the index of the small block with given voxel in TopBlock::parts
-    static int partIndex( const Vector3i& voxelPos )
-    {
-        const auto part = [] ( int c ) { return c % cTopBlockSize / cBlockSize; };
-        return part( voxelPos.x ) + 8 * ( part( voxelPos.y ) + 8 * part( voxelPos.z ) );
-    }
-
-    const TopBlock& getTop( const Vector3i& voxelPos ) const { return tops[indexer.toVoxelId( voxelPos / cTopBlockSize )]; }
-
-    BlockState get( const Vector3i& voxelPos ) const
-    {
-        const auto& top = getTop( voxelPos );
-        return top.parts ? ( *top.parts )[partIndex( voxelPos )] : top.state;
-    }
-};
-
-/// starts from large blocks, and subdivides only those where voxels can be in different states;
 /// the signs of blocks are found only in SignDetectionMode::HoleWindingRule;
 /// \param onlyIsoSurface see MeshToDistanceVolumeParams
 /// \return std::nullopt if the operation was canceled by params.cb
 std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVolumeParams& params, const SignedDistanceToMeshOptions& dist, bool onlyIsoSurface )
 {
-    MR_TIMER;
-    const auto& dims = params.dimensions;
-    if ( dims.x <= 0 || dims.y <= 0 || dims.z <= 0 )
-        return BlockStates{ .indexer = VolumeIndexer( Vector3i() ), .tops = {} };
-
-    BlockStates res{ .indexer = VolumeIndexer( ( dims + Vector3i::diagonal( cTopBlockSize - 1 ) ) / cTopBlockSize ), .tops = {} };
-    res.tops.resize( res.indexer.size() );
-
     const float minDist = std::sqrt( dist.minDistSq() );
     const float maxDist = std::sqrt( dist.maxDistSq() );
     const bool findSigns = dist.signMode == SignDetectionMode::HoleWindingRule;
@@ -168,47 +129,22 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     const bool skipTooClose = dist.nullOutsideMinMax || onlyIsoSurface;
     const float maxVoxelSide = std::max( { params.voxelSize.x, params.voxelSize.y, params.voxelSize.z } );
 
-    // to compensate rounding errors in voxel centers and in distances
-    const Box3f box( params.origin, params.origin + mult( params.voxelSize, Vector3f( dims ) ) );
-    const float tolerance = 1e-3f * params.voxelSize.length() + 1e-6f * std::max( box.min.length(), box.max.length() );
-
-    // different top blocks are filled in different threads
-    const auto fill = [&] ( const Vector3i& begin, int size, BlockState state )
+    // on input, state is the sign of the larger block: the blocks with other states are not subdivided
+    return findVoxelBlockStates( params, BlockState::Compute, [&] ( const Vector3f& center, float radius, BlockState& state )
     {
-        auto& top = res.tops[res.indexer.toVoxelId( begin / cTopBlockSize )];
-        if ( size == cTopBlockSize )
+        const auto finish = [&state] ( BlockState s )
         {
-            top.state = state;
-            return;
-        }
-        if ( !top.parts )
-        {
-            top.parts = std::make_unique<std::array<BlockState, 512>>();
-            top.parts->fill( BlockState::Skip );
-        }
-        for ( int z = 0; z < size; z += cBlockSize )
-            for ( int y = 0; y < size; y += cBlockSize )
-                for ( int x = 0; x < size; x += cBlockSize )
-                    ( *top.parts )[BlockStates::partIndex( begin + Vector3i( x, y, z ) )] = state;
-    };
-
-    const auto processBlock = [&] ( const auto& self, const Vector3i& begin, int size, BlockState sign ) -> void
-    {
-        if ( begin.x >= dims.x || begin.y >= dims.y || begin.z >= dims.z )
-            return;
-        // the ball containing the centers of all voxels of the block
-        const Vector3i end( std::min( begin.x + size, dims.x ), std::min( begin.y + size, dims.y ), std::min( begin.z + size, dims.z ) );
-        const auto center = params.origin + mult( params.voxelSize, 0.5f * Vector3f( begin + end ) );
-        const auto radius = 0.5f * mult( params.voxelSize, Vector3f( end - begin - Vector3i::diagonal( 1 ) ) ).length() + tolerance;
-
+            state = s;
+            return true;
+        };
         const auto tooCloseSq = skipTooClose ? sqr( std::max( minDist - radius, 0.0f ) ) : 0.0f;
         const auto proj = findProjection( center, mp, dist.nullOutsideMinMax || !findSigns ? sqr( maxDist + radius ) : FLT_MAX, nullptr, tooCloseSq );
         if ( dist.nullOutsideMinMax && ( !proj || proj.distSq < tooCloseSq ) )
-            return; // all voxels are too far from the mesh or too close to it
+            return finish( BlockState::Skip ); // all voxels are too far from the mesh or too close to it
         if ( onlyIsoSurface && proj.distSq < tooCloseSq )
-            return fill( begin, size, BlockState::TooClose );
+            return finish( BlockState::TooClose );
         if ( !dist.nullOutsideMinMax && !findSigns && !proj )
-            return fill( begin, size, BlockState::FarOutside );
+            return finish( BlockState::FarOutside );
 
         const auto centerDist = std::sqrt( proj.distSq );
         // returns the sign of all points in the ball or BlockState::Compute if they can be different
@@ -222,34 +158,23 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
                 return BlockState::Compute;
             return w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
         };
-        if ( findSigns && sign == BlockState::Compute )
-            sign = findSign( radius );
-        if ( sign != BlockState::Compute )
+        if ( findSigns && state == BlockState::Compute )
+            state = findSign( radius );
+        if ( state != BlockState::Compute )
         {
-            const bool inside = sign == BlockState::Inside;
+            const bool inside = state == BlockState::Inside;
             const bool wrongSide = inside ? dist.minDist > 0 : dist.maxDist < 0; // all distances with this sign are out of range
             if ( dist.nullOutsideMinMax && wrongSide )
-                return;
+                return finish( BlockState::Skip );
             if ( !dist.nullOutsideMinMax && ( centerDist >= maxDist + radius
                 // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
                 // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
-                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == sign ) ) ) )
-                return fill( begin, size, inside ? BlockState::FarInside : BlockState::FarOutside );
+                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == state ) ) ) )
+                return finish( inside ? BlockState::FarInside : BlockState::FarOutside );
         }
 
-        if ( size == cBlockSize )
-            return fill( begin, size, sign );
-        const int half = size / 2;
-        for ( int i = 0; i < 8; ++i )
-            self( self, begin + half * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ), half, sign );
-    };
-
-    if ( !ParallelFor( 0_vox, res.indexer.endId(), [&] ( VoxelId i )
-    {
-        processBlock( processBlock, cTopBlockSize * res.indexer.toPos( i ), cTopBlockSize, BlockState::Compute );
-    }, params.cb, 1 ) )
-        return std::nullopt;
-    return res;
+        return false;
+    }, params.cb );
 }
 
 } // anonymous namespace

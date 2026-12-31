@@ -151,6 +151,10 @@ TEST( MRMesh, ComponentPlacement )
     check( "inside-out on overlapping boxes", { box( { 2, 2, 2 }, { 1, 1, 1 } ), box( { 2, 2, 2 }, { 2, 1.5f, 1 } ), insideOut( box( { 0.8f, 1.1f, 1 }, { 1.5f, 1.25f, 2.5f } ) ) },
         { .hidden = true, .insideOut = true, .numFlipped = 12, .negative = true } );
 
+    check( "inside-out plate between overlapping boxes", { box( { 2, 2, 1 }, { 1, 1, 0.5f } ), box( { 2.1f, 1.9f, 0.8f }, { 1.35f, 1.35f, 0.6f } ),
+        box( { 2, 2, 0.9f }, { 1, 1, 1.55f } ), box( { 2.1f, 1.9f, 0.7f }, { 1.35f, 1.35f, 1.45f } ), insideOut( box( { 1.1f, 1.1f, 0.1f }, { 1.15f, 1.15f, 1.05f } ) ) },
+        { .hidden = true, .insideOut = true, .numFlipped = 12, .negative = true } );
+
     // flat components can have small volume of any sign
     check( "cavity and flat box", { cube, insideOut( box( { 0.5f, 0.5f, 0.5f }, o ) ), insideOut( box( { 100, 100, 0.0005f }, { 0, 0, 5 } ) ) }, { .negative = true } );
 

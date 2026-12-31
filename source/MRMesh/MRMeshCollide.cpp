@@ -461,8 +461,17 @@ Expected<bool> hasSelfCollisionsOrTouches( const MeshPart& mp, const ProgressCal
                         return true;
         return false;
     };
+    // two normal triangles lying on one another with opposite orientations, e.g. in a fin of zero thickness
+    const auto folded = [&] ( const FaceFace& ff )
+    {
+        if ( degenerate->test( ff.aFace ) || degenerate->test( ff.bFace ) )
+            return false;
+        const auto na = mp.mesh.normal( ff.aFace );
+        const auto nb = mp.mesh.normal( ff.bFace );
+        return dot( na, nb ) < 0 && cross( na, nb ).lengthSq() < sqr( 1e-5f ); // the same tolerance as in findSelfCollidingTriangles
+    };
     for ( const auto& ff : *pairs )
-        if ( !nearSameCluster( ff ) )
+        if ( folded( ff ) || !nearSameCluster( ff ) )
             return true;
     return false;
 }

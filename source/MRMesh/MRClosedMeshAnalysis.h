@@ -35,13 +35,15 @@ struct ComponentPlacement
     /// if (crossing) is true, then this can be false even if some triangles are partially inside another part
     bool hidden = false;
 
-    /// some checked triangles lie on the triangles of another part; it is set only if this was found during the other checks
+    /// some checked triangles lie on the triangles of another part, or a component of zero size is inside another part;
+    /// it is set only if this was found during the other checks
     bool touching = false;
 
     /// some triangles are oriented inside-out and do not bound a cavity
     bool insideOut = false;
 
-    /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out,
+    /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out
+    /// (not counting the triangles in contact with the others),
     /// or the component is completely in contact with the others and has negative volume (so an exactly duplicated cavity is included too,
     /// because it cannot be distinguished from a cavity completely filled by an inside-out solid).
     /// If there is a component with positive volume, then the components crossing the others are not included here,
@@ -59,9 +61,9 @@ enum class SelfCollisions
 /// finds hidden and inside-out triangles and self-crossings of a closed mesh by computing the winding number on both sides of the triangles;
 /// nearly degenerate and long narrow triangles are skipped where possible, because the winding number is imprecise near them.
 /// The parts closer to each other than the tolerance are considered touching. The tolerance is about 1e-5 of mesh size plus 2e-6 of the distance
-/// from the origin, so if a mesh with touching or crossing parts is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
-/// move such a mesh closer to the origin first
-/// \param selfCollisions the function works much faster with SelfCollisions::Absent
+/// from the origin, so if a mesh is very far from the origin, a cavity with thinner walls can be wrongly included in insideOutComponents:
+/// move such a mesh closer to the origin first, or pass SelfCollisions::Absent if there are no touching or crossing parts
+/// \param selfCollisions with SelfCollisions::Absent the function works much faster, and finds cavities with thin walls correctly far from the origin
 [[nodiscard]] MRMESH_API Expected<ComponentPlacement> findComponentPlacement( const Mesh& closedMesh,
     SelfCollisions selfCollisions = SelfCollisions::Possible, const ProgressCallback& progress = {} );
 

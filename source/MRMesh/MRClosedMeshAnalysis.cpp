@@ -194,7 +194,8 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
                 decided.set( f );
             if ( average < -0.25f )
                 insideOut.set( f );
-            if ( std::abs( behind - front - 1 ) > 0.5f )
+            // a component of zero size has the same values on both sides, and it matters only inside another component
+            if ( std::abs( behind - front - 1 ) > 0.5f && ( nonDegenerate.test( f ) || average > 0.25f ) )
                 contact.set( f );
             if ( !reliable.test( f ) )
                 return;
@@ -256,7 +257,9 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
             res.crossing = true;
             crossingOthers.set( i );
         }
-        flip.set( i, insideOutAreas[i] > 0.5 * decidedAreas[i] );
+        // the triangles in contact can look correct in an inside-out component
+        const bool anyFree = freeAreas[i] > 0.01 * decidedAreas[i];
+        flip.set( i, anyFree ? freeInsideOutAreas[i] > 0.5 * freeAreas[i] : insideOutAreas[i] > 0.5 * decidedAreas[i] );
     }
     // an inside-out solid crossing other components cannot be distinguished from a channel in a solid, or from overlapping cavities
     if ( signs.positive.any() )

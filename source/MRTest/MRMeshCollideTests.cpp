@@ -76,6 +76,16 @@ TEST( MRMesh, hasSelfCollisionsOrTouches )
         EXPECT_FALSE( hasSelfCollisionsOrTouches( { two, &mesh.topology.getValidFaces() } ).value() );
     }
 
+    // two triangles lying on one another with opposite orientations, also with a degenerate triangle on their common edge
+    Mesh fin = Mesh::fromTriangles( { { 0.f, 0.f, 0.f }, { 1.f, 0.f, 0.f }, { 0.4f, 1.f, 0.f }, { 0.4f, 1.f, 0.f } },
+        { { 0_v, 1_v, 2_v }, { 1_v, 0_v, 3_v } } );
+    EXPECT_TRUE( hasSelfCollisionsOrTouches( fin ).value() );
+    const auto finEdge = fin.topology.findEdge( 0_v, 1_v );
+    ASSERT_TRUE( finEdge );
+    fin.splitEdge( finEdge, fin.orgPnt( finEdge ) );
+    fin.invalidateCaches();
+    EXPECT_TRUE( hasSelfCollisionsOrTouches( fin ).value() );
+
     // cancellation
     EXPECT_FALSE( hasSelfCollisionsOrTouches( mesh, [] ( float ) { return false; } ).has_value() );
 }

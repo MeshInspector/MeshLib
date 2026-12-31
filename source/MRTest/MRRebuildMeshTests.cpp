@@ -180,6 +180,16 @@ TEST( MRMesh, RebuildMeshDegenerateTriangles )
     separate.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f( 2, 0, 0 ) ) );
     EXPECT_EQ( selectedMode( separate ), SignDetectionMode::ProjectionNormal );
 
+    // a component of zero size outside and inside the sphere
+    const auto withPoint = [&] ( const Vector3f& p )
+    {
+        Mesh res = mesh;
+        res.addMesh( Mesh::fromTriangles( { p, p, p, p }, { { 0_v, 2_v, 1_v }, { 0_v, 3_v, 2_v }, { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v } } ) );
+        return res;
+    };
+    EXPECT_EQ( selectedMode( withPoint( { 2, 0, 0 } ) ), SignDetectionMode::ProjectionNormal );
+    EXPECT_EQ( selectedMode( withPoint( { 0.21f, 0.12f, 0.03f } ) ), SignDetectionMode::HoleWindingRule );
+
     // real contacts are still found
     Mesh touching = makeCube();
     touching.addMesh( makeCube( Vector3f::diagonal( 1 ), Vector3f( 0.5f, -0.5f, -0.5f ) ) );

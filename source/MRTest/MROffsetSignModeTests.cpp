@@ -4,6 +4,7 @@
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
 #include <MRMesh/MRMeshComponents.h>
+#include <MRMesh/MRUVSphere.h>
 #include <MRVoxels/MROffset.h>
 #include <MRVoxels/MROffsetSignMode.h>
 #include <gtest/gtest.h>
@@ -76,6 +77,24 @@ TEST( MRMesh, OffsetWithSelectedSignMode )
     check( "overlapping", { box( two, o ), box( two, { 1, 0.01f, 0.01f } ) }, expandedBoxVolume( { 3, 2, 2 }, offset ), 1 );
     check( "solid in solid", { box( two, o ), box( Vector3f::diagonal( 1 ), o ) }, cubeVolume, 1 );
     check( "cavity", { box( { 3, 3, 3 }, o ), box( two, o, true ) }, expandedBoxVolume( { 3, 3, 3 }, offset ) - 1.4f * 1.4f * 1.4f, 2 );
+}
+
+// OpenVDB does not support open surfaces
+TEST( MRMesh, OffsetOpenRegionWithSelectedSignMode )
+{
+    const Mesh sphere = makeUVSphere( 1, 32, 32 );
+    FaceBitSet region = sphere.topology.getValidFaces();
+    for ( auto f : sphere.topology.getValidFaces() )
+        if ( sphere.triCenter( f ).z < -0.8f )
+            region.reset( f );
+    Mesh separate;
+    separate.addMeshPart( { sphere, &region } );
+    const auto ofRegion = offsetWithSelectedMode( { sphere, &region }, 0.2f, OffsetMode::Smooth );
+    const auto ofSeparate = offsetWithSelectedMode( separate, 0.2f, OffsetMode::Smooth );
+    ASSERT_TRUE( ofRegion.has_value() ) << ofRegion.error();
+    ASSERT_TRUE( ofSeparate.has_value() ) << ofSeparate.error();
+    EXPECT_GT( ofSeparate->volume(), 6.5f );
+    EXPECT_NEAR( ofRegion->volume(), ofSeparate->volume(), 0.01f );
 }
 
 TEST( MRMesh, SelectOffsetSignMode )

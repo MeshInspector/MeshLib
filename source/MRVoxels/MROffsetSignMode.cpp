@@ -29,17 +29,16 @@ Expected<OffsetSignMode> selectOffsetSignMode( const MeshPart& inMp, OffsetMode 
         if ( mp.region && !res.mesh )
             res.mesh.emplace().addMeshPart( mp );
     };
-    if ( !mp.mesh.topology.isClosed( mp.region ) )
-    {
-        copyRegion();
-        return res;
-    }
-
     const bool smooth = offsetMode == OffsetMode::Smooth;
     const auto fastMode = smooth ? SignDetectionMode::OpenVDB : SignDetectionMode::ProjectionNormal;
 
     // the volume and the winding numbers of an open region have no meaning
     const bool closed = !mp.region || findLeftBoundary( mp.mesh.topology, *mp.region ).empty();
+    if ( !mp.mesh.topology.isClosed( mp.region ) || ( smooth && !closed ) ) // OpenVDB does not support open surfaces
+    {
+        copyRegion();
+        return res;
+    }
 
     // whether there is a cavity or an inside-out component
     const auto partInfo = closed ? getClosedPartInfo( mp ) : ClosedPartInfo{};

@@ -98,6 +98,15 @@
 #include "MRPch/MRJson.h"
 #include "MRPch/MRSpdlog.h"
 
+#ifdef _WIN32
+#include "MRWin32MessageHandler.h"
+#include "MRPch/MRWinapi.h"
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <dwmapi.h>
+#pragma comment( lib, "dwmapi.lib" )
+#endif
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #define GLFW_INCLUDE_ES3
@@ -425,6 +434,19 @@ static void glfw_drop_callback( [[maybe_unused]] GLFWwindow *window, int count, 
     } );
     viewer->postEmptyEvent();
 }
+
+#ifdef _WIN32
+// Windows keeps the title bar light even in dark mode, unless the application asks otherwise
+static void applySystemThemeToTitleBar( HWND hwnd )
+{
+    DWORD lightTheme = 1;
+    DWORD size = sizeof( lightTheme );
+    RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &lightTheme, &size );
+    const BOOL dark = lightTheme == 0;
+    DwmSetWindowAttribute( hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof( dark ) );
+}
+#endif
 
 namespace MR
 {
@@ -930,6 +952,12 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     assert( window );
     spdlog::info( "Setting up window" );
 
+#ifdef _WIN32
+    // first, because in LaunchParams::Show mode the window is already visible
+    const auto winHandle = glfwGetWin32Window( window );
+    applySystemThemeToTitleBar( winHandle );
+#endif
+
     glfwMakeContextCurrent( window );
     if ( !loadGL() )
     {
@@ -1033,6 +1061,19 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     touchpadController_->connect( this );
     touchpadController_->initialize( window );
     spdlog::info( "TouchpadController created" );
+
+#ifdef _WIN32
+    // the handler is kept alive by touchpadController_
+    if ( auto msgHandler = Win32MessageHandler::getHandler( winHandle ) )
+    {
+        msgHandler->onMessage.connect( [] ( HWND hwnd, UINT message, WPARAM, LPARAM )
+        {
+            if ( message == WM_SETTINGCHANGE )
+                applySystemThemeToTitleBar( hwnd );
+            return false;
+        } );
+    }
+#endif
 
     dragDropAdvancedHandler_ = getDragDropHandler( window );
     return true;

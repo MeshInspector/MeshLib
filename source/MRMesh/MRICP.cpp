@@ -10,7 +10,6 @@
 #include "MRPointCloud.h"
 #include "MRParallelFor.h"
 #include <algorithm>
-#include <cfloat>
 #include <numeric>
 
 namespace MR
@@ -290,60 +289,28 @@ void updatePointPairs( PointPairs & pairs,
     } );
 }
 
-/// finds the pairs with small distances: starts from the nearest half of them, and repeatedly adds
-/// all pairs not farther than (factor) times root-mean-square distance of already found ones;
-/// returns the squared distance limit separating the found pairs from the rest
-static double findNearPairsDistSqLimit( std::vector<float> distSqs, double factor )
-{
-    MR_TIMER;
-    if ( distSqs.empty() )
-        return DBL_MAX;
-    auto nearEnd = distSqs.begin() + ( distSqs.size() + 1 ) / 2;
-    std::nth_element( distSqs.begin(), nearEnd - 1, distSqs.end() );
-    double sum = std::accumulate( distSqs.begin(), nearEnd, 0.0 );
-    for ( ;; )
-    {
-        if ( sum <= 0 )
-            return DBL_MAX; // the distances give no scale
-        const double limit = sqr( factor ) * sum / double( nearEnd - distSqs.begin() );
-        const auto newEnd = std::partition( nearEnd, distSqs.end(), [limit] ( float d ) { return d <= limit; } );
-        if ( newEnd == nearEnd )
-            return limit;
-        sum = std::accumulate( nearEnd, newEnd, sum );
-        nearEnd = newEnd;
-    }
-}
-
 void ICP::deactivatefarDistPairs_()
 {
     MR_TIMER;
 
-    // a big group of far pairs (e.g. from not overlapping parts of the objects) increases root-mean-square distance so much
-    // that no pair exceeds farDistFactor limit below, so remove such group first if it is well separated from the other pairs
-    constexpr float cSeparationFactor = 9;
     std::vector<float> distSqs;
     distSqs.reserve( getNumActivePairs() );
     for ( const auto * pairs : { &flt2refPairs_, &ref2fltPairs_ } )
         for ( size_t idx : pairs->active )
             distSqs.push_back( pairs->vec[idx].distSq );
-    const auto nearDistSq = findNearPairsDistSqLimit( std::move( distSqs ), std::max( cSeparationFactor, prop_.farDistFactor ) );
-    if ( nearDistSq < prop_.distThresholdSq )
-    {
-        MR::deactivateFarPairs( flt2refPairs_, float( nearDistSq ) );
-        MR::deactivateFarPairs( ref2fltPairs_, float( nearDistSq ) );
-    }
+    if ( distSqs.empty() )
+        return;
 
-    for ( int i = 0; i < 3; ++i )
-    {
-        const auto avgDist = getMeanSqDistToPoint();
-        const auto maxDistSq = sqr( prop_.farDistFactor * avgDist );
-        if ( maxDistSq >= prop_.distThresholdSq )
-            break;
-
-        if ( MR::deactivateFarPairs( flt2refPairs_, maxDistSq ) +
-             MR::deactivateFarPairs( ref2fltPairs_, maxDistSq ) <= 0 )
-            break; // nothing was deactivated
-    }
+    // unlike the mean, 75th percentile does not depend on how far the farthest quarter of the pairs is
+    const auto percentile = distSqs.begin() + distSqs.size() * 3 / 4;
+    std::nth_element( distSqs.begin(), percentile, distSqs.end() );
+    if ( *percentile <= 0 )
+        return; // e.g. a slab shifted along its big faces, the only pairs with not-zero distances are the most important
+    const auto maxDistSq = sqr( prop_.farDistFactor ) * *percentile;
+    if ( maxDistSq >= prop_.distThresholdSq )
+        return;
+    MR::deactivateFarPairs( flt2refPairs_, maxDistSq );
+    MR::deactivateFarPairs( ref2fltPairs_, maxDistSq );
 }
 
 bool ICP::p2ptIter_()

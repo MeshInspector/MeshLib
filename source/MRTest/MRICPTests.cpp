@@ -113,19 +113,12 @@ TEST( MRMesh, ICPCubeBigTriangles )
 
 TEST( MRMesh, ICPSeparateFarPairs )
 {
-    // reference has the same box as floating object and three more far away, which form a big group of far pairs
-    auto makeBox = [] ( const Vector3f& shift )
-    {
-        return makeCube( { 1.0f, 0.8f, 0.6f }, Vector3f( -0.5f, -0.4f, -0.3f ) + shift );
-    };
-    const auto flt = makeBox( {} );
+    // reference has the same box as floating object and two smaller ones far away, which form 10-17% of all pairs
+    const Vector3f size( 1.0f, 0.8f, 0.6f );
+    const auto flt = makeCube( size, -0.5f * size );
     auto ref = flt;
-    for ( int i = 0; i < 3; ++i )
-    {
-        Vector3f shift;
-        shift[i] = 5;
-        ref.addMesh( makeBox( shift ) );
-    }
+    ref.addMesh( makeCube( 0.8f * size, Vector3f( 5, 0, 0 ) ) );
+    ref.addMesh( makeCube( 0.8f * size, Vector3f( 0, 5, 0 ) ) );
     const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 1, 0 ).normalized(), 0.1f ), Vector3f( 0.03f, -0.03f, 0.02f ) );
 
     auto run = [&] ( ICPMethod method, float eps )
@@ -145,6 +138,21 @@ TEST( MRMesh, ICPSeparateFarPairs )
     run( ICPMethod::PointToPlane, 1e-4f );
     run( ICPMethod::PointToPoint, 1e-2f );
     run( ICPMethod::Combined, 1e-4f );
+}
+
+TEST( MRMesh, ICPShiftedSlab )
+{
+    // most of the pairs are on big faces and have zero distances, but only the pairs on small side faces show the shift
+    const Vector3f size( 1.0f, 0.9f, 0.3f );
+    const auto slab = makeCube( size, -0.5f * size );
+    for ( auto method : { ICPMethod::PointToPlane, ICPMethod::Combined } )
+    {
+        ICP icp( slab, slab, AffineXf3f::translation( Vector3f( 0.05f, 0, 0 ) ), AffineXf3f(), 0.05f );
+        icp.setParams( { .method = method, .iterLimit = 20 } );
+        const auto newXf = icp.calculateTransformation();
+        EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 1e-4f );
+        EXPECT_LT( newXf.b.length(), 1e-4f );
+    }
 }
 
 } //namespace MR

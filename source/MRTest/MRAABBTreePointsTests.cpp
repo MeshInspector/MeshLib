@@ -14,6 +14,7 @@
 #include <MRMesh/MRPointsProject.h>
 #include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
+#include <tbb/global_control.h>
 #include <algorithm>
 #include <limits>
 #include <random>
@@ -172,6 +173,25 @@ TEST( MRMesh, AABBTreePointsSkippedIds )
     for ( int i = 0; i < n; ++i )
         numDifferent += sparseTree.orderedPoints()[i].id != VertId( 3 * denseTree.orderedPoints()[i].id );
     EXPECT_EQ( numDifferent, 0 );
+}
+
+// a cloud with enough points to sort them by grid cells first, with many equal coordinates and one far point
+TEST( MRMesh, AABBTreePointsManyPoints )
+{
+    auto points = randomPoints( 2500000, 1 );
+    for ( auto & p : points )
+        p = Vector3f( Vector3i( 100.0f * p ) );
+    points.back() = Vector3f::diagonal( 1e6f );
+    VertBitSet valid( points.size(), true );
+    for ( auto v = 0_v; v < points.size(); v += 10 )
+        valid.reset( v );
+    const AABBTreePoints tree( points, &valid );
+    checkTreeStructure( tree, points, &valid );
+
+    tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
+    const AABBTreePoints oneThread( points, &valid );
+    EXPECT_TRUE( std::equal( tree.orderedPoints().begin(), tree.orderedPoints().end(), oneThread.orderedPoints().begin(), oneThread.orderedPoints().end(),
+        []( const auto & a, const auto & b ) { return a.id == b.id; } ) );
 }
 
 TEST( MRMesh, AABBTreePointsRefit )

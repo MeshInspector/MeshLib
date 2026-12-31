@@ -79,6 +79,24 @@ TEST( MRMesh, OffsetWithSelectedSignMode )
     check( "cavity", { box( { 3, 3, 3 }, o ), box( two, o, true ) }, expandedBoxVolume( { 3, 3, 3 }, offset ) - 1.4f * 1.4f * 1.4f, 2 );
 }
 
+// all triangles of the inner solid are very narrow
+TEST( MRMesh, OffsetNarrowSolidInSolidWithSelectedSignMode )
+{
+    const Vector3f size( 4, 4, 12 );
+    Mesh mesh = box( size, {} );
+    const float r = 0.001f, h = 5;
+    mesh.addMesh( Mesh::fromTriangles( { { r, 0, 0 }, { -r, r, 0 }, { -r, -r, 0 }, { 0, 0, h }, { 0, 0, -h } },
+        { { 0_v, 1_v, 3_v }, { 1_v, 2_v, 3_v }, { 2_v, 0_v, 3_v }, { 1_v, 0_v, 4_v }, { 2_v, 1_v, 4_v }, { 0_v, 2_v, 4_v } } ) );
+    const auto selected = selectOffsetSignMode( mesh, OffsetMode::Standard );
+    ASSERT_TRUE( selected.has_value() );
+    EXPECT_EQ( selected->mode, SignDetectionMode::HoleWindingRule );
+    const auto res = offsetWithSelectedMode( mesh, 0.3f, OffsetMode::Standard );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_EQ( MeshComponents::getNumComponents( *res ), 1 );
+    const float volume = expandedBoxVolume( size, 0.3f );
+    EXPECT_NEAR( res->volume(), volume, 0.01f * volume );
+}
+
 // OpenVDB does not support open surfaces
 TEST( MRMesh, OffsetOpenRegionWithSelectedSignMode )
 {

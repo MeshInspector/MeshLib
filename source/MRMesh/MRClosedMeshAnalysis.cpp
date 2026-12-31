@@ -197,10 +197,10 @@ Expected<ComponentPlacement> findComponentPlacement( const Mesh& mesh, SelfColli
             // a component of zero size has the same values on both sides, and it matters only inside another component
             if ( std::abs( behind - front - 1 ) > 0.5f && ( nonDegenerate.test( f ) || average > 0.25f ) )
                 contact.set( f );
-            if ( !reliable.test( f ) )
-                return;
             if ( average > 0.75f && behind > 1.5f )
                 anyHidden.store( true, std::memory_order_relaxed );
+            if ( !reliable.test( f ) )
+                return;
             if ( average < -0.25f && front < -0.5f )
                 anyInsideOut.store( true, std::memory_order_relaxed );
         }, cb );

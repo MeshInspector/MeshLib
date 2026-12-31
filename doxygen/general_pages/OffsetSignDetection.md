@@ -36,7 +36,7 @@ return MR::generalOffsetMesh( selected->mesh ? *selected->mesh : mesh, offset, p
  - If a closed mesh has inside-out components, then `selected->mesh` is its copy with these components flipped. Inside-out components crossing the others are flipped only if no component has positive volume, e.g. in a completely inside-out mesh without cavities. Otherwise they are not flipped, because they can be channels or parts of a cavity.
  - It never selects `Unsigned`: do it yourself if you need a shell around an open surface.
  - The selected mode can be not enough if the mesh has large holes, and for a negative offset also if it has overlapping, touching or nested solids: [heal such a mesh first](\ref OffsetSignDetection_Shrink).
- - In Smooth offset, a cavity between touching solids is filled if no component of the mesh has negative volume.
+ - In Smooth offset, a cavity between touching solids is filled if no component of the mesh has negative volume after the inside-out ones are corrected.
 
 \ref MR::rebuildMesh uses the same function if `signMode` is `SignDetectionModeShort::Auto`.
 

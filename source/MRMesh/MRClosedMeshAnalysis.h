@@ -44,7 +44,7 @@ struct ComponentPlacement
 
     /// all triangles of the components that must be flipped to correct the mesh: more than half of component's area is inside-out
     /// (not counting the triangles in contact with the others),
-    /// or the component is completely in contact with the others and has negative volume (so an exactly duplicated cavity is included too,
+    /// or its orientation cannot be found from the winding number because of the contacts with the others, and it has negative volume (so an exactly duplicated cavity is included too,
     /// because it cannot be distinguished from a cavity completely filled by an inside-out solid).
     /// If there is a component with positive volume, then the components crossing the others are not included here,
     /// because they can be channels or parts of a cavity

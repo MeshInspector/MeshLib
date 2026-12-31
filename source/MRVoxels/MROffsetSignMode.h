@@ -26,7 +26,7 @@ struct OffsetSignMode
 /// It returns OpenVDB (in Smooth offset) or ProjectionNormal (in the others) if they are safe, otherwise HoleWindingRule, e.g. for the meshes with holes.
 /// An open region of a closed mesh is checked only for self-intersections, and in Smooth offset it is processed as a mesh with holes.
 /// Deleted faces in the region are ignored.
-/// In Smooth offset, a cavity between touching solids is filled if no component has negative volume.
+/// In Smooth offset, a cavity between touching solids is filled if no component has negative volume after the inside-out ones are corrected.
 /// The surface closing a hole is not moved by the offset, so if the holes are large, make zero offset first to heal the mesh.
 /// Do the same before a negative offset of a mesh with overlapping, touching or nested solids
 [[nodiscard]] MRVOXELS_API Expected<OffsetSignMode> selectOffsetSignMode( const MeshPart& mp, OffsetMode offsetMode, const ProgressCallback& progress = {} );

@@ -37,6 +37,7 @@ struct PointsToDistanceVolumeParams : DistanceVolumeParams
 [[nodiscard]] MRVOXELS_API Expected<SimpleVolume> pointsToDistanceVolume( const PointCloud & cloud, const PointsToDistanceVolumeParams& params );
 
 /// makes FunctionVolume representing signed distances to points with normals;
+/// cloud and *params.ptNormals (if given) must stay alive and unchanged while the volume is used;
 /// params.cb is ignored: the preparation before return reports no progress and cannot be canceled
 [[nodiscard]] MRVOXELS_API FunctionVolume pointsToDistanceFunctionVolume( const PointCloud & cloud, const PointsToDistanceVolumeParams& params );
 

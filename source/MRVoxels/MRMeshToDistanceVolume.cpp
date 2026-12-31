@@ -102,19 +102,8 @@ FloatGrid makeInsideGrid( const MeshPart& mp, const DistanceVolumeParams& params
     return meshToLevelSet( mp, AffineXf3f::translation( -params.origin - 0.5f * params.voxelSize ), params.voxelSize, 0.5f, params.cb );
 }
 
-/// what is known about all voxels of a block
-enum class BlockState : char
-{
-    Skip,       ///< no voxel has the distance to mesh in the requested range
-    TooClose,   ///< all voxels are closer to the mesh than the minimal distance, and their signs are not important
-    Compute,    ///< nothing, both distance and sign must be found for each voxel
-    Outside,    ///< all voxels are outside of the mesh
-    Inside,     ///< all voxels are inside the mesh
-    FarOutside, ///< all voxels are outside of the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
-    FarInside   ///< all voxels are inside the mesh, and their distances are not important: not less than the maximal distance, or see onlyIsoSurface
-};
-
-using BlockStates = VoxelBlockStates<BlockState>;
+using BlockState = VoxelBlockState;
+using BlockStates = VoxelBlockStates;
 
 /// the signs of blocks are found only in SignDetectionMode::HoleWindingRule;
 /// \param onlyIsoSurface see MeshToDistanceVolumeParams
@@ -129,22 +118,16 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
     const bool skipTooClose = dist.nullOutsideMinMax || onlyIsoSurface;
     const float maxVoxelSide = std::max( { params.voxelSize.x, params.voxelSize.y, params.voxelSize.z } );
 
-    // on input, state is the sign of the larger block: the blocks with other states are not subdivided
-    return findVoxelBlockStates( params, BlockState::Compute, [&] ( const Vector3f& center, float radius, BlockState& state )
+    return findVoxelBlockStates( params, [&] ( const Vector3f& center, float radius, BlockState sign )
     {
-        const auto finish = [&state] ( BlockState s )
-        {
-            state = s;
-            return true;
-        };
         const auto tooCloseSq = skipTooClose ? sqr( std::max( minDist - radius, 0.0f ) ) : 0.0f;
         const auto proj = findProjection( center, mp, dist.nullOutsideMinMax || !findSigns ? sqr( maxDist + radius ) : FLT_MAX, nullptr, tooCloseSq );
         if ( dist.nullOutsideMinMax && ( !proj || proj.distSq < tooCloseSq ) )
-            return finish( BlockState::Skip ); // all voxels are too far from the mesh or too close to it
+            return BlockState::Skip; // all voxels are too far from the mesh or too close to it
         if ( onlyIsoSurface && proj.distSq < tooCloseSq )
-            return finish( BlockState::TooClose );
+            return BlockState::TooClose;
         if ( !dist.nullOutsideMinMax && !findSigns && !proj )
-            return finish( BlockState::FarOutside );
+            return BlockState::FarOutside;
 
         const auto centerDist = std::sqrt( proj.distSq );
         // returns the sign of all points in the ball or BlockState::Compute if they can be different
@@ -158,22 +141,21 @@ std::optional<BlockStates> findBlockStates( const MeshPart& mp, const DistanceVo
                 return BlockState::Compute;
             return w.center > dist.windingNumberThreshold ? BlockState::Inside : BlockState::Outside;
         };
-        if ( findSigns && state == BlockState::Compute )
-            state = findSign( radius );
-        if ( state != BlockState::Compute )
+        if ( findSigns && sign == BlockState::Compute )
+            sign = findSign( radius );
+        if ( sign != BlockState::Compute )
         {
-            const bool inside = state == BlockState::Inside;
+            const bool inside = sign == BlockState::Inside;
             const bool wrongSide = inside ? dist.minDist > 0 : dist.maxDist < 0; // all distances with this sign are out of range
             if ( dist.nullOutsideMinMax && wrongSide )
-                return finish( BlockState::Skip );
+                return BlockState::Skip;
             if ( !dist.nullOutsideMinMax && ( centerDist >= maxDist + radius
                 // the voxels adjacent to the block are on the same side of the iso-surface as well: either they have the same sign,
                 // or (always in a closed mesh) they are across the surface and not farther from it than one voxel
-                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == state ) ) ) )
-                return finish( inside ? BlockState::FarInside : BlockState::FarOutside );
+                || ( onlyIsoSurface && wrongSide && ( closedMesh || findSign( radius + maxVoxelSide ) == sign ) ) ) )
+                return inside ? BlockState::FarInside : BlockState::FarOutside;
         }
-
-        return false;
+        return sign;
     }, params.cb );
 }
 
@@ -301,17 +283,17 @@ Expected<FunctionVolume> meshToDistanceFunctionVolumeWithBlocks( const MeshPart&
         blocks = std::make_shared<BlockStates>( std::move( *states ) );
         outSameInBlock = [blocks] ( const Vector3i& minPos, int size )
         {
-            static_assert( cTopBlockSize == 32 && 2 * cBlockSize == 8 );
+            static_assert( cTopVoxelBlockSize == 32 && 2 * cVoxelBlockSize == 8 );
             assert( size == 32 || size == 8 );
             const auto state = blocks->get( minPos );
             if ( state != BlockState::TooClose && state != BlockState::FarOutside && state != BlockState::FarInside )
                 return false;
             if ( !blocks->getTop( minPos ).parts )
                 return true;
-            if ( size == cTopBlockSize )
+            if ( size == cTopVoxelBlockSize )
                 return false;
             for ( int i = 1; i < 8; ++i )
-                if ( blocks->get( minPos + cBlockSize * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ) ) != state )
+                if ( blocks->get( minPos + cVoxelBlockSize * Vector3i( i & 1, ( i >> 1 ) & 1, i >> 2 ) ) != state )
                     return false;
             return true;
         };

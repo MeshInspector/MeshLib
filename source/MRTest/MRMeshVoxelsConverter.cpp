@@ -335,27 +335,27 @@ TEST( MRMesh, PointsToDistanceVolumeSkipBlocks )
         const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
         for ( int i = 0; i < 50; ++i )
         {
-            const Vector3f pos{ 0.4f * random(), random(), random() };
+            const Vector3f relPos{ 0.4f * random(), random(), random() };
             const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
-            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
+            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), relPos ), dir.normalized() );
         }
 
         const auto func = pointsToDistanceFunctionVolume( cloud, params );
-        auto emptyParams = params;
-        emptyParams.dimensions = {}; // no blocks outside of the volume
-        const auto expected = pointsToDistanceFunctionVolume( cloud, emptyParams );
+        auto noBlocksParams = params;
+        noBlocksParams.dimensions = {};
+        const auto noBlocksFunc = pointsToDistanceFunctionVolume( cloud, noBlocksParams );
+        const auto margin = Vector3i::diagonal( 3 ); // the functions work outside of the volume as well
+        const VolumeIndexer indexer( params.dimensions + 2 * margin );
         int numValid = 0, numDiff = 0;
-        Vector3i pos;
-        for ( pos.z = -3; pos.z < params.dimensions.z + 3; ++pos.z )
-            for ( pos.y = -3; pos.y < params.dimensions.y + 3; ++pos.y )
-                for ( pos.x = -3; pos.x < params.dimensions.x + 3; ++pos.x )
-                {
-                    const auto a = expected.data( pos ), b = func.data( pos );
-                    if ( !std::isnan( a ) )
-                        ++numValid;
-                    if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
-                        ++numDiff;
-                }
+        for ( auto i = 0_vox; i < indexer.endId(); ++i )
+        {
+            const auto pos = indexer.toPos( i ) - margin;
+            const auto expected = noBlocksFunc.data( pos ), actual = func.data( pos );
+            if ( !std::isnan( expected ) )
+                ++numValid;
+            if ( std::isnan( expected ) ? !std::isnan( actual ) : actual != expected )
+                ++numDiff;
+        }
         EXPECT_EQ( numDiff, 0 );
         EXPECT_GT( numValid, 1000 );
     }

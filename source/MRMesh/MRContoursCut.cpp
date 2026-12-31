@@ -2187,18 +2187,12 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
     }
     if ( params.facesToSkip && badFaces.none() )
     {
+        assert( params.new2OldMap );
         const auto facesToSkip = params.facesToSkip( preRes.paths );
-        size_t n = 0;
-        for ( size_t i = 0; i < holeRepresentativeEdges.size(); ++i )
-            if ( !facesToSkip.test( mesh.topology.left( holeRepresentativeEdges[i] ) ) )
-            {
-                holeRepresentativeEdges[n] = holeRepresentativeEdges[i];
-                if ( !oldFaces.empty() )
-                    oldFaces[n] = oldFaces[i];
-                ++n;
-            }
-        holeRepresentativeEdges.resize( n );
-        oldFaces.resize( std::min( n, oldFaces.size() ) );
+        erase_if( holeRepresentativeEdges, [&] ( EdgeId e ) { return facesToSkip.test( mesh.topology.left( e ) ); } );
+        oldFaces.clear();
+        for ( auto e : holeRepresentativeEdges )
+            oldFaces.push_back( ( *params.new2OldMap )[mesh.topology.left( e )] );
     }
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )

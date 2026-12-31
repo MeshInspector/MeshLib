@@ -873,7 +873,7 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
-// selfBoolean with onlyWindingBoundary leaves a closed mesh, with winding number 1 exactly where the winding number of the given closed mesh is positive
+// doSelfBoolean with onlyWindingBoundary leaves a closed mesh, with winding number 1 exactly where that of the given mesh is positive
 TEST( MRMesh, SelfBooleanWindingBoundary )
 {
     std::mt19937 rng;
@@ -896,9 +896,8 @@ TEST( MRMesh, SelfBooleanWindingBoundary )
             ASSERT_EQ( new2Old.size(), boundary->topology.faceSize() );
             for ( auto f : boundary->topology.getValidFaces() )
             {
-                const auto old = new2Old[f];
-                ASSERT_TRUE( mesh.topology.hasFace( old ) );
-                EXPECT_NEAR( dot( mesh.normal( old ), boundary->triCenter( f ) - mesh.triCenter( old ) ), 0, rounding ); // in one plane
+                ASSERT_TRUE( mesh.topology.hasFace( new2Old[f] ) );
+                EXPECT_NEAR( mesh.getPlane3f( new2Old[f] ).distance( boundary->triCenter( f ) ), 0, rounding );
             }
             for ( int i = 0; i < 20; ++i )
             {

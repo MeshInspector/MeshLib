@@ -135,14 +135,13 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
 
-/// internal version of \ref selfBoolean; with \p onlyWindingBoundary, the mesh must be closed, and only the boundary of the union of its solids is kept
-/// (see \ref findWindingBoundary), which can include parts without volume between coincident surfaces
+/// internal version of \ref selfBoolean; \p onlyWindingBoundary leaves only \ref findWindingBoundary of a closed mesh, which can have parts without volume
 MR_BIND_IGNORE MRMESH_API Expected<Mesh> doSelfBoolean( const Mesh& mesh, FaceMap* new2Old, bool onlyWindingBoundary );
 
 /// returns the faces of a closed mesh, cut along its self-intersections, that bound the union of its solids:
 /// with winding number 0 in front of them and 1 behind; surfaces that touch or coincide are told apart by the exact predicates, as in the cut
 /// \param src the mesh before the cut, without multiple edges and vertices of degree 2
-/// \param cut the mesh after \ref cutMesh, or in the call of \ref CutMeshParameters::facesToSkip from it
+/// \param cut the mesh cut by \ref cutMesh, where every hole has a face already, as in \ref CutMeshParameters::facesToSkip
 /// \param paths \ref CutMeshResult::resultCut of this cut: the contours of all crossings on both sheets, the open ones prolonged to the vertices where they end
 /// \param new2Old \ref CutMeshParameters::new2OldMap of this cut
 /// \param converters used to find the self-intersections

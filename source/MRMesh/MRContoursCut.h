@@ -67,8 +67,8 @@ struct CutMeshParameters
     /// Optional output map for each new edge introduced after cut maps edge from old topology or old face
     NewEdgesMap* new2oldEdgesMap{ nullptr };
 
-    /// If set, it is called with the paths of a cut without bad faces, when every hole has got one face, and returns the faces that the caller
-    /// is going to delete: \ref cutMesh does not triangulate them
+    /// Optional callback that returns the faces not to triangulate, as the caller will delete them: called when every hole has one face,
+    /// with the future \ref CutMeshResult::resultCut, unless there are bad faces; requires \ref new2OldMap
     MR_BIND_IGNORE std::function<FaceBitSet( const std::vector<EdgePath>& paths )> facesToSkip;
 };
 

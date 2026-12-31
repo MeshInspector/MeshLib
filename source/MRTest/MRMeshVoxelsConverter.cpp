@@ -5,6 +5,7 @@
 #include "MRVoxels/MRMarchingCubes.h"
 #include "MRVoxels/MRMeshToDistanceVolume.h"
 #include "MRVoxels/MROffset.h"
+#include "MRVoxels/MRPointsToDistanceVolume.h"
 #include "MRVoxels/MRPolylineToVoxels.h"
 #include "MRVoxels/MRVDBConversions.h"
 #include "MRVoxels/MRVDBFloatGrid.h"
@@ -26,6 +27,7 @@
 #include "MRMesh/MRMesh.h"
 #include "MRMesh/MRPolyline.h"
 #include "MRMesh/MRParallelFor.h"
+#include "MRMesh/MRPointCloud.h"
 #include <gtest/gtest.h>
 #include "MRPch/MRSpdlog.h"
 #include "MRPch/MRTBB.h"
@@ -37,6 +39,7 @@
 #include <climits>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -311,6 +314,51 @@ TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
     params.dist.minDist = -0.1f;
     params.dist.maxDist = 0.1f;
     EXPECT_NO_THROW( meshToDistanceFunctionVolume( Mesh{}, params ) );
+}
+
+// skipping of voxels in the blocks without close points must not change the distances
+TEST( MRMesh, PointsToDistanceVolumeSkipBlocks )
+{
+    // far from the origin, rounding errors are comparable with the size of a voxel
+    for ( const bool farFromOrigin : { false, true } )
+    {
+        PointsToDistanceVolumeParams params;
+        params.origin = Vector3f( farFromOrigin ? 65536.f : -4.f, 2, 1 );
+        params.voxelSize = ( farFromOrigin ? 1.f / 128 : 1.f / 4 ) * Vector3f( 1, 1, 2 );
+        params.dimensions = Vector3i( 70, 50, 43 );
+        params.sigma = 1.2f * params.voxelSize.x;
+        params.minWeight = 0.01f; // every voxel within 3 sigma from a point has a value
+
+        // the points are only in a part of the volume to have large blocks without them
+        PointCloud cloud;
+        std::mt19937 gen;
+        const auto random = [&gen] { return float( gen() % 1000 ) / 1000; };
+        for ( int i = 0; i < 50; ++i )
+        {
+            const Vector3f pos{ 0.4f * random(), random(), random() };
+            const Vector3f dir{ random() - 0.5f, random() - 0.5f, random() + 0.1f };
+            cloud.addPoint( params.origin + mult( mult( params.voxelSize, Vector3f( params.dimensions ) ), pos ), dir.normalized() );
+        }
+
+        const auto func = pointsToDistanceFunctionVolume( cloud, params );
+        auto emptyParams = params;
+        emptyParams.dimensions = {}; // no blocks outside of the volume
+        const auto expected = pointsToDistanceFunctionVolume( cloud, emptyParams );
+        int numValid = 0, numDiff = 0;
+        Vector3i pos;
+        for ( pos.z = -3; pos.z < params.dimensions.z + 3; ++pos.z )
+            for ( pos.y = -3; pos.y < params.dimensions.y + 3; ++pos.y )
+                for ( pos.x = -3; pos.x < params.dimensions.x + 3; ++pos.x )
+                {
+                    const auto a = expected.data( pos ), b = func.data( pos );
+                    if ( !std::isnan( a ) )
+                        ++numValid;
+                    if ( a != b && !( std::isnan( a ) && std::isnan( b ) ) )
+                        ++numDiff;
+                }
+        EXPECT_EQ( numDiff, 0 );
+        EXPECT_GT( numValid, 1000 );
+    }
 }
 
 // finding the signs for whole blocks of voxels must not change them

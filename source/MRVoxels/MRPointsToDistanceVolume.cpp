@@ -1,4 +1,5 @@
 #include "MRPointsToDistanceVolume.h"
+#include "MRVoxelBlockStates.hpp"
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRParallelFor.h"
@@ -19,11 +20,27 @@ FunctionVolume pointsToDistanceFunctionVolume( const PointCloud & cloud, const P
     assert( params.minWeight > 0 );
     assert( params.ptNormals || cloud.hasNormals() );
 
+    // the state is false if all voxels of the block are too far from the points to have a value
+    auto blocks = std::make_shared<VoxelBlockStates<bool>>( *findVoxelBlockStates( params, true, [&] ( const Vector3f& center, float radius, bool& hasPoints )
+    {
+        hasPoints = false;
+        findPointsInBall( cloud, { center, sqr( 3 * params.sigma + radius ) }, [&hasPoints] ( const PointsProjectionResult&, const Vector3f&, Ball3f& )
+        {
+            hasPoints = true;
+            return Processing::Stop;
+        } );
+        return !hasPoints;
+    }, {} ) ); // cannot fail without callback
+
     return FunctionVolume
     {
         .data = [&cloud, params, inv2SgSq = -params.invSigmaModifier / sqr( params.sigma ), ballRadiusSq = sqr( 3 * params.sigma ),
+            blocks = std::move( blocks ), indexer = VolumeIndexer( params.dimensions ),
             &normals = params.ptNormals ? *params.ptNormals : cloud.normals] ( const Vector3i& pos ) -> float
         {
+            if ( indexer.isInDims( pos ) && !blocks->get( pos ) )
+                return cQuietNan;
+
             auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             auto voxelCenter = params.origin + mult( params.voxelSize, coord );
 

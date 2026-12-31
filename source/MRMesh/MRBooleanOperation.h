@@ -135,7 +135,8 @@ MRMESH_API Expected<Mesh> doBooleanOperation( Mesh&& meshACut, Mesh&& meshBCut,
     bool mergeAllNonIntersectingComponents = false,
     const BooleanInternalParameters& intParams = {} );
 
-/// internal version of \ref selfBoolean; \p onlyWindingBoundary leaves only \ref findWindingBoundary of a closed mesh, which can have parts without volume
+/// internal version of \ref selfBoolean; \p onlyWindingBoundary requires a closed mesh and keeps only the faces of \ref findWindingBoundary,
+/// parts without volume can be among them
 MR_BIND_IGNORE MRMESH_API Expected<Mesh> doSelfBoolean( const Mesh& mesh, FaceMap* new2Old, bool onlyWindingBoundary );
 
 /// returns the faces of a closed mesh, cut along its self-intersections, that bound the union of its solids:

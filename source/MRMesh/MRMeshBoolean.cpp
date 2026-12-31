@@ -458,7 +458,7 @@ Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool 
         for ( const auto& path : cutRes.resultCut )
             for ( auto e : path )
                 pathEdges.set( e.undirected() );
-        mesh.deleteFaces( facesToDelete, &pathEdges );
+        mesh.deleteFaces( facesToDelete, &pathEdges ); // before the stitches in parallel: a face not triangulated can border several pairs
     }
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
     VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );

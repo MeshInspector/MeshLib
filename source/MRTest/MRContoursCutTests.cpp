@@ -2163,9 +2163,9 @@ TEST( MRMesh, ForceFillCrossingsQuantizedSpheres )
     } ) );
 }
 
-// two spheres crossing along many closed contours and a sweep with folds: no two contours share a vertex, so four threads cut and stitch
-// the pairs of contours in parallel, and one thread takes them one after another; the same if only the boundary of the union is kept, and
-// with holes in a sphere, where the contours that end there are not cut, and with more unused points than new vertices
+// two spheres crossing along many closed contours and a sweep with folds inside a third sphere: no two contours share a vertex, so four threads
+// cut and stitch the pairs of contours in parallel, and one thread takes them one after another; the same if only the boundary of the union
+// is kept, and with holes in a sphere, where the contours that end there are not cut, and with more unused points than new vertices
 TEST( MRMesh, SelfBooleanInParallel )
 {
     Mesh mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
@@ -2176,6 +2176,9 @@ TEST( MRMesh, SelfBooleanInParallel )
     for ( int i = 0; i <= 16; ++i )
         circle.push_back( 0.15f * Vector3f( std::cos( i % 16 * PI_F / 8 ), std::sin( i % 16 * PI_F / 8 ), 0.f ) );
     mesh.addMesh( makeMovementBuildBody( { circle }, { { { 3.f, 0.f, 0.f }, { 4.f, 0.f, 0.f }, { 3.2f, 0.3f, 0.f }, { 3.f, 0.f, 0.f } } } ) );
+    Mesh around = makeSphere( { .radius = 1.2f, .numMeshVertices = 100 } );
+    around.transform( AffineXf3f::translation( { 3.5f, 0.1f, 0.f } ) );
+    mesh.addMesh( around );
 
     auto check = [&] ( bool onlyWindingBoundary )
     {

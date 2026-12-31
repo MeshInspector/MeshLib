@@ -153,6 +153,8 @@ struct ICPProperties
     /// Then, the distance between source and target points in a pair must be not greater than (farDistFactor * D),
     /// otherwise such point pair will be deactivated (ignored) during transformation computation.
     /// This is to progressively reduce the distance threshold as the algorithm converge to a solution.
+    /// In ICP class, a separate group of far pairs (less than a half of all) is deactivated before computing D,
+    /// otherwise a big group would increase D so much that none of its pairs exceeds the limit.
     float farDistFactor = 3.f; // dimensionless
 
     /// Selects the group of transformations, where to find a solution (e.g. with scaling or without, with rotation or without, ...).

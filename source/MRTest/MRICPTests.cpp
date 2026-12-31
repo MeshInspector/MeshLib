@@ -111,4 +111,40 @@ TEST( MRMesh, ICPCubeBigTriangles )
     EXPECT_LT( newXf.b.length(), 1e-5f );
 }
 
+TEST( MRMesh, ICPSeparateFarPairs )
+{
+    // reference has the same box as floating object and three more far away, which form a big group of far pairs
+    auto makeBox = [] ( const Vector3f& shift )
+    {
+        return makeCube( { 1.0f, 0.8f, 0.6f }, Vector3f( -0.5f, -0.4f, -0.3f ) + shift );
+    };
+    const auto flt = makeBox( {} );
+    auto ref = flt;
+    for ( int i = 0; i < 3; ++i )
+    {
+        Vector3f shift;
+        shift[i] = 5;
+        ref.addMesh( makeBox( shift ) );
+    }
+    const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 1, 0 ).normalized(), 0.1f ), Vector3f( 0.03f, -0.03f, 0.02f ) );
+
+    auto run = [&] ( ICPMethod method, float eps )
+    {
+        ICP icp( flt, ref, xf, AffineXf3f(), 0.05f );
+        icp.setParams( { .method = method, .distThresholdSq = 100, .iterLimit = 20 } );
+        icp.updatePointPairs();
+        EXPECT_GT( icp.getNumActivePairs(), 1000 );
+        for ( const auto * pairs : { &icp.getFlt2RefPairs(), &icp.getRef2FltPairs() } )
+            for ( auto i : pairs->active )
+                EXPECT_LT( pairs->vec[i].distSq, 1 );
+
+        const auto newXf = icp.calculateTransformation();
+        EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), eps );
+        EXPECT_LT( newXf.b.length(), eps );
+    };
+    run( ICPMethod::PointToPlane, 1e-4f );
+    run( ICPMethod::PointToPoint, 1e-2f );
+    run( ICPMethod::Combined, 1e-4f );
+}
+
 } //namespace MR

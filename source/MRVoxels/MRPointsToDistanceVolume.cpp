@@ -23,12 +23,8 @@ FunctionVolume pointsToDistanceFunctionVolume( const PointCloud & cloud, const P
     // the state is false if all voxels of the block are too far from the points to have a value
     auto blocks = std::make_shared<VoxelBlockStates<bool>>( *findVoxelBlockStates( params, true, [&] ( const Vector3f& center, float radius, bool& hasPoints )
     {
-        hasPoints = false;
-        findPointsInBall( cloud, { center, sqr( 3 * params.sigma + radius ) }, [&hasPoints] ( const PointsProjectionResult&, const Vector3f&, Ball3f& )
-        {
-            hasPoints = true;
-            return Processing::Stop;
-        } );
+        const auto maxDistSq = sqr( 3 * params.sigma + radius );
+        hasPoints = findProjectionOnPoints( center, cloud, maxDistSq, nullptr, maxDistSq ).vId.valid(); // any point in the ball
         return !hasPoints;
     }, {} ) ); // cannot fail without callback
 

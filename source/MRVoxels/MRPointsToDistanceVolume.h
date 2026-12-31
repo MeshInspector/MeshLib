@@ -36,7 +36,8 @@ struct PointsToDistanceVolumeParams : DistanceVolumeParams
 /// makes SimpleVolume filled with signed distances to points with normals
 [[nodiscard]] MRVOXELS_API Expected<SimpleVolume> pointsToDistanceVolume( const PointCloud & cloud, const PointsToDistanceVolumeParams& params );
 
-/// makes FunctionVolume representing signed distances to points with normals
+/// makes FunctionVolume representing signed distances to points with normals;
+/// params.cb is ignored: the search for blocks of voxels without close points before return reports no progress and cannot be canceled
 [[nodiscard]] MRVOXELS_API FunctionVolume pointsToDistanceFunctionVolume( const PointCloud & cloud, const PointsToDistanceVolumeParams& params );
 
 /// abstract class for computing a volume of signed distances to points with normals
@@ -87,7 +88,7 @@ public:
 class MRVOXELS_CLASS IComputePointsToDistanceFunctionVolume : public IComputePointsToDistanceVolume
 {
 public:
-    /// makes a volume evaluated on demand; it is valid as long as cloud and params are alive
+    /// makes a volume evaluated on demand; it is valid as long as cloud and params are alive and unchanged
     virtual FunctionVolume computeFunctionVolume( const PointCloud& cloud, const PointsToDistanceVolumeParams& params ) const = 0;
 };
 

@@ -777,52 +777,39 @@ bool MultiwayICP::updateLayerPairs_( ICPLayer l, const ProgressCallback& cb )
     return true;
 }
 
-// unified function for mean sq dist to point calculation
-float calcMeanSqDistToPointEx( const auto& pairs, auto id )
-{
-    return tbb::parallel_deterministic_reduce( tbb::blocked_range( decltype( id )( 0 ), decltype( id )( pairs.size() ) ), NumSum(),
-        [&] ( const auto& range, NumSum curr )
-    {
-        for ( auto i = range.begin(); i < range.end(); ++i )
-        {
-            if ( i == id )
-                continue;
-            curr = curr + MR::getSumSqDistToPoint( pairs[i][id] ) + MR::getSumSqDistToPoint( pairs[id][i] );
-        }
-        return curr;
-    }, [] ( auto a, auto b ) { return a + b; } ).rootMeanSqF();
-}
-
 void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
 {
     MR_TIMER;
     auto& pairs = pairsGridPerLayer_[l];
     Vector<float, ICPElementId> maxDistSq( pairs.size() );
-    for ( int it = 0; it < 3; ++it )
+    ParallelFor( maxDistSq, [&] ( ICPElementId id )
     {
-        ParallelFor( maxDistSq, [&] ( auto id )
+        std::vector<float> distSqs;
+        auto addDistances = [&distSqs] ( const ICPGroupPairs& ps )
         {
-            maxDistSq[id] = sqr( prop_.farDistFactor * MR::calcMeanSqDistToPointEx( pairs, id ) );
-        } );
-
-        tbb::enumerable_thread_specific<size_t> counters( 0 );
-        ParallelFor( size_t( 0 ), pairs.size() * pairs.size(), [&] ( size_t r )
+            for ( size_t idx : ps.active )
+                distSqs.push_back( ps.vec[idx].distSq );
+        };
+        for ( ICPElementId i( 0 ); i < pairs.size(); ++i )
         {
-            auto i = ICPElementId( r % pairs.size() );
-            auto j = ICPElementId( r / pairs.size() );
-            if ( i == j )
-                return;
-            if ( maxDistSq[i] >= prop_.distThresholdSq )
-                return;
-            counters.local() += MR::deactivateFarPairs( pairs[i][j], maxDistSq[i] );
-        } );
+            if ( i == id )
+                continue;
+            addDistances( pairs[i][id] );
+            addDistances( pairs[id][i] );
+        }
+        maxDistSq[id] = findMaxPairDistSq( distSqs, prop_ );
+    } );
 
-        size_t numDeactivated = 0;
-        for ( auto counter : counters )
-            numDeactivated += counter;
-        if ( numDeactivated == 0 )
-            break;
-    }
+    ParallelFor( size_t( 0 ), pairs.size() * pairs.size(), [&] ( size_t r )
+    {
+        auto i = ICPElementId( r % pairs.size() );
+        auto j = ICPElementId( r / pairs.size() );
+        if ( i == j )
+            return;
+        if ( maxDistSq[i] >= prop_.distThresholdSq )
+            return;
+        MR::deactivateFarPairs( pairs[i][j], maxDistSq[i] );
+    } );
 }
 
 bool MultiwayICP::doIteration_( bool p2pl )

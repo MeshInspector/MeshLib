@@ -12,6 +12,7 @@
 #include "MRMeshTriPoint.h"
 #include <cfloat>
 #include <memory>
+#include <vector>
 
 namespace MR
 {
@@ -149,12 +150,17 @@ struct ICPProperties
     /// This is to get rid of outliers in input objects.
     float distThresholdSq = 1.f; // [distance^2]
 
-    /// First, D is computed as 75th percentile of the distances between points in all active pairs (in ICP class),
-    /// or as root-mean-square of these distances (in MultiwayICP class).
+    /// First, D is computed as (farDistPercentile) of the distances between points in all active pairs
+    /// (in MultiwayICP class, separately for each object among the pairs with it).
     /// Then, the distance between source and target points in a pair must be not greater than (farDistFactor * D),
     /// otherwise such point pair will be deactivated (ignored) during transformation computation.
     /// This is to progressively reduce the distance threshold as the algorithm converge to a solution.
+    /// If D is zero then no pairs are deactivated.
     float farDistFactor = 3.f; // dimensionless
+
+    /// The percentile of pair distances to be multiplied by (farDistFactor), see above.
+    /// Unlike the mean, it does not depend on how far the remaining (100 - farDistPercentile)% of pairs are.
+    float farDistPercentile = 75.f; // in [0,100]
 
     /// Selects the group of transformations, where to find a solution (e.g. with scaling or without, with rotation or without, ...).
     /// See the description of each option in ICPMode.
@@ -185,6 +191,10 @@ struct ICPProperties
 
 /// reset active bit if pair distance is further than maxDistSq
 MRMESH_API size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq );
+
+/// given squared distances of all active pairs (which will be reordered), returns the maximal squared distance allowed by
+/// farDistFactor, farDistPercentile, and distThresholdSq
+[[nodiscard]] MRMESH_API float findMaxPairDistSq( std::vector<float>& distSqs, const ICPProperties& prop );
 
 /// in each pair updates the target data and performs basic filtering (activation); pair weights are not changed
 MRMESH_API void updatePointPairs( PointPairs& pairs,

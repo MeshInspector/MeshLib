@@ -155,4 +155,22 @@ TEST( MRMesh, ICPShiftedSlab )
     }
 }
 
+TEST( MRMesh, ICPFarDistPercentile )
+{
+    ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
+    EXPECT_EQ( props.farDistPercentile, 75.f );
+    auto limit = [&] ( std::vector<float> distSqs ) { return findMaxPairDistSq( distSqs, props ); };
+
+    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
+    EXPECT_EQ( limit( { 1, 1, 1, 50 } ), 100 ); // not more than distThresholdSq
+    EXPECT_EQ( limit( { 0, 0, 0, 0, 1 } ), 100 ); // zero percentile gives no limit
+    EXPECT_EQ( limit( {} ), 100 );
+    props.farDistPercentile = 50;
+    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 12 );
+    props.farDistPercentile = 0;
+    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 4 );
+    props.farDistPercentile = 100;
+    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
+}
+
 } //namespace MR

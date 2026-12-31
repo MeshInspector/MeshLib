@@ -54,6 +54,18 @@ size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq )
     return cnt0 - pairs.active.count();
 }
 
+float findMaxPairDistSq( std::vector<float>& distSqs, const ICPProperties& prop )
+{
+    if ( distSqs.empty() )
+        return prop.distThresholdSq;
+    const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
+    const auto percentile = distSqs.begin() + std::min( n, distSqs.size() - 1 );
+    std::nth_element( distSqs.begin(), percentile, distSqs.end() );
+    if ( *percentile <= 0 )
+        return prop.distThresholdSq; // e.g. a slab shifted along its big faces, the only pairs with not-zero distances are the most important
+    return std::min( sqr( prop.farDistFactor ) * *percentile, prop.distThresholdSq );
+}
+
 
 ICP::ICP( const MeshOrPointsXf& flt, const MeshOrPointsXf& ref, const VertBitSet& fltSamples, const VertBitSet& refSamples )
     : flt_( flt )
@@ -298,15 +310,8 @@ void ICP::deactivatefarDistPairs_()
     for ( const auto * pairs : { &flt2refPairs_, &ref2fltPairs_ } )
         for ( size_t idx : pairs->active )
             distSqs.push_back( pairs->vec[idx].distSq );
-    if ( distSqs.empty() )
-        return;
 
-    // unlike the mean, 75th percentile does not depend on how far the farthest quarter of the pairs is
-    const auto percentile = distSqs.begin() + distSqs.size() * 3 / 4;
-    std::nth_element( distSqs.begin(), percentile, distSqs.end() );
-    if ( *percentile <= 0 )
-        return; // e.g. a slab shifted along its big faces, the only pairs with not-zero distances are the most important
-    const auto maxDistSq = sqr( prop_.farDistFactor ) * *percentile;
+    const auto maxDistSq = findMaxPairDistSq( distSqs, prop_ );
     if ( maxDistSq >= prop_.distThresholdSq )
         return;
     MR::deactivateFarPairs( flt2refPairs_, maxDistSq );

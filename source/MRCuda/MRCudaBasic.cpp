@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <limits>
 
 namespace MR
@@ -275,13 +276,31 @@ static size_t volumeLayerMemory( const Vector3i& dims )
     return size_t( dims.x ) * dims.y * sizeof( float ) + layer.numBlocks() * sizeof( VoxelBlockState );
 }
 
-size_t maxVolumePartSize( const Vector3i& dims )
+/// Each part takes some fixed time. On the other hand, the buffers of larger parts take longer to allocate, and in cudaPipeline CPU and GPU work less in parallel.
+/// So the total time is minimal if the number of parts is proportional to the square root of the volume;
+/// the coefficient was measured on RTX 4070 Ti SUPER and RTX 2080 Ti with volumes of 1-88 GiB
+static size_t fastestPartLayers( const Vector3i& dims )
+{
+    constexpr double cOnePartVoxels = ( 64 << 20 ) / sizeof( float );
+    const auto numParts = std::max( int( std::sqrt( double( dims.x ) * dims.y * dims.z / cOnePartVoxels ) ), 1 );
+    return ( dims.z - 1 ) / numParts + 2; // rounded up, plus the layer common with the next part
+}
+
+static std::atomic<size_t> sVolumePartMemory{ 0 };
+
+size_t setVolumePartMemory( size_t bytes )
+{
+    return sVolumePartMemory.exchange( bytes );
+}
+
+size_t maxVolumePartSize( const Vector3i& dims, int layerOverlap )
 {
     const auto layerSize = size_t( dims.x ) * dims.y;
     const auto layersInMemory = getCudaSafeMemoryLimit() / volumeLayerMemory( dims );
-    // larger parts are slower: their buffers take longer to allocate, and in cudaPipeline CPU and GPU work less in parallel
-    const auto layersIn4GiB = ( size_t( 4 ) << 30 ) / ( layerSize * sizeof( float ) );
-    return std::min( { layersInMemory, std::max( layersIn4GiB, cMinLayerCount ), size_t( dims.z ) } ) * layerSize;
+    const auto partMemory = sVolumePartMemory.load();
+    const auto partLayers = partMemory ? partMemory / ( layerSize * sizeof( float ) ) : fastestPartLayers( dims );
+    const auto minLayers = std::max( cMinLayerCount, 2 * size_t( layerOverlap ) ); // at most half of a part is computed twice
+    return std::min( { layersInMemory, std::max( partLayers, minLayers ), size_t( dims.z ) } ) * layerSize;
 }
 
 size_t minVolumePartMemory( const Vector3i& dims )

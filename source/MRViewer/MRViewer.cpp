@@ -952,6 +952,12 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     assert( window );
     spdlog::info( "Setting up window" );
 
+#ifdef _WIN32
+    // first, because in LaunchParams::Show mode the window is already visible
+    const auto winHandle = glfwGetWin32Window( window );
+    applySystemThemeToTitleBar( winHandle );
+#endif
+
     glfwMakeContextCurrent( window );
     if ( !loadGL() )
     {
@@ -1057,9 +1063,7 @@ bool Viewer::setupWindow_( const LaunchParams& params )
     spdlog::info( "TouchpadController created" );
 
 #ifdef _WIN32
-    const auto winHandle = glfwGetWin32Window( window );
-    applySystemThemeToTitleBar( winHandle );
-    // touchpadController_ owns this handler until the window is destroyed
+    // the handler is kept alive by touchpadController_
     if ( auto msgHandler = Win32MessageHandler::getHandler( winHandle ) )
     {
         msgHandler->onMessage.connect( [] ( HWND hwnd, UINT message, WPARAM, LPARAM )

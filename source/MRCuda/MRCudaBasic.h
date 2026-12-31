@@ -64,7 +64,7 @@ MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vect
 [[deprecated( "Use maxVolumePartSize" )]] MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vector3i& blockDims, size_t elementBytes );
 
 /// Sets how many bytes of voxels (floats) to compute at once in offset, swept volume, winding numbers in a grid, and fusion of point clouds;
-/// a part has at least 10 layers of voxels, and it is smaller than requested if there is not enough free GPU memory.
+/// a part has at least 10 layers of voxels and twice as many layers as are common for neighbor parts, and it is smaller than requested if there is not enough free GPU memory.
 /// By default (0) the size of a part is selected automatically by the size of the volume. The resulting meshes slightly depend on it.
 /// Returns the previous value
 MRCUDA_API size_t setVolumePartMemory( size_t bytes );

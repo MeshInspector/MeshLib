@@ -196,6 +196,8 @@ void fixDegeneracies( Mesh& mesh, const BooleanParameters& params, std::vector<E
     if ( params.mapper )
         for ( auto& maps : params.mapper->maps )
             updateMaps( maps, topology, changes );
+    if ( !params.outCutEdges )
+        return; // nobody needs cutEdges any more
     for ( auto& loop : cutEdges )
     {
         for ( auto& e : loop )

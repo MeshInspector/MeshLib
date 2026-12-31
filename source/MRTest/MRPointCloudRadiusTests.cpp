@@ -3,9 +3,43 @@
 #include <MRMesh/MRBitSet.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cfloat>
+#include <vector>
 
 namespace MR
 {
+
+TEST( MRMesh, findAvgPointsRadius )
+{
+    // the distances between neighbor points grow along the line, so the average depends on the points in the sample
+    PointCloud pc;
+    std::vector<float> xs; // of valid points
+    for ( int i = 0; i < 1000; ++i )
+    {
+        const auto x = float( i * i );
+        const auto v = pc.addPoint( Vector3f( x, 0, 0 ) );
+        if ( i % 3 == 0 || ( i > 300 && i < 600 ) )
+            pc.validPoints.reset( v );
+        else
+            xs.push_back( x );
+    }
+
+    const int n = int( xs.size() );
+    for ( int samples : { 1, 10, 100, n, 1024 } )
+    {
+        const int numSamples = std::min( samples, n );
+        float sum = 0;
+        for ( int k = 0; k < numSamples; ++k )
+        {
+            const int i = ( k * n + numSamples - 1 ) / numSamples;
+            const float prev = i > 0 ? xs[i] - xs[i - 1] : FLT_MAX;
+            const float next = i + 1 < n ? xs[i + 1] - xs[i] : FLT_MAX;
+            sum += std::min( prev, next );
+        }
+        EXPECT_FLOAT_EQ( findAvgPointsRadius( pc, 1, samples ), sum / numSamples );
+    }
+}
 
 TEST( MRMesh, PointCloudDilateErodeRegion )
 {

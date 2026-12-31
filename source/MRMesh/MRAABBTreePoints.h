@@ -32,6 +32,9 @@ public:
     {
         Vector3f coord;
         VertId id;
+        Point() = default;
+        Point( const Vector3f & coord, VertId id ) noexcept : coord( coord ), id( id ) {}
+        explicit Point( NoInit ) noexcept : coord( noInit ), id( noInit ) {}
     };
     [[nodiscard]] const std::vector<Point>& orderedPoints() const { return orderedPoints_; }
 

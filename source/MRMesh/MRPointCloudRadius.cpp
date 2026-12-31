@@ -7,6 +7,7 @@
 #include "MRPointsProject.h"
 #include "MRFewSmallest.h"
 #include "MRTimer.h"
+#include <bit>
 #include <numeric>
 
 namespace MR
@@ -21,15 +22,25 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
     const auto totalPoints = (int)pointCloud.validPoints.count();
     std::vector<VertId> sampleIds;
     sampleIds.reserve( samples );
-    int s = totalPoints;
-    for ( auto v : pointCloud.validPoints )
+    std::int64_t s = totalPoints;
+    const auto & blocks = pointCloud.validPoints.bits();
+    for ( size_t b = 0; b < blocks.size(); ++b )
     {
-        if ( s >= totalPoints )
+        const std::int64_t n = std::popcount( blocks[b] );
+        if ( s + ( n - 1 ) * samples < totalPoints )
         {
-            sampleIds.push_back( v );
-            s -= totalPoints;
+            s += n * samples; // no samples in this block
+            continue;
         }
-        s += samples;
+        for ( auto bits = blocks[b]; bits; bits &= bits - 1 )
+        {
+            if ( s >= totalPoints )
+            {
+                sampleIds.push_back( VertId( b * BitSet::bits_per_block + std::countr_zero( bits ) ) );
+                s -= totalPoints;
+            }
+            s += samples;
+        }
     }
     if ( sampleIds.empty() )
         return 0;

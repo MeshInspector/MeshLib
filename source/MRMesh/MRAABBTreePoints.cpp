@@ -5,12 +5,15 @@
 #include "MRHeapBytes.h"
 #include "MRBuffer.h"
 #include "MRParallelFor.h"
+#include "MRResizeNoInit.h"
 #include "MRSelectByKey.hpp"
 #include "MRSimd4.hpp"
 #include "MRPch/MRTBB.h"
 #include <tbb/parallel_invoke.h>
 #include <algorithm>
+#include <bit>
 #include <cfloat>
+#include <numeric>
 #include <unordered_map>
 
 namespace MR
@@ -43,6 +46,8 @@ Box3f boxOfPoints( const Point * p, int n )
 }
 /// the nodes of at least this many points are made in parallel
 constexpr int cParallelPoints = 8192;
+/// the box of at least this many points is computed in parallel
+constexpr int cParallelBox = 1 << 17;
 
 /// the number of points in the first half of a binary node of n > cLeaf points: the middle rounded up to whole leaves
 inline int firstHalf( int n )
@@ -120,7 +125,18 @@ class Maker
 public:
     Maker( std::vector<Point> & points, Vector<SimdNode> & nodes, const Shape & shape ) : points_( points ), nodes_( nodes ), shape_( shape ) {}
 
-    Box3f boxOf( int first, int n ) const { return boxOfPoints( points_.data() + first, n ); }
+    Box3f boxOf( int first, int n ) const
+    {
+        if ( n < cParallelBox )
+            return boxOfPoints( points_.data() + first, n );
+        return tbb::parallel_reduce( tbb::blocked_range<int>( first, first + n, cParallelBox / 8 ), Box3f(),
+            [&] ( const tbb::blocked_range<int> & range, Box3f curr )
+            {
+                curr.include( boxOfPoints( points_.data() + range.begin(), int( range.size() ) ) );
+                return curr;
+            },
+            [] ( Box3f a, const Box3f & b ) { a.include( b ); return a; } );
+    }
 
     /// restores the original order of the points of a leaf
     void sortLeaf( int first, int n )
@@ -229,22 +245,36 @@ static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
 {
     MR_TIMER;
 
-    const int numPoints = validPoints ? int( validPoints->count() ) : int( points.size() );
+    // the valid points are copied in the order of their ids, by chunks of ids in parallel
+    constexpr size_t cChunk = 1 << 16;
+    const size_t numIds = validPoints ? validPoints->size() : points.size();
+    const size_t numChunks = ( numIds + cChunk - 1 ) / cChunk;
+    Vector<int> chunkFirst( numChunks + 1 );
+    ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
+    {
+        const size_t firstId = c * cChunk;
+        chunkFirst[c + 1] = int( validPoints ? validPoints->countInRange( VertId( firstId ), cChunk ) : std::min( cChunk, numIds - firstId ) );
+    } );
+    std::partial_sum( chunkFirst.begin(), chunkFirst.end(), chunkFirst.begin() );
+    const int numPoints = chunkFirst.back();
     if ( numPoints <= 0 )
         return;
 
-    orderedPoints.resize( numPoints );
-    int n = 0;
-    if ( validPoints )
+    resizeNoInit( orderedPoints, size_t( numPoints ) );
+    ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
     {
-        for ( auto v : *validPoints )
-            orderedPoints[n++] = { points[v], v };
-    }
-    else
-    {
-        for ( auto v = 0_v; v < points.size(); ++v )
-            orderedPoints[n++] = { points[v], v };
-    }
+        int n = chunkFirst[c];
+        constexpr size_t B = BitSet::bits_per_block;
+        for ( size_t i = c * cChunk, end = std::min( numIds, i + cChunk ); i < end; i += B )
+        {
+            auto bits = validPoints ? validPoints->bits()[i / B] : ~BitSet::block_type{} >> ( B - std::min( B, end - i ) );
+            for ( ; bits; bits &= bits - 1 )
+            {
+                const VertId v( i + std::countr_zero( bits ) );
+                orderedPoints[n++] = { points[v], v };
+            }
+        }
+    } );
 
     const Shape shape( numPoints );
     Maker maker( orderedPoints, nodes, shape );

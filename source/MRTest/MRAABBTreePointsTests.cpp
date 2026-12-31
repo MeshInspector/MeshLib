@@ -126,7 +126,7 @@ VertCoords randomPoints( int n, unsigned seed )
 
 TEST( MRMesh, AABBTreePointsStructure )
 {
-    for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 70000 } )
+    for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 70000, 150000 } )
     {
         const auto points = randomPoints( n, n );
         checkTreeStructure( AABBTreePoints( points ), points, nullptr );

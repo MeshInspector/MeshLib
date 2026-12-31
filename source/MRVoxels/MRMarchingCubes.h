@@ -87,7 +87,8 @@ MRVOXELS_API Expected<Mesh> marchingCubes( const SimpleBinaryVolume& volume, con
 MRVOXELS_API Expected<TriMesh> marchingCubesAsTriMesh( const SimpleBinaryVolume& volume, const MarchingCubesParams& params = {} );
 
 /// converts volume split on parts by planes z=const into mesh,
-/// last z-layer of previous part must be repeated as first z-layer of next part
+/// last z-layer of previous part must be repeated as first z-layer of next part with the same values;
+/// if the values differ, the cubes below that layer without necessary points are skipped, which makes holes in the mesh
 /// usage:
 /// MarchingCubesByParts x( dims, params);
 /// x.addPart( part1 );

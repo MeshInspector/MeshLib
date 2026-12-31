@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -152,6 +153,8 @@ enum class ToolEffect
     Destructive,    ///< may modify or delete the user's data, or start any action that does
 };
 
+using OnToolDone = std::function<void( Expected<nlohmann::json> res )>;
+
 /// Owns a HTTP MCP server (using the SSE protocol).
 class Server
 {
@@ -178,6 +181,10 @@ public:
     /// Report errors by returning `unexpected( "message" )`. Tools should not throw, but exceptions are turned into errors too.
     using ToolFunc = std::function<Expected<nlohmann::json>( const nlohmann::json& args )>;
 
+    /// A tool that has to wait, e.g. until the UI processes an input. Either calls `onDone` exactly once before it returns,
+    /// or returns an error without calling it.
+    using WaitingToolFunc = std::function<Expected<void>( const nlohmann::json& args, OnToolDone onDone )>;
+
     /// Registers a new tool.
     /// @param id An arbitrary function name, e.g. `foo.bar`.
     /// @param name A human/ai-readable name.
@@ -190,6 +197,8 @@ public:
     /// Returns true on success. Asserts when returning false, so you don't have to check the return value.
     /// NOTE: Consult `docs/testing_mcp.md` for how to test your tool.
     MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, ToolFunc func,
+        ToolEffect effect = ToolEffect::Destructive );
+    MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, WaitingToolFunc func,
         ToolEffect effect = ToolEffect::Destructive );
 
     [[nodiscard]] MRMCP_API const Params& getParams() const;

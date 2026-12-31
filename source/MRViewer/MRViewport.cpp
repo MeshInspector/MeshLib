@@ -82,7 +82,12 @@ Viewport::~Viewport()
 {
 }
 
-Viewport::Viewport( const Viewport& other ) : Viewport() { *this = other; } // own fresh ViewportGL, see UniquePtr
+Viewport::Viewport( const Viewport& other ) : Viewport() // own fresh ViewportGL, see UniquePtr
+{
+    *this = other;
+    if ( cameraAnimation_ )
+        cameraAnimation_->onEnd = {}; // only the original calls it
+}
 Viewport& Viewport::operator =( const Viewport& ) = default;
 Viewport::Viewport( Viewport&& ) noexcept = default;
 Viewport& Viewport::operator =( Viewport&& ) noexcept = default;
@@ -100,6 +105,8 @@ void Viewport::init()
 
 void Viewport::shut()
 {
+    if ( cameraAnimation_ )
+        endCameraAnimation_();
     viewportGL_->free();
 }
 

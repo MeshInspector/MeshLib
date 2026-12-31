@@ -19,4 +19,12 @@ TEST( MRMesh, Base64 )
     EXPECT_EQ( "",     encode64( (const std::uint8_t*)"", 0 ) );
 }
 
+TEST( MRMesh, IsBase64 )
+{
+    for ( const char* s : { "", "d29y", "d28", "d28=", "dw", "dw==", "+/09" } )
+        EXPECT_TRUE( isBase64( s ) ) << s;
+    for ( const char* s : { "d29!", "d2-_", "d", "=", "==", "d===", "dw=", "d2=8", "d29yd", "d29y====", "d29y\nd29", "data:model/stl;base64,d29y" } )
+        EXPECT_FALSE( isBase64( s ) ) << s;
+}
+
 } //namespace MR

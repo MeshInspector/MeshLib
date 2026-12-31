@@ -80,6 +80,9 @@ TEST( MRCuda, VolumePacker )
         const auto part = Cuda::packVolumePart( VoxelScalars( first, first + indexer.sizeXY() * cPartLayers ), Vector3i( dims.x, dims.y, cPartLayers ), volume.voxelSize, params.iso );
         ASSERT_TRUE( part ) << part.error();
         EXPECT_GT( part->crossings.size(), size_t( 1 ) << 18 ); // more than the packer copies at once
+        const auto layerWords = part->invalids.size() / cPartLayers;
+        for ( auto word = layerWords - 1; word < part->invalids.size(); word += layerWords ) // no bits after the end of a layer
+            EXPECT_EQ( ( part->invalids[word] | part->lowerIso[word] ) >> indexer.sizeXY() % 64, 0 );
         ASSERT_TRUE( isoMesher.addIsoPart( *part ) );
     }
 

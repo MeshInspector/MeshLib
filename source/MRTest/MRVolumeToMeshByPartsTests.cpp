@@ -312,6 +312,33 @@ TEST( MRMesh, MarchingCubesIsoParts )
     }
 }
 
+// if two parts disagree about the side of a voxel in their common layer, the cubes without necessary points are skipped
+TEST( MRMesh, MarchingCubesByPartsDifferentCommonLayer )
+{
+    const Vector3i dims{ 6, 6, 5 };
+    for ( bool reduced : { false, true } )
+    {
+        MarchingCubesByParts mesher( dims, { .iso = 0.f } );
+        SimpleVolume part{ .dims = { dims.x, dims.y, 3 }, .voxelSize = Vector3f::diagonal( 1.f ) };
+        const VolumeIndexer indexer( part.dims );
+        part.data.resize( indexer.size() );
+        while ( mesher.nextZ() + 1 < dims.z )
+        {
+            // the surface is between layers 2 and 3
+            for ( auto v = 0_vox; v < part.data.size(); ++v )
+                part.data[v] = float( indexer.toPos( v ).z + mesher.nextZ() ) - 2.5f;
+            // only the second part has one voxel of layer 2 on the other side of the surface
+            if ( mesher.nextZ() == 2 )
+                part.data[indexer.toVoxelId( { 3, 3, 0 } )] = 0.5f;
+            const auto added = reduced ? mesher.addIsoPart( toIsoPart( part, 0.f ) ) : mesher.addPart( part );
+            ASSERT_TRUE( added.has_value() );
+        }
+        const auto mesh = mesher.finalize();
+        ASSERT_TRUE( mesh.has_value() );
+        EXPECT_EQ( mesh->tris.size(), size_t( 54 ) ); // without the cubes below that voxel
+    }
+}
+
 // the progress always moves forward, and canceling at any moment returns an error
 TEST( MRMesh, MarchingCubesByPartsCallback )
 {

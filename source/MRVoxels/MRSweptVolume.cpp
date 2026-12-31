@@ -462,16 +462,15 @@ Expected<Mesh> computeSweptVolumeWithCustomToolDistance( IComputeToolDistance& c
         volume.dims = { dims.x, dims.y, end - begin };
 
         timer.restart( "compute distance volume" );
-        const auto shift = Vector3f{ 0, 0, (float)begin } * params.voxelSize;
         // TODO: async
         if ( isoComp )
         {
-            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, volume.dims, params.voxelSize, origin + shift, padding, iso ) )
+            MR_RETURN_IF_UNEXPECTED( isoComp->computeToolDistanceIsoPart( isoPart, volume.dims, begin, params.voxelSize, origin, padding, iso ) )
         }
         else
         {
             volume.data.resize( indexer.sizeXY() * volume.dims.z );
-            MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, params.voxelSize, origin + shift, padding ) )
+            MR_RETURN_IF_UNEXPECTED( comp.computeToolDistance( volume.data, volume.dims, begin, params.voxelSize, origin, padding ) )
         }
 
         timer.restart( "triangulating distance volume" );

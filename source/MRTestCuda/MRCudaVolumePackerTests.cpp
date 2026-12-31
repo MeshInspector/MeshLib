@@ -28,6 +28,8 @@ TEST( MRCuda, FastestVolumePartSize )
     EXPECT_EQ( numParts( 256 ), 4 ); // 1 GiB
     EXPECT_EQ( numParts( 1024 ), 8 ); // 4 GiB
     EXPECT_EQ( Cuda::maxVolumePartSize( { 2048, 2048, 16 } ), 10 * 4 * layerSize ); // at least 10 layers
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 2048, 2048, 40 } ), 15 * 4 * layerSize );
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 2048, 2048, 40 }, 15 ), 30 * 4 * layerSize ); // at least twice the common layers
 
     const auto oldMemory = Cuda::setVolumePartMemory( 100 * layerSize * sizeof( float ) );
     MR_FINALLY { Cuda::setVolumePartMemory( oldMemory ); };
@@ -35,6 +37,7 @@ TEST( MRCuda, FastestVolumePartSize )
     EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 50 } ), 50 * layerSize );
     Cuda::setVolumePartMemory( 1 );
     EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 256 } ), 10 * layerSize );
+    EXPECT_EQ( Cuda::maxVolumePartSize( { 1024, 1024, 256 }, 15 ), 30 * layerSize );
 }
 
 TEST( MRCuda, VolumePartSize )

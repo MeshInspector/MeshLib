@@ -70,8 +70,9 @@ MRCUDA_API size_t maxBufferSizeAlignedByBlock( size_t availableBytes, const Vect
 MRCUDA_API size_t setVolumePartMemory( size_t bytes );
 
 /// Returns how many voxels of a volume of floats to compute at once: whole layers that fit in getCudaSafeMemoryLimit() together with the states of voxel blocks,
-/// but not more than set by setVolumePartMemory() or selected automatically; 0 if not even one layer fits
-[[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t maxVolumePartSize( const Vector3i& dims );
+/// but not more than the largest of: the size set by setVolumePartMemory() or selected automatically, 10 layers, 2 * \p layerOverlap layers; 0 if not even one layer fits
+/// \param layerOverlap the number of common layers of two neighbor parts
+[[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t maxVolumePartSize( const Vector3i& dims, int layerOverlap = 1 );
 
 /// Returns GPU memory in bytes for a part of 10 layers, or for the whole volume if it has fewer
 [[nodiscard]] MRCUDA_API MR_BIND_IGNORE size_t minVolumePartMemory( const Vector3i& dims );

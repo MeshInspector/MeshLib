@@ -293,13 +293,14 @@ size_t setVolumePartMemory( size_t bytes )
     return sVolumePartMemory.exchange( bytes );
 }
 
-size_t maxVolumePartSize( const Vector3i& dims )
+size_t maxVolumePartSize( const Vector3i& dims, int layerOverlap )
 {
     const auto layerSize = size_t( dims.x ) * dims.y;
     const auto layersInMemory = getCudaSafeMemoryLimit() / volumeLayerMemory( dims );
     const auto partMemory = sVolumePartMemory.load();
     const auto partLayers = partMemory ? partMemory / ( layerSize * sizeof( float ) ) : fastestPartLayers( dims );
-    return std::min( { layersInMemory, std::max( partLayers, cMinLayerCount ), size_t( dims.z ) } ) * layerSize;
+    const auto minLayers = std::max( cMinLayerCount, 2 * size_t( layerOverlap ) ); // at most half of a part is computed twice
+    return std::min( { layersInMemory, std::max( partLayers, minLayers ), size_t( dims.z ) } ) * layerSize;
 }
 
 size_t minVolumePartMemory( const Vector3i& dims )

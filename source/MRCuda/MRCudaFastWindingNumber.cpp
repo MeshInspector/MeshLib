@@ -312,7 +312,7 @@ static Expected<void> computeVolumeByParts( const char* logPrefix, const Vector3
 {
     const auto layerSize = (size_t)dims.x * dims.y;
     const auto totalSize = layerSize * dims.z;
-    const auto bufferSize = maxVolumePartSize( dims );
+    const auto bufferSize = maxVolumePartSize( dims, layerOverlap );
     const auto iterCount = chunkCount( totalSize, bufferSize, layerSize * layerOverlap );
     // not spdlog::debug to see it in Release logs
     spdlog::info(

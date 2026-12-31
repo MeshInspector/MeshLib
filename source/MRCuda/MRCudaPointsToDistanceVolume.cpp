@@ -101,7 +101,7 @@ static Expected<void> computeVolumeByParts( const PointCloud& cloud, const MR::P
 
     const auto layerSize = (size_t)params.dimensions.x * params.dimensions.y;
     const auto totalSize = layerSize * params.dimensions.z;
-    const auto bufferSize = maxVolumePartSize( params.dimensions );
+    const auto bufferSize = maxVolumePartSize( params.dimensions, layerOverlap );
     if ( bufferSize != totalSize )
     {
         spdlog::debug(

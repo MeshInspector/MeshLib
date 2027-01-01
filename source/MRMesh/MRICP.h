@@ -10,9 +10,9 @@
 #include "MRAffineXf.h"
 #include "MRBitSet.h"
 #include "MRMeshTriPoint.h"
+#include "MRVector.h"
 #include <cfloat>
 #include <memory>
-#include <vector>
 
 namespace MR
 {
@@ -194,7 +194,7 @@ MRMESH_API size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq );
 
 /// given squared distances of all active pairs (which will be reordered), returns the maximal squared distance allowed by
 /// farDistFactor, farDistPercentile, and distThresholdSq
-[[nodiscard]] MRMESH_API float findMaxPairDistSq( std::vector<float>& distSqs, const ICPProperties& prop );
+[[nodiscard]] MRMESH_API float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop );
 
 /// in each pair updates the target data and performs basic filtering (activation); pair weights are not changed
 MRMESH_API void updatePointPairs( PointPairs& pairs,

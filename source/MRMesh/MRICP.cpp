@@ -55,7 +55,7 @@ size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq )
     return cnt0 - pairs.active.count();
 }
 
-float findMaxPairDistSq( std::vector<float>& distSqs, const ICPProperties& prop )
+float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop )
 {
     if ( distSqs.empty() )
         return prop.distThresholdSq;
@@ -306,7 +306,7 @@ void ICP::deactivatefarDistPairs_()
 {
     MR_TIMER;
 
-    std::vector<float> distSqs;
+    Vector<float> distSqs;
     distSqs.reserve( getNumActivePairs() );
     for ( const auto * pairs : { &flt2refPairs_, &ref2fltPairs_ } )
         for ( size_t idx : pairs->active )

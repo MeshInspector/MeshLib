@@ -159,7 +159,7 @@ TEST( MRMesh, ICPFarDistPercentile )
 {
     ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
     EXPECT_EQ( props.farDistPercentile, 75.f );
-    auto limit = [&] ( std::vector<float> distSqs ) { return findMaxPairDistSq( distSqs, props ); };
+    auto limit = [&] ( Vector<float> distSqs ) { return findMaxPairDistSq( distSqs, props ); };
 
     EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
     EXPECT_EQ( limit( { 1, 1, 1, 50 } ), 100 ); // not more than distThresholdSq

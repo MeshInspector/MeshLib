@@ -195,9 +195,9 @@ private:
     int maxGroupSize_{ 0 };
     size_t numObjs_{ 0 };
 
-    std::vector<Subtrees> layers_; // start from layer 1 (layers_[0] is l==1 from ICP)
-    std::vector<LayerNodes> nodesPerLayer_; // start from layer 1 (nodesPerLayer_[0] is l==1 from ICP)
-    std::vector<LayerLeaves> leavesPerLayer_; // start from layer 2 (leavesPerLayer_[0] is l==2 from ICP)
+    Vector<Subtrees> layers_; // start from layer 1 (layers_[0] is l==1 from ICP)
+    Vector<LayerNodes> nodesPerLayer_; // start from layer 1 (nodesPerLayer_[0] is l==1 from ICP)
+    Vector<LayerLeaves> leavesPerLayer_; // start from layer 2 (leavesPerLayer_[0] is l==2 from ICP)
 };
 
 void updateGroupPairs( ICPGroupPairs& pairs, const ICPObjects& objs,
@@ -784,7 +784,7 @@ void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
     Vector<float, ICPElementId> maxDistSq( pairs.size() );
     ParallelFor( maxDistSq, [&] ( ICPElementId id )
     {
-        std::vector<float> distSqs;
+        Vector<float> distSqs;
         auto addDistances = [&distSqs] ( const ICPGroupPairs& ps )
         {
             for ( size_t idx : ps.active )

@@ -153,16 +153,20 @@ struct ICPProperties
     /// First, D is computed as (farDistPercentile) of the distances between points in all active pairs
     /// (in MultiwayICP class, separately for each object among the pairs with it).
     /// Then, the distance between source and target points in a pair must be not greater than (farDistFactor * D)
-    /// or 5% of the size of the smaller object (if it is larger),
+    /// or (farDistMinRelSize) of the size of the smaller object (if it is larger),
     /// otherwise such point pair will be deactivated (ignored) during transformation computation.
     /// This is to progressively reduce the distance threshold as the algorithm converge to a solution.
-    /// The pairs within 5% of the size are always kept, since they can be few but the only ones showing the misalignment,
-    /// e.g. the pairs on small side faces of a slab shifted along its big faces.
     float farDistFactor = 3.f; // dimensionless
 
     /// The percentile of pair distances to be multiplied by (farDistFactor), see above.
     /// Unlike the mean, it does not depend on how far the remaining (100 - farDistPercentile)% of pairs are.
     float farDistPercentile = 75.f; // in [0,100]
+
+    /// The pairs with distances within this fraction of the smaller object's size (bounding box diagonal) are not deactivated by (farDistFactor).
+    /// Such pairs can be few but the only ones showing the misalignment, e.g. the pairs on small side faces of a slab shifted along its big faces.
+    /// After a rough alignment, this is typically what limits the distance, so local differences of the objects up to this value affect the result;
+    /// set it to 0 for final refinement or to always rely on (farDistFactor) only.
+    float farDistMinRelSize = 0.05f; // dimensionless
 
     /// Selects the group of transformations, where to find a solution (e.g. with scaling or without, with rotation or without, ...).
     /// See the description of each option in ICPMode.
@@ -197,13 +201,13 @@ MRMESH_API size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq );
 /// returns given percentile in [0,100] of the values (which will be reordered), or zero if there are no values
 [[nodiscard]] MRMESH_API float findPercentile( Vector<float>& values, float percentile );
 
-/// returns the maximal squared distance in a pair allowed by farDistFactor and distThresholdSq
+/// returns the maximal squared distance in a pair allowed by farDistFactor, farDistMinRelSize, and distThresholdSq
 /// \param percentileDistSq squared distance corresponding to farDistPercentile
 /// \param objSize the size of the smaller object
 [[nodiscard]] MRMESH_API float findMaxPairDistSq( float percentileDistSq, float objSize, const ICPProperties& prop );
 
 /// returns the size of bounding box of the object, or zero if the object is empty
-[[nodiscard]] MRMESH_API Vector3f findBoxSize( const MeshOrPoints& obj );
+[[nodiscard]] MRMESH_API Vector3f findICPBoxSize( const MeshOrPoints& obj );
 
 /// in each pair updates the target data and performs basic filtering (activation); pair weights are not changed
 MRMESH_API void updatePointPairs( PointPairs& pairs,
@@ -325,8 +329,8 @@ private:
     ICPProperties prop_;
 
     /// sizes of the objects' bounding boxes before transformations
-    Vector3f fltBoxSize_ = findBoxSize( flt_.obj );
-    Vector3f refBoxSize_ = findBoxSize( ref_.obj );
+    Vector3f fltBoxSize_ = findICPBoxSize( flt_.obj );
+    Vector3f refBoxSize_ = findICPBoxSize( ref_.obj );
 
     PointPairs flt2refPairs_;
     PointPairs ref2fltPairs_;

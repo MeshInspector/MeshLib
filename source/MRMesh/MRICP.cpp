@@ -67,10 +67,10 @@ float findPercentile( Vector<float>& values, float percentile )
 
 float findMaxPairDistSq( float percentileDistSq, float objSize, const ICPProperties& prop )
 {
-    return std::min( std::max( sqr( prop.farDistFactor ) * percentileDistSq, sqr( 0.05f * objSize ) ), prop.distThresholdSq );
+    return std::min( std::max( sqr( prop.farDistFactor ) * percentileDistSq, sqr( prop.farDistMinRelSize * objSize ) ), prop.distThresholdSq );
 }
 
-Vector3f findBoxSize( const MeshOrPoints& obj )
+Vector3f findICPBoxSize( const MeshOrPoints& obj )
 {
     const auto box = obj.computeBoundingBox();
     return box.valid() ? box.size() : Vector3f();

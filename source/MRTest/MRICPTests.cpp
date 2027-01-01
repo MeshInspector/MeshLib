@@ -182,12 +182,14 @@ TEST( MRMesh, ICPFarDistPercentile )
     EXPECT_EQ( percentile( { 4, 1, 3, 2 }, 100 ), 4 );
     EXPECT_EQ( percentile( {}, 75 ), 0 );
 
-    const ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
+    ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
     EXPECT_EQ( props.farDistPercentile, 75.f );
     EXPECT_EQ( findMaxPairDistSq( 4, 1, props ), 16 );
     EXPECT_EQ( findMaxPairDistSq( 50, 1, props ), 100 ); // not more than distThresholdSq
     EXPECT_FLOAT_EQ( findMaxPairDistSq( 0, 20, props ), 1 ); // not less than 5% of object size
     EXPECT_EQ( findMaxPairDistSq( 0, 1000, props ), 100 );
+    props.farDistMinRelSize = 0;
+    EXPECT_EQ( findMaxPairDistSq( 1, 1000, props ), 4 );
 }
 
 } //namespace MR

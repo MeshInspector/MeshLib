@@ -276,7 +276,7 @@ MultiwayICP::MultiwayICP( const ICPObjects& objects, const MultiwayICPSamplingPa
     objs_{ objects }
 {
     boxSizes_.resize( objs_.size() );
-    ParallelFor( objs_, [&] ( ObjId id ) { boxSizes_[id] = findBoxSize( objs_[id].obj ); } );
+    ParallelFor( objs_, [&] ( ObjId id ) { boxSizes_[id] = findICPBoxSize( objs_[id].obj ); } );
     resamplePoints( samplingParams );
 }
 

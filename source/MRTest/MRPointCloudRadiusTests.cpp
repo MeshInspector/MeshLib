@@ -1,11 +1,9 @@
 #include <MRMesh/MRPointCloudRadius.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRBitSet.h>
-#include <MRMesh/MRVector.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
-#include <algorithm>
-#include <cfloat>
+#include <cstdint>
 
 namespace MR
 {
@@ -14,30 +12,29 @@ TEST( MRMesh, findAvgPointsRadius )
 {
     // the distances between neighbor points grow along the line, so the average depends on the points in the sample
     PointCloud pc;
-    Vector<float> xs; // of valid points
+    int n = 0;
     for ( int i = 0; i < 1000; ++i )
     {
-        const auto x = float( i * i );
-        const auto v = pc.addPoint( Vector3f( x, 0, 0 ) );
+        const auto v = pc.addPoint( Vector3f( float( n * n ), 0, 0 ) );
         if ( i % 3 == 0 || ( i > 300 && i < 600 ) )
             pc.validPoints.reset( v );
         else
-            xs.push_back( x );
+            ++n;
     }
 
-    const int n = int( xs.size() );
     for ( int samples : { 1, 10, 100, n, 1024, 10'000'000 } ) // n * 10'000'000 does not fit in int
     {
-        const int numSamples = std::min( samples, n );
-        float sum = 0;
-        for ( int k = 0; k < numSamples; ++k )
+        int sum = 0, numSamples = 0;
+        std::int64_t s = n;
+        for ( int i = 0; i < n; ++i, s += samples )
         {
-            const int i = ( k * n + numSamples - 1 ) / numSamples;
-            const float prev = i > 0 ? xs[i] - xs[i - 1] : FLT_MAX;
-            const float next = i + 1 < n ? xs[i + 1] - xs[i] : FLT_MAX;
-            sum += std::min( prev, next );
+            if ( s < n )
+                continue;
+            s -= n;
+            ++numSamples;
+            sum += i > 0 ? i * i - ( i - 1 ) * ( i - 1 ) : 1;
         }
-        EXPECT_FLOAT_EQ( findAvgPointsRadius( pc, 1, samples ), sum / numSamples );
+        EXPECT_FLOAT_EQ( findAvgPointsRadius( pc, 1, samples ), float( sum ) / numSamples );
     }
 }
 

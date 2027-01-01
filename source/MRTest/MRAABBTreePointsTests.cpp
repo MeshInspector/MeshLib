@@ -137,7 +137,7 @@ TEST( MRMesh, AABBTreePointsStructure )
         checkTreeStructure( AABBTreePoints( points, &valid ), points, &valid );
     }
 
-    // some chunks of ids have no valid points, and the last points have no bits in the set
+    // long ranges of ids without valid points, and a set shorter than the points
     const auto points = randomPoints( 300000, 1 );
     VertBitSet valid( 200100 );
     EXPECT_TRUE( AABBTreePoints( points, &valid ).empty() );

@@ -237,39 +237,34 @@ private:
 
 } // anonymous namespace
 
-static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
+static void makeTree( const VertCoords & points, const VertBitSet & validPoints,
     Vector<Point> & orderedPoints, Vector<SimdNode> & nodes, Box3f & box )
 {
     MR_TIMER;
 
-    // the valid points are copied in the order of their ids, by chunks of ids in parallel
-    constexpr size_t cChunk = 1 << 16;
-    const size_t numIds = validPoints ? validPoints->size() : points.size();
-    const size_t numChunks = ( numIds + cChunk - 1 ) / cChunk;
-    Vector<int> chunkFirst( numChunks + 1 );
+    constexpr size_t cChunkBlocks = 1024;
+    const auto & blocks = validPoints.bits();
+    const size_t numChunks = ( blocks.size() + cChunkBlocks - 1 ) / cChunkBlocks;
+    Vector<int> numValidBefore( numChunks + 1 );
     for ( size_t c = 0; c < numChunks; ++c )
-        chunkFirst[c + 1] = chunkFirst[c] + int( validPoints ? validPoints->countInRange( VertId( c * cChunk ), cChunk ) : std::min( cChunk, numIds - c * cChunk ) );
-    const int numPoints = chunkFirst.back();
+        numValidBefore[c + 1] = numValidBefore[c] + int( countSetBits( blocks.data() + c * cChunkBlocks, std::min( cChunkBlocks, blocks.size() - c * cChunkBlocks ) ) );
+    const int numPoints = numValidBefore.back();
     if ( numPoints <= 0 )
         return;
 
     orderedPoints.resizeNoInit( numPoints );
     ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
     {
-        int n = chunkFirst[c];
-        constexpr size_t B = BitSet::bits_per_block;
-        for ( size_t i = c * cChunk, end = std::min( numIds, i + cChunk ); i < end; i += B )
-        {
-            auto bits = validPoints ? validPoints->bits()[i / B] : ~BitSet::block_type{} >> ( B - std::min( B, end - i ) );
-            for ( ; bits; bits &= bits - 1 )
+        int rank = numValidBefore[c];
+        for ( size_t b = c * cChunkBlocks, bEnd = std::min( b + cChunkBlocks, blocks.size() ); b < bEnd; ++b )
+            for ( auto bits = blocks[b]; bits; bits &= bits - 1 )
             {
-                const VertId v( i + std::countr_zero( bits ) );
+                const VertId v( b * BitSet::bits_per_block + std::countr_zero( bits ) );
                 // not { points[v], v }, which MSVC assembles on the stack and copies by one wider load, waiting for the stores
-                auto & p = orderedPoints[n++];
+                auto & p = orderedPoints[rank++];
                 p.coord = points[v];
                 p.id = v;
             }
-        }
     } );
 
     const Shape shape( numPoints );
@@ -286,17 +281,20 @@ static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
 
 AABBTreePoints::AABBTreePoints( const PointCloud& pointCloud )
 {
-    makeTree( pointCloud.points, &pointCloud.validPoints, orderedPoints_, simdNodes_, box_ );
+    makeTree( pointCloud.points, pointCloud.validPoints, orderedPoints_, simdNodes_, box_ );
 }
 
 AABBTreePoints::AABBTreePoints( const Mesh& mesh )
 {
-    makeTree( mesh.points, &mesh.topology.getValidVerts(), orderedPoints_, simdNodes_, box_ );
+    makeTree( mesh.points, mesh.topology.getValidVerts(), orderedPoints_, simdNodes_, box_ );
 }
 
 AABBTreePoints::AABBTreePoints( const VertCoords & points, const VertBitSet * validPoints )
 {
-    makeTree( points, validPoints, orderedPoints_, simdNodes_, box_ );
+    if ( validPoints )
+        makeTree( points, *validPoints, orderedPoints_, simdNodes_, box_ );
+    else
+        makeTree( points, VertBitSet( points.size(), true ), orderedPoints_, simdNodes_, box_ );
 }
 
 void AABBTreePoints::getLeafOrder( VertBMap & vertMap ) const

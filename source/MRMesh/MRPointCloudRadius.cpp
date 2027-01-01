@@ -19,28 +19,23 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
 
     assert( avgPoints > 0 );
     assert( samples > 0 );
-    const auto totalPoints = (int)pointCloud.validPoints.count();
+    const auto totalPoints = std::int64_t( pointCloud.validPoints.count() );
+    const auto numSamples = std::min( std::int64_t( samples ), totalPoints );
     Vector<VertId> sampleIds;
-    sampleIds.reserve( samples );
-    std::int64_t s = totalPoints;
+    sampleIds.reserve( numSamples );
+    std::int64_t rank = 0, nextSampleRank = 0;
     const auto & blocks = pointCloud.validPoints.bits();
     for ( size_t b = 0; b < blocks.size(); ++b )
     {
-        const std::int64_t n = std::popcount( blocks[b] );
-        if ( s + ( n - 1 ) * samples < totalPoints )
-        {
-            s += n * samples; // no samples in this block
-            continue;
-        }
-        for ( auto bits = blocks[b]; bits; bits &= bits - 1 )
-        {
-            if ( s >= totalPoints )
-            {
-                sampleIds.push_back( VertId( b * BitSet::bits_per_block + std::countr_zero( bits ) ) );
-                s -= totalPoints;
-            }
-            s += samples;
-        }
+        const auto blockEndRank = rank + std::popcount( blocks[b] );
+        if ( nextSampleRank < blockEndRank )
+            for ( auto bits = blocks[b]; bits; bits &= bits - 1, ++rank )
+                if ( rank == nextSampleRank )
+                {
+                    sampleIds.push_back( VertId( b * BitSet::bits_per_block + std::countr_zero( bits ) ) );
+                    nextSampleRank = ( std::int64_t( sampleIds.size() ) * totalPoints + numSamples - 1 ) / numSamples;
+                }
+        rank = blockEndRank;
     }
     if ( sampleIds.empty() )
         return 0;

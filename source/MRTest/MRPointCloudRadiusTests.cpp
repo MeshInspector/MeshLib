@@ -1,11 +1,11 @@
 #include <MRMesh/MRPointCloudRadius.h>
 #include <MRMesh/MRPointCloud.h>
 #include <MRMesh/MRBitSet.h>
+#include <MRMesh/MRVector.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cfloat>
-#include <vector>
 
 namespace MR
 {
@@ -14,7 +14,7 @@ TEST( MRMesh, findAvgPointsRadius )
 {
     // the distances between neighbor points grow along the line, so the average depends on the points in the sample
     PointCloud pc;
-    std::vector<float> xs; // of valid points
+    Vector<float> xs; // of valid points
     for ( int i = 0; i < 1000; ++i )
     {
         const auto x = float( i * i );

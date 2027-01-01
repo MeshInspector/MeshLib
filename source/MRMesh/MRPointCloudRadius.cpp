@@ -20,7 +20,7 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
     assert( avgPoints > 0 );
     assert( samples > 0 );
     const auto totalPoints = (int)pointCloud.validPoints.count();
-    std::vector<VertId> sampleIds;
+    Vector<VertId> sampleIds;
     sampleIds.reserve( samples );
     std::int64_t s = totalPoints;
     const auto & blocks = pointCloud.validPoints.bits();
@@ -50,7 +50,7 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
     pointCloud.getAABBTree(); // to avoid multiple calls to tree construction from parallel region,
                       // which can result that two different vertices will start being processed by one thread
 
-    std::vector<float> radia( sampleIds.size() );
+    Vector<float> radia( sampleIds.size() );
 
     ParallelFor( sampleIds, [&]( size_t i )
     {

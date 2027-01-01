@@ -151,6 +151,29 @@ TEST( MRMesh, AABBTreePointsStructure )
     EXPECT_FALSE( empty.getBoundingBox().valid() );
 }
 
+TEST( MRMesh, AABBTreePointsSkippedIds )
+{
+    // many equal coordinates, so the tree depends on the order of points before the splits
+    const int n = 150000;
+    std::mt19937 rng( 1 );
+    VertCoords dense( n ), sparse( 3 * n );
+    VertBitSet valid( 3 * n );
+    for ( int i = 0; i < n; ++i )
+    {
+        dense[VertId( i )] = { float( rng() % 32 ), float( rng() % 32 ), float( rng() % 32 ) };
+        sparse[VertId( 3 * i )] = dense[VertId( i )];
+        valid.set( VertId( 3 * i ) );
+    }
+
+    const AABBTreePoints denseTree( dense ), sparseTree( sparse, &valid );
+    checkTreeStructure( sparseTree, sparse, &valid );
+    ASSERT_EQ( denseTree.orderedPoints().size(), dense.size() );
+    int numDifferent = 0;
+    for ( int i = 0; i < n; ++i )
+        numDifferent += sparseTree.orderedPoints()[i].id != VertId( 3 * denseTree.orderedPoints()[i].id );
+    EXPECT_EQ( numDifferent, 0 );
+}
+
 TEST( MRMesh, AABBTreePointsRefit )
 {
     for ( int n : { 10, 100, 5000 } )

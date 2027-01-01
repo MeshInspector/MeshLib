@@ -206,6 +206,13 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+/// the point where three triangles cross, in the coordinates of their vertices: the exact one rounded to double, or its limit as the perturbation
+/// of \ref CutTrianglePredicates vanishes, if only the perturbation makes the planes of the triangles meet at one point;
+/// it does not depend on the order of the triangles, so the cuts of each of them by the two others cross at the same point;
+/// the triangles must have a common point after the perturbation, as at every crossing of two cuts that \ref CutTrianglePredicates takes as valid
+[[nodiscard]] MR_BIND_IGNORE MRMESH_API Vector3d findThreeTrianglesIntersection( const std::array<PreciseVertCoords, 3> & a,
+    const std::array<PreciseVertCoords, 3> & b, const std::array<PreciseVertCoords, 3> & c );
+
 /// \}
 
 } // namespace MR

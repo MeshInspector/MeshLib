@@ -1,3 +1,4 @@
+#include <MRMesh/MRClosestPointInTriangle.h>
 #include <MRMesh/MRCutTrianglePredicates.h>
 #include <MRMesh/MRFastInt.h>
 #include <MRMesh/MRPrecisePredicates3Poly.h>
@@ -546,6 +547,19 @@ struct CrossingInfo
     std::array<int, 4> ends{}; // a, b of the first cut, c, d of the second one
 };
 
+// checks that the crossing point of three triangles is on all of them, and the same in any order of them
+void checkCrossingPoint( const Tri& a, const Tri& b, const Tri& c )
+{
+    const auto p = findThreeTrianglesIntersection( a, b, c );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( b, a, c ) );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( c, a, b ) );
+    for ( const auto& t : { a, b, c } )
+    {
+        const Vector3d q[3] = { Vector3d( t[0].pt ), Vector3d( t[1].pt ), Vector3d( t[2].pt ) };
+        EXPECT_LE( ( closestPointInTriangle( p, q[0], q[1], q[2] ).first - p ).length(), 1e-12 * ( q[0].length() + q[1].length() + q[2].length() ) );
+    }
+}
+
 // adds to pts the crossings of the cuts of f by others where their segments in f cross as the predicates see them, with the other points
 // set: the segment of the cut by others[j] goes between its two points (bit cutBit( j ) of lines), and a cut by a triangle with two vertices
 // of f, along a side, is skipped; the planes of every crossing come in either order; writes in pos the exact positions of the crossings,
@@ -604,6 +618,7 @@ std::vector<CrossingInfo> addCrossings( CutTrianglePredicates& preds, const Tri&
             }
             pos.push_back( onJ ? onJ : onK );
             pts.add( x, cutBit( j ) | cutBit( k ) );
+            checkCrossingPoint( f, x.tri, x.tri2 );
         }
     EXPECT_FALSE( preds.failed() );
     return res;

@@ -846,20 +846,12 @@ void connectLoneContours( Mesh& mesh, const Vector<CutFace>& loneFaces, const Pr
     addMonotoneChords( mesh, loneFaces, holes.loops, holes.removedHere, exact, new2OldEdgeMap, badFaces );
 }
 
-// splits both edges (without faces) of every crossing at one new vertex shared by them, in the order that findCrossings gives (along every edge);
-// adds the pieces of every split edge to `pieces` in the order along the edge, the last one keeping the id of the edge
+// splits both edges (without faces) of every crossing at one new vertex shared by them, in the order that findCrossings gives (along every edge),
+// whose point the caller sets; adds the pieces of every split edge to `pieces` in the order along the edge, the last one keeping the id of the edge
 void splitCrossings( Mesh& mesh, const Vector<EdgePair>& crossings, FaceId oldFace, HashMap<UndirectedEdgeId, EdgePath>& pieces,
     NewEdgesMap* new2OldEdgeMap )
 {
     auto& tp = mesh.topology;
-    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change
-    VertId v( tp.vertSize() );
-    for ( const auto& [a, b] : crossings )
-    {
-        const auto cp = findTwoLineSegmClosestPoints( LineSegm3d( mesh.edgeSegment( a ) ), LineSegm3d( mesh.edgeSegment( b ) ) );
-        mesh.points.autoResizeAt( v++ ) = Vector3f( 0.5 * ( cp.a + cp.b ) );
-    }
-
     for ( const auto& [lower, upper] : crossings )
     {
         assert( !tp.isInnerOrBdEdge( lower ) && !tp.isInnerOrBdEdge( upper ) );
@@ -981,12 +973,30 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             tp.setLeft( faces[k].edges[0], faces[k].f );
         if ( !crossings[k] || crossings[k]->empty() )
             continue;
+        // the points of the new vertices, which splitCrossings adds in this order, before the edges change
         const VertId firstVert( tp.vertSize() );
+        auto v = firstVert;
+        for ( const auto& [a, b] : *crossings[k] )
+        {
+            if ( sortData )
+                exact.crossings.push_back( { .tri = cutOf( a.undirected() ), .tri2 = cutOf( b.undirected() ) } );
+            auto& p = mesh.points.autoResizeAt( v++ );
+            if ( sortData && sortData->meshAVertsNum == 0 )
+            {
+                // three faces of this mesh cross here, and each of them gets a vertex, which must have the same point to be joined with the others;
+                // the closest points of the edges are arbitrary where the edges go along one line
+                const auto& x = exact.crossings.back();
+                const auto& conv = sortData->converter;
+                p = Vector3f( findThreeTrianglesIntersection( preciseOwnTri( faces[k].verts, mesh, *sortData ), x.tri, x.tri2 ) / conv.invRange + conv.center );
+            }
+            else
+            {
+                const auto cp = findTwoLineSegmClosestPoints( LineSegm3d( mesh.edgeSegment( a ) ), LineSegm3d( mesh.edgeSegment( b ) ) );
+                p = Vector3f( 0.5 * ( cp.a + cp.b ) );
+            }
+        }
         splitCrossings( mesh, *crossings[k], faces[k].f, pieces, new2OldEdgeMap );
         badFaces.reset( faces[k].f );
-        if ( sortData )
-            for ( const auto& [a, b] : *crossings[k] )
-                exact.crossings.push_back( { .tri = cutOf( a.undirected() ), .tri2 = cutOf( b.undirected() ) } );
         // a hole passing a new vertex twice, as the part of a face around a loop of a contour crossing itself does at the crossing
         // (the faces of lone contours only are in loneFaces already)
         auto passesTwice = [&]

@@ -836,6 +836,10 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     // a closed fan around vertex 0 and one more triangle on its edge 0-1
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 0_v, 4_v, 1_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_FALSE( nonManifoldVertsOnly );
+    // two triangles with edge 0-1 in the same direction and no others there
+    const Triangulation sameDirection = { { 0_v, 1_v, 2_v }, { 0_v, 1_v, 3_v } };
+    EXPECT_TRUE( MeshTopology().buildFromManifoldTriangles( sameDirection, {} ) );
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( sameDirection, { .allowNonManifoldEdge = false } ) );
     // two closed fans around vertex 0
     const Triangulation twoTetrahedra = {
         { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 1_v, 3_v, 2_v },
@@ -847,7 +851,7 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 3_v, 4_v }, { 0_v, 5_v, 6_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_TRUE( nonManifoldVertsOnly );
     // two and three open fans around vertex 0: more than 16 corners there are processed differently
-    for ( int fanSize : { 5, 9 } )
+    for ( int fanSize : { 5, 8, 9 } )
         for ( int numFans : { 2, 3 } )
         {
             Triangulation fans;
@@ -859,6 +863,16 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
             if ( numFans == 2 )
                 expectSameConnectivity( fromTriangles( fans ), fansTopology );
         }
+    // a closed fan of more than 16 triangles around vertex 0, then an open fan besides it
+    Triangulation disk;
+    for ( int j = 0; j < 20; ++j )
+        disk.push_back( { 0_v, VertId( 1 + j ), VertId( 1 + ( j + 1 ) % 20 ) } );
+    MeshTopology diskTopology;
+    EXPECT_TRUE( diskTopology.buildFromManifoldTriangles( disk, {} ) );
+    expectSameConnectivity( fromTriangles( disk ), diskTopology );
+    disk.push_back( { 0_v, 21_v, 22_v } );
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( disk, {}, &nonManifoldVertsOnly ) );
+    EXPECT_TRUE( nonManifoldVertsOnly );
     // still valid after the failures
     EXPECT_TRUE( topology.checkValidity() );
     EXPECT_EQ( topology.numValidFaces(), 2 );

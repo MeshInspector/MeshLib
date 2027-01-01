@@ -26,7 +26,7 @@ TEST( MRMesh, findAvgPointsRadius )
     }
 
     const int n = int( xs.size() );
-    for ( int samples : { 1, 10, 100, n, 1024 } )
+    for ( int samples : { 1, 10, 100, n, 1024, 10'000'000 } ) // n * 10'000'000 does not fit in int
     {
         const int numSamples = std::min( samples, n );
         float sum = 0;

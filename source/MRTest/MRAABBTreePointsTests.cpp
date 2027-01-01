@@ -126,7 +126,7 @@ VertCoords randomPoints( int n, unsigned seed )
 
 TEST( MRMesh, AABBTreePointsStructure )
 {
-    for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 70000, 150000 } )
+    for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 65536, 70000, 300000 } )
     {
         const auto points = randomPoints( n, n );
         checkTreeStructure( AABBTreePoints( points ), points, nullptr );
@@ -136,6 +136,15 @@ TEST( MRMesh, AABBTreePointsStructure )
             valid.set( VertId( i ) );
         checkTreeStructure( AABBTreePoints( points, &valid ), points, &valid );
     }
+
+    // some chunks of ids have no valid points, and the last points have no bits in the set
+    const auto points = randomPoints( 300000, 1 );
+    VertBitSet valid( 200100 );
+    EXPECT_TRUE( AABBTreePoints( points, &valid ).empty() );
+    valid.set( 10_v, 20, true );
+    valid.set( 200000_v, 100, true );
+    checkTreeStructure( AABBTreePoints( points, &valid ), points, &valid );
+
     const VertCoords none;
     AABBTreePoints empty( none );
     EXPECT_TRUE( empty.empty() );

@@ -2,7 +2,6 @@
 #include "MRPointCloud.h"
 #include "MRTimer.h"
 #include "MRMesh.h"
-#include "MRHeapBytes.h"
 #include "MRBuffer.h"
 #include "MRParallelFor.h"
 #include "MRSelectByKey.hpp"
@@ -12,7 +11,6 @@
 #include <algorithm>
 #include <bit>
 #include <cfloat>
-#include <numeric>
 #include <unordered_map>
 
 namespace MR
@@ -249,12 +247,8 @@ static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
     const size_t numIds = validPoints ? validPoints->size() : points.size();
     const size_t numChunks = ( numIds + cChunk - 1 ) / cChunk;
     Vector<int> chunkFirst( numChunks + 1 );
-    ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
-    {
-        const size_t firstId = c * cChunk;
-        chunkFirst[c + 1] = int( validPoints ? validPoints->countInRange( VertId( firstId ), cChunk ) : std::min( cChunk, numIds - firstId ) );
-    } );
-    std::partial_sum( chunkFirst.begin(), chunkFirst.end(), chunkFirst.begin() );
+    for ( size_t c = 0; c < numChunks; ++c )
+        chunkFirst[c + 1] = chunkFirst[c] + int( validPoints ? validPoints->countInRange( VertId( c * cChunk ), cChunk ) : std::min( cChunk, numIds - c * cChunk ) );
     const int numPoints = chunkFirst.back();
     if ( numPoints <= 0 )
         return;
@@ -270,7 +264,10 @@ static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
             for ( ; bits; bits &= bits - 1 )
             {
                 const VertId v( i + std::countr_zero( bits ) );
-                orderedPoints[n++] = { points[v], v };
+                // not { points[v], v }, which MSVC assembles on the stack and copies by one wider load, waiting for the stores
+                auto & p = orderedPoints[n++];
+                p.coord = points[v];
+                p.id = v;
             }
         }
     } );
@@ -325,7 +322,7 @@ void AABBTreePoints::getLeafOrderAndReset( VertBMap& vertMap )
 
 size_t AABBTreePoints::heapBytes() const
 {
-    return simdNodes_.heapBytes() + MR::heapBytes( orderedPoints_ );
+    return simdNodes_.heapBytes() + orderedPoints_.heapBytes();
 }
 
 void AABBTreePoints::refit( const VertCoords & newCoords, const VertBitSet * changedVerts )

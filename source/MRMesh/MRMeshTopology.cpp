@@ -1989,7 +1989,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
 
     // the lists are not needed after the corners of a vertex are collected, so their memory is reused
     auto & vertMinCorner = listHead; // plus 1, 0 if none
-    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes in the order of their first corners
+    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes
     // (the order of three or more open fans around a vertex is arbitrary, and MeshBuilder does not create them),
     // nextFanStart[last corner of a fan] = first corner of the next fan, without plus 1 unlike nextInList
     auto & nextFanStart = nextInList;
@@ -1997,6 +1997,8 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
     {
         int c = -1;
         VertId next, prev; // the other vertices of the triangle
+        int following = -1; // index of the corner with next equal to this prev, -1 in the end of an open fan
+        bool isStart = true; // of an open fan: not following any corner
     };
     std::atomic<bool> edgesOk{ true }, vertsOk{ true };
     auto processVert = [&]( VertId v, VertCorner * vc, int d )
@@ -2032,98 +2034,42 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         {
             minCorner = std::min( minCorner, vc[i].c );
             const int j = findNext( vc[i].prev );
-            if ( j == -2 || ( !settings.allowNonManifoldEdge && findNext( vc[i].next ) == -2 ) )
+            if ( j == -2 || ( j >= 0 && !vc[j].isStart ) || ( !settings.allowNonManifoldEdge && findNext( vc[i].next ) == -2 ) )
             {
                 edgesOk.store( false, std::memory_order_relaxed ); // three or more triangles share an edge, or two have it in the same direction
                 return;
             }
+            vc[i].following = j;
+            if ( j >= 0 )
+                vc[j].isStart = false;
             twin[prevCorner( vc[i].c )] = j >= 0 ? vc[j].c : -1;
         }
         vertMinCorner[v].store( minCorner + 1, std::memory_order_relaxed );
-        // a corner starts an open fan if no corner at v has its next vertex as previous
-        auto isStart = [&]( int i )
+
+        int starts[2] = { 0, 0 }, numStarts = 0;
+        for ( int i = 0; i < d; ++i )
+            if ( vc[i].isStart )
+                starts[numStarts++ % 2] = i;
+        int count = 0;
+        auto walk = [&]( int first ) // returns the last corner of the fan
         {
-            for ( int j = 0; j < d; ++j )
-                if ( vc[j].prev == vc[i].next )
-                    return false;
-            return true;
-        };
-        auto walk = [&]( int i ) // returns the index of the last corner of the fan from i and the number of its corners
-        {
-            int count = 1;
-            for ( ;; )
+            for ( int i = first;; i = vc[i].following )
             {
-                const int j = findNext( vc[i].prev );
-                if ( j < 0 || count > d )
-                    return std::pair{ i, count };
-                i = j;
                 ++count;
+                if ( vc[i].following < 0 || vc[i].following == first )
+                    return vc[i].c;
             }
         };
-        int count = 0, prevLast = -1, firstStartIdx = -1, numFans = 0;
-        if ( many )
+        const int last = walk( starts[0] );
+        if ( numStarts == 1 )
+            nextFanStart[last] = vc[starts[0]].c;
+        else if ( numStarts == 2 )
         {
-            // many corners: find the starts by sorting the previous vertices
-            Vector<VertId> prevs( d );
-            for ( int j = 0; j < d; ++j )
-                prevs[j] = vc[j].prev;
-            std::sort( prevs.begin(), prevs.end() );
-            Vector<int> starts;
-            for ( int i = 0; i < d; ++i )
-                if ( !std::binary_search( prevs.begin(), prevs.end(), vc[i].next ) )
-                    starts.push_back( i );
-            std::sort( starts.begin(), starts.end(), [&]( int a, int b ) { return vc[a].c < vc[b].c; } );
-            for ( int i : starts )
-            {
-                auto [last, n] = walk( i );
-                count += n;
-                ++numFans;
-                if ( prevLast >= 0 )
-                    nextFanStart[vc[prevLast].c] = vc[i].c;
-                else
-                    firstStartIdx = i;
-                prevLast = last;
-            }
+            nextFanStart[last] = vc[starts[1]].c;
+            nextFanStart[walk( starts[1] )] = vc[starts[0]].c;
         }
-        else
-        {
-            // few corners: visit the starts in the order of their corners
-            int lastStartCorner = -1;
-            for ( ;; )
-            {
-                int next = -1;
-                for ( int i = 0; i < d; ++i )
-                    if ( vc[i].c > lastStartCorner && ( next < 0 || vc[i].c < vc[next].c ) && isStart( i ) )
-                        next = i;
-                if ( next < 0 )
-                    break;
-                lastStartCorner = vc[next].c;
-                auto [last, n] = walk( next );
-                count += n;
-                ++numFans;
-                if ( prevLast >= 0 )
-                    nextFanStart[vc[prevLast].c] = vc[next].c;
-                else
-                    firstStartIdx = next;
-                prevLast = last;
-            }
-        }
-        if ( prevLast >= 0 )
-        {
-            nextFanStart[vc[prevLast].c] = vc[firstStartIdx].c;
-            if ( count != d || numFans > 2 )
-                vertsOk.store( false, std::memory_order_relaxed ); // a closed fan besides open ones, or more than two open fans
-            return;
-        }
-        // one closed fan must contain all corners
-        int i = 0;
-        do
-        {
-            ++count;
-            i = findNext( vc[i].prev );
-        } while ( i > 0 && count <= d );
-        if ( i != 0 || count != d )
-            vertsOk.store( false, std::memory_order_relaxed ); // several closed fans
+        if ( count != d )
+            vertsOk.store( false, std::memory_order_relaxed ); // several closed fans, or a closed fan besides open ones, or more than two open fans
     };
 
     // the lists of several vertices are walked together with prefetching, because each step can wait for memory

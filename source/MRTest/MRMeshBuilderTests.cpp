@@ -833,6 +833,9 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     bool nonManifoldVertsOnly = true;
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 1_v, 0_v, 3_v }, { 0_v, 1_v, 4_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_FALSE( nonManifoldVertsOnly );
+    // a closed fan around vertex 0 and one more triangle on its edge 0-1
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 0_v, 4_v, 1_v } }, {}, &nonManifoldVertsOnly ) );
+    EXPECT_FALSE( nonManifoldVertsOnly );
     // two closed fans around vertex 0
     const Triangulation twoTetrahedra = {
         { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 1_v, 3_v, 2_v },

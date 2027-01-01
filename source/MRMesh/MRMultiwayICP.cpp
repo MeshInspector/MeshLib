@@ -280,8 +280,9 @@ MultiwayICP::MultiwayICP( const ICPObjects& objects, const MultiwayICPSamplingPa
     resamplePoints( samplingParams );
 }
 
-void MultiwayICP::calcGen_( bool p2pl, const ProgressCallback& cb )
+void MultiwayICP::calcGen_( bool p2pl, bool refine, const ProgressCallback& cb )
 {
+    refine = refine && prop_.farDistMinRelSize > 0;
     updateAllPointPairs();
     float minDist = p2pl ? getMeanSqDistToPlane() : getMeanSqDistToPoint();
     int badIterCount = 0;
@@ -290,6 +291,19 @@ void MultiwayICP::calcGen_( bool p2pl, const ProgressCallback& cb )
     Vector<AffineXf3f, ObjId> resXfs( objs_.size() );
     for ( int i = 0; i < objs_.size(); ++i )
         resXfs[ObjId( i )] = objs_[ObjId( i )].xf;
+
+    auto startRefinement = [&]
+    {
+        if ( !refine || refining_ )
+            return false;
+        refining_ = true;
+        for ( ObjId i( 0 ); i < objs_.size(); ++i )
+            objs_[i].xf = resXfs[i];
+        updateAllPointPairs();
+        minDist = p2pl ? getMeanSqDistToPlane() : getMeanSqDistToPoint();
+        badIterCount = 0;
+        return true;
+    };
 
     for ( iter_ = 1; iter_ <= prop_.iterLimit; ++iter_ )
     {
@@ -327,29 +341,37 @@ void MultiwayICP::calcGen_( bool p2pl, const ProgressCallback& cb )
         {
             if ( badIterCount >= prop_.badIterStopCount )
             {
+                if ( startRefinement() )
+                    continue;
                 resultType_ = ICPExitType::MaxBadIterations;
                 break;
             }
             badIterCount++;
         }
+        if ( iter_ == prop_.iterLimit / 2 )
+            startRefinement();
         if ( !reportProgress( cb, float( iter_ ) / float( prop_.iterLimit ) ) )
+        {
+            refining_ = false;
             return;
+        }
     }
+    refining_ = false;
 
     for ( int i = 0; i < objs_.size(); ++i )
         objs_[ObjId( i )].xf = resXfs[ObjId( i )];
 }
 
-void MultiwayICP::calcP2Pt_( const ProgressCallback& cb )
+void MultiwayICP::calcP2Pt_( bool refine, const ProgressCallback& cb )
 {
     MR_TIMER;
-    calcGen_( false, cb );
+    calcGen_( false, refine, cb );
 }
 
 void MultiwayICP::calcP2Pl_( const ProgressCallback& cb )
 {
     MR_TIMER;
-    calcGen_( true, cb );
+    calcGen_( true, true, cb );
 }
 
 void MultiwayICP::calcCombined_( const ProgressCallback& cb )
@@ -361,7 +383,7 @@ void MultiwayICP::calcCombined_( const ProgressCallback& cb )
     const auto safeLimit = prop_.iterLimit;
 
     prop_.iterLimit = 2;
-    calcP2Pt_( subprogress( cb, 0.0f, 2.0f / prop_.iterLimit ) );
+    calcP2Pt_( false, subprogress( cb, 0.0f, 2.0f / prop_.iterLimit ) );
     auto p2pItersDone = iter_;
 
     prop_.iterLimit = safeLimit - 2;
@@ -379,7 +401,7 @@ Vector<AffineXf3f, ObjId> MultiwayICP::calculateTransformations( const ProgressC
         calcCombined_( cb );
         break;
     case ICPMethod::PointToPoint:
-        calcP2Pt_( cb );
+        calcP2Pt_( true, cb );
         break;
     case ICPMethod::PointToPlane:
         calcP2Pl_( cb );
@@ -819,7 +841,7 @@ void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
         auto j = ICPElementId( r / pairs.size() );
         if ( i == j )
             return;
-        const auto maxDistSq = findMaxPairDistSq( percentileDistSq[i], std::min( objSize[i], objSize[j] ), prop_ );
+        const auto maxDistSq = findMaxPairDistSq( percentileDistSq[i], refining_ ? 0 : std::min( objSize[i], objSize[j] ), prop_ );
         if ( maxDistSq < prop_.distThresholdSq )
             MR::deactivateFarPairs( pairs[i][j], maxDistSq );
     } );

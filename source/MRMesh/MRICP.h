@@ -164,8 +164,8 @@ struct ICPProperties
 
     /// The pairs with distances within this fraction of the smaller object's size (bounding box diagonal) are not deactivated by (farDistFactor).
     /// Such pairs can be few but the only ones showing the misalignment, e.g. the pairs on small side faces of a slab shifted along its big faces.
-    /// After a rough alignment, this is typically what limits the distance, so local differences of the objects up to this value affect the result;
-    /// set it to 0 for final refinement or to always rely on (farDistFactor) only.
+    /// The registration uses this value until it converges or makes a half of (iterLimit) iterations, and then it is refined with zero value,
+    /// otherwise local differences of the objects within this distance would reduce the accuracy.
     float farDistMinRelSize = 0.05f; // dimensionless
 
     /// Selects the group of transformations, where to find a solution (e.g. with scaling or without, with rotation or without, ...).
@@ -344,12 +344,15 @@ private:
     /// deactivate pairs that does not meet farDistFactor criterion
     void deactivatefarDistPairs_();
 
+    /// true during the last iterations, which ignore farDistMinRelSize
+    bool refining_ = false;
+
     int iter_ = 0;
     bool p2ptIter_();
     bool p2plIter_();
 
-    void calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)() );
-    void calcP2Pt_();
+    void calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)(), bool refine );
+    void calcP2Pt_( bool refine );
     void calcP2Pl_();
     void calcCombined_();
 };

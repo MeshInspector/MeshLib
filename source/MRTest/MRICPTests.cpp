@@ -173,6 +173,28 @@ TEST( MRMesh, ICPShiftedSlab )
     }
 }
 
+TEST( MRMesh, ICPLocalDefect )
+{
+    // floating box has a smooth bump on one face, lower than farDistMinRelSize, which must not affect the result much
+    const Vector3f size( 1.0f, 0.8f, 0.6f );
+    const auto ref = makeCube( size, -0.5f * size );
+    auto flt = ref;
+    subdivideMesh( flt, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 1e-4f } );
+    for ( auto & p : flt.points )
+        if ( const auto rr = sqr( p.x - 0.2f ) + sqr( p.y ); p.z > 0.29f && rr < 0.09f )
+            p.z += 0.04f * sqr( 1 - rr / 0.09f );
+    const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 1, 0 ).normalized(), 0.05f ), Vector3f( 0.02f, -0.02f, 0.01f ) );
+
+    for ( auto method : { ICPMethod::PointToPlane, ICPMethod::PointToPoint, ICPMethod::Combined } )
+    {
+        ICP icp( flt, ref, xf, AffineXf3f(), 0.05f );
+        icp.setParams( { .method = method, .iterLimit = 60 } );
+        const auto newXf = icp.calculateTransformation();
+        EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 1e-3f );
+        EXPECT_LT( newXf.b.length(), 1e-3f );
+    }
+}
+
 TEST( MRMesh, ICPFarDistPercentile )
 {
     auto percentile = [] ( Vector<float> values, float p ) { return findPercentile( values, p ); };

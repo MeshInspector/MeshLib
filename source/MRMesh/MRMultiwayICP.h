@@ -142,6 +142,7 @@ public:
     const IICPTreeIndexer* getCascadeIndexer() const { return cascadeIndexer_.get(); }
 private:
     ICPObjects objs_;
+    Vector<Vector3f, ObjId> boxSizes_; ///< sizes of the objects' bounding boxes before transformations
     PairsPerLayer pairsGridPerLayer_;
     ICPProperties prop_;
 

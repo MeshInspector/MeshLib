@@ -79,7 +79,7 @@ TEST( MRMesh, MultiwayICPSeparateFarPairs )
     boxes.addMesh( makeCube( size, Vector3f( 0, 5, 0 ) ) );
     // only vertices are sampled
     for ( auto * mesh : { &box, &boxes } )
-        subdivideMesh( *mesh, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+        subdivideMesh( *mesh, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 1e-4f } );
     const auto xf = AffineXf3f( Matrix3f::rotation( Vector3f( 1, 1, 0 ).normalized(), 0.1f ), Vector3f( 0.03f, -0.03f, 0.02f ) );
 
     for ( int maxGroupSize : { 0, 1 } )
@@ -94,6 +94,35 @@ TEST( MRMesh, MultiwayICPSeparateFarPairs )
             const auto newXf = icp.calculateTransformations()[ObjId( 0 )];
             EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 1e-3f );
             EXPECT_LT( newXf.b.length(), 1e-3f );
+        }
+    }
+}
+
+TEST( MRMesh, MultiwayICPShiftedSlab )
+{
+    // only the pairs on small side faces show the shift, see ICPShiftedSlab
+    const Vector3f size( 1.0f, 0.9f, 0.3f );
+    auto slab = makeCube( size, -0.5f * size );
+    subdivideMesh( slab, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 1e-4f } ); // only vertices are sampled
+    const auto xf = AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ).normalized(), 1.0f ) );
+
+    for ( int maxGroupSize : { 0, 1, 2 } )
+    {
+        for ( auto method : { ICPMethod::PointToPlane, ICPMethod::PointToPoint, ICPMethod::Combined } )
+        {
+            ICPObjects objs;
+            objs.push_back( { slab, xf * AffineXf3f::translation( Vector3f( 0.05f, 0, 0 ) ) } );
+            objs.push_back( { slab, xf * AffineXf3f::translation( Vector3f( 0, 0.05f, 0 ) ) } );
+            objs.push_back( { slab, xf } );
+            MultiwayICP icp( objs, MultiwayICPSamplingParameters{ .samplingVoxelSize = 0.05f, .maxGroupSize = maxGroupSize } );
+            icp.setParams( { .method = method, .iterLimit = 60 } );
+            const auto newXfs = icp.calculateTransformations();
+            for ( ObjId i( 0 ); i < 2; ++i )
+            {
+                const auto newXf = xf.inverse() * newXfs[i];
+                EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 5e-3f );
+                EXPECT_LT( newXf.b.length(), 5e-3f );
+            }
         }
     }
 }

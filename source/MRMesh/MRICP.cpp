@@ -55,18 +55,26 @@ size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq )
     return cnt0 - pairs.active.count();
 }
 
-float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop )
+float findPercentile( Vector<float>& values, float percentile )
 {
-    if ( distSqs.empty() )
-        return prop.distThresholdSq;
-    const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
-    const auto percentile = distSqs.data() + std::min( n, distSqs.size() - 1 );
-    selectByKey( distSqs.data(), percentile, distSqs.data() + distSqs.size(), []( float d ) { return d; } );
-    if ( *percentile <= 0 )
-        return prop.distThresholdSq; // e.g. a slab shifted along its big faces, the only pairs with not-zero distances are the most important
-    return std::min( sqr( prop.farDistFactor ) * *percentile, prop.distThresholdSq );
+    if ( values.empty() )
+        return 0;
+    const auto n = size_t( double( values.size() ) * std::clamp( percentile, 0.f, 100.f ) / 100 );
+    const auto nth = values.data() + std::min( n, values.size() - 1 );
+    selectByKey( values.data(), nth, values.data() + values.size(), []( float v ) { return v; } );
+    return *nth;
 }
 
+float findMaxPairDistSq( float percentileDistSq, float objSize, const ICPProperties& prop )
+{
+    return std::min( std::max( sqr( prop.farDistFactor ) * percentileDistSq, sqr( 0.05f * objSize ) ), prop.distThresholdSq );
+}
+
+Vector3f findBoxSize( const MeshOrPoints& obj )
+{
+    const auto box = obj.computeBoundingBox();
+    return box.valid() ? box.size() : Vector3f();
+}
 
 ICP::ICP( const MeshOrPointsXf& flt, const MeshOrPointsXf& ref, const VertBitSet& fltSamples, const VertBitSet& refSamples )
     : flt_( flt )
@@ -312,7 +320,8 @@ void ICP::deactivatefarDistPairs_()
         for ( size_t idx : pairs->active )
             distSqs.push_back( pairs->vec[idx].distSq );
 
-    const auto maxDistSq = findMaxPairDistSq( distSqs, prop_ );
+    const auto objSize = std::min( ( flt_.xf.A * fltBoxSize_ ).length(), ( ref_.xf.A * refBoxSize_ ).length() );
+    const auto maxDistSq = findMaxPairDistSq( findPercentile( distSqs, prop_.farDistPercentile ), objSize, prop_ );
     if ( maxDistSq >= prop_.distThresholdSq )
         return;
     MR::deactivateFarPairs( flt2refPairs_, maxDistSq );

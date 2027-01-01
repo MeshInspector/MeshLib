@@ -2,9 +2,11 @@
 #include <MRMesh/MRTorus.h>
 #include <MRMesh/MRCube.h>
 #include <MRMesh/MRMesh.h>
+#include <MRMesh/MRMeshSubdivide.h>
 #include <MRMesh/MRAffineXf3.h>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <random>
 
 namespace MR
 {
@@ -142,35 +144,50 @@ TEST( MRMesh, ICPSeparateFarPairs )
 
 TEST( MRMesh, ICPShiftedSlab )
 {
-    // most of the pairs are on big faces and have zero distances, but only the pairs on small side faces show the shift
+    // most of the pairs are on big faces and have very small distances, but only the pairs on small side faces show the shift
     const Vector3f size( 1.0f, 0.9f, 0.3f );
     const auto slab = makeCube( size, -0.5f * size );
-    for ( auto method : { ICPMethod::PointToPlane, ICPMethod::Combined } )
+    auto denseSlab = slab;
+    subdivideMesh( denseSlab, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000, .maxDeviationAfterFlip = 1e-4f } );
+    const auto rotation = AffineXf3f::linear( Matrix3f::rotation( Vector3f( 1, 2, 3 ).normalized(), 1.0f ) );
+
+    for ( float noise : { 0.0f, 1e-5f, 1e-3f } )
     {
-        ICP icp( slab, slab, AffineXf3f::translation( Vector3f( 0.05f, 0, 0 ) ), AffineXf3f(), 0.05f );
-        icp.setParams( { .method = method, .iterLimit = 20 } );
-        const auto newXf = icp.calculateTransformation();
-        EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 1e-4f );
-        EXPECT_LT( newXf.b.length(), 1e-4f );
+        auto flt = denseSlab;
+        std::mt19937 gen( 1 );
+        std::uniform_real_distribution<float> distr( -noise, noise );
+        for ( auto & p : flt.points )
+            for ( int i = 0; i < 3; ++i )
+                p[i] += distr( gen );
+        for ( const auto & xf : { AffineXf3f(), rotation } )
+        {
+            for ( auto method : { ICPMethod::PointToPlane, ICPMethod::PointToPoint, ICPMethod::Combined } )
+            {
+                ICP icp( flt, slab, xf * AffineXf3f::translation( Vector3f( 0.05f, 0, 0 ) ), xf, 0.05f );
+                icp.setParams( { .method = method, .iterLimit = 40 } );
+                const auto newXf = xf.inverse() * icp.calculateTransformation();
+                EXPECT_LT( ( newXf.A - Matrix3f::identity() ).norm(), 5e-3f );
+                EXPECT_LT( newXf.b.length(), 5e-3f );
+            }
+        }
     }
 }
 
 TEST( MRMesh, ICPFarDistPercentile )
 {
-    ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
-    EXPECT_EQ( props.farDistPercentile, 75.f );
-    auto limit = [&] ( Vector<float> distSqs ) { return findMaxPairDistSq( distSqs, props ); };
+    auto percentile = [] ( Vector<float> values, float p ) { return findPercentile( values, p ); };
+    EXPECT_EQ( percentile( { 4, 1, 3, 2 }, 0 ), 1 );
+    EXPECT_EQ( percentile( { 4, 1, 3, 2 }, 50 ), 3 );
+    EXPECT_EQ( percentile( { 4, 1, 3, 2 }, 75 ), 4 );
+    EXPECT_EQ( percentile( { 4, 1, 3, 2 }, 100 ), 4 );
+    EXPECT_EQ( percentile( {}, 75 ), 0 );
 
-    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
-    EXPECT_EQ( limit( { 1, 1, 1, 50 } ), 100 ); // not more than distThresholdSq
-    EXPECT_EQ( limit( { 0, 0, 0, 0, 1 } ), 100 ); // zero percentile gives no limit
-    EXPECT_EQ( limit( {} ), 100 );
-    props.farDistPercentile = 50;
-    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 12 );
-    props.farDistPercentile = 0;
-    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 4 );
-    props.farDistPercentile = 100;
-    EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
+    const ICPProperties props{ .distThresholdSq = 100, .farDistFactor = 2 };
+    EXPECT_EQ( props.farDistPercentile, 75.f );
+    EXPECT_EQ( findMaxPairDistSq( 4, 1, props ), 16 );
+    EXPECT_EQ( findMaxPairDistSq( 50, 1, props ), 100 ); // not more than distThresholdSq
+    EXPECT_FLOAT_EQ( findMaxPairDistSq( 0, 20, props ), 1 ); // not less than 5% of object size
+    EXPECT_EQ( findMaxPairDistSq( 0, 1000, props ), 100 );
 }
 
 } //namespace MR

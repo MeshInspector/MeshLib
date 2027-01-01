@@ -275,6 +275,8 @@ void updateGroupPairs( ICPGroupPairs& pairs, const ICPObjects& objs,
 MultiwayICP::MultiwayICP( const ICPObjects& objects, const MultiwayICPSamplingParameters& samplingParams ) :
     objs_{ objects }
 {
+    boxSizes_.resize( objs_.size() );
+    ParallelFor( objs_, [&] ( ObjId id ) { boxSizes_[id] = findBoxSize( objs_[id].obj ); } );
     resamplePoints( samplingParams );
 }
 
@@ -781,9 +783,20 @@ void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
 {
     MR_TIMER;
     auto& pairs = pairsGridPerLayer_[l];
-    Vector<float, ICPElementId> maxDistSq( pairs.size() );
-    ParallelFor( maxDistSq, [&] ( ICPElementId id )
+    Vector<float, ICPElementId> percentileDistSq( pairs.size() );
+    Vector<float, ICPElementId> objSize( pairs.size() ); // in a group of objects, the size of the smallest one
+    ParallelFor( percentileDistSq, [&] ( ICPElementId id )
     {
+        auto findObjSize = [&] ( ObjId o ) { return ( objs_[o].xf.A * boxSizes_[o] ).length(); };
+        if ( l == 0 )
+            objSize[id] = findObjSize( ObjId( id.get() ) );
+        else
+        {
+            objSize[id] = FLT_MAX;
+            for ( auto o : cascadeIndexer_->getElementLeaves( l, id ) )
+                objSize[id] = std::min( objSize[id], findObjSize( o ) );
+        }
+
         Vector<float> distSqs;
         auto addDistances = [&distSqs] ( const ICPGroupPairs& ps )
         {
@@ -797,7 +810,7 @@ void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
             addDistances( pairs[i][id] );
             addDistances( pairs[id][i] );
         }
-        maxDistSq[id] = findMaxPairDistSq( distSqs, prop_ );
+        percentileDistSq[id] = findPercentile( distSqs, prop_.farDistPercentile );
     } );
 
     ParallelFor( size_t( 0 ), pairs.size() * pairs.size(), [&] ( size_t r )
@@ -806,9 +819,9 @@ void MultiwayICP::deactivateFarDistPairs_( ICPLayer l )
         auto j = ICPElementId( r / pairs.size() );
         if ( i == j )
             return;
-        if ( maxDistSq[i] >= prop_.distThresholdSq )
-            return;
-        MR::deactivateFarPairs( pairs[i][j], maxDistSq[i] );
+        const auto maxDistSq = findMaxPairDistSq( percentileDistSq[i], std::min( objSize[i], objSize[j] ), prop_ );
+        if ( maxDistSq < prop_.distThresholdSq )
+            MR::deactivateFarPairs( pairs[i][j], maxDistSq );
     } );
 }
 

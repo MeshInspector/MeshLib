@@ -155,6 +155,7 @@ struct ICPProperties
     /// Then, the distance between source and target points in a pair must be not greater than max( farDistFactor * D, farDistMin ),
     /// otherwise such point pair will be deactivated (ignored) during transformation computation.
     /// This is to progressively reduce the distance threshold as the algorithm converge to a solution.
+    /// If both D and farDistMin are zero then no pairs are deactivated.
     float farDistFactor = 3.f; // dimensionless
 
     /// The percentile of pair distances to be multiplied by (farDistFactor), see above.

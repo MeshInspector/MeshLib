@@ -207,6 +207,7 @@ TEST( MRMesh, ICPFarDistPercentile )
     EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
     EXPECT_EQ( limit( { 50, 50, 50, 50 } ), 100 ); // not more than distThresholdSq
     EXPECT_EQ( limit( {} ), 100 );
+    EXPECT_EQ( limit( { 0, 0, 0, 0, 1 } ), 100 ); // zero limit is never used
     props.farDistPercentile = 50;
     EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 12 );
     props.farDistPercentile = 0;
@@ -216,9 +217,9 @@ TEST( MRMesh, ICPFarDistPercentile )
 
     props.farDistMin = 3;
     EXPECT_EQ( limit( { 4, 1, 3, 2 } ), 16 );
-    EXPECT_EQ( limit( { 0, 0, 0, 1 } ), 9 ); // not less than sqr( farDistMin )
+    EXPECT_EQ( limit( { 0, 0, 0, 0, 1 } ), 9 ); // not less than sqr( farDistMin )
     props.farDistMin = 20;
-    EXPECT_EQ( limit( { 0, 0, 0, 1 } ), 100 );
+    EXPECT_EQ( limit( { 0, 0, 0, 0, 1 } ), 100 );
 }
 
 } //namespace MR

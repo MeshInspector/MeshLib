@@ -62,6 +62,8 @@ float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop )
     const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
     const auto percentile = distSqs.data() + std::min( n, distSqs.size() - 1 );
     selectByKey( distSqs.data(), percentile, distSqs.data() + distSqs.size(), []( float d ) { return d; } );
+    if ( *percentile <= 0 && prop.farDistMin <= 0 )
+        return prop.distThresholdSq; // zero limit would leave only the pairs that do not show any misalignment
     return std::min( std::max( sqr( prop.farDistFactor ) * *percentile, sqr( prop.farDistMin ) ), prop.distThresholdSq );
 }
 

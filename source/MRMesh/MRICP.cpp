@@ -9,6 +9,7 @@
 #include "MRBitSetParallelFor.h"
 #include "MRPointCloud.h"
 #include "MRParallelFor.h"
+#include "MRSelectByKey.hpp"
 #include <algorithm>
 #include <numeric>
 
@@ -59,8 +60,8 @@ float findMaxPairDistSq( std::vector<float>& distSqs, const ICPProperties& prop 
     if ( distSqs.empty() )
         return prop.distThresholdSq;
     const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
-    const auto percentile = distSqs.begin() + std::min( n, distSqs.size() - 1 );
-    std::nth_element( distSqs.begin(), percentile, distSqs.end() );
+    const auto percentile = distSqs.data() + std::min( n, distSqs.size() - 1 );
+    selectByKey( distSqs.data(), percentile, distSqs.data() + distSqs.size(), []( float d ) { return d; } );
     if ( *percentile <= 0 )
         return prop.distThresholdSq; // e.g. a slab shifted along its big faces, the only pairs with not-zero distances are the most important
     return std::min( sqr( prop.farDistFactor ) * *percentile, prop.distThresholdSq );

@@ -1968,10 +1968,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         return false;
     const size_t numVerts = size_t( ms.maxVert ) + 1;
 
-    // twin[c]: the corner whose half-edge goes back along c's edge, -1 on boundary, c itself in a skipped triangle;
-    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes in the order of their first corners
-    // (the order of three or more open fans around a vertex is arbitrary, and MeshBuilder does not create them),
-    // nextFanStart[last corner of a fan] = first corner of the next fan
+    // twin[c]: the corner whose half-edge goes back along c's edge, -1 on boundary, c itself in a skipped triangle
     Buffer<int> twin( numCorners );
 
     // the corners of each vertex as a linked list in no particular order: lastCorner[v], then nextCorner[c]; all plus 1, 0 is the end
@@ -1992,6 +1989,9 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
 
     // the lists are not needed after the corners of a vertex are collected, so their memory is reused
     auto & vertMinCorner = lastCorner; // plus 1, 0 if none
+    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes in the order of their first corners
+    // (the order of three or more open fans around a vertex is arbitrary, and MeshBuilder does not create them),
+    // nextFanStart[last corner of a fan] = first corner of the next fan, without plus 1 unlike nextCorner
     auto & nextFanStart = nextCorner;
     struct VertCorner
     {
@@ -1999,24 +1999,23 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         VertId next, prev; // the other vertices of the triangle
     };
     std::atomic<bool> edgesOk{ true }, vertsOk{ true };
-    auto processVert = [&]( VertId v, Vector<VertCorner> & vc )
+    auto processVert = [&]( VertId v, VertCorner * vc, int d )
     {
-        const int d = int( vc.size() );
         if ( d == 0 )
             return;
         const bool many = d > 16;
         if ( many )
-            std::sort( vc.begin(), vc.end(), []( const VertCorner & a, const VertCorner & b ) { return a.next < b.next; } );
+            std::sort( vc, vc + d, []( const VertCorner & a, const VertCorner & b ) { return a.next < b.next; } );
         // index of the only corner at v with given next vertex, -1 if none, -2 if several
         auto findNext = [&]( VertId n )
         {
             int i = -1;
             if ( many )
             {
-                auto it = std::lower_bound( vc.begin(), vc.end(), n, []( const VertCorner & a, VertId b ) { return a.next < b; } );
-                if ( it == vc.end() || it->next != n )
+                auto it = std::lower_bound( vc, vc + d, n, []( const VertCorner & a, VertId b ) { return a.next < b; } );
+                if ( it == vc + d || it->next != n )
                     return -1;
-                i = int( it - vc.begin() );
+                i = int( it - vc );
                 return i + 1 < d && vc[i + 1].next == n ? -2 : i;
             }
             for ( int j = 0; j < d; ++j )
@@ -2163,7 +2162,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
             }
         }
         for ( size_t i = 0; i < n; ++i )
-            processVert( VertId( firstVert + i ), corners[i] );
+            processVert( VertId( firstVert + i ), corners[i].data(), int( corners[i].size() ) );
     } );
     if ( !edgesOk || !vertsOk )
     {
@@ -2177,32 +2176,27 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
     constexpr size_t facesInBlock = 4096;
     const size_t numBlocks = ( t.size() + facesInBlock - 1 ) / facesInBlock;
     Buffer<int> blockFirstEdge( numBlocks + 1 );
+    Buffer<int> edgesBeforeFace( t.size() ); // in the same block
     ParallelFor( size_t( 0 ), numBlocks, [&]( size_t b )
     {
         int n = 0;
-        for ( int c = int( 3 * b * facesInBlock ), cEnd = int( 3 * std::min( t.size(), ( b + 1 ) * facesInBlock ) ); c < cEnd; ++c )
-            n += owns( c );
+        for ( size_t f = b * facesInBlock, fEnd = std::min( t.size(), f + facesInBlock ); f < fEnd; ++f )
+        {
+            edgesBeforeFace[f] = n;
+            const int c0 = int( 3 * f );
+            n += owns( c0 ) + owns( c0 + 1 ) + owns( c0 + 2 );
+        }
         blockFirstEdge[b + 1] = n;
     } );
     blockFirstEdge[0] = 0;
     for ( size_t b = 0; b < numBlocks; ++b )
         blockFirstEdge[b + 1] += blockFirstEdge[b];
     const int numUndirected = blockFirstEdge[numBlocks];
-    Buffer<int> faceFirstEdge( t.size() );
-    ParallelFor( size_t( 0 ), numBlocks, [&]( size_t b )
-    {
-        int ue = blockFirstEdge[b];
-        for ( size_t f = b * facesInBlock, fEnd = std::min( t.size(), f + facesInBlock ); f < fEnd; ++f )
-        {
-            faceFirstEdge[f] = ue;
-            const int c0 = int( 3 * f );
-            ue += owns( c0 ) + owns( c0 + 1 ) + owns( c0 + 2 );
-        }
-    } );
     // the edge of an owned corner; the other corner of the edge has its sym
     auto ownedEdge = [&]( int c )
     {
-        int ue = faceFirstEdge[c / 3];
+        const size_t f = size_t( c / 3 );
+        int ue = blockFirstEdge[f / facesInBlock] + edgesBeforeFace[f];
         for ( int i = c - c % 3; i < c; ++i )
             ue += owns( i );
         return EdgeId( 2 * ue );

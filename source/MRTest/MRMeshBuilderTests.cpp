@@ -632,22 +632,21 @@ static void expectSameConnectivity( const MeshTopology & a, const MeshTopology &
 // edges are numbered in the order of faces, then of the corners in t
 static void expectEdgesInCornerOrder( const MeshTopology & topology, const Triangulation & t, int shiftFaceId = 0 )
 {
-    int numEdges = 0; // undirected
+    EdgeId newEdge = 0_e;
     for ( FaceId f : topology.getValidFaces() )
     {
-        ASSERT_EQ( topology.getTriVerts( f ), t[FaceId( int( f ) - shiftFaceId )] );
+        ASSERT_EQ( topology.getTriVerts( f ), t[FaceId( f - shiftFaceId )] );
         for ( EdgeId e : leftRing( topology, f ) )
         {
-            if ( e == EdgeId( 2 * numEdges ) )
+            if ( e.even() )
             {
-                ++numEdges; // met for the first time
-                continue;
+                ASSERT_EQ( e, newEdge );
+                newEdge += 2;
             }
-            ASSERT_TRUE( e.odd() );
-            ASSERT_LT( int( e.undirected() ), numEdges );
+            ASSERT_LT( e, newEdge );
         }
     }
-    EXPECT_EQ( topology.edgeSize(), size_t( 2 * numEdges ) );
+    EXPECT_EQ( newEdge, EdgeId( topology.edgeSize() ) );
 }
 
 TEST( MRMesh, buildFromManifoldTriangles )
@@ -844,8 +843,8 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     nonManifoldVertsOnly = false;
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 3_v, 4_v }, { 0_v, 5_v, 6_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_TRUE( nonManifoldVertsOnly );
-    // two and three open fans around vertex 0: two fans of 9 triangles have more than 16 corners there, which are processed differently
-    for ( int fanSize : { 6, 9 } )
+    // two and three open fans around vertex 0: more than 16 corners there are processed differently
+    for ( int fanSize : { 5, 9 } )
         for ( int numFans : { 2, 3 } )
         {
             Triangulation fans;
@@ -855,9 +854,7 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
             MeshTopology fansTopology;
             EXPECT_EQ( fansTopology.buildFromManifoldTriangles( fans, {} ), numFans == 2 );
             if ( numFans == 2 )
-            {
                 expectSameConnectivity( fromTriangles( fans ), fansTopology );
-            }
         }
     // still valid after the failures
     EXPECT_TRUE( topology.checkValidity() );

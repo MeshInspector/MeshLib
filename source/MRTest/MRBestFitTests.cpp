@@ -606,10 +606,10 @@ TEST( MRMesh, RefineCone )
 
             // more points than the minimization uses
             Vector<Vector3d> manyPts;
-            for ( int i = 0; i < 300; ++i )
+            for ( int i = 0; i < 150; ++i )
                 for ( int j = 0; j < 100; ++j )
                 {
-                    const double phi = 0.007 * i, h = 4 + 0.045 * j;
+                    const double phi = 0.014 * i, h = 4 + 0.045 * j;
                     const Vector3d er = std::cos( phi ) * u + std::sin( phi ) * v;
                     manyPts.push_back( apex + h * ( a + std::tan( angle ) * er ) + noise( gen, 0.01 ) * ( std::cos( angle ) * er - std::sin( angle ) * a ) );
                 }

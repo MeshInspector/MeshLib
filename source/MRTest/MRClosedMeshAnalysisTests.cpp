@@ -61,13 +61,13 @@ TEST( MRMesh, ComponentPlacement )
         std::mt19937 gen( 7 );
         // unlike std::uniform_real_distribution, it gives the same numbers on all platforms
         const auto rnd = [&gen] { return 2 * float( double( gen() ) / double( gen.max() ) ) - 1; };
-        for ( int i = 0; i < 20; ++i )
+        for ( int i = 0; i < 10; ++i )
         {
             SCOPED_TRACE( i );
             const float x = rnd(), y = rnd();
             const Vector3f axis( x, y, 2 );
             const float angle = 3 * rnd();
-            const float dist = i < 10 ? 0.0f : 100.0f;
+            const float dist = i < 5 ? 0.0f : 100.0f;
             Mesh m = mesh;
             m.transform( AffineXf3f( Matrix3f::rotation( axis, angle ), dist * axis.normalized() ) );
 

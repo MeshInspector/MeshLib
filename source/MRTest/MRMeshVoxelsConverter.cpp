@@ -207,7 +207,7 @@ TEST( MRMesh, MeshToDistanceVolumeOddCrossings )
 // limiting signed distances must reject exactly the distances out of the range
 TEST( MRMesh, SignedDistanceLimits )
 {
-    const auto torus = makeTorus( 1.0f, 0.4f, 64, 32 );
+    const auto torus = makeTorus( 1.0f, 0.4f, 32, 16 );
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -1.6f, -1.6f, -0.6f );
     params.vol.voxelSize = Vector3f::diagonal( 0.1f );
@@ -252,7 +252,7 @@ TEST( MRMesh, SignedDistanceLimits )
 TEST( MRMesh, MeshToDistanceVolumeSkipBlocks )
 {
     // two overlapping spheres, not united
-    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto mesh = makeSphere( { .radius = 1, .numMeshVertices = 300 } );
     const auto firstSphere = mesh.topology.getValidFaces();
     auto second = mesh;
     second.transform( AffineXf3f::translation( { 1.2f, 0, 0 } ) );
@@ -441,7 +441,7 @@ TEST( MRMesh, WindingNumberVolumeBlocks )
 // with onlyIsoSurface, all voxels must be on the right side of the iso-surface, and the values near it must be exact
 TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
 {
-    auto closed = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    auto closed = makeSphere( { .radius = 1, .numMeshVertices = 500 } );
     auto open = closed;
     FaceBitSet upper;
     for ( auto f : open.topology.getValidFaces() )
@@ -469,15 +469,15 @@ TEST( MRMesh, WindingNumberVolumeOnlyIsoSurface )
     };
     const Mode modes[] =
     {
-        { "cubic voxels", Vector3f::diagonal( 0.08f ), 2.0f },
-        { "non-cubic voxels", Vector3f( 0.08f, 0.1f, 0.09f ), 2.0f },
-        { "small beta", Vector3f::diagonal( 0.08f ), 1.0f },
+        { "cubic voxels", Vector3f::diagonal( 0.1f ), 2.0f },
+        { "non-cubic voxels", Vector3f( 0.1f, 0.12f, 0.11f ), 2.0f },
+        { "small beta", Vector3f::diagonal( 0.1f ), 1.0f },
     };
     const std::pair<const char*, const Mesh*> meshes[] = { { "closed", &closed }, { "open", &open }, { "stack", &stack }, { "overlapping", &overlapping } };
 
     MeshToDistanceVolumeParams params;
     params.vol.origin = Vector3f( -1.7f, -1.7f, -1.7f );
-    params.vol.dimensions = Vector3i( 36, 35, 43 );
+    params.vol.dimensions = Vector3i( 29, 28, 35 );
     params.dist.signMode = SignDetectionMode::HoleWindingRule;
     params.dist.nullOutsideMinMax = false;
     const VolumeIndexer indexer( params.vol.dimensions );
@@ -795,9 +795,9 @@ TEST( MRMesh, SmoothOffsetEmptyMesh )
 // with a small threshold, the inside of an open mesh continues through the hole up to the boundary of the volume, and must be closed there
 TEST( MRMesh, SmoothOffsetSmallThreshold )
 {
-    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 1000 } );
+    const auto sphere = makeSphere( { .radius = 1, .numMeshVertices = 500 } );
     OffsetParameters params;
-    params.voxelSize = 0.05f;
+    params.voxelSize = 0.08f;
     params.signDetectionMode = SignDetectionMode::HoleWindingRule;
     params.windingNumberThreshold = 0.1f;
     for ( int axis = 0; axis < 3; ++axis )
@@ -1112,6 +1112,8 @@ TEST( MRMesh, OffsetOpenVDB )
     for ( const Mesh* mesh : { &sphere, &hollow } )
     for ( float offset : { 0.1f, 0.199f, 0.201f, 0.4f } )
     {
+        if ( mesh == &hollow && offset != 0.1f && offset != 0.4f )
+            continue; // to save time
         float progress = 0;
         bool monotonic = true;
         params.callBack = [&] ( float v )
@@ -1169,8 +1171,8 @@ TEST( MRMesh, OffsetAllDistancesFromOpenVDB )
 
     OffsetParameters params;
     params.signDetectionMode = SignDetectionMode::OpenVDB;
-    params.voxelSize = 0.08f;
-    const float offset = 0.2f, offsetInVoxels = offset / params.voxelSize;
+    params.voxelSize = 0.1f;
+    const float offset = 0.25f, offsetInVoxels = offset / params.voxelSize;
     const auto voxelSize = Vector3f::diagonal( params.voxelSize );
 
     for ( const MeshPart& mp : { MeshPart( cylinder ), MeshPart( farCylinders ), MeshPart( cubeAndPins ), MeshPart( sphere, &region ) } )

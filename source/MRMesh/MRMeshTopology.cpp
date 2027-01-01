@@ -2000,7 +2000,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         int following = -1; // index of the corner with next equal to this prev, -1 in the end of an open fan
         bool isStart = true; // of an open fan: not following any corner
     };
-    constexpr int maxFewCorners = 16; // up to this number, the corners of a vertex are kept in an array and searched one by one; more are kept in a vector and sorted
+    constexpr int maxFewCorners = 16; // more corners of a vertex are kept in a vector and sorted
     std::atomic<bool> edgesOk{ true }, vertsOk{ true };
     auto processVert = [&]( VertId v, VertCorner * vc, int d )
     {
@@ -2061,14 +2061,10 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
                     return vc[i].c;
             }
         };
-        const int last = walk( starts[0] );
-        if ( numStarts == 1 )
-            nextFanStart[last] = vc[starts[0]].c;
-        else if ( numStarts == 2 )
-        {
-            nextFanStart[last] = vc[starts[1]].c;
-            nextFanStart[walk( starts[1] )] = vc[starts[0]].c;
-        }
+        const int a = starts[0], b = starts[numStarts == 2];
+        nextFanStart[walk( a )] = vc[b].c; // not used if the fan is closed
+        if ( numStarts == 2 )
+            nextFanStart[walk( b )] = vc[a].c;
         if ( count != d )
             vertsOk.store( false, std::memory_order_relaxed ); // several closed fans, or a closed fan besides open ones, or more than two open fans
     };
@@ -2137,13 +2133,13 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
     constexpr size_t facesInBlock = 4096;
     const size_t numBlocks = ( t.size() + facesInBlock - 1 ) / facesInBlock;
     Buffer<int> blockFirstEdge( numBlocks + 1 );
-    Buffer<int> edgesInBlockBeforeFace( t.size() );
+    Buffer<std::uint16_t> edgesInBlockBeforeFace( t.size() ); // less than 3 * facesInBlock
     ParallelFor( size_t( 0 ), numBlocks, [&]( size_t b )
     {
         int n = 0;
         for ( size_t f = b * facesInBlock, fEnd = std::min( t.size(), f + facesInBlock ); f < fEnd; ++f )
         {
-            edgesInBlockBeforeFace[f] = n;
+            edgesInBlockBeforeFace[f] = std::uint16_t( n );
             const int c0 = int( 3 * f );
             n += owns( c0 ) + owns( c0 + 1 ) + owns( c0 + 2 );
         }

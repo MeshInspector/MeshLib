@@ -215,6 +215,28 @@ TEST( MRMesh, ProjectOnBSplineSurface )
     EXPECT_NEAR( ( s.project( Vector3d( 0, 0.5, 25.5 ), Vector2d( 0.9, 0.2 ) ) - Vector2d( 0.5, 0.5 ) ).length(), 0, 1e-6 );
 }
 
+// near the origin the distances are computed with larger relative errors, and the projection must stop on the steps of one rounding error
+TEST( MRMesh, ProjectOnBSplineSurfaceNearOrigin )
+{
+    Vector<Vector3d> pts;
+    Vector<Vector2d> uvs;
+    for ( int i = 0; i <= 20; ++i )
+        for ( int j = 0; j <= 20; ++j )
+        {
+            const double x = i / 20.0 - 0.5, y = j / 20.0 - 0.5;
+            uvs.emplace_back( x + 0.5, y + 0.5 );
+            pts.emplace_back( x, y, 0.1 * std::sin( 4 * x ) * std::cos( 3 * y ) );
+        }
+    const auto s = fitBSplineSurface( pts, uvs, { .numU = 8, .numV = 8 } ).value();
+    for ( int i = 0; i < 10000; ++i )
+    {
+        const Vector2d uv0( 0.5 + 1e-3 * std::sin( 12.9898 * i ), 0.5 + 1e-3 * std::sin( 78.233 * i ) );
+        const auto p = s.eval( uv0 ) + 1e-16 * Vector3d( std::sin( 37.719 * i ), std::sin( 93.989 * i ), std::sin( 67.345 * i ) );
+        const auto uv = s.project( p, uv0 + Vector2d( 1e-3, -1e-3 ) );
+        ASSERT_NEAR( ( uv - uv0 ).length(), 0, 1e-12 );
+    }
+}
+
 TEST( MRMesh, LeastSquaresConformalMap )
 {
     // a grid on an inclined plane, the conformal map of its part with x <= 5 is a similarity

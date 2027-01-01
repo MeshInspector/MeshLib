@@ -103,6 +103,9 @@ MRMESH_API int subdivideMesh( ObjectMeshData & data, const SubdivideSettings & s
 /// this is called typically in preparation for 3D space sampling with voxelSize step, and subdivision is important for making leaves of AABB tree not too big compared with voxelSize
 [[nodiscard]] MRMESH_API Expected<Mesh> copySubdividePackMesh( const MeshPart & mp, float voxelSize, const ProgressCallback & cb = {} );
 
+/// the same as \ref copySubdividePackMesh, but changes given mesh instead of making its copy
+MRMESH_API Expected<void> subdividePackMesh( Mesh & mesh, float voxelSize, const ProgressCallback & cb = {} );
+
 /// returns the data of subdivided mesh given ObjectMesh (which remains unchanged) and subdivision parameters
 [[nodiscard]] MRMESH_API ObjectMeshData makeSubdividedObjectMeshData( const ObjectMesh & obj, const SubdivideSettings & settings );
 

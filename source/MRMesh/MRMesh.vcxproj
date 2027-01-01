@@ -364,6 +364,7 @@
     <ClInclude Include="MRLaplacian.h" />
     <ClInclude Include="MRMeshCollide.h" />
     <ClInclude Include="MRSceneColors.h" />
+    <ClInclude Include="MRClosedMeshAnalysis.h" />
     <ClInclude Include="MRMeshComponents.h" />
     <ClInclude Include="MRTopologyMetrics.h" />
     <ClInclude Include="MRMeshDiff.h" />
@@ -752,6 +753,7 @@
     <ClCompile Include="MRTextureColors.cpp" />
     <ClCompile Include="MRRectIndexer.cpp" />
     <ClCompile Include="MRSceneColors.cpp" />
+    <ClCompile Include="MRClosedMeshAnalysis.cpp" />
     <ClCompile Include="MRMeshComponents.cpp" />
     <ClCompile Include="MRTopologyMetrics.cpp" />
     <ClCompile Include="MRMeshDistance.cpp" />

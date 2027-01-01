@@ -17,7 +17,7 @@ namespace
 // three overlapping parts of a bumpy sphere without symmetries
 std::vector<Mesh> makeParts()
 {
-    auto sphere = makeSphere( { .radius = 10, .numMeshVertices = 5000 } );
+    auto sphere = makeSphere( { .radius = 7, .numMeshVertices = 5000 } );
     for ( auto & p : sphere.points )
         p *= 1 + 0.2f * std::sin( 0.7f * p.x ) * std::cos( 0.5f * p.y + 1 ) * std::sin( 0.9f * p.z + 2 );
 

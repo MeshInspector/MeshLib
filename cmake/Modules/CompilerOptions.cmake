@@ -249,6 +249,10 @@ IF(MSVC)
   string(REPLACE "/Zi" "/Z7" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWITHDEBINFO}")
   string(REPLACE "/Zi" "/Z7" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
 
+  # No run-time error checks in Debug, as in `common.props`: they make the tests noticeably slower
+  string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+  string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+
   # Emit debug symbols in Release as well, matching `common.props`, which enables them in every
   # configuration; they are packed into a separate archive, see `scripts/split_install_pdb.py`.
   # `/OPT:REF /OPT:ICF` are the defaults that `/DEBUG` turns off, so the binaries stay unchanged.

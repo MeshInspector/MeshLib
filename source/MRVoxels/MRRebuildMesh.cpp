@@ -1,22 +1,30 @@
 #include "MRRebuildMesh.h"
 #include "MROffset.h"
+#include "MROffsetSignMode.h"
 #include "MRMesh/MRMesh.h"
-#include "MRMesh/MRBuffer.h"
 #include "MRMesh/MRMapEdge.h"
 #include "MRMesh/MRMeshDecimate.h"
-#include "MRMesh/MRMeshCollide.h"
 #include "MRMesh/MRTimer.h"
 #include "MRMesh/MRMeshSubdivide.h"
 #include "MRMesh/MRMeshTotalAngle.h"
+#include <optional>
 
 namespace MR
 {
 
-Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& settings )
+Expected<Mesh> rebuildMesh( const MeshPart& inMp, const RebuildMeshSettings& settings )
 {
     MR_TIMER;
 
     auto progress = settings.progress;
+    MeshPart mp = inMp;
+    FaceBitSet validRegion;
+    if ( mp.region )
+    {
+        validRegion = *mp.region & mp.mesh.topology.getValidFaces(); // the region can include deleted faces
+        mp.region = &validRegion;
+    }
+    std::optional<Mesh> autoModeMesh;
 
     GeneralOffsetParameters genOffsetParams;
     switch ( settings.signMode )
@@ -25,22 +33,19 @@ Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& setti
         assert( false );
         [[fallthrough]];
     case SignDetectionModeShort::Auto:
-        if ( mp.mesh.topology.isClosed( mp.region ) )
+    {
+        auto selected = selectOffsetSignMode( mp, settings.offsetMode, subprogress( progress, 0.0f, 0.1f ) );
+        progress = subprogress( progress, 0.1f, 1.0f );
+        if ( !selected )
+            return unexpected( std::move( selected.error() ) );
+        genOffsetParams.signDetectionMode = selected->mode;
+        if ( selected->mesh )
         {
-            auto expSelfy = findSelfCollidingTriangles( mp, nullptr, subprogress( progress, 0.0f, 0.1f ) );
-            progress = subprogress( progress, 0.1f, 1.0f );
-            if ( !expSelfy )
-                return unexpected( std::move( expSelfy.error() ) );
-            if ( *expSelfy )
-                genOffsetParams.signDetectionMode = SignDetectionMode::HoleWindingRule;
-            else if ( settings.offsetMode == OffsetMode::Smooth )
-                genOffsetParams.signDetectionMode = SignDetectionMode::OpenVDB;
-            else
-                genOffsetParams.signDetectionMode = SignDetectionMode::ProjectionNormal;
+            autoModeMesh = std::move( selected->mesh );
+            mp = MeshPart( *autoModeMesh );
         }
-        else
-            genOffsetParams.signDetectionMode = SignDetectionMode::HoleWindingRule;
         break;
+    }
 
     case SignDetectionModeShort::HoleWindingNumber:
         genOffsetParams.signDetectionMode = SignDetectionMode::HoleWindingRule;
@@ -56,12 +61,23 @@ Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& setti
     std::optional<Mesh> subMesh;
     if ( settings.preSubdivide && genOffsetParams.signDetectionMode != SignDetectionMode::OpenVDB ) // OpenVDB slows down with more input triangles
     {
-        if ( auto maybeMesh = copySubdividePackMesh( mp, settings.voxelSize, subprogress( progress, 0.0f, 0.1f ) ) )
+        const auto subdivideProgress = subprogress( progress, 0.0f, 0.1f );
+        if ( autoModeMesh ) // it is already a copy
+        {
+            subMesh = std::move( autoModeMesh );
+            if ( auto res = subdividePackMesh( *subMesh, settings.voxelSize, subdivideProgress ); !res )
+                return unexpected( std::move( res.error() ) );
+        }
+        else if ( auto maybeMesh = copySubdividePackMesh( mp, settings.voxelSize, subdivideProgress ) )
             subMesh = std::move( *maybeMesh );
         else
             return unexpected( std::move( maybeMesh.error() ) );
         progress = subprogress( progress, 0.1f, 1.0f );
     }
+    else if ( mp.region && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
+        subMesh.emplace().addMeshPart( mp ); // otherwise the winding numbers would be computed for the whole mesh
+    if ( subMesh )
+        mp = MeshPart( *subMesh );
 
     const float postprocessDuration =
         ( settings.decimate ? 0.3f : 0.0f ) +
@@ -75,13 +91,13 @@ Expected<Mesh> rebuildMesh( const MeshPart& mp, const RebuildMeshSettings& setti
     genOffsetParams.windingNumberThreshold = settings.windingNumberThreshold;
     genOffsetParams.windingNumberBeta = settings.windingNumberBeta;
     if ( settings.fwnFactory && genOffsetParams.signDetectionMode == SignDetectionMode::HoleWindingRule )
-        genOffsetParams.fwn = settings.fwnFactory( subMesh ? *subMesh : mp.mesh );
+        genOffsetParams.fwn = settings.fwnFactory( mp.mesh );
     genOffsetParams.callBack = offsetProgress;
 
     UndirectedEdgeBitSet sharpEdges;
     genOffsetParams.outSharpEdges = &sharpEdges;
 
-    auto resMesh = generalOffsetMesh( subMesh ? *subMesh : mp, 0.0f, genOffsetParams );
+    auto resMesh = generalOffsetMesh( mp, 0.0f, genOffsetParams );
     if ( !resMesh.has_value() )
         return resMesh;
 

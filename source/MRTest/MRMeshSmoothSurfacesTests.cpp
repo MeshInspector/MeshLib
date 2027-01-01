@@ -82,7 +82,7 @@ TEST( MRMesh, FitSmoothSurfaces )
     EXPECT_NEAR( cone->height, 1, 1e-4 );
 
     // all vertices are noisy, as in a scanned mesh
-    auto sphere = makeUVSphere( 1.0f, 32, 32 );
+    auto sphere = makeUVSphere( 1.0f, 24, 24 );
     for ( VertId v : sphere.topology.getValidVerts() )
         sphere.points[v] += 0.01f * Vector3f( std::sin( 12.9898f * float( v ) ), std::sin( 78.233f * float( v ) ), std::sin( 37.719f * float( v ) ) );
     res = fitSmoothSurfaces( sphere, Face2RegionMap( sphere.topology.faceSize(), RegionId( 0 ) ) );
@@ -94,7 +94,7 @@ TEST( MRMesh, FitSmoothSurfaces )
     EXPECT_LT( s->center.length(), 0.01 );
     EXPECT_LT( res->front().rms, 0.02f );
 
-    const auto torusMesh = makeTorus( 2.0f, 0.5f, 32, 32 );
+    const auto torusMesh = makeTorus( 2.0f, 0.5f, 24, 24 );
     res = fitSmoothSurfaces( torusMesh, Face2RegionMap( torusMesh.topology.faceSize(), RegionId( 0 ) ) );
     ASSERT_TRUE( res.has_value() );
     const auto* t = std::get_if<Torus3d>( &res->front().surface );
@@ -116,7 +116,7 @@ TEST( MRMesh, FitSmoothSurfaces )
 
     // freeform surface: no analytic surface is close, so a B-spline is fitted with given threshold
     auto wave = makePlane();
-    subdivideMesh( wave, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    subdivideMesh( wave, { .maxEdgeLen = 0.08f, .maxEdgeSplits = 100000 } );
     for ( auto& p : wave.points )
         p.z = 0.1f * std::sin( 4 * p.x ) * std::cos( 3 * p.y );
     const Face2RegionMap waveRegions( wave.topology.faceSize(), RegionId( 0 ) );
@@ -133,7 +133,7 @@ TEST( MRMesh, FitSmoothSurfaces )
 
     // the default threshold: the lower median of the distances is the one of the flat half, so the wavy half gets a B-spline
     auto halfWave = makePlane();
-    subdivideMesh( halfWave, { .maxEdgeLen = 0.05f, .maxEdgeSplits = 100000 } );
+    subdivideMesh( halfWave, { .maxEdgeLen = 0.08f, .maxEdgeSplits = 100000 } );
     for ( auto& p : halfWave.points )
         p.z = p.x > 0 ? 0.1f * std::sin( 4 * p.x ) * std::cos( 3 * p.y ) : 0.0f;
     Face2RegionMap halves( halfWave.topology.faceSize() );

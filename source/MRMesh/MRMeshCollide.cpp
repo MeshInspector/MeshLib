@@ -8,9 +8,11 @@
 #include "MRTriMath.h"
 #include "MRTriDist.h"
 #include "MRExpected.h"
+#include "MRMeshFixer.h"
 #include "MRMeshProject.h"
 #include "MRPrecisePredicates3.h"
 #include "MRRingIterator.h"
+#include "MRUnionFind.h"
 
 #include <algorithm>
 #include <atomic>
@@ -423,6 +425,64 @@ Expected<FaceBitSet> findSelfCollidingTrianglesBS( const MeshPart& mp, ProgressC
     if ( !exp )
         return unexpected( std::move( exp.error() ) );
     return res;
+}
+
+Expected<bool> hasSelfCollisionsOrTouches( const MeshPart& mp, const ProgressCallback& progress )
+{
+    MR_TIMER;
+    const auto [touchesCb, degenerateCb, crossingsCb, pairsCb] = splitProgress( progress, 0.4f, 0.45f, 0.7f );
+    auto colliding = findSelfCollidingTriangles( mp, nullptr, touchesCb, nullptr, true );
+    if ( !colliding || !*colliding )
+        return colliding;
+
+    const auto degenerate = findDegenerateFaces( mp, 1e5f, degenerateCb );
+    if ( !degenerate )
+        return unexpected( std::move( degenerate.error() ) );
+    if ( degenerate->none() )
+        return true;
+
+    colliding = findSelfCollidingTriangles( mp, nullptr, crossingsCb );
+    if ( !colliding || *colliding )
+        return colliding;
+
+    const auto pairs = findSelfCollidingTriangles( mp, pairsCb, nullptr, true );
+    if ( !pairs )
+        return unexpected( std::move( pairs.error() ) );
+
+    const auto& topology = mp.mesh.topology;
+    UnionFind<VertId> clusters( topology.vertSize() ); // of the vertices of adjacent degenerate triangles
+    VertBitSet clusterVerts( topology.vertSize() );
+    for ( auto f : *degenerate )
+    {
+        const auto vs = topology.getTriVerts( f );
+        clusters.unite( vs[0], vs[1] );
+        clusters.unite( vs[0], vs[2] );
+        for ( auto v : vs )
+            clusterVerts.set( v );
+    }
+    // the triangles around a degenerate triangle lie on one another even if they do not share an edge
+    const auto nearSameCluster = [&] ( const FaceFace& ff )
+    {
+        for ( auto a : topology.getTriVerts( ff.aFace ) )
+            if ( clusterVerts.test( a ) )
+                for ( auto b : topology.getTriVerts( ff.bFace ) )
+                    if ( clusterVerts.test( b ) && clusters.united( a, b ) )
+                        return true;
+        return false;
+    };
+    // two normal triangles lying on one another with opposite orientations, e.g. in a fin of zero thickness
+    const auto folded = [&] ( const FaceFace& ff )
+    {
+        if ( degenerate->test( ff.aFace ) || degenerate->test( ff.bFace ) )
+            return false;
+        const auto na = mp.mesh.normal( ff.aFace );
+        const auto nb = mp.mesh.normal( ff.bFace );
+        return dot( na, nb ) < 0 && cross( na, nb ).lengthSq() < sqr( 1e-5f ); // the same tolerance as in findSelfCollidingTriangles
+    };
+    for ( const auto& ff : *pairs )
+        if ( folded( ff ) || !nearSameCluster( ff ) )
+            return true;
+    return false;
 }
 
 bool isInside( const MeshPart & a, const MeshPart & b, const AffineXf3f * rigidB2A )

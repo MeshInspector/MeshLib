@@ -1,4 +1,5 @@
 #include "MRPointsToDistanceVolume.h"
+#include "MRVoxelBlockStates.hpp"
 #include "MRVoxelsVolume.h"
 #include "MRMesh/MRVolumeIndexer.h"
 #include "MRMesh/MRParallelFor.h"
@@ -19,11 +20,23 @@ FunctionVolume pointsToDistanceFunctionVolume( const PointCloud & cloud, const P
     assert( params.minWeight > 0 );
     assert( params.ptNormals || cloud.hasNormals() );
 
+    const float maxInfluenceDistance = 3 * params.sigma;
+    auto blocks = std::make_shared<VoxelBlockStates>( *findVoxelBlockStates( params, [&] ( const Vector3f& center, float radius, VoxelBlockState )
+    {
+        const auto maxDistSq = sqr( maxInfluenceDistance + radius );
+        const bool anyPointNearby = findProjectionOnPoints( center, cloud, maxDistSq, nullptr, maxDistSq ).vId.valid();
+        return anyPointNearby ? VoxelBlockState::Compute : VoxelBlockState::Skip;
+    }, {} ) ); // cannot fail without callback
+
     return FunctionVolume
     {
-        .data = [&cloud, params, inv2SgSq = -params.invSigmaModifier / sqr( params.sigma ), ballRadiusSq = sqr( 3 * params.sigma ),
+        .data = [&cloud, params, inv2SgSq = -params.invSigmaModifier / sqr( params.sigma ), ballRadiusSq = sqr( maxInfluenceDistance ),
+            blocks = std::move( blocks ), indexer = VolumeIndexer( params.dimensions ),
             &normals = params.ptNormals ? *params.ptNormals : cloud.normals] ( const Vector3i& pos ) -> float
         {
+            if ( indexer.isInDims( pos ) && blocks->get( pos ) == VoxelBlockState::Skip )
+                return cQuietNan;
+
             auto coord = Vector3f( pos ) + Vector3f::diagonal( 0.5f );
             auto voxelCenter = params.origin + mult( params.voxelSize, coord );
 

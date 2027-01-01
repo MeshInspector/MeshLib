@@ -43,6 +43,7 @@
     <ClCompile Include="MRPointsToDistanceVolume.cpp" />
     <ClCompile Include="MRPointsToMeshFusion.cpp" />
     <ClCompile Include="MRPolylineToVoxels.cpp" />
+    <ClCompile Include="MROffsetSignMode.cpp" />
     <ClCompile Include="MRRebuildMesh.cpp" />
     <ClCompile Include="MRScanHelpers.cpp" />
     <ClCompile Include="MRSequentialNester.cpp" />
@@ -85,6 +86,7 @@
     <ClInclude Include="MRPointsToDistanceVolume.h" />
     <ClInclude Include="MRPointsToMeshFusion.h" />
     <ClInclude Include="MRPolylineToVoxels.h" />
+    <ClInclude Include="MROffsetSignMode.h" />
     <ClInclude Include="MRRebuildMesh.h" />
     <ClInclude Include="MRScanHelpers.h" />
     <ClInclude Include="MRSequentialNester.h" />
@@ -107,6 +109,7 @@
     <ClInclude Include="MRVoxelsVolumeAccess.h" />
     <ClInclude Include="MRVoxelsApplyTransform.h" />
     <ClInclude Include="MRVoxelsVolumeCachingAccessor.h" />
+    <ClInclude Include="MRVoxelBlockStates.hpp" />
     <ClInclude Include="MRVoxelFilter.h" />
     <ClInclude Include="MRWeightedPointsShell.h" />
     <ClInclude Include="MRFillingSurface.h" />

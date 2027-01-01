@@ -115,7 +115,7 @@ TEST( MRMesh, MultiwayICPShiftedSlab )
             objs.push_back( { slab, xf * AffineXf3f::translation( Vector3f( 0, 0.05f, 0 ) ) } );
             objs.push_back( { slab, xf } );
             MultiwayICP icp( objs, MultiwayICPSamplingParameters{ .samplingVoxelSize = 0.05f, .maxGroupSize = maxGroupSize } );
-            icp.setParams( { .method = method, .iterLimit = 60 } );
+            icp.setParams( { .method = method, .farDistMin = 0.1f, .iterLimit = 60 } );
             const auto newXfs = icp.calculateTransformations();
             for ( ObjId i( 0 ); i < 2; ++i )
             {

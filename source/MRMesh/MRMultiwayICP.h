@@ -142,7 +142,6 @@ public:
     const IICPTreeIndexer* getCascadeIndexer() const { return cascadeIndexer_.get(); }
 private:
     ICPObjects objs_;
-    Vector<Vector3f, ObjId> boxSizes_; ///< sizes of the objects' bounding boxes before transformations
     PairsPerLayer pairsGridPerLayer_;
     ICPProperties prop_;
 
@@ -186,11 +185,8 @@ private:
     bool multiwayIter_( bool p2pl = true );
     bool cascadeIter_( bool p2pl = true );
 
-    /// true during the last iterations, which ignore farDistMinRelSize
-    bool refining_ = false;
-
-    void calcGen_( bool p2pl, bool refine, const ProgressCallback& cb );
-    void calcP2Pt_( bool refine, const ProgressCallback& cb );
+    void calcGen_( bool p2pl, const ProgressCallback& cb );
+    void calcP2Pt_( const ProgressCallback& cb );
     void calcP2Pl_( const ProgressCallback& cb );
     void calcCombined_( const ProgressCallback& cb );
 };

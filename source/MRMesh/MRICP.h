@@ -152,8 +152,7 @@ struct ICPProperties
 
     /// First, D is computed as (farDistPercentile) of the distances between points in all active pairs
     /// (in MultiwayICP class, separately for each object among the pairs with it).
-    /// Then, the distance between source and target points in a pair must be not greater than (farDistFactor * D)
-    /// or (farDistMinRelSize) of the size of the smaller object (if it is larger),
+    /// Then, the distance between source and target points in a pair must be not greater than max( farDistFactor * D, farDistMin ),
     /// otherwise such point pair will be deactivated (ignored) during transformation computation.
     /// This is to progressively reduce the distance threshold as the algorithm converge to a solution.
     float farDistFactor = 3.f; // dimensionless
@@ -162,11 +161,12 @@ struct ICPProperties
     /// Unlike the mean, it does not depend on how far the remaining (100 - farDistPercentile)% of pairs are.
     float farDistPercentile = 75.f; // in [0,100]
 
-    /// The pairs with distances within this fraction of the smaller object's size (bounding box diagonal) are not deactivated by (farDistFactor).
-    /// Such pairs can be few but the only ones showing the misalignment, e.g. the pairs on small side faces of a slab shifted along its big faces.
-    /// The registration uses this value until it converges or makes a half of (iterLimit) iterations, and then it is refined with zero value,
-    /// otherwise local differences of the objects within this distance would reduce the accuracy.
-    float farDistMinRelSize = 0.05f; // dimensionless
+    /// The pairs with distances not greater than this value are never deactivated by (farDistFactor).
+    /// A positive value helps if only few pairs show the misalignment and all others have very small distances,
+    /// e.g. for a slab shifted along its big faces, only the pairs on its small side faces show the shift.
+    /// But then local differences of the objects within this distance reduce the accuracy,
+    /// so consider running the registration again with zero value for final refinement.
+    float farDistMin = 0.f; // [distance]
 
     /// Selects the group of transformations, where to find a solution (e.g. with scaling or without, with rotation or without, ...).
     /// See the description of each option in ICPMode.
@@ -198,16 +198,9 @@ struct ICPProperties
 /// reset active bit if pair distance is further than maxDistSq
 MRMESH_API size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq );
 
-/// returns given percentile in [0,100] of the values (which will be reordered), or zero if there are no values
-[[nodiscard]] MRMESH_API float findPercentile( Vector<float>& values, float percentile );
-
-/// returns the maximal squared distance in a pair allowed by farDistFactor, farDistMinRelSize, and distThresholdSq
-/// \param percentileDistSq squared distance corresponding to farDistPercentile
-/// \param objSize the size of the smaller object
-[[nodiscard]] MRMESH_API float findMaxPairDistSq( float percentileDistSq, float objSize, const ICPProperties& prop );
-
-/// returns the size of bounding box of the object, or zero if the object is empty
-[[nodiscard]] MRMESH_API Vector3f findICPBoxSize( const MeshOrPoints& obj );
+/// given squared distances of all active pairs (which will be reordered), returns the maximal squared distance allowed by
+/// farDistFactor, farDistPercentile, farDistMin, and distThresholdSq
+[[nodiscard]] MRMESH_API float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop );
 
 /// in each pair updates the target data and performs basic filtering (activation); pair weights are not changed
 MRMESH_API void updatePointPairs( PointPairs& pairs,
@@ -328,10 +321,6 @@ private:
 
     ICPProperties prop_;
 
-    /// sizes of the objects' bounding boxes before transformations
-    Vector3f fltBoxSize_ = findICPBoxSize( flt_.obj );
-    Vector3f refBoxSize_ = findICPBoxSize( ref_.obj );
-
     PointPairs flt2refPairs_;
     PointPairs ref2fltPairs_;
 
@@ -344,15 +333,12 @@ private:
     /// deactivate pairs that does not meet farDistFactor criterion
     void deactivatefarDistPairs_();
 
-    /// true during the last iterations, which ignore farDistMinRelSize
-    bool refining_ = false;
-
     int iter_ = 0;
     bool p2ptIter_();
     bool p2plIter_();
 
-    void calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)(), bool refine );
-    void calcP2Pt_( bool refine );
+    void calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)() );
+    void calcP2Pt_();
     void calcP2Pl_();
     void calcCombined_();
 };

@@ -55,26 +55,16 @@ size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq )
     return cnt0 - pairs.active.count();
 }
 
-float findPercentile( Vector<float>& values, float percentile )
+float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop )
 {
-    if ( values.empty() )
-        return 0;
-    const auto n = size_t( double( values.size() ) * std::clamp( percentile, 0.f, 100.f ) / 100 );
-    const auto nth = values.data() + std::min( n, values.size() - 1 );
-    selectByKey( values.data(), nth, values.data() + values.size(), []( float v ) { return v; } );
-    return *nth;
+    if ( distSqs.empty() )
+        return prop.distThresholdSq;
+    const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
+    const auto percentile = distSqs.data() + std::min( n, distSqs.size() - 1 );
+    selectByKey( distSqs.data(), percentile, distSqs.data() + distSqs.size(), []( float d ) { return d; } );
+    return std::min( std::max( sqr( prop.farDistFactor ) * *percentile, sqr( prop.farDistMin ) ), prop.distThresholdSq );
 }
 
-float findMaxPairDistSq( float percentileDistSq, float objSize, const ICPProperties& prop )
-{
-    return std::min( std::max( sqr( prop.farDistFactor ) * percentileDistSq, sqr( prop.farDistMinRelSize * objSize ) ), prop.distThresholdSq );
-}
-
-Vector3f findICPBoxSize( const MeshOrPoints& obj )
-{
-    const auto box = obj.computeBoundingBox();
-    return box.valid() ? box.size() : Vector3f();
-}
 
 ICP::ICP( const MeshOrPointsXf& flt, const MeshOrPointsXf& ref, const VertBitSet& fltSamples, const VertBitSet& refSamples )
     : flt_( flt )
@@ -320,8 +310,7 @@ void ICP::deactivatefarDistPairs_()
         for ( size_t idx : pairs->active )
             distSqs.push_back( pairs->vec[idx].distSq );
 
-    const auto objSize = std::min( ( flt_.xf.A * fltBoxSize_ ).length(), ( ref_.xf.A * refBoxSize_ ).length() );
-    const auto maxDistSq = findMaxPairDistSq( findPercentile( distSqs, prop_.farDistPercentile ), refining_ ? 0 : objSize, prop_ );
+    const auto maxDistSq = findMaxPairDistSq( distSqs, prop_ );
     if ( maxDistSq >= prop_.distThresholdSq )
         return;
     MR::deactivateFarPairs( flt2refPairs_, maxDistSq );
@@ -467,28 +456,14 @@ bool ICP::p2plIter_()
     return true;
 }
 
-void ICP::calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)(), bool refine )
+void ICP::calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)() )
 {
-    refine = refine && prop_.farDistMinRelSize > 0;
     updatePointPairs();
     float minDist = (this->*dist)();
 
     int badIterCount = 0;
     resultType_ = ICPExitType::MaxIterations;
     AffineXf3f resXf = flt_.xf;
-
-    auto startRefinement = [&]
-    {
-        if ( !refine || refining_ )
-            return false;
-        refining_ = true;
-        flt_.xf = resXf;
-        updatePointPairs();
-        minDist = (this->*dist)();
-        badIterCount = 0;
-        return true;
-    };
-
     for ( iter_ = 1; iter_ <= prop_.iterLimit; ++iter_ )
     {
         if ( !(this->*iter)() )
@@ -518,30 +493,25 @@ void ICP::calcGen_( float (ICP::*dist)() const, bool (ICP::*iter)(), bool refine
         {
             if ( badIterCount >= prop_.badIterStopCount )
             {
-                if ( startRefinement() )
-                    continue;
                 resultType_ = ICPExitType::MaxBadIterations;
                 break;
             }
             badIterCount++;
         }
-        if ( iter_ == prop_.iterLimit / 2 )
-            startRefinement();
     }
     flt_.xf = resXf;
-    refining_ = false;
 }
 
-void ICP::calcP2Pt_( bool refine )
+void ICP::calcP2Pt_()
 {
     MR_TIMER;
-    calcGen_( &ICP::getMeanSqDistToPoint, &ICP::p2ptIter_, refine );
+    calcGen_( &ICP::getMeanSqDistToPoint, &ICP::p2ptIter_ );
 }
 
 void ICP::calcP2Pl_()
 {
     MR_TIMER;
-    calcGen_( &ICP::getMeanSqDistToPlane, &ICP::p2plIter_, true );
+    calcGen_( &ICP::getMeanSqDistToPlane, &ICP::p2plIter_ );
 }
 
 void ICP::calcCombined_()
@@ -551,7 +521,7 @@ void ICP::calcCombined_()
     const auto safeLimit = prop_.iterLimit;
 
     prop_.iterLimit = 2;
-    calcP2Pt_( false );
+    calcP2Pt_();
     auto p2pItersDone = iter_;
 
     prop_.iterLimit = safeLimit - 2;
@@ -569,7 +539,7 @@ AffineXf3f ICP::calculateTransformation()
         calcCombined_();
         break;
     case ICPMethod::PointToPoint:
-        calcP2Pt_( true );
+        calcP2Pt_();
         break;
     case ICPMethod::PointToPlane:
         calcP2Pl_();

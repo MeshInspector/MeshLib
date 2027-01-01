@@ -67,8 +67,8 @@ ChangeFlags drawPairsFormingSettings(
             params.farDistFactor, 0.001f, 1.f, 10.f );
         if ( changed )
             flags |= ChangeFlags::ParamsChanging;
-        UI::setTooltipIfHovered( fmt::format( f_tr( "Points pair will be counted only if distance between points is lower than this factor times the distance that {}% of all pairs do not exceed, or lower than {}% of object size." ),
-            params.farDistPercentile, std::round( 1000 * params.farDistMinRelSize ) / 10 ) );
+        UI::setTooltipIfHovered( fmt::format( f_tr( "Points pair will be counted only if distance between points is lower than this factor times the distance that {}% of all pairs do not exceed." ),
+            params.farDistPercentile ) );
         if ( ImGui::IsItemDeactivatedAfterEdit() || ( changed && !ImGui::IsItemActive() ) )
             flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
 

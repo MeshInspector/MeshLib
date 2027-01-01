@@ -4,6 +4,8 @@
 #include <MRMesh/MRPointsLoad.h>
 #include <MRMesh/MRPointsSave.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <iostream>
 
 void printStats( const MR::MultiwayICP& icp )
@@ -36,6 +38,7 @@ int main( int argc, char* argv[] )
     // NB: the wrapper objects hold *references* to the source data, NOT their copies
     MR::ICPObjects objects;
     MR::Box3f maxBBox;
+    float minDiagonal = FLT_MAX;
     for ( auto i = 1; i < argc - 1; ++i )
     {
         auto pointCloud = MR::PointsLoad::fromAnySupportedFormat( argv[i] );
@@ -48,6 +51,7 @@ int main( int argc, char* argv[] )
         auto bbox = pointCloud->computeBoundingBox();
         if ( !maxBBox.valid() || bbox.volume() > maxBBox.volume() )
             maxBBox = bbox;
+        minDiagonal = std::min( minDiagonal, bbox.diagonal() );
 
         inputs.emplace_back( std::move( *pointCloud ) );
         // you may also set an affine transformation for each input as a second argument
@@ -60,13 +64,22 @@ int main( int argc, char* argv[] )
         .samplingVoxelSize = maxBBox.diagonal() * 0.03f,
     } );
 
-    icp.setParams( {} );
+    // first, calculate approximate transformations;
+    // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+    MR::ICPProperties params;
+    params.farDistMin = minDiagonal * 0.05f;
+    icp.setParams( params );
 
     // gather statistics
     icp.updateAllPointPairs();
     printStats( icp );
 
     std::cout << "Calculating transformations..." << std::endl;
+    (void)icp.calculateTransformations();
+
+    // continue from the found positions for final refinement, now ignoring all relatively far pairs
+    params.farDistMin = 0;
+    icp.setParams( params );
     auto xfs = icp.calculateTransformations();
     printStats( icp );
 

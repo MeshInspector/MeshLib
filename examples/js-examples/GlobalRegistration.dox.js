@@ -18,6 +18,7 @@ const inputs = [];
 using objects = new ml.Vector_MR_MeshOrPointsXf_MR_ObjId(); // ICPObjects
 let maxVolume = -Infinity;
 let baseDiagonal = 0;
+let minDiagonal = Infinity;
 for (const path of inputPaths) {
   const cloud = stack.use(ml.PointsLoad.fromAnySupportedFormat(path));
   inputs.push(cloud);
@@ -26,6 +27,7 @@ for (const path of inputPaths) {
     maxVolume = bbox.volume();
     baseDiagonal = bbox.diagonal();
   }
+  minDiagonal = Math.min(minDiagonal, bbox.diagonal());
   objects.push_back(new ml.MeshOrPointsXf(new ml.MeshOrPoints(cloud), new ml.AffineXf3f()));
 }
 
@@ -35,15 +37,25 @@ using samplingParams = new ml.MultiwayICPSamplingParameters();
 samplingParams.samplingVoxelSize = baseDiagonal * 0.03;
 
 using icp = new ml.MultiwayICP(objects, samplingParams);
-icp.setParams(new ml.ICPProperties());
+
+// first, calculate approximate transformations;
+// do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+using icpParams = new ml.ICPProperties();
+icpParams.farDistMin = minDiagonal * 0.05;
+icp.setParams(icpParams);
 
 // gather statistics
 icp.updateAllPointPairs();
 console.log(`Samples: ${icp.getNumSamples()}`);
 console.log(`Active point pairs: ${icp.getNumActivePairs()}`);
 
-// one transformation per input object
 console.log('Calculating transformations...');
+using approximateXfs = icp.calculateTransformations();
+
+// continue from the found positions for final refinement, now ignoring all relatively far pairs
+icpParams.farDistMin = 0;
+icp.setParams(icpParams);
+// one transformation per input object
 using xfs = icp.calculateTransformations();
 
 // apply each transformation to its cloud and merge everything into one output cloud

@@ -29,6 +29,7 @@ public static class GlobalRegistrationExample
         // NB: the wrapper objects hold *references* to the source data, NOT their copies
         MR.Vector_MRMeshOrPointsXf_MRObjId objects = new();
         MR.Box3f maxBBox = new();
+        float minDiagonal = float.MaxValue;
         for (int i = 0; i < args.Length - 1; ++i)
         {
             var pointCloud = MR.PointsLoad.fromAnySupportedFormat(args[i]);
@@ -36,6 +37,7 @@ public static class GlobalRegistrationExample
             var bbox = pointCloud.computeBoundingBox();
             if (!maxBBox.valid() || bbox.volume() > maxBBox.volume())
                 maxBBox = bbox;
+            minDiagonal = Math.Min(minDiagonal, bbox.diagonal());
 
             inputs.Add(pointCloud);
             // you may also set an affine transformation for each input as a second argument
@@ -48,13 +50,22 @@ public static class GlobalRegistrationExample
         samplingParams.samplingVoxelSize = maxBBox.diagonal() * 0.03f;
         MR.MultiwayICP icp = new(objects, samplingParams);
 
-        icp.setParams(new MR.ICPProperties());
+        // first, calculate approximate transformations;
+        // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+        MR.ICPProperties icpParams = new();
+        icpParams.farDistMin = minDiagonal * 0.05f;
+        icp.setParams(icpParams);
 
         // gather statistics
         icp.updateAllPointPairs();
         PrintStats(icp);
 
         Console.WriteLine("Calculating transformations...");
+        icp.calculateTransformations();
+
+        // continue from the found positions for final refinement, now ignoring all relatively far pairs
+        icpParams.farDistMin = 0;
+        icp.setParams(icpParams);
         var xfs = icp.calculateTransformations();
         PrintStats(icp);
 

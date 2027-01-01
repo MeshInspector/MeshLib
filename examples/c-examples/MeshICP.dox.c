@@ -42,7 +42,9 @@ int main( void )
     MR_ICPProperties* icpParams = MR_ICPProperties_DefaultConstruct();
     MR_ICPProperties_Set_distThresholdSq( icpParams, diagonal * diagonal * 0.01f ); // Use points pairs with maximum distance specified
     MR_ICPProperties_Set_exitVal( icpParams, diagonal * 0.003f ); // Stop when distance reached
-    MR_ICPProperties_Set_farDistMin( icpParams, diagonal * 0.05f ); // Do not ignore the pairs within this distance, even if most of the pairs are much closer
+    // Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+    // if the meshes differ a lot in size, use the diagonal of the smaller one here
+    MR_ICPProperties_Set_farDistMin( icpParams, diagonal * 0.05f );
 
     // Calculate approximate transformation
     MR_MeshOrPoints* fltMop = MR_MeshOrPoints_Construct_MR_Mesh( meshFloating );

@@ -45,6 +45,7 @@ class GlobalRegistration
         // NB: the wrapper objects hold *references* to the source data, NOT their copies
         Vector_MR_MeshOrPointsXf_MR_ObjId objects = new Vector_MR_MeshOrPointsXf_MR_ObjId();
         Box3f maxBBox = new Box3f();
+        float minDiagonal = Float.MAX_VALUE;
         for (int i = 0; i < args.length - 1; i++)
         {
             // An error is thrown as `UnexpectedResultException`.
@@ -53,6 +54,7 @@ class GlobalRegistration
             Box3f bbox = pointCloud.computeBoundingBox(null);
             if (!maxBBox.valid() || bbox.volume() > maxBBox.volume())
                 maxBBox = bbox;
+            minDiagonal = Math.min(minDiagonal, bbox.diagonal());
 
             inputs.add(pointCloud);
             // you may also set an affine transformation for each input as a second argument
@@ -65,13 +67,22 @@ class GlobalRegistration
         samplingParams.setSamplingVoxelSize(maxBBox.diagonal() * 0.03f);
         MultiwayICP icp = new MultiwayICP(objects, samplingParams);
 
-        icp.setParams(new ICPProperties());
+        // first, calculate approximate transformations;
+        // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+        ICPProperties icpParams = new ICPProperties();
+        icpParams.setFarDistMin(minDiagonal * 0.05f);
+        icp.setParams(icpParams);
 
         // gather statistics
         icp.updateAllPointPairs(null);
         printStats(icp);
 
         System.out.println("Calculating transformations...");
+        icp.calculateTransformations(null);
+
+        // continue from the found positions for final refinement, now ignoring all relatively far pairs
+        icpParams.setFarDistMin(0);
+        icp.setParams(icpParams);
         Vector_MR_AffineXf3f_MR_ObjId xfs = icp.calculateTransformations(null);
         printStats(icp);
 

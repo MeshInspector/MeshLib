@@ -12,7 +12,9 @@ fn main() -> Result<(), String>
     let mut icp_params = ICPProperties::new();
     icp_params.set_dist_threshold_sq((diagonal * 0.1).powi(2)); // Use points pairs with maximum distance specified
     icp_params.set_exit_val(diagonal * 0.003); // Stop when distance reached
-    icp_params.set_far_dist_min(diagonal * 0.05); // Do not ignore the pairs within this distance, even if most of the pairs are much closer
+    // Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+    // if the meshes differ a lot in size, use the diagonal of the smaller one here
+    icp_params.set_far_dist_min(diagonal * 0.05);
 
     // Calculate approximate transformation
     let mut icp = ICP::construct_5(

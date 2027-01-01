@@ -12,7 +12,9 @@ const icpSamplingVoxelSize = diagonal * 0.01; // To sample points from object
 using icpParams = new ml.ICPProperties();
 icpParams.distThresholdSq = (diagonal * 0.1) ** 2; // Use point pairs with maximum distance specified
 icpParams.exitVal = diagonal * 0.003; // Stop when this distance reached
-icpParams.farDistMin = diagonal * 0.05; // Do not ignore the pairs within this distance, even if most of the pairs are much closer
+// Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+// if the meshes differ a lot in size, use the diagonal of the smaller one here
+icpParams.farDistMin = diagonal * 0.05;
 
 // Pair each mesh with its initial transformation (identity here). The wrappers reference the
 // meshes, which are declared first so they outlive the wrappers.

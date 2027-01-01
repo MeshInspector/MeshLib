@@ -19,7 +19,9 @@ class MeshICP
         ICPProperties icpParams = new ICPProperties();
         icpParams.setDistThresholdSq((diagonal * 0.1f) * (diagonal * 0.1f)); // Use points pairs with maximum distance specified
         icpParams.setExitVal(diagonal * 0.003f); // Stop when distance reached
-        icpParams.setFarDistMin(diagonal * 0.05f); // Do not ignore the pairs within this distance, even if most of the pairs are much closer
+        // Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+        // if the meshes differ a lot in size, use the diagonal of the smaller one here
+        icpParams.setFarDistMin(diagonal * 0.05f);
 
         // Calculate approximate transformation
         ICP icp = new ICP(

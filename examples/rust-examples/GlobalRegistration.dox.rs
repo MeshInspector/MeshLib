@@ -29,11 +29,13 @@ fn main() -> Result<(), String>
     // NB: the wrapper objects hold *references* to the source data, NOT their copies
     let mut objects = meshlib::Vector_MR_MeshOrPointsXf_MR_ObjId::new();
     let mut max_bbox = Box3f::new();
+    let mut min_diagonal = f32::MAX;
     for input_path in &args[1..args.len() - 1]
     {
         let point_cloud = meshlib::points_load::from_any_supported_format(input_path, None).into_result().map_err(|error| format!("Failed to load point cloud: {error}"))?;
 
         let bbox = point_cloud.compute_bounding_box(None);
+        min_diagonal = min_diagonal.min(bbox.diagonal());
         if !max_bbox.valid() || bbox.volume() > max_bbox.volume()
         {
             max_bbox = bbox;
@@ -50,13 +52,22 @@ fn main() -> Result<(), String>
     sampling_params.set_sampling_voxel_size(max_bbox.diagonal() * 0.03);
     let mut icp = MultiwayICP::construct(&objects, &sampling_params);
 
-    icp.set_params(&ICPProperties::new());
+    // first, calculate approximate transformations;
+    // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+    let mut icp_params = ICPProperties::new();
+    icp_params.set_far_dist_min(min_diagonal * 0.05);
+    icp.set_params(&icp_params);
 
     // gather statistics
     icp.update_all_point_pairs(None);
     print_stats(&icp);
 
     println!("Calculating transformations...");
+    icp.calculate_transformations(None);
+
+    // continue from the found positions for final refinement, now ignoring all relatively far pairs
+    icp_params.set_far_dist_min(0.0);
+    icp.set_params(&icp_params);
     let xfs = icp.calculate_transformations(None);
     print_stats(&icp);
 

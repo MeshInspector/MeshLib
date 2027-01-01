@@ -13,6 +13,7 @@
 #include <MRCMisc/expected_void_std_string.h>
 #include <MRCMisc/std_string.h>
 
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +60,7 @@ int main( int argc, char* argv[] )
     MR_Vector_MR_MeshOrPointsXf_MR_ObjId* inputs = MR_Vector_MR_MeshOrPointsXf_MR_ObjId_DefaultConstruct();
 
     MR_Box3f maxBBox = MR_Box3f_DefaultConstruct();
+    float minDiagonal = FLT_MAX;
 
     for ( int i = 0; i < inputNum; ++i )
     {
@@ -85,6 +87,8 @@ int main( int argc, char* argv[] )
         MR_Box3f bbox = MR_PointCloud_computeBoundingBox( pointCloud, NULL );
         if ( !MR_Box3f_valid( &maxBBox ) || MR_Box3f_volume( &bbox ) > MR_Box3f_volume( &maxBBox ) )
             maxBBox = bbox;
+        if ( MR_Box3f_diagonal( &bbox ) < minDiagonal )
+            minDiagonal = MR_Box3f_diagonal( &bbox );
     }
 
     // you can set various parameters for the global registration; see the documentation for more info
@@ -95,15 +99,23 @@ int main( int argc, char* argv[] )
     MR_MultiwayICP* icp = MR_MultiwayICP_Construct( inputs, samplingParams );
     MR_MultiwayICPSamplingParameters_Destroy( samplingParams );
 
+    // first, calculate approximate transformations;
+    // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
     MR_ICPProperties* params = MR_ICPProperties_DefaultConstruct();
+    MR_ICPProperties_Set_farDistMin( params, minDiagonal * 0.05f );
     MR_MultiwayICP_setParams( icp, params );
-    MR_ICPProperties_Destroy( params );
 
     // gather statistics
     MR_MultiwayICP_updateAllPointPairs( icp, NULL );
     printStats( icp );
 
     printf( "Calculating transformations...\n" );
+    MR_Vector_MR_AffineXf3f_MR_ObjId_Destroy( MR_MultiwayICP_calculateTransformations( icp, NULL ) );
+
+    // continue from the found positions for final refinement, now ignoring all relatively far pairs
+    MR_ICPProperties_Set_farDistMin( params, 0 );
+    MR_MultiwayICP_setParams( icp, params );
+    MR_ICPProperties_Destroy( params );
     MR_Vector_MR_AffineXf3f_MR_ObjId* xfs = MR_MultiwayICP_calculateTransformations( icp, NULL );
     printStats( icp );
 

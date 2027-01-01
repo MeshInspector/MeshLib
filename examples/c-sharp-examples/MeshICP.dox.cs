@@ -12,7 +12,9 @@ public static class MeshICPExample
         MR.ICPProperties icpParams = new();
         icpParams.distThresholdSq = (diagonal * 0.1f) * (diagonal * 0.1f); // Use points pairs with maximum distance specified
         icpParams.exitVal = diagonal * 0.003f; // Stop when distance reached
-        icpParams.farDistMin = diagonal * 0.05f; // Do not ignore the pairs within this distance, even if most of the pairs are much closer
+        // Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+        // if the meshes differ a lot in size, use the diagonal of the smaller one here
+        icpParams.farDistMin = diagonal * 0.05f;
 
         // Calculate approximate transformation
         MR.ICP icp = new(meshFloating, meshFixed, new MR.AffineXf3f(), new MR.AffineXf3f(), icpSamplingVoxelSize);

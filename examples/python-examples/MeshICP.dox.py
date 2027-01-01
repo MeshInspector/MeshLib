@@ -10,7 +10,9 @@ icp_sampling_voxel_size = diagonal * 0.01  # To sample points from object
 icp_params = mrmeshpy.ICPProperties()
 icp_params.distThresholdSq = (diagonal * 0.1) ** 2  # Use points pairs with maximum distance specified
 icp_params.exitVal = diagonal * 0.003  # Stop when this distance reached
-icp_params.farDistMin = diagonal * 0.05  # Do not ignore the pairs within this distance, even if most of the pairs are much closer
+# Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+# if the meshes differ a lot in size, use the diagonal of the smaller one here
+icp_params.farDistMin = diagonal * 0.05
 
 # Calculate approximate transformation
 icp = mrmeshpy.ICP(meshFloating, meshFixed,

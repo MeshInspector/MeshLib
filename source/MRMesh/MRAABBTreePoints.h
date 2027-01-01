@@ -36,7 +36,7 @@ public:
         Point( const Vector3f & coord, VertId id ) noexcept : coord( coord ), id( id ) {}
         explicit Point( NoInit ) noexcept : coord( noInit ), id( noInit ) {}
     };
-    [[nodiscard]] const std::vector<Point>& orderedPoints() const { return orderedPoints_; }
+    [[nodiscard]] const Vector<Point>& orderedPoints() const { return orderedPoints_; }
 
     /// returns true if the tree has no points
     [[nodiscard]] bool empty() const { return orderedPoints_.empty(); }
@@ -89,7 +89,7 @@ public:
     MRMESH_API void refit( const VertCoords & newCoords, const VertBitSet * changedVerts );
 
 private:
-    std::vector<Point> orderedPoints_;
+    Vector<Point> orderedPoints_;
     Vector<SimdNode> simdNodes_;
     Box3f box_;
 

@@ -5,7 +5,6 @@
 #include "MRHeapBytes.h"
 #include "MRBuffer.h"
 #include "MRParallelFor.h"
-#include "MRResizeNoInit.h"
 #include "MRSelectByKey.hpp"
 #include "MRSimd4.hpp"
 #include "MRPch/MRTBB.h"
@@ -123,7 +122,7 @@ private:
 class Maker
 {
 public:
-    Maker( std::vector<Point> & points, Vector<SimdNode> & nodes, const Shape & shape ) : points_( points ), nodes_( nodes ), shape_( shape ) {}
+    Maker( Vector<Point> & points, Vector<SimdNode> & nodes, const Shape & shape ) : points_( points ), nodes_( nodes ), shape_( shape ) {}
 
     Box3f boxOf( int first, int n ) const
     {
@@ -221,7 +220,7 @@ public:
     }
 
 private:
-    std::vector<Point> & points_;
+    Vector<Point> & points_;
     Vector<SimdNode> & nodes_;
     const Shape & shape_;
 
@@ -241,7 +240,7 @@ private:
 } // anonymous namespace
 
 static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
-    std::vector<Point> & orderedPoints, Vector<SimdNode> & nodes, Box3f & box )
+    Vector<Point> & orderedPoints, Vector<SimdNode> & nodes, Box3f & box )
 {
     MR_TIMER;
 
@@ -260,7 +259,7 @@ static void makeTree( const VertCoords & points, const VertBitSet * validPoints,
     if ( numPoints <= 0 )
         return;
 
-    resizeNoInit( orderedPoints, size_t( numPoints ) );
+    orderedPoints.resizeNoInit( numPoints );
     ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
     {
         int n = chunkFirst[c];

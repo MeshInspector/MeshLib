@@ -72,6 +72,14 @@ ChangeFlags drawPairsFormingSettings(
         if ( ImGui::IsItemDeactivatedAfterEdit() || ( changed && !ImGui::IsItemActive() ) )
             flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
 
+        changed = UI::drag<LengthUnit>( _tr("Min Far Distance"), params.farDistMin,
+            params.farDistMin > 0 ? params.farDistMin / 100 : objectSize * 1e-4f, 0.f, objectSize );
+        if ( changed )
+            flags |= ChangeFlags::ParamsChanging;
+        UI::setTooltipIfHovered( _tr("Far Distance Factor never excludes points pairs with distances up to this value. A positive value can help to find the right position if most of the pairs are already close. Then repeat the registration with zero value for better accuracy.") );
+        if ( ImGui::IsItemDeactivatedAfterEdit() || ( changed && !ImGui::IsItemActive() ) )
+            flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
+
         if ( UI::checkbox( _tr("Mutual Closest Points in Each Pair"), &params.mutualClosest ) )
             flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
         UI::setTooltipIfHovered( _tr("A pair of points is formed only if both points in the pair are mutually closest (reciprocity test passed).") );

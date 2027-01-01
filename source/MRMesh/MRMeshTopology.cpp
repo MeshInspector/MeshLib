@@ -2000,12 +2000,13 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         int following = -1; // index of the corner with next equal to this prev, -1 in the end of an open fan
         bool isStart = true; // of an open fan: not following any corner
     };
+    constexpr int maxFewCorners = 16; // up to this number, the corners of a vertex are kept in an array and searched one by one; more are kept in a vector and sorted
     std::atomic<bool> edgesOk{ true }, vertsOk{ true };
     auto processVert = [&]( VertId v, VertCorner * vc, int d )
     {
         if ( d == 0 )
             return;
-        const bool many = d > 16;
+        const bool many = d > maxFewCorners;
         if ( many )
             std::sort( vc, vc + d, []( const VertCorner & a, const VertCorner & b ) { return a.next < b.next; } );
         // index of the only corner at v with given next vertex, -1 if none, -2 if several
@@ -2074,7 +2075,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
 
     // the lists of several vertices are walked together with prefetching, because each step can wait for memory
     constexpr size_t vertsInGroup = 16;
-    tbb::enumerable_thread_specific<std::array<Vector<VertCorner>, vertsInGroup>> threadCorners;
+    tbb::enumerable_thread_specific<std::array<std::array<VertCorner, maxFewCorners>, vertsInGroup>> threadCorners;
     ParallelFor( size_t( 0 ), ( numVerts + vertsInGroup - 1 ) / vertsInGroup, threadCorners, [&]( size_t g, auto & corners )
     {
         const size_t firstVert = g * vertsInGroup;
@@ -2088,27 +2089,41 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
             MR_PREFETCH( &nextInList[c1 - 1] );
             MR_PREFETCH( tv + ( c1 - 1 ) / 3 );
         };
-        for ( size_t i = 0; i < n; ++i )
+        auto takeCorner = [&]( size_t i )
         {
-            corners[i].clear();
+            const int c = curCorner[i] - 1;
+            const auto & vs = tv[c / 3];
+            moveTo( i, nextInList[c] );
+            return VertCorner{ c, vs[( c + 1 ) % 3], vs[( c + 2 ) % 3] };
+        };
+        for ( size_t i = 0; i < n; ++i )
             moveTo( i, listHead[VertId( firstVert + i )].load( std::memory_order_relaxed ) );
-        }
-        for ( bool more = true; more; )
+        int degree[vertsInGroup] = {};
+        bool more = true;
+        for ( int k = 0; more && k < maxFewCorners; ++k )
         {
             more = false;
             for ( size_t i = 0; i < n; ++i )
             {
                 if ( curCorner[i] == 0 )
                     continue;
-                const int c = curCorner[i] - 1;
-                const auto & vs = tv[c / 3];
-                corners[i].push_back( { c, vs[( c + 1 ) % 3], vs[( c + 2 ) % 3] } );
-                moveTo( i, nextInList[c] );
+                corners[i][degree[i]++] = takeCorner( i );
                 more = true;
             }
         }
         for ( size_t i = 0; i < n; ++i )
-            processVert( VertId( firstVert + i ), corners[i].data(), int( corners[i].size() ) );
+        {
+            const VertId v( firstVert + i );
+            if ( curCorner[i] == 0 )
+            {
+                processVert( v, corners[i].data(), degree[i] );
+                continue;
+            }
+            Vector<VertCorner> manyCorners( corners[i].begin(), corners[i].end() );
+            while ( curCorner[i] != 0 )
+                manyCorners.push_back( takeCorner( i ) );
+            processVert( v, manyCorners.data(), int( manyCorners.size() ) );
+        }
     } );
     if ( !edgesOk || !vertsOk )
     {

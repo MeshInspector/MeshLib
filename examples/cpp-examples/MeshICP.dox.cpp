@@ -32,13 +32,20 @@ int main()
     MR::ICPProperties icpParams;
     icpParams.distThresholdSq = MR::sqr( diagonal * 0.1f ); // Use points pairs with maximum distance specified
     icpParams.exitVal = diagonal * 0.003f; // Stop when distance reached
+    icpParams.farDistMin = diagonal * 0.05f; // Do not ignore the pairs within this distance, even if most of the pairs are much closer
 
-    // Calculate transformation
+    // Calculate approximate transformation
     MR::ICP icp(
         MR::MeshOrPoints{ MR::MeshPart{ meshFloating } },
         MR::MeshOrPoints{ MR::MeshPart{ meshFixed } },
         MR::AffineXf3f(), MR::AffineXf3f(),
         icpSamplingVoxelSize );
+    icp.setParams( icpParams );
+    (void)icp.calculateTransformation();
+
+    // Continue from the found position for final refinement, now ignoring all relatively far pairs
+    icpParams.farDistMin = 0;
+    icpParams.exitVal = 0; // Do not stop early
     icp.setParams( icpParams );
     MR::AffineXf3f xf = icp.calculateTransformation();
 

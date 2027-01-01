@@ -42,8 +42,9 @@ int main( void )
     MR_ICPProperties* icpParams = MR_ICPProperties_DefaultConstruct();
     MR_ICPProperties_Set_distThresholdSq( icpParams, diagonal * diagonal * 0.01f ); // Use points pairs with maximum distance specified
     MR_ICPProperties_Set_exitVal( icpParams, diagonal * 0.003f ); // Stop when distance reached
+    MR_ICPProperties_Set_farDistMin( icpParams, diagonal * 0.05f ); // Do not ignore the pairs within this distance, even if most of the pairs are much closer
 
-    // Calculate transformation
+    // Calculate approximate transformation
     MR_MeshOrPoints* fltMop = MR_MeshOrPoints_Construct_MR_Mesh( meshFloating );
     MR_MeshOrPoints* refMop = MR_MeshOrPoints_Construct_MR_Mesh( meshReference );
     MR_MeshOrPointsXf* flt = MR_MeshOrPointsXf_ConstructFrom( fltMop, MR_AffineXf3f_DefaultConstruct() );
@@ -52,6 +53,12 @@ int main( void )
     MR_MeshOrPoints_Destroy( refMop );
 
     MR_ICP* icp = MR_ICP_Construct( flt, ref, icpSamplingVoxelSize );
+    MR_ICP_setParams( icp, icpParams );
+    MR_ICP_calculateTransformation( icp );
+
+    // Continue from the found position for final refinement, now ignoring all relatively far pairs
+    MR_ICPProperties_Set_farDistMin( icpParams, 0 );
+    MR_ICPProperties_Set_exitVal( icpParams, 0 ); // Do not stop early
     MR_ICP_setParams( icp, icpParams );
     MR_ICPProperties_Destroy( icpParams );
     MR_AffineXf3f xf = MR_ICP_calculateTransformation( icp );

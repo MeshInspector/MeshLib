@@ -19,13 +19,20 @@ class MeshICP
         ICPProperties icpParams = new ICPProperties();
         icpParams.setDistThresholdSq((diagonal * 0.1f) * (diagonal * 0.1f)); // Use points pairs with maximum distance specified
         icpParams.setExitVal(diagonal * 0.003f); // Stop when distance reached
+        icpParams.setFarDistMin(diagonal * 0.05f); // Do not ignore the pairs within this distance, even if most of the pairs are much closer
 
-        // Calculate transformation
+        // Calculate approximate transformation
         ICP icp = new ICP(
             new MeshOrPoints(meshFloating),
             new MeshOrPoints(meshFixed),
             new AffineXf3f(), new AffineXf3f(),
             icpSamplingVoxelSize);
+        icp.setParams(icpParams);
+        icp.calculateTransformation();
+
+        // Continue from the found position for final refinement, now ignoring all relatively far pairs
+        icpParams.setFarDistMin(0);
+        icpParams.setExitVal(0); // Do not stop early
         icp.setParams(icpParams);
         AffineXf3f xf = icp.calculateTransformation();
 

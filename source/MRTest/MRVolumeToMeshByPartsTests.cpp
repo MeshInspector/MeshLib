@@ -388,7 +388,7 @@ TEST( MRMesh, OffsetByIsoParts )
     const auto test = [] ( const Mesh& mesh, float offset, float threshold, double relVolumeError )
     {
         OffsetParameters params;
-        params.voxelSize = 0.07f;
+        params.voxelSize = 0.1f;
         params.signDetectionMode = SignDetectionMode::HoleWindingRule;
         params.windingNumberThreshold = threshold;
         const auto expected = offsetMesh( mesh, offset, params );

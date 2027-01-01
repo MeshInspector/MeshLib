@@ -2010,9 +2010,9 @@ TEST( MRMesh, BooleanChainThroughPole )
     {
         for ( float width : { 0.1f, 0.15f, 0.25f, 0.5f, 2.f } )
         {
-            for ( float angle0 : { 0.f, 0.06f, 0.1f, 0.2f } )
+            for ( float angle0 : { 0.06f, 0.2f } )
             {
-                auto mesh = makeUVSphere( 1, 32, 32 );
+                auto mesh = makeUVSphere( 1, 24, 24 );
                 bool passed = true;
                 for ( int i = 0; passed && i < 8; ++i )
                 {

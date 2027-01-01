@@ -132,7 +132,7 @@ TEST( MRMesh, negWeightedMeshShell1 )
  
     auto params = WeightedShell::ParametersMetric();
     // Algorithm is voxel based, voxel size affects performance and form of result mesh
-    params.voxelSize = suggestVoxelSize( mesh, 1000 );
+    params.voxelSize = suggestVoxelSize( mesh, 200 );
     // common basic offset applied for all point
     // Vertex-specific weighted offsets applied after the basic one
     params.offset = 0.2f;

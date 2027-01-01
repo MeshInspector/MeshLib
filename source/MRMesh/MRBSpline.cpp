@@ -181,7 +181,8 @@ Vector2d BSplineSurface::project( const Vector3d& p, Vector2d uv, int iterations
         while ( -2 * model( next ) > tol && ( nr = p - eval( next, &nsu, &nsv ) ).lengthSq() > r.lengthSq() + model( next ) / 2 )
         {
             const double gd = dot( g, next - uv );
-            next = uv + std::clamp( gd / ( nr.lengthSq() - r.lengthSq() + 2 * gd ), 0.1, 0.5 ) * ( next - uv );
+            const Vector2d shorter = uv + std::clamp( gd / ( nr.lengthSq() - r.lengthSq() + 2 * gd ), 0.1, 0.5 ) * ( next - uv );
+            next = shorter == next ? uv : shorter; // stop if the step is one rounding error and cannot be shortened
         }
         if ( !( -2 * model( next ) > tol ) )
             break;

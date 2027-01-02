@@ -14,6 +14,7 @@
 #include <MRMesh/MRPointsProject.h>
 #include <MRMesh/MRVector.h>
 #include <gtest/gtest.h>
+#include <tbb/global_control.h>
 #include <algorithm>
 #include <limits>
 #include <random>
@@ -66,11 +67,10 @@ void checkTreeStructure( const AABBTreePoints & tree, const VertCoords & points,
     const auto & op = tree.orderedPoints();
     ASSERT_EQ( op.size(), valid ? valid->count() : points.size() );
     VertBitSet seen( points.size() );
+    int numWrong = 0;
     for ( const auto & p : op )
-    {
-        EXPECT_FALSE( seen.test_set( p.id ) );
-        EXPECT_EQ( p.coord, points[p.id] );
-    }
+        numWrong += seen.test_set( p.id ) || p.coord != points[p.id];
+    EXPECT_EQ( numWrong, 0 );
     if ( op.empty() )
         return;
 
@@ -111,6 +111,30 @@ void checkTreeStructure( const AABBTreePoints & tree, const VertCoords & points,
         EXPECT_EQ( c, 1 );
 }
 
+/// checks that the points [first, first + n) of a binary node are split by the largest dimension of their box, and the points of each leaf are in the order of ids;
+/// returns the box
+Box3f checkSplits( const AABBTreePoints & tree, int first, int n )
+{
+    constexpr int cLeaf = AABBTreePoints::MaxNumPointsInLeaf;
+    Box3f box;
+    if ( n <= cLeaf )
+    {
+        const auto * p = tree.orderedPoints().data() + first;
+        EXPECT_TRUE( std::is_sorted( p, p + n, []( const auto & a, const auto & b ) { return a.id < b.id; } ) );
+        for ( int i = 0; i < n; ++i )
+            box.include( p[i].coord );
+        return box;
+    }
+    const int a = ( n / 2 + cLeaf - 1 ) / cLeaf * cLeaf;
+    const auto box0 = checkSplits( tree, first, a );
+    const auto box1 = checkSplits( tree, first + a, n - a );
+    box.include( box0 );
+    box.include( box1 );
+    const int splitDim = findSortedBoxDims( box )[2];
+    EXPECT_LE( box0.max[splitDim], box1.min[splitDim] );
+    return box;
+}
+
 VertCoords randomPoints( int n, unsigned seed )
 {
     std::mt19937 rng( seed );
@@ -129,7 +153,9 @@ TEST( MRMesh, AABBTreePointsStructure )
     for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 65536, 70000, 300000 } )
     {
         const auto points = randomPoints( n, n );
-        checkTreeStructure( AABBTreePoints( points ), points, nullptr );
+        const AABBTreePoints tree( points );
+        checkTreeStructure( tree, points, nullptr );
+        checkSplits( tree, 0, n );
 
         VertBitSet valid( n );
         for ( int i = 0; i < n; i += 3 )
@@ -172,6 +198,36 @@ TEST( MRMesh, AABBTreePointsSkippedIds )
     for ( int i = 0; i < n; ++i )
         numDifferent += sparseTree.orderedPoints()[i].id != VertId( 3 * denseTree.orderedPoints()[i].id );
     EXPECT_EQ( numDifferent, 0 );
+}
+
+// a cloud with enough points to sort them by grid cells first, with many equal coordinates and one far point;
+// with this number of points, the nodes split by cells have both halves that are split again and halves that are not
+TEST( MRMesh, AABBTreePointsManyPoints )
+{
+    auto points = randomPoints( 2169500, 1 );
+    for ( auto & p : points )
+        p = Vector3f( Vector3i( 100.0f * p.normalized() ) );
+    points.back() = Vector3f::diagonal( 1e6f );
+    VertBitSet valid( points.size(), true );
+    for ( auto v = 0_v; v < points.size(); v += 30 )
+        valid.reset( v );
+    const AABBTreePoints tree( points, &valid );
+    checkTreeStructure( tree, points, &valid );
+    checkSplits( tree, 0, int( tree.orderedPoints().size() ) );
+
+    {
+        tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
+        const AABBTreePoints oneThread( points, &valid );
+        EXPECT_TRUE( std::equal( tree.orderedPoints().begin(), tree.orderedPoints().end(), oneThread.orderedPoints().begin(), oneThread.orderedPoints().end(),
+            []( const auto & a, const auto & b ) { return a.id == b.id; } ) );
+    }
+
+    // no grid is made with NaN in one point, and then in one coordinate of all points
+    points[100_v].x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ( AABBTreePoints( points, &valid ).orderedPoints().size(), tree.orderedPoints().size() );
+    for ( auto & p : points )
+        p.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ( AABBTreePoints( points, &valid ).orderedPoints().size(), tree.orderedPoints().size() );
 }
 
 TEST( MRMesh, AABBTreePointsRefit )

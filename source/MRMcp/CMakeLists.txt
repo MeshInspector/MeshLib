@@ -5,16 +5,14 @@ file(GLOB SOURCES "*.cpp")
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
-find_package(fastmcpp REQUIRED
-  HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
-)
+target_link_libraries(${PROJECT_NAME} PUBLIC MRMesh)
 
-target_link_libraries(${PROJECT_NAME}
-  PUBLIC
-    MRMesh
-  PRIVATE
-    fastmcpp::fastmcpp_core
-)
+IF(NOT MR_EMSCRIPTEN)
+  find_package(fastmcpp REQUIRED
+    HINTS "${MESHLIB_THIRDPARTY_ROOT_DIR}"
+  )
+  target_link_libraries(${PROJECT_NAME} PRIVATE fastmcpp::fastmcpp_core)
+ENDIF()
 # TODO: why does it affect only Linux+vcpkg?
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MESHLIB_USE_VCPKG)
   # fix missing references to 'getaddrinfo_a' and 'gai_*' functions (required by cpp-httplib)

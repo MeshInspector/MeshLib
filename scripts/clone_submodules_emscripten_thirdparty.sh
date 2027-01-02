@@ -19,6 +19,7 @@ SCRIPT_DIR="$(dirname "$BASH_SOURCE")"
     thirdparty/libjpeg-turbo \
     thirdparty/libzip \
     thirdparty/mbedtls \
+    thirdparty/nlohmann-json \
     thirdparty/onetbb \
     thirdparty/OpenCTM-git \
     thirdparty/openvdb/v10/openvdb \

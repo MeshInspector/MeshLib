@@ -72,6 +72,10 @@ MRVIEWER_API  void finish();
 /// returns true if progress bar was ordered and not finished
 MRVIEWER_API  bool isOrdered();
 
+/// calls the function in the main thread once no operation is ordered: after the post-processing of the last one, or right now if there is none;
+/// must be called in the main thread
+MRVIEWER_API  void callWhenIdle( std::function<void()> func );
+
 /// sets new progress value (ignoring tasks) in [0,1], which must be not smaller than the previous value;
 /// returns false if the user has pressed Cancel button;
 /// thread-safe

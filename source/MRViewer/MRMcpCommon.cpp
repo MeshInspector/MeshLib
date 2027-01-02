@@ -10,6 +10,10 @@
 #include "MRViewer/MRCommandLoop.h"
 #include "MRViewer/MRViewer.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 #include <algorithm>
 #include <future>
 
@@ -63,6 +67,31 @@ Expected<void> runOnMainThread( const std::function<void()>& func )
     return {};
 }
 
+#ifdef __EMSCRIPTEN__
+void callLater( std::function<void()> func, std::chrono::microseconds delay )
+{
+    const int delayMs = int( std::chrono::ceil<std::chrono::milliseconds>( delay ).count() );
+    emscripten_async_call( [] ( void* arg )
+    {
+        std::unique_ptr<std::function<void()>> func( static_cast<std::function<void()>*>( arg ) );
+        ( *func )();
+    }, new std::function<void()>( std::move( func ) ), delayMs );
+}
+
+// Calls `func` after `frames` iterations of the main loop
+static void callAfterFrames( int frames, std::function<void()> func )
+{
+    if ( frames <= 0 )
+        return func();
+    // a command runs at the end of an iteration, and an event queued there runs in the next one, after its frame is drawn;
+    // a command appended there would run in the same iteration
+    CommandLoop::appendCommand( [frames, func = std::move( func )]
+    {
+        getViewerInstance().emplaceEvent( "mcp next frame", [frames, func] { callAfterFrames( frames - 1, func ); } );
+    } );
+}
+#endif
+
 static nlohmann::json emptyResult()
 {
     return nlohmann::json::object();
@@ -73,6 +102,9 @@ Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohman
     if ( !getResult )
         getResult = emptyResult;
     const int iterations = getViewerInstance().forceRedrawMinimumIncrementAfterEvents;
+#ifdef __EMSCRIPTEN__
+    callAfterFrames( iterations, [onDone = std::move( onDone ), getResult = std::move( getResult )] { onDone( getResult() ); } );
+#else
     const auto deadline = std::chrono::steady_clock::now() + cMainThreadTimeout;
     Expected<nlohmann::json> res;
     Expected<bool> started = true;
@@ -90,6 +122,7 @@ Expected<void> callAfterInput( OnToolDone onDone, std::function<Expected<nlohman
             "before the next call.",
             cMainThreadTimeout.count() ) } } );
     onDone( std::move( res ) );
+#endif
     return {};
 }
 
@@ -109,6 +142,9 @@ Expected<void> finishByCallback( const std::function<Expected<void>( std::functi
 {
     if ( !getResult )
         getResult = emptyResult;
+#ifdef __EMSCRIPTEN__
+    return start( [onDone = std::move( onDone ), getResult = std::move( getResult )] { onDone( getResult() ); } );
+#else
     auto done = std::make_shared<std::promise<void>>(); // outlives this call if the main thread is busy
     auto future = done->get_future();
     MR_RETURN_IF_UNEXPECTED( runOnMainThread( [&] { return start( [done] { done->set_value(); } ); } ) )
@@ -116,6 +152,7 @@ Expected<void> finishByCallback( const std::function<Expected<void>( std::functi
         return unexpected( busyError( fmt::format( "The main thread did not finish the action within {} seconds", cMainThreadTimeout.count() ) ) );
     onDone( getResult() );
     return {};
+#endif
 }
 
 } // namespace MR::Mcp

@@ -55,7 +55,12 @@ template <typename F>
     return out;
 }
 
-// The functions below end a tool that has to wait. They block until `onDone` is called
+#ifdef __EMSCRIPTEN__
+void callLater( std::function<void()> func, std::chrono::microseconds delay );
+#endif
+
+// The functions below end a tool that has to wait. They block until `onDone` is called, except in the browser: there tools run on the main thread,
+// which must not be blocked, so they return at once, and the main thread calls `onDone` later
 
 // Once the UI has processed the input, passes to `onDone` what `getResult` returns on the main thread (`{}` without `getResult`),
 // or `{busy: <message for the agent>}` if the main thread is busy longer than `cMainThreadTimeout`, likely with the action the input started.

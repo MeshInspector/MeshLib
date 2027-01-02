@@ -44,7 +44,7 @@ public:
     MRVIEWER_API virtual void unloadExtendedLibraries() const;
 
     /// Launch the MCP server. Append this to the `CommandLoop` instead of calling immediately.
-    /// Returns false if the MCP support is not compiled in.
+    /// Returns false if the MCP support is not compiled in, or there can be no server on this platform (Emscripten).
     MRVIEWER_API virtual bool setupMcp() const;
 
     /// Stop the MCP server and clear tool registrations. Called from `MRViewer.cpp` after

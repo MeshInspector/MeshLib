@@ -155,7 +155,8 @@ enum class ToolEffect
 
 using OnToolDone = std::function<void( Expected<nlohmann::json> res )>;
 
-/// Owns a HTTP MCP server (using the SSE protocol).
+/// A registry of tools, and a HTTP MCP server for them (using the SSE protocol).
+/// Under Emscripten there is no HTTP server, the tools are only available through `startTool`.
 class Server
 {
 public:
@@ -178,11 +179,13 @@ public:
 
     /// The arguments are already checked against the input schema of the tool, so the tool itself needs to check only what the schema
     /// does not express, e.g. that an optional argument is present before reading it.
-    /// Report errors by returning `unexpected( "message" )`. Tools should not throw, but exceptions are turned into errors too.
+    /// Report errors by returning `unexpected( "message" )`. Exceptions are turned into errors too, but not in Emscripten builds:
+    /// there they terminate the application.
     using ToolFunc = std::function<Expected<nlohmann::json>( const nlohmann::json& args )>;
 
-    /// A tool that has to wait, e.g. until the UI processes an input. Either calls `onDone` exactly once before it returns,
-    /// or returns an error without calling it.
+    /// A tool that has to wait, e.g. until the UI processes an input. Either calls `onDone` exactly once, or returns an error without calling it.
+    /// In the browser tools run on the main thread, and nothing else happens there until they return: such a tool must return without waiting,
+    /// and call `onDone` later. On other platforms it must block, and call `onDone` before it returns.
     using WaitingToolFunc = std::function<Expected<void>( const nlohmann::json& args, OnToolDone onDone )>;
 
     /// Registers a new tool.
@@ -201,6 +204,12 @@ public:
     MRMCP_API bool addTool( std::string id, std::string name, std::string desc, Schema::Base inputSchema, Schema::Base outputSchema, WaitingToolFunc func,
         ToolEffect effect = ToolEffect::Destructive );
 
+    /// Calls a tool from inside the application, with the same checks as for MCP clients.
+    /// `onDone` receives the result, in the browser possibly after this function returns, see `WaitingToolFunc`.
+    /// An error is the result `{content: [{type: "text", text: <message>}], isError: true}`.
+    MRMCP_API void startTool( const std::string& id, const nlohmann::json& args, std::function<void( nlohmann::json res )> onDone ) const;
+
+#ifndef __EMSCRIPTEN__
     [[nodiscard]] MRMCP_API const Params& getParams() const;
 
     /// This restarts the server if necessary.
@@ -210,6 +219,7 @@ public:
     /// Returns true on success, including if the server is already running and you're trying to start it again.
     /// Stopping always returns true.
     MRMCP_API bool setRunning( bool enable );
+#endif
 
     /// Tears down the running asio server (if any) and clears all registered tools.
     /// Use before unloading DLLs whose translation units called `addTool` — their captured
@@ -236,7 +246,7 @@ public:
 private:
     struct State;
 
-    /// This is null until either `setParams()` or `setRunning(true)` is called for the first time.
+    /// This is null until `addTool()`, `setToolValidator()` or `setRunning(true)` is called for the first time.
     std::unique_ptr<State> state_;
 
     Params params_;

@@ -56,7 +56,7 @@ void setEnableByDefault( bool enable )
 
 void applyToServer()
 {
-    #ifndef MESHLIB_NO_MCP
+    #if !defined( MESHLIB_NO_MCP ) && !defined( __EMSCRIPTEN__ )
     Mcp::Server::Params params = Mcp::getDefaultServer().getParams();
     params.port = getPort();
     Mcp::getDefaultServer().setParams( std::move( params ) );

@@ -198,7 +198,7 @@ void ViewerSetup::unloadExtendedLibraries() const
 
 bool ViewerSetup::setupMcp() const
 {
-    #ifndef MESHLIB_NO_MCP
+    #if !defined( MESHLIB_NO_MCP ) && !defined( __EMSCRIPTEN__ )
     auto& server = Mcp::getDefaultServer();
     const auto overrides = McpSettings::parseCmdLineOverrides( getViewerInstance().commandArgs );
 

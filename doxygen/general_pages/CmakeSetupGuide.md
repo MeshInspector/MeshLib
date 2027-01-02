@@ -56,6 +56,7 @@ The package defines the following targets, each guarded by the variable in paren
  - `MeshLib::MRMesh`: core data structures and algorithms, needed by every C++ project.
  - `MeshLib::MRIOExtras` (`MESHLIB_BUILD_EXTRA_IO_FORMATS`): additional file formats such as 3MF, CTM, Draco, E57, glTF, LAS, and STEP.
  - `MeshLib::MRSymbolMesh` (`MESHLIB_BUILD_SYMBOLMESH`): text converted to meshes.
+ - `MeshLib::MRCad` (`MESHLIB_BUILD_CAD`): CAD models (boundary representations) and the tessellation of their faces; needs OpenCASCADE, unavailable for Emscripten.
  - `MeshLib::MRVoxels` (`MESHLIB_BUILD_VOXELS`): voxel volumes and the algorithms built on them: offsets, fusion, marching cubes.
  - `MeshLib::MRCuda` (`MESHLIB_BUILD_MRCUDA`): CUDA implementations of several algorithms; unavailable for macOS and Emscripten.
  - `MeshLib::MRViewer` and `MeshLib::MRCommonPlugins` (`MESHLIB_BUILD_MRVIEWER`): the viewer framework and its standard plugins.

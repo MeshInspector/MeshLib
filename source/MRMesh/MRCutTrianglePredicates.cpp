@@ -915,7 +915,7 @@ CrossingExact crossingOrLimit( const std::array<PreciseVertCoords, 3> & t, const
     {
         // n and d are zero at the previous stage, if any, so the vertex of this one alone gives their terms of its place, if d has one (see Stage)
         auto x = sosCrossing( { ps, s, true }, vs );
-        if ( leadOf( x.d ).first != ps.place( s ) )
+        if ( s > 1 && leadOf( x.d ).first != ps.place( s ) ) // at stage 1, no other vertex is perturbed
             x = sosCrossing( { ps, s }, vs );
         std::int64_t lowest = cMaxPolyDAll; // of the terms of n and d, as the later stages add only larger ones
         for ( const auto * p : { &x.n[0], &x.n[1], &x.n[2], &x.d } )

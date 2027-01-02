@@ -207,7 +207,8 @@ private:
 };
 
 /// the point where three triangles cross, in the coordinates of their vertices, the same in any order of the triangles and of the vertices of each;
-/// they must have one after the perturbation of \ref CutTrianglePredicates, and if only it makes their planes meet at one point, this is its limit
+/// if only the perturbation of \ref CutTrianglePredicates makes their planes meet at one point, this is its limit;
+/// the result is undefined if they have no such point even after the perturbation
 [[nodiscard]] MR_BIND_IGNORE MRMESH_API Vector3d findThreeTrianglesIntersection( const std::array<PreciseVertCoords, 3> & a,
     const std::array<PreciseVertCoords, 3> & b, const std::array<PreciseVertCoords, 3> & c );
 

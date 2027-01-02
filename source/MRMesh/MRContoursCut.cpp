@@ -858,7 +858,8 @@ void splitCrossings( Mesh& mesh, const Vector<EdgePair>& crossings, FaceId oldFa
     NewEdgesMap* new2OldEdgeMap )
 {
     auto& tp = mesh.topology;
-    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change
+    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change;
+    // insertCrossings replaces them in a self-cut
     VertId v( tp.vertSize() );
     for ( const auto& [a, b] : crossings )
     {

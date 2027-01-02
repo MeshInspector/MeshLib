@@ -1989,9 +1989,9 @@ TEST( MRMesh, CutTrianglePredicatesCrossings )
 // in the plane z = 0 and the other triangles have their vertices in the planes z = -1 and z = 1, as in the layers of CutTrianglePredicatesGrid,
 // so that the cuts go through the halves of grid points, many crossings coincide with one another (four planes through one point) and with
 // the crossings of edges, many triangles of the points are on one line, and some cuts are on one line, so that only the perturbation
-// tells where they cross; in every third set, two other triangles share an edge, whose cuts meet at its crossing; in the last sets, f
-// is flat, with edges of three other triangles through one point of it; the predicates must be exact where the positions are known,
-// consistent elsewhere (see checkSet), and every crossing must be on the segments of its cuts (see checkCrossings);
+// tells where they cross; in every third set, two other triangles share an edge, whose cuts meet at its crossing; in the last sets,
+// the vertices of f are on one line, with edges of three other triangles through one point of it; the predicates must be exact
+// where the positions are known, consistent elsewhere (see checkSet), and every crossing must be on the segments of its cuts (see checkCrossings);
 // no triangle is compared with the expansion of the perturbation, which takes seconds for some of the triangles with a crossing here
 // (with a degenerate other triangle, whose two crossings of f coincide till the last stages), while CutTrianglePredicatesGrid compares the others
 TEST( MRMesh, CutTrianglePredicatesCrossingsGrid )

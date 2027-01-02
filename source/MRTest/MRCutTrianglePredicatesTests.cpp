@@ -552,7 +552,7 @@ void checkCrossingPoint( const Tri& a, const Tri& b, const Tri& c )
 {
     const auto p = findThreeTrianglesIntersection( a, b, c );
     EXPECT_EQ( p, findThreeTrianglesIntersection( b, a, c ) );
-    EXPECT_EQ( p, findThreeTrianglesIntersection( c, { a[1], a[2], a[0] }, b ) );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( c, { a[1], a[0], a[2] }, b ) );
     for ( const auto& t : { a, b, c } )
     {
         const Vector3d q[3] = { Vector3d( t[0].pt ), Vector3d( t[1].pt ), Vector3d( t[2].pt ) };

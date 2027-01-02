@@ -124,6 +124,9 @@
     <ClCompile Include="MRSurfacePathTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MRSweepConvexBodyTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MRProgressCallback.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

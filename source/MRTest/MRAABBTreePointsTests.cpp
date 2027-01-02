@@ -111,6 +111,30 @@ void checkTreeStructure( const AABBTreePoints & tree, const VertCoords & points,
         EXPECT_EQ( c, 1 );
 }
 
+/// checks that the points [first, first + n) of a binary node are split by the largest dimension of their box, and the points of each leaf are in the order of ids;
+/// returns the box
+Box3f checkSplits( const AABBTreePoints & tree, int first, int n )
+{
+    constexpr int cLeaf = AABBTreePoints::MaxNumPointsInLeaf;
+    Box3f box;
+    if ( n <= cLeaf )
+    {
+        const auto * p = tree.orderedPoints().data() + first;
+        EXPECT_TRUE( std::is_sorted( p, p + n, []( const auto & a, const auto & b ) { return a.id < b.id; } ) );
+        for ( int i = 0; i < n; ++i )
+            box.include( p[i].coord );
+        return box;
+    }
+    const int a = ( n / 2 + cLeaf - 1 ) / cLeaf * cLeaf;
+    const auto box0 = checkSplits( tree, first, a );
+    const auto box1 = checkSplits( tree, first + a, n - a );
+    box.include( box0 );
+    box.include( box1 );
+    const int splitDim = findSortedBoxDims( box )[2];
+    EXPECT_LE( box0.max[splitDim], box1.min[splitDim] );
+    return box;
+}
+
 VertCoords randomPoints( int n, unsigned seed )
 {
     std::mt19937 rng( seed );
@@ -129,7 +153,9 @@ TEST( MRMesh, AABBTreePointsStructure )
     for ( int n : { 1, 15, 16, 17, 32, 33, 48, 63, 64, 65, 100, 257, 1000, 4097, 12345, 65536, 70000, 300000 } )
     {
         const auto points = randomPoints( n, n );
-        checkTreeStructure( AABBTreePoints( points ), points, nullptr );
+        const AABBTreePoints tree( points );
+        checkTreeStructure( tree, points, nullptr );
+        checkSplits( tree, 0, n );
 
         VertBitSet valid( n );
         for ( int i = 0; i < n; i += 3 )
@@ -186,6 +212,7 @@ TEST( MRMesh, AABBTreePointsManyPoints )
         valid.reset( v );
     const AABBTreePoints tree( points, &valid );
     checkTreeStructure( tree, points, &valid );
+    checkSplits( tree, 0, int( tree.orderedPoints().size() ) );
 
     {
         tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
@@ -194,7 +221,9 @@ TEST( MRMesh, AABBTreePointsManyPoints )
             []( const auto & a, const auto & b ) { return a.id == b.id; } ) );
     }
 
-    // no grid can be made if one coordinate of all points is NaN
+    // no grid is made with NaN in one point, and then in one coordinate of all points
+    points[100_v].x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ( AABBTreePoints( points, &valid ).orderedPoints().size(), tree.orderedPoints().size() );
     for ( auto & p : points )
         p.x = std::numeric_limits<float>::quiet_NaN();
     EXPECT_EQ( AABBTreePoints( points, &valid ).orderedPoints().size(), tree.orderedPoints().size() );

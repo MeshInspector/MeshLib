@@ -2185,6 +2185,15 @@ CutMeshResult cutMesh( Mesh& mesh, const OneMeshContours& contours, const CutMes
             mesh.topology.setLeft( mesh.topology.edgeWithLeft( f ), {} );
         return res;
     }
+    if ( params.facesToSkip && badFaces.none() )
+    {
+        assert( params.new2OldMap );
+        const auto facesToSkip = params.facesToSkip( preRes.paths );
+        erase_if( holeRepresentativeEdges, [&] ( EdgeId e ) { return facesToSkip.test( mesh.topology.left( e ) ); } );
+        oldFaces.clear();
+        for ( auto e : holeRepresentativeEdges )
+            oldFaces.push_back( ( *params.new2OldMap )[mesh.topology.left( e )] );
+    }
     fillCutHoles( mesh, holeRepresentativeEdges, oldFaces, params.new2OldMap, params.new2oldEdgesMap );
     if ( params.new2OldMap )
         assert( params.new2OldMap->size() == mesh.topology.faceSize() );

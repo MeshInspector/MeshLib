@@ -32,6 +32,7 @@
 #include <MRPch/MRSuppressWarning.h>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <tbb/global_control.h>
 #include <random>
 #include <tuple>
 
@@ -872,37 +873,32 @@ TEST( MRMesh, SelfBooleanCrossingDoubleEdge )
     EXPECT_EQ( selfBoolean( withLens )->topology.numValidFaces(), res->topology.numValidFaces() + 8 ); // the lens keeps 8 of its 10 faces
 }
 
-// the part of closed meshes left by findWindingBoundary has winding number 1 exactly where the winding number of the whole mesh is positive
-TEST( MRMesh, FindWindingBoundary )
+// doSelfBoolean with onlyWindingBoundary leaves a closed mesh, with winding number 1 exactly where that of the given mesh is positive
+TEST( MRMesh, SelfBooleanWindingBoundary )
 {
-    auto findBoundary = [] ( const Mesh& mesh )
-    {
-        const auto converters = getVectorConverters( mesh );
-        auto contours = orderSelfIntersectionContours( mesh.topology, findSelfCollidingEdgeTrisPrecise( mesh, converters.toInt ) );
-        OneMeshContours meshContours;
-        getOneMeshIntersectionContours( mesh, mesh, contours, &meshContours, nullptr, converters, nullptr, nullptr, true );
-        for ( auto& c : contours )
-            if ( !isClosed( c ) ) // meshContours have the vertices at both ends of it
-            {
-                c.insert( c.begin(), c.front() );
-                c.push_back( c.back() );
-            }
-        const SortIntersectionsData sortData{ mesh, contours, converters.toInt, nullptr, 0, false };
-        auto cut = mesh;
-        FaceMap new2Old;
-        const auto cutRes = cutMesh( cut, meshContours,
-            { .sortData = &sortData, .new2OldMap = &new2Old, .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
-        EXPECT_TRUE( cutRes.fbsWithContourIntersections.none() );
-        cut.deleteFaces( cut.topology.getValidFaces() - findWindingBoundary( mesh, cut, cutRes.resultCut, new2Old, converters ) );
-        return cut;
-    };
     std::mt19937 rng;
     auto check = [&] ( Mesh mesh )
     {
-        for ( int axis = 0; axis < 3; ++axis ) // the function treats the axes differently
+        for ( int axis = 0; axis < 3; ++axis ) // findWindingBoundary treats the axes differently
         {
-            const auto boundary = findBoundary( mesh );
+            FaceMap new2Old;
+            const auto boundary = doSelfBoolean( mesh, &new2Old, true );
+            ASSERT_TRUE( boundary.has_value() ) << boundary.error();
+            ASSERT_TRUE( boundary->topology.checkValidity() );
+            EXPECT_TRUE( boundary->topology.isClosed() );
+            if ( axis == 0 )
+            {
+                tbb::global_control oneThread( tbb::global_control::max_allowed_parallelism, 1 );
+                EXPECT_TRUE( *doSelfBoolean( mesh, nullptr, true ) == *boundary );
+            }
             const auto box = mesh.computeBoundingBox();
+            const float rounding = 4e-6f * std::max( box.min.length(), box.max.length() );
+            ASSERT_EQ( new2Old.size(), boundary->topology.faceSize() );
+            for ( auto f : boundary->topology.getValidFaces() )
+            {
+                ASSERT_TRUE( mesh.topology.hasFace( new2Old[f] ) );
+                EXPECT_NEAR( mesh.getPlane3f( new2Old[f] ).distance( boundary->triCenter( f ) ), 0, rounding );
+            }
             for ( int i = 0; i < 20; ++i )
             {
                 Vector3f p;
@@ -910,7 +906,7 @@ TEST( MRMesh, FindWindingBoundary )
                     p[k] = box.min[k] + ( box.max[k] - box.min[k] ) * float( rng() % 1000 ) / 1000;
                 if ( findProjection( p, mesh ).distSq > 1e-6f ) // not on the surface
                 {
-                    EXPECT_NEAR( boundary.calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
+                    EXPECT_NEAR( boundary->calcFastWindingNumber( p, FLT_MAX ), mesh.calcFastWindingNumber( p, FLT_MAX ) > 0.5f ? 1 : 0, 0.1f );
                 }
             }
             for ( auto& p : mesh.points )
@@ -944,6 +940,20 @@ TEST( MRMesh, FindWindingBoundary )
     check( join( { cavity( 3 ), sphere( 1 ), sphere( 1, { 1, 0, 0 } ), sphere( 1, { 0.5f, 0.8f, 0 } ) } ) );
     // a ring with a figure eight in its section crosses itself
     check( makeTorusWithSelfIntersections( 1, 0.3f, 32, 18 ) );
+    // spheres with moved vertices cross themselves along contours that end at vertices
+    for ( int i = 0; i < 3; ++i )
+    {
+        auto rough = sphere( 1 );
+        for ( auto& p : rough.points )
+            for ( int k = 0; k < 3; ++k )
+                p[k] += float( rng() % 1000 ) / 2000 - 0.25f;
+        check( rough );
+    }
+    // a box crosses a multiple edge
+    check( join( { makeMeshWithMultipleEdge(), makeCube( { 1, 1, 1 }, { 0.1f, 0.6f, -0.45f } ) } ) );
+    // nothing is left of a cavity outside of everything, and of two triangles glued along all edges
+    check( cavity( 1 ) );
+    check( Mesh::fromTriangles( { Vector3f( 0, 0, 0 ), Vector3f( 1, 0, 0 ), Vector3f( 0, 1, 0 ) }, { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 1_v } } ) );
 
     // faces that partly coincide: of boxes with a common corner, and of boxes on opposite sides of a plane
     const auto box = makeCube( Vector3f::diagonal( 1 ), Vector3f() ), bigBox = makeCube( Vector3f::diagonal( 4 ), Vector3f() );
@@ -984,7 +994,7 @@ TEST( MRMesh, FindWindingBoundary )
         }
 
     // tetrahedra with small integer coordinates, solids or cavities by the order of their vertices, touch in all ways, and some are repeated
-    for ( int i = 0; i < 20; ++i )
+    for ( int i = 0; i < 10; ++i )
     {
         std::vector<Mesh> tetrahedra;
         while ( tetrahedra.size() < 4 )

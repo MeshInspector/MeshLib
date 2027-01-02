@@ -283,6 +283,11 @@ BooleanResult forceBoolean( const Mesh& meshA, const Mesh& meshB, BooleanOperati
 
 Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
 {
+    return doSelfBoolean( inMesh, outNew2Old, false );
+}
+
+Expected<MR::Mesh> doSelfBoolean( const Mesh& inMesh, FaceMap* outNew2Old, bool onlyWindingBoundary )
+{
     auto box = Box3d( inMesh.computeBoundingBox() );
     CoordinateConverters converters{ .toInt = getToIntConverter( box ),.toFloat = getToFloatConverter( box ) };
     std::optional<Mesh> fixedMesh;
@@ -359,6 +364,7 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
         auto& cs = contours[s];
         auto clearPair = [&]
         {
+            assert( !onlyWindingBoundary ); // the winding numbers need all contours
             cs.clear();
             cf.clear();
             changes[f].dropped = changes[s].dropped = true;
@@ -439,8 +445,23 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     [[maybe_unused]] const FaceId firstNewFace( mesh.topology.faceSize() );
     FaceMap new2Old;
     // where three sheets meet at a point, the contours cross on each of them: the cut splits them there, so the paths pass the crossings
-    auto cutRes = cutMesh( mesh, intContours, { .sortData = &sortData, .new2OldMap = outNew2Old ? &new2Old : nullptr,
-        .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings } );
+    CutMeshParameters cutParams{ .sortData = &sortData, .new2OldMap = outNew2Old || onlyWindingBoundary ? &new2Old : nullptr,
+        .forceFillMode = CutMeshParameters::ForceFill::SplitCrossings };
+    FaceBitSet facesToDelete;
+    if ( onlyWindingBoundary )
+        cutParams.facesToSkip = [&] ( const std::vector<EdgePath>& paths )
+        {
+            return facesToDelete = mesh.topology.getValidFaces() - findWindingBoundary( *srcMesh, mesh, paths, new2Old, converters );
+        };
+    auto cutRes = cutMesh( mesh, intContours, cutParams );
+    if ( onlyWindingBoundary )
+    {
+        UndirectedEdgeBitSet pathEdges( mesh.topology.undirectedEdgeSize() ); // the cuts and stitches below need them
+        for ( const auto& path : cutRes.resultCut )
+            for ( auto e : path )
+                pathEdges.set( e.undirected() );
+        mesh.deleteFaces( facesToDelete, &pathEdges ); // before the stitches in parallel: a face not triangulated can border several pairs
+    }
     // the vertices at the crossings: new vertices that two paths leave (or one path twice), unlike the vertices at the points of the contours
     VertBitSet leftOnce( mesh.topology.vertSize() ), crossings( mesh.topology.vertSize() );
     for ( const auto& path : cutRes.resultCut )
@@ -565,6 +586,9 @@ Expected<MR::Mesh> selfBoolean( const Mesh& inMesh, FaceMap* outNew2Old )
     else
         for ( int pair = 0; pair < numPairs; ++pair )
             cutAndStitch( pair );
+
+    if ( onlyWindingBoundary )
+        mesh.deleteFacesFindVacant( {} ); // the path edges without faces, which the stitches have separated from the boundary
 
     if ( outNew2Old )
     {

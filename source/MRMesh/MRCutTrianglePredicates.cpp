@@ -953,8 +953,7 @@ CrossingExact crossingLimit( const std::array<PreciseVertCoords, 3> & t, const P
 struct CrossingData
 {
     WideCoords exact; // of the crossing, or of its limit if the cuts are parallel before the perturbation
-    // n and d of the crossing, or their leading coefficients at the degree of the limit (see addCrossing_); all zero for the limit
-    // in a triangle with a zero normal, or for a failed point
+    // n and d of the crossing, or their leading coefficients at the degree of the limit (see addCrossing_); all zero for a failed point
     CrossingExact parts;
     int dSign = 0; // the sign of the perturbed d (see crossingExact), which tells the sides of the planes (see crossingSideOfPlane_)
 };
@@ -1659,22 +1658,18 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
     if ( valid )
     {
         c.parts = crossingExact( tri_, p.tri, p.tri2 );
-        const bool parallel = c.parts.d.sign() == 0;
-        if ( parallel )
+        if ( c.parts.d.sign() == 0 )
             c.parts = crossingLimit( tri_, p );
         c.dSign = c.parts.d.sign();
         c.exact = { c.parts.n[kx_], c.parts.n[ky_], c.parts.d };
         valid = c.dSign != 0;
-        // the leading coefficients n0 and d0 of the limit give the side of a plane, as the exact parts at an exact crossing (see crossingSideOfPlane_),
-        // if the exact normal of this triangle is not zero: no component of n has terms below the degree deg of d0 (see crossingLimit), so for any
-        // plane R, M = dot( m, n ) - dot( m, R0 ) * d with the perturbed normal m and vertex R0 has no terms below deg, and its term of degree deg
-        // is M0 = dot( m, n0 ) - dot( m, R0 ) * d0 with the unperturbed m and R0, since the perturbation adds only terms of positive degrees
-        // to m and R0; with the vertices of R added, as in sosCrossingSide, the degrees of the terms change, but neither their order,
-        // by the weights of the vertices from the largest id down (see getPointDegrees), nor their coefficients; so M0, if not zero, has the sign
-        // of M that sosCrossingSide finds, and the side follows with dSign as at an exact crossing; n0 and d0 are below 2^224 and 2^192, as all
-        // the coefficients are (see SosVec), so M0 is below 2^289 as there; with a zero normal, the parts stay zero, for sosCrossingSide
-        if ( parallel && normal_[3 - kx_ - ky_] == 0 )
-            c.parts = {};
+        // the leading coefficients n0 and d0 of the limit give the side of a plane, as the exact parts at an exact crossing (see crossingSideOfPlane_):
+        // no component of n has terms below the degree deg of d0 (see crossingLimit), so for any plane R, M = dot( m, n ) - dot( m, R0 ) * d with the
+        // perturbed normal m and vertex R0 has no terms below deg, and its term of degree deg is M0 = dot( m, n0 ) - dot( m, R0 ) * d0 with the
+        // unperturbed m and R0, since the perturbation adds only terms of positive degrees to m and R0; with the vertices of R added, as in
+        // sosCrossingSide, the degrees of the terms change, but neither their order, by the weights of the vertices from the largest id down (see
+        // getPointDegrees), nor their coefficients; so M0, if not zero, has the sign of M that sosCrossingSide finds, and the side follows with dSign as
+        // at an exact crossing; n0 and d0 are below 2^224 and 2^192, as all the coefficients are (see SosVec), so M0 is below 2^289 as there
     }
     if ( !valid )
     {
@@ -2150,8 +2145,7 @@ int CutTrianglePredicates::sideOfPlane_( const std::array<PreciseVertCoords, 3> 
 /// sideOfPlane_ for a crossing X = n / d of two cuts (see crossingExact) and the plane R with normal m: the sign of m.( X - R0 ) is that
 /// of M * d for M = dot( m, n ) - dot( m, R0 ) * d (see planeValue), with the leading coefficients of the perturbed n and d at the limit
 /// of cuts parallel before the perturbation (see addCrossing_); or of the perturbed polynomials if M is zero: for the planes of four triangles
-/// through one point (common in CAD meshes), for a plane through the limit (as the other triangles in the plane of both cuts are), and for
-/// the limit in a triangle with a zero normal, whose parts are zero
+/// through one point (common in CAD meshes), and for a plane through the limit (as the other triangles in the plane of both cuts are)
 int CutTrianglePredicates::crossingSideOfPlane_( const std::array<PreciseVertCoords, 3> & plane, VertId x ) const
 {
     const auto & pt = impl_->points[x];

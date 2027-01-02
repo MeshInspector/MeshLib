@@ -547,12 +547,12 @@ struct CrossingInfo
     std::array<int, 4> ends{}; // a, b of the first cut, c, d of the second one
 };
 
-// checks that the crossing point of three triangles is on all of them, and the same in any order of them
+// checks that the crossing point of three triangles is on all of them, and the same in any order of them and of their vertices
 void checkCrossingPoint( const Tri& a, const Tri& b, const Tri& c )
 {
     const auto p = findThreeTrianglesIntersection( a, b, c );
     EXPECT_EQ( p, findThreeTrianglesIntersection( b, a, c ) );
-    EXPECT_EQ( p, findThreeTrianglesIntersection( c, a, b ) );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( c, { a[1], a[2], a[0] }, b ) );
     for ( const auto& t : { a, b, c } )
     {
         const Vector3d q[3] = { Vector3d( t[0].pt ), Vector3d( t[1].pt ), Vector3d( t[2].pt ) };

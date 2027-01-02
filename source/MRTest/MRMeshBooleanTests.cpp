@@ -664,9 +664,9 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
 }
 
-// three tetrahedra, the first one and the last one alike but for the orientation, each with a vertex at (0, 3, 0), where a face of each crosses
-// the two others and gets a vertex: the three must have the same point, also on the face where both contours go along one line, which does not tell
-// where they cross; otherwise joining them turns a triangle over
+// three tetrahedra with a vertex at (0, 3, 0), where a face of each crosses the two others, and the last one is the first one turned inside out,
+// so that on the second one both contours go along one line, which does not tell where they cross: without the same point on all three faces,
+// joining their vertices there turns a triangle over
 TEST( MRMesh, SelfBooleanSameCrossingOnThreeFaces )
 {
     const Triangulation t{ { 2_v, 0_v, 1_v }, { 1_v, 0_v, 3_v }, { 2_v, 1_v, 3_v }, { 3_v, 0_v, 2_v }, { 4_v, 6_v, 5_v }, { 4_v, 5_v, 7_v },

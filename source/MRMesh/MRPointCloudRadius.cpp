@@ -7,6 +7,7 @@
 #include "MRPointsProject.h"
 #include "MRFewSmallest.h"
 #include "MRTimer.h"
+#include <bit>
 #include <numeric>
 
 namespace MR
@@ -18,18 +19,23 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
 
     assert( avgPoints > 0 );
     assert( samples > 0 );
-    const auto totalPoints = (int)pointCloud.validPoints.count();
-    std::vector<VertId> sampleIds;
-    sampleIds.reserve( samples );
-    int s = totalPoints;
-    for ( auto v : pointCloud.validPoints )
+    const auto totalPoints = std::int64_t( pointCloud.validPoints.count() );
+    const auto numSamples = std::min( std::int64_t( std::max( samples, 1 ) ), totalPoints );
+    Vector<VertId> sampleIds;
+    sampleIds.reserve( numSamples );
+    std::int64_t rank = 0, nextSampleRank = 0;
+    const auto & blocks = pointCloud.validPoints.bits();
+    for ( size_t b = 0; b < blocks.size(); ++b )
     {
-        if ( s >= totalPoints )
-        {
-            sampleIds.push_back( v );
-            s -= totalPoints;
-        }
-        s += samples;
+        const auto blockEndRank = rank + std::popcount( blocks[b] );
+        if ( nextSampleRank < blockEndRank )
+            for ( auto bits = blocks[b]; bits; bits &= bits - 1, ++rank )
+                if ( rank == nextSampleRank )
+                {
+                    sampleIds.push_back( VertId( b * BitSet::bits_per_block + std::countr_zero( bits ) ) );
+                    nextSampleRank = ( std::int64_t( sampleIds.size() ) * totalPoints + numSamples - 1 ) / numSamples;
+                }
+        rank = blockEndRank;
     }
     if ( sampleIds.empty() )
         return 0;
@@ -39,7 +45,7 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
     pointCloud.getAABBTree(); // to avoid multiple calls to tree construction from parallel region,
                       // which can result that two different vertices will start being processed by one thread
 
-    std::vector<float> radia( sampleIds.size() );
+    Vector<float> radia( sampleIds.size() );
 
     ParallelFor( sampleIds, [&]( size_t i )
     {

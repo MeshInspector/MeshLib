@@ -39,6 +39,20 @@ IF(APPLE)
     set(OPENSSL_ROOT_DIR "${HOMEBREW_PREFIX}/opt/openssl@3")
   endif()
 
+  # icu4c is keg-only, and boost_locale of Boost 1.93+ is not found without ICU
+  if(NOT ICU_ROOT)
+    execute_process(
+      COMMAND brew --prefix icu4c
+      RESULT_VARIABLE CMD_ERROR
+      OUTPUT_VARIABLE HOMEBREW_ICU_PREFIX
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(CMD_ERROR EQUAL 0 AND EXISTS "${HOMEBREW_ICU_PREFIX}")
+      set(ICU_ROOT "${HOMEBREW_ICU_PREFIX}")
+    endif()
+  endif()
+
   # jpeg-turbo is keg-only
   if(EXISTS "${HOMEBREW_PREFIX}/opt/jpeg-turbo")
     list(APPEND CMAKE_PREFIX_PATH "${HOMEBREW_PREFIX}/opt/jpeg-turbo")

@@ -629,6 +629,26 @@ static void expectSameConnectivity( const MeshTopology & a, const MeshTopology &
     }
 }
 
+// edges are numbered in the order of faces, then of the corners in t
+static void expectEdgesInCornerOrder( const MeshTopology & topology, const Triangulation & t, int shiftFaceId = 0 )
+{
+    EdgeId newEdge = 0_e;
+    for ( FaceId f : topology.getValidFaces() )
+    {
+        ASSERT_EQ( topology.getTriVerts( f ), t[FaceId( f - shiftFaceId )] );
+        for ( EdgeId e : leftRing( topology, f ) )
+        {
+            if ( e.even() )
+            {
+                ASSERT_EQ( e, newEdge );
+                newEdge += 2;
+            }
+            ASSERT_LT( e, newEdge );
+        }
+    }
+    EXPECT_EQ( newEdge, EdgeId( topology.edgeSize() ) );
+}
+
 TEST( MRMesh, buildFromManifoldTriangles )
 {
     // closed mesh with shuffled vertices and triangles, as built sequentially triangle by triangle
@@ -660,6 +680,7 @@ TEST( MRMesh, buildFromManifoldTriangles )
     EXPECT_TRUE( direct.buildFromManifoldTriangles( t, { .skippedFaceCount = &skipped } ) );
     EXPECT_EQ( skipped, 0 );
     expectSameConnectivity( seq, direct );
+    expectEdgesInCornerOrder( direct, t );
 
     MeshTopology oneThread;
     {
@@ -674,6 +695,7 @@ TEST( MRMesh, buildFromManifoldTriangles )
     EXPECT_TRUE( direct.buildFromManifoldTriangles( t, { .skippedFaceCount = &skipped } ) );
     EXPECT_EQ( skipped, 2 );
     EXPECT_EQ( direct.numValidFaces(), int( t.size() ) - 2 );
+    expectEdgesInCornerOrder( direct, t );
 }
 
 TEST( MRMesh, buildFromManifoldTrianglesRegion )
@@ -700,6 +722,7 @@ TEST( MRMesh, buildFromManifoldTrianglesRegion )
     EXPECT_EQ( direct.faceSize(), t.size() + shift );
     EXPECT_FALSE( direct.hasFace( 0_f ) );
     expectSameConnectivity( seq, direct );
+    expectEdgesInCornerOrder( direct, t, shift );
 }
 
 TEST( MRMesh, duplicateNonManifoldVerticesBigMesh )
@@ -810,6 +833,13 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     bool nonManifoldVertsOnly = true;
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 1_v, 0_v, 3_v }, { 0_v, 1_v, 4_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_FALSE( nonManifoldVertsOnly );
+    // a closed fan around vertex 0 and one more triangle on its edge 0-1
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 0_v, 4_v, 1_v } }, {}, &nonManifoldVertsOnly ) );
+    EXPECT_FALSE( nonManifoldVertsOnly );
+    // two triangles with edge 0-1 in the same direction and no others there
+    const Triangulation sameDirection = { { 0_v, 1_v, 2_v }, { 0_v, 1_v, 3_v } };
+    EXPECT_TRUE( MeshTopology().buildFromManifoldTriangles( sameDirection, {} ) );
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( sameDirection, { .allowNonManifoldEdge = false } ) );
     // two closed fans around vertex 0
     const Triangulation twoTetrahedra = {
         { 0_v, 1_v, 2_v }, { 0_v, 2_v, 3_v }, { 0_v, 3_v, 1_v }, { 1_v, 3_v, 2_v },
@@ -820,16 +850,29 @@ TEST( MRMesh, buildFromManifoldTrianglesFails )
     nonManifoldVertsOnly = false;
     EXPECT_FALSE( topology.buildFromManifoldTriangles( { { 0_v, 1_v, 2_v }, { 0_v, 3_v, 4_v }, { 0_v, 5_v, 6_v } }, {}, &nonManifoldVertsOnly ) );
     EXPECT_TRUE( nonManifoldVertsOnly );
-    // two and three open fans of 6 triangles each around vertex 0
-    for ( int numFans : { 2, 3 } )
-    {
-        Triangulation fans;
-        for ( int k = 0; k < numFans; ++k )
-            for ( int j = 0; j < 6; ++j )
-                fans.push_back( { 0_v, VertId( 1 + 10 * k + j ), VertId( 2 + 10 * k + j ) } );
-        MeshTopology fansTopology;
-        EXPECT_EQ( fansTopology.buildFromManifoldTriangles( fans, {} ), numFans == 2 );
-    }
+    // two and three open fans around vertex 0: more than 16 corners there are processed differently
+    for ( int fanSize : { 5, 8, 9 } )
+        for ( int numFans : { 2, 3 } )
+        {
+            Triangulation fans;
+            for ( int k = 0; k < numFans; ++k )
+                for ( int j = 0; j < fanSize; ++j )
+                    fans.push_back( { 0_v, VertId( 1 + 10 * k + j ), VertId( 2 + 10 * k + j ) } );
+            MeshTopology fansTopology;
+            EXPECT_EQ( fansTopology.buildFromManifoldTriangles( fans, {} ), numFans == 2 );
+            if ( numFans == 2 )
+                expectSameConnectivity( fromTriangles( fans ), fansTopology );
+        }
+    // a closed fan of more than 16 triangles around vertex 0, then an open fan besides it
+    Triangulation disk;
+    for ( int j = 0; j < 20; ++j )
+        disk.push_back( { 0_v, VertId( 1 + j ), VertId( 1 + ( j + 1 ) % 20 ) } );
+    MeshTopology diskTopology;
+    EXPECT_TRUE( diskTopology.buildFromManifoldTriangles( disk, {} ) );
+    expectSameConnectivity( fromTriangles( disk ), diskTopology );
+    disk.push_back( { 0_v, 21_v, 22_v } );
+    EXPECT_FALSE( topology.buildFromManifoldTriangles( disk, {}, &nonManifoldVertsOnly ) );
+    EXPECT_TRUE( nonManifoldVertsOnly );
     // still valid after the failures
     EXPECT_TRUE( topology.checkValidity() );
     EXPECT_EQ( topology.numValidFaces(), 2 );

@@ -14,6 +14,8 @@
 #include "MRGridSettings.h"
 #include "MRIOParsing.h"
 #include "MRPartMappingAdapters.h"
+#include "MRPrefetch.h"
+#include <array>
 #include <atomic>
 #include <bit>
 #include <initializer_list>
@@ -1966,65 +1968,45 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         return false;
     const size_t numVerts = size_t( ms.maxVert ) + 1;
 
-    // corners around each vertex (in no particular order) with the next and previous vertices of their triangles
-    Vector<std::atomic<int>, VertId> fill( numVerts );
+    // twin[c]: the corner whose half-edge goes back along c's edge, -1 on boundary, c itself in a skipped triangle
+    Buffer<int> twin( numCorners );
+
+    // the corners of each vertex as a linked list in no particular order: listHead[v], then nextInList[c]; all plus 1, 0 is the end
+    Vector<std::atomic<int>, VertId> listHead( numVerts );
+    Buffer<int> nextInList( numCorners );
     ParallelFor( size_t( 0 ), t.size(), [&]( size_t f )
     {
-        if ( skipFace( f ) )
-            return;
+        const int c0 = int( 3 * f );
+        const bool skip = skipFace( f );
         for ( int k = 0; k < 3; ++k )
-            fill[tv[f][k]].fetch_add( 1, std::memory_order_relaxed );
+        {
+            if ( skip )
+                twin[c0 + k] = c0 + k;
+            else
+                nextInList[c0 + k] = listHead[tv[f][k]].exchange( c0 + k + 1, std::memory_order_relaxed );
+        }
     } );
-    Buffer<int> firstCorner( numVerts + 1 );
-    int sum = 0;
-    for ( size_t v = 0; v < numVerts; ++v )
-    {
-        firstCorner[v] = sum;
-        sum += fill[VertId( v )].load( std::memory_order_relaxed );
-        fill[VertId( v )].store( firstCorner[v], std::memory_order_relaxed );
-    }
-    firstCorner[numVerts] = sum;
 
+    // the lists are not needed after the corners of a vertex are collected, so their memory is reused
+    auto & vertMinCorner = listHead; // plus 1, 0 if none
+    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes
+    // (the order of three or more open fans around a vertex is arbitrary, and MeshBuilder does not create them),
+    // nextFanStart[last corner of a fan] = first corner of the next fan, without plus 1 unlike nextInList
+    auto & nextFanStart = nextInList;
     struct VertCorner
     {
         int c = -1;
-        VertId next, prev;
-        VertCorner() = default;
-        VertCorner( int corner, VertId n, VertId p ) : c( corner ), next( n ), prev( p ) {}
-        explicit VertCorner( NoInit ) noexcept : next( noInit ), prev( noInit ) {}
+        VertId next, prev; // the other vertices of the triangle
+        int following = -1; // index of the corner with next equal to this prev, -1 in the end of an open fan
+        bool isStart = true; // of an open fan: not following any corner
     };
-    Buffer<VertCorner> vertCorners( sum );
-    ParallelFor( size_t( 0 ), t.size(), [&]( size_t f )
-    {
-        if ( skipFace( f ) )
-            return;
-        const auto & vs = tv[f];
-        for ( int k = 0; k < 3; ++k )
-            vertCorners[fill[vs[k]].fetch_add( 1, std::memory_order_relaxed )] = { int( 3 * f + k ), vs[( k + 1 ) % 3], vs[( k + 2 ) % 3] };
-    } );
-
-    // twin[c]: the corner whose half-edge goes back along c's edge, -1 on boundary, c itself in a skipped triangle;
-    // around each vertex: either one closed fan of triangles, or one or two open fans joined through the holes in the order of their first corners
-    // (the order of three or more open fans around a vertex is arbitrary, and MeshBuilder does not create them),
-    // nextFanStart[last corner of a fan] = first corner of the next fan
-    Buffer<int> twin( numCorners );
-    Buffer<int> nextFanStart( numCorners );
-    Buffer<int> vertMinCorner( numVerts );
+    constexpr int maxFewCorners = 16; // more corners of a vertex are kept in a vector and sorted
     std::atomic<bool> edgesOk{ true }, vertsOk{ true };
-    ParallelFor( size_t( 0 ), t.size(), [&]( size_t f )
+    auto processVert = [&]( VertId v, VertCorner * vc, int d )
     {
-        if ( skipFace( f ) )
-            for ( int c = int( 3 * f ); c < int( 3 * f + 3 ); ++c )
-                twin[c] = c;
-    } );
-    ParallelFor( size_t( 0 ), numVerts, [&]( size_t v )
-    {
-        VertCorner * const vc = vertCorners.data() + firstCorner[v];
-        const int d = firstCorner[v + 1] - firstCorner[v];
-        vertMinCorner[v] = -1;
         if ( d == 0 )
             return;
-        const bool many = d > 16;
+        const bool many = d > maxFewCorners;
         if ( many )
             std::sort( vc, vc + d, []( const VertCorner & a, const VertCorner & b ) { return a.next < b.next; } );
         // index of the only corner at v with given next vertex, -1 if none, -2 if several
@@ -2053,98 +2035,91 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
         {
             minCorner = std::min( minCorner, vc[i].c );
             const int j = findNext( vc[i].prev );
-            if ( j == -2 || ( !settings.allowNonManifoldEdge && findNext( vc[i].next ) == -2 ) )
+            if ( j == -2 || ( j >= 0 && !vc[j].isStart ) || ( !settings.allowNonManifoldEdge && findNext( vc[i].next ) == -2 ) )
             {
                 edgesOk.store( false, std::memory_order_relaxed ); // three or more triangles share an edge, or two have it in the same direction
                 return;
             }
+            vc[i].following = j;
+            if ( j >= 0 )
+                vc[j].isStart = false;
             twin[prevCorner( vc[i].c )] = j >= 0 ? vc[j].c : -1;
         }
-        vertMinCorner[v] = minCorner;
-        // a corner starts an open fan if no corner at v has its next vertex as previous
-        auto isStart = [&]( int i )
+        vertMinCorner[v].store( minCorner + 1, std::memory_order_relaxed );
+
+        int starts[2] = { 0, 0 }, numStarts = 0;
+        for ( int i = 0; i < d; ++i )
+            if ( vc[i].isStart )
+                starts[numStarts++ % 2] = i;
+        int count = 0;
+        auto walk = [&]( int first ) // returns the last corner of the fan
         {
-            for ( int j = 0; j < d; ++j )
-                if ( vc[j].prev == vc[i].next )
-                    return false;
-            return true;
-        };
-        auto walk = [&]( int i ) // returns the index of the last corner of the fan from i and the number of its corners
-        {
-            int count = 1;
-            for ( ;; )
+            for ( int i = first;; i = vc[i].following )
             {
-                const int j = findNext( vc[i].prev );
-                if ( j < 0 || count > d )
-                    return std::pair{ i, count };
-                i = j;
                 ++count;
+                if ( vc[i].following < 0 || vc[i].following == first )
+                    return vc[i].c;
             }
         };
-        int count = 0, prevLast = -1, firstStartIdx = -1, numFans = 0;
-        if ( many )
+        const int a = starts[0], b = starts[numStarts == 2];
+        nextFanStart[walk( a )] = vc[b].c; // not used if the fan is closed
+        if ( numStarts == 2 )
+            nextFanStart[walk( b )] = vc[a].c;
+        if ( count != d )
+            vertsOk.store( false, std::memory_order_relaxed ); // several closed fans, or a closed fan besides open ones, or more than two open fans
+    };
+
+    // the lists of several vertices are walked together with prefetching, because each step can wait for memory
+    constexpr size_t vertsInGroup = 16;
+    tbb::enumerable_thread_specific<std::array<std::array<VertCorner, maxFewCorners>, vertsInGroup>> threadCorners;
+    ParallelFor( size_t( 0 ), ( numVerts + vertsInGroup - 1 ) / vertsInGroup, threadCorners, [&]( size_t g, auto & corners )
+    {
+        const size_t firstVert = g * vertsInGroup;
+        const size_t n = std::min( vertsInGroup, numVerts - firstVert );
+        int curCorner[vertsInGroup]; // plus 1, 0 is the end
+        auto moveTo = [&]( size_t i, int c1 )
         {
-            // many corners: find the starts by sorting the previous vertices
-            Vector<VertId> prevs( d );
-            for ( int j = 0; j < d; ++j )
-                prevs[j] = vc[j].prev;
-            std::sort( prevs.begin(), prevs.end() );
-            Vector<int> starts;
-            for ( int i = 0; i < d; ++i )
-                if ( !std::binary_search( prevs.begin(), prevs.end(), vc[i].next ) )
-                    starts.push_back( i );
-            std::sort( starts.begin(), starts.end(), [&]( int a, int b ) { return vc[a].c < vc[b].c; } );
-            for ( int i : starts )
+            curCorner[i] = c1;
+            if ( c1 == 0 )
+                return;
+            MR_PREFETCH( &nextInList[c1 - 1] );
+            MR_PREFETCH( tv + ( c1 - 1 ) / 3 );
+        };
+        auto takeCorner = [&]( size_t i )
+        {
+            const int c = curCorner[i] - 1;
+            const auto & vs = tv[c / 3];
+            moveTo( i, nextInList[c] );
+            return VertCorner{ c, vs[( c + 1 ) % 3], vs[( c + 2 ) % 3] };
+        };
+        for ( size_t i = 0; i < n; ++i )
+            moveTo( i, listHead[VertId( firstVert + i )].load( std::memory_order_relaxed ) );
+        int degree[vertsInGroup] = {};
+        bool more = true;
+        for ( int k = 0; more && k < maxFewCorners; ++k )
+        {
+            more = false;
+            for ( size_t i = 0; i < n; ++i )
             {
-                auto [last, n] = walk( i );
-                count += n;
-                ++numFans;
-                if ( prevLast >= 0 )
-                    nextFanStart[vc[prevLast].c] = vc[i].c;
-                else
-                    firstStartIdx = i;
-                prevLast = last;
+                if ( curCorner[i] == 0 )
+                    continue;
+                corners[i][degree[i]++] = takeCorner( i );
+                more = true;
             }
         }
-        else
+        for ( size_t i = 0; i < n; ++i )
         {
-            // few corners: visit the starts in the order of their corners
-            int lastStartCorner = -1;
-            for ( ;; )
+            const VertId v( firstVert + i );
+            if ( curCorner[i] == 0 )
             {
-                int next = -1;
-                for ( int i = 0; i < d; ++i )
-                    if ( vc[i].c > lastStartCorner && ( next < 0 || vc[i].c < vc[next].c ) && isStart( i ) )
-                        next = i;
-                if ( next < 0 )
-                    break;
-                lastStartCorner = vc[next].c;
-                auto [last, n] = walk( next );
-                count += n;
-                ++numFans;
-                if ( prevLast >= 0 )
-                    nextFanStart[vc[prevLast].c] = vc[next].c;
-                else
-                    firstStartIdx = next;
-                prevLast = last;
+                processVert( v, corners[i].data(), degree[i] );
+                continue;
             }
+            Vector<VertCorner> manyCorners( corners[i].begin(), corners[i].end() );
+            while ( curCorner[i] != 0 )
+                manyCorners.push_back( takeCorner( i ) );
+            processVert( v, manyCorners.data(), int( manyCorners.size() ) );
         }
-        if ( prevLast >= 0 )
-        {
-            nextFanStart[vc[prevLast].c] = vc[firstStartIdx].c;
-            if ( count != d || numFans > 2 )
-                vertsOk.store( false, std::memory_order_relaxed ); // a closed fan besides open ones, or more than two open fans
-            return;
-        }
-        // one closed fan must contain all corners
-        int i = 0;
-        do
-        {
-            ++count;
-            i = findNext( vc[i].prev );
-        } while ( i > 0 && count <= d );
-        if ( i != 0 || count != d )
-            vertsOk.store( false, std::memory_order_relaxed ); // several closed fans
     } );
     if ( !edgesOk || !vertsOk )
     {
@@ -2158,27 +2133,31 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
     constexpr size_t facesInBlock = 4096;
     const size_t numBlocks = ( t.size() + facesInBlock - 1 ) / facesInBlock;
     Buffer<int> blockFirstEdge( numBlocks + 1 );
+    Buffer<std::uint16_t> edgesInBlockBeforeFace( t.size() ); // less than 3 * facesInBlock
     ParallelFor( size_t( 0 ), numBlocks, [&]( size_t b )
     {
         int n = 0;
-        for ( int c = int( 3 * b * facesInBlock ), cEnd = int( 3 * std::min( t.size(), ( b + 1 ) * facesInBlock ) ); c < cEnd; ++c )
-            n += owns( c );
+        for ( size_t f = b * facesInBlock, fEnd = std::min( t.size(), f + facesInBlock ); f < fEnd; ++f )
+        {
+            edgesInBlockBeforeFace[f] = std::uint16_t( n );
+            const int c0 = int( 3 * f );
+            n += owns( c0 ) + owns( c0 + 1 ) + owns( c0 + 2 );
+        }
         blockFirstEdge[b + 1] = n;
     } );
     blockFirstEdge[0] = 0;
     for ( size_t b = 0; b < numBlocks; ++b )
         blockFirstEdge[b + 1] += blockFirstEdge[b];
     const int numUndirected = blockFirstEdge[numBlocks];
-    Buffer<EdgeId> cornerEdge( numCorners );
-    ParallelFor( size_t( 0 ), numBlocks, [&]( size_t b )
+    auto ownedEdge = [&]( int c )
     {
-        int ue = blockFirstEdge[b];
-        for ( int c = int( 3 * b * facesInBlock ), cEnd = int( 3 * std::min( t.size(), ( b + 1 ) * facesInBlock ) ); c < cEnd; ++c )
-            if ( owns( c ) )
-                cornerEdge[c] = EdgeId( 2 * ue++ );
-    } );
-    // only owned corners have cornerEdge; the other corner of the edge has its sym
-    auto edgeOf = [&]( int c ) { return owns( c ) ? cornerEdge[c] : cornerEdge[twin[c]].sym(); };
+        const int f = c / 3;
+        int ue = blockFirstEdge[f / facesInBlock] + edgesInBlockBeforeFace[f];
+        for ( int i = 3 * f; i < c; ++i )
+            ue += owns( i );
+        return EdgeId( 2 * ue );
+    };
+    auto edgeOf = [&]( int c ) { return owns( c ) ? ownedEdge( c ) : ownedEdge( twin[c] ).sym(); };
 
     updateValids_ = false;
     edges_.resizeNoInit( 2 * size_t( numUndirected ) );
@@ -2204,16 +2183,15 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
             edges_[e].left = f;
             // next counter-clockwise around v is the half-edge to the previous vertex of the face
             const int pk = ( k + 2 ) % 3;
-            const int tp = twin[c0 + pk];
-            const EdgeId h = tp >= 0 && owns( tp ) ? cornerEdge[tp] : fe[pk].sym();
+            const EdgeId h = fe[pk].sym();
             edges_[e].next = h;
             edges_[h].prev = e;
-            if ( tp < 0 )
+            if ( twin[c0 + pk] < 0 )
             {
                 // h is on the boundary: no left face, followed by the first half-edge of the next fan around v
                 edges_[h].org = v;
                 edges_[h].left = FaceId();
-                const EdgeId s = cornerEdge[nextFanStart[c0 + k]];
+                const EdgeId s = ownedEdge( nextFanStart[c0 + k] );
                 edges_[h].next = s;
                 edges_[s].prev = h;
             }
@@ -2223,7 +2201,7 @@ bool MeshTopology::buildFromManifoldTriangles( const Triangulation & t, const Me
     edgePerVertex_.resizeNoInit( numVerts );
     ParallelFor( edgePerVertex_, [&]( VertId v )
     {
-        const int c = vertMinCorner[size_t( v )];
+        const int c = vertMinCorner[v].load( std::memory_order_relaxed ) - 1;
         edgePerVertex_[v] = c >= 0 ? edgeOf( c ) : EdgeId();
     } );
     if ( settings.skippedFaceCount )

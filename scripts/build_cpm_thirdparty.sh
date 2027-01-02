@@ -86,6 +86,11 @@ fi
 if [[ $OSTYPE == 'darwin'* ]] && [ "${MR_EMSCRIPTEN}" != "ON" ] && command -v brew >/dev/null 2>&1; then
   # openssl@3 is keg-only, see ConfigureHomebrew.cmake
   MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS} -D OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)"
+  # icu4c is keg-only, and boost_locale of Boost 1.93+ is not found without ICU
+  HOMEBREW_ICU_PREFIX=$(brew --prefix icu4c 2>/dev/null || true)
+  if [ -d "${HOMEBREW_ICU_PREFIX}" ] ; then
+    MR_CMAKE_OPTIONS="${MR_CMAKE_OPTIONS} -D ICU_ROOT=${HOMEBREW_ICU_PREFIX}"
+  fi
 fi
 
 if command -v ninja >/dev/null 2>&1 ; then

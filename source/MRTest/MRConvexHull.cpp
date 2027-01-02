@@ -5,6 +5,7 @@
 #include "MRMesh/MRPlane3.h"
 #include "MRMesh/MRBitSet.h"
 #include <gtest/gtest.h>
+#include <cmath>
 
 namespace MR
 {
@@ -88,6 +89,33 @@ TEST(MakeConvexHullTest, ComplexShape) {
 
     std::vector<Vector2f> expected_hull = {{0, 0}, {3, 1}, {4, 4}, {0, 3}};
     EXPECT_EQ(hull, expected_hull);
+}
+
+// many points almost on the lines through the start point, where the signs of cross products depend on rounding errors
+TEST( MakeConvexHullTest, AlmostCollinearPoints )
+{
+    Contour2f points;
+    points.emplace_back( 0.1f, 0.1f );
+    for ( int i = 0; i < 3000; ++i )
+    {
+        const float t = 0.5f + 0.5f * std::sin( 12.9898f * float( i ) );
+        const Vector2f dir = i % 3 == 0 ? Vector2f( 0.7f, 0.3f ) : i % 3 == 1 ? Vector2f( 0.3f, 0.7f ) : Vector2f( 0.61f, 0.53f );
+        points.push_back( points[0] + t * dir );
+    }
+    const auto hull = makeConvexHull( points );
+    ASSERT_GE( hull.size(), 3 );
+    EXPECT_EQ( hull[0], points[0] );
+    const double eps = 1e-6;
+    for ( size_t i = 0; i < hull.size(); ++i )
+    {
+        const Vector2d a( hull[i] ), b( hull[( i + 1 ) % hull.size()] ), c( hull[( i + 2 ) % hull.size()] );
+        EXPECT_GT( cross( b - a, c - a ), -1e-12 );
+        const Vector2d n = Vector2d( a.y - b.y, b.x - a.x ).normalized();
+        for ( const auto& p : points )
+        {
+            ASSERT_GT( dot( n, Vector2d( p ) - a ), -eps );
+        }
+    }
 }
 
 TEST( MakeConvexHullTest, Torus )

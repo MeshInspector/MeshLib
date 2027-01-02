@@ -11,6 +11,7 @@
 #include <bit>
 #include <cfloat>
 #include <cmath>
+#include <random>
 #include <unordered_map>
 #include <utility>
 
@@ -56,7 +57,7 @@ constexpr int cParallelPoints = 8192;
 constexpr int cParallelBox = 1 << 17;
 /// a cloud of at least this many points is first sorted by the cells of a grid
 constexpr int cMinPointsToSortByCells = 1 << 21;
-/// then its nodes of at least this many points are split by moving whole cells, and the points of the smaller ones are first copied to their places
+/// then its nodes of at least this many points are split by moving whole cells (also their halves), and the points of the smaller ones are first copied to their places
 constexpr int cMinPointsToSplitByCells = 1 << 16;
 
 /// the number of points in the first half of a binary node of n > cLeaf points: the middle rounded up to whole leaves
@@ -154,11 +155,12 @@ template<typename F>
 Vector<CellPiece> sortByCells( const VertCoords & points, const VertBitSet & validPoints, int numPoints, size_t numChunks, F && forValidInChunk, Buffer<Point> & pointsByCells )
 {
     MR_TIMER;
-    // odd, because an organized cloud often has 2^k points in a row, and the sample must not be in a few columns
-    const int step = int( validPoints.size() / 4096 ) | 1;
+    // about 4096 points with random steps between them: with equal steps they can be in a few columns of an organized cloud
+    std::mt19937 rng;
+    const unsigned maxStep = unsigned( validPoints.size() / 2048 );
     Vector<Vector3f> sample;
     Box3f gridBox;
-    for ( auto v = validPoints.find_first(); v; v = validPoints.find_next( v + step - 1 ) )
+    for ( auto v = validPoints.find_first(); v; v = validPoints.find_next( v + int( rng() % maxStep ) ) )
     {
         const auto & p = points[v];
         if ( hasNan( p ) )

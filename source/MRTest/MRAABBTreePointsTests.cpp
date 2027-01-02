@@ -200,10 +200,11 @@ TEST( MRMesh, AABBTreePointsSkippedIds )
     EXPECT_EQ( numDifferent, 0 );
 }
 
-// a cloud with enough points to sort them by grid cells first, with many equal coordinates and one far point
+// a cloud with enough points to sort them by grid cells first, with many equal coordinates and one far point;
+// with this number of points, the nodes split by cells have both halves that are split again and halves that are not
 TEST( MRMesh, AABBTreePointsManyPoints )
 {
-    auto points = randomPoints( 2200000, 1 );
+    auto points = randomPoints( 2169500, 1 );
     for ( auto & p : points )
         p = Vector3f( Vector3i( 100.0f * p.normalized() ) );
     points.back() = Vector3f::diagonal( 1e6f );

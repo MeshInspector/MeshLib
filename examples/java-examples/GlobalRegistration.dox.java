@@ -71,6 +71,7 @@ class GlobalRegistration
         // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
         ICPProperties icpParams = new ICPProperties();
         icpParams.setFarDistMin(minDiagonal * 0.05f);
+        icpParams.setDistThresholdSq((minDiagonal * 0.1f) * (minDiagonal * 0.1f)); // Use points pairs with maximum distance specified
         icp.setParams(icpParams);
 
         // gather statistics

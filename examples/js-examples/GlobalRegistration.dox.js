@@ -42,6 +42,7 @@ using icp = new ml.MultiwayICP(objects, samplingParams);
 // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
 using icpParams = new ml.ICPProperties();
 icpParams.farDistMin = minDiagonal * 0.05;
+icpParams.distThresholdSq = (minDiagonal * 0.1) ** 2; // Use point pairs with maximum distance specified
 icp.setParams(icpParams);
 
 // gather statistics

@@ -103,6 +103,7 @@ int main( int argc, char* argv[] )
     // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
     MR_ICPProperties* params = MR_ICPProperties_DefaultConstruct();
     MR_ICPProperties_Set_farDistMin( params, minDiagonal * 0.05f );
+    MR_ICPProperties_Set_distThresholdSq( params, minDiagonal * minDiagonal * 0.01f ); // Use points pairs with maximum distance specified
     MR_MultiwayICP_setParams( icp, params );
 
     // gather statistics

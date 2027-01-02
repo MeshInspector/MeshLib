@@ -68,6 +68,7 @@ int main( int argc, char* argv[] )
     // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
     MR::ICPProperties params;
     params.farDistMin = minDiagonal * 0.05f;
+    params.distThresholdSq = MR::sqr( minDiagonal * 0.1f ); // Use points pairs with maximum distance specified
     icp.setParams( params );
 
     // gather statistics

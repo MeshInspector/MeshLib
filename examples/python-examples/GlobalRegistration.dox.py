@@ -53,6 +53,7 @@ def main(argv):
     # do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
     icp_params = mrmeshpy.ICPProperties()
     icp_params.farDistMin = min_diagonal * 0.05
+    icp_params.distThresholdSq = (min_diagonal * 0.1) ** 2  # Use points pairs with maximum distance specified
     icp.setParams(icp_params)
 
     # gather statistics

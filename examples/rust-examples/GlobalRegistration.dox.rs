@@ -56,6 +56,7 @@ fn main() -> Result<(), String>
     // do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
     let mut icp_params = ICPProperties::new();
     icp_params.set_far_dist_min(min_diagonal * 0.05);
+    icp_params.set_dist_threshold_sq((min_diagonal * 0.1).powi(2)); // Use points pairs with maximum distance specified
     icp.set_params(&icp_params);
 
     // gather statistics

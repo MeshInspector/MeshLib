@@ -1,3 +1,4 @@
+#include <MRMesh/MRClosestPointInTriangle.h>
 #include <MRMesh/MRCutTrianglePredicates.h>
 #include <MRMesh/MRFastInt.h>
 #include <MRMesh/MRPrecisePredicates3Poly.h>
@@ -546,6 +547,19 @@ struct CrossingInfo
     std::array<int, 4> ends{}; // a, b of the first cut, c, d of the second one
 };
 
+// checks that the crossing point of three triangles is on all of them, and the same in any order of them and of their vertices
+void checkCrossingPoint( const Tri& a, const Tri& b, const Tri& c )
+{
+    const auto p = findThreeTrianglesIntersection( a, b, c );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( b, a, c ) );
+    EXPECT_EQ( p, findThreeTrianglesIntersection( c, { a[1], a[0], a[2] }, b ) );
+    for ( const auto& t : { a, b, c } )
+    {
+        const Vector3d q[3] = { Vector3d( t[0].pt ), Vector3d( t[1].pt ), Vector3d( t[2].pt ) };
+        EXPECT_LE( ( closestPointInTriangle( p, q[0], q[1], q[2] ).first - p ).length(), 1e-12 * ( q[0].length() + q[1].length() + q[2].length() ) );
+    }
+}
+
 // adds to pts the crossings of the cuts of f by others where their segments in f cross as the predicates see them, with the other points
 // set: the segment of the cut by others[j] goes between its two points (bit cutBit( j ) of lines), and a cut by a triangle with two vertices
 // of f, along a side, is skipped; the planes of every crossing come in either order; writes in pos the exact positions of the crossings,
@@ -604,6 +618,7 @@ std::vector<CrossingInfo> addCrossings( CutTrianglePredicates& preds, const Tri&
             }
             pos.push_back( onJ ? onJ : onK );
             pts.add( x, cutBit( j ) | cutBit( k ) );
+            checkCrossingPoint( f, x.tri, x.tri2 );
         }
     EXPECT_FALSE( preds.failed() );
     return res;
@@ -1974,7 +1989,8 @@ TEST( MRMesh, CutTrianglePredicatesCrossings )
 // in the plane z = 0 and the other triangles have their vertices in the planes z = -1 and z = 1, as in the layers of CutTrianglePredicatesGrid,
 // so that the cuts go through the halves of grid points, many crossings coincide with one another (four planes through one point) and with
 // the crossings of edges, many triangles of the points are on one line, and some cuts are on one line, so that only the perturbation
-// tells where they cross; in every third set, two other triangles share an edge, whose cuts meet at its crossing; the predicates must be exact
+// tells where they cross; in every third set, two other triangles share an edge, whose cuts meet at its crossing; in the last sets,
+// the vertices of f are on one line, with edges of three other triangles through one point of it; the predicates must be exact
 // where the positions are known, consistent elsewhere (see checkSet), and every crossing must be on the segments of its cuts (see checkCrossings);
 // no triangle is compared with the expansion of the perturbation, which takes seconds for some of the triangles with a crossing here
 // (with a degenerate other triangle, whose two crossings of f coincide till the last stages), while CutTrianglePredicatesGrid compares the others
@@ -1984,9 +2000,10 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsGrid )
     CutTrianglePredicates preds;
     OrderStats orderStats;
     CcwStats ccwStats;
-    int numCrossings = 0, numUnknown = 0, numWrong = 0;
-    for ( int trial = 0; trial < 600 / cTrialDivisor; ++trial )
+    int numCrossings = 0, numFlatCrossings = 0, numUnknown = 0, numWrong = 0;
+    for ( int trial = 0; trial < 1000 / cTrialDivisor; ++trial )
     {
+        const bool flat = trial >= 600 / cTrialDivisor;
         auto& rv = trial % 2 ? grid1 : grid3;
         rv.newTrial();
         Tri f = rv.tri();
@@ -2000,6 +2017,13 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsGrid )
         for ( auto& t : others )
             for ( auto& v : t )
                 v.pt.z = 2 * rv.index( 2 ) - 1;
+        if ( flat )
+        {
+            for ( auto& v : f )
+                v.pt.y = v.pt.x;
+            for ( int i = 0; i < 3; ++i )
+                others[i][1].pt = Vector3i( 2, 2, 0 ) - others[i][0].pt;
+        }
         if ( trial % 3 == 0 )
         {
             others[1][0] = others[0][1];
@@ -2008,7 +2032,7 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsGrid )
         auto pts = cutPoints( f, others );
         std::vector<std::optional<Fraction<FastInt512>>> pos;
         const auto crossings = addCrossings( preds, f, others, pts, pos );
-        numCrossings += int( crossings.size() );
+        ( flat ? numFlatCrossings : numCrossings ) += int( crossings.size() );
         for ( const auto& c : crossings )
             numUnknown += !pos[c.x];
         checkSet<FastInt512>( preds, f, pts, orderStats, ccwStats, 0, pos );
@@ -2016,6 +2040,7 @@ TEST( MRMesh, CutTrianglePredicatesCrossingsGrid )
     }
     EXPECT_EQ( numWrong, 0 );
     EXPECT_GE( numCrossings, atLeast( 160, 25 ) );
+    EXPECT_GE( numFlatCrossings, atLeast( 40, 6 ) );
     EXPECT_GE( numUnknown, atLeast( 1, 0 ) );
     EXPECT_GE( orderStats.perturbed, atLeast( 430, 70 ) );
     EXPECT_GE( orderStats.perturbedOnCut, atLeast( 210, 35 ) );
@@ -3263,6 +3288,8 @@ TEST( MRMesh, CutTrianglePredicatesBoxFacesCrossings )
     for ( auto layout : { FlatFaceLayout::General, FlatFaceLayout::Cad } )
     {
         const auto s = boxFacesCrossings( layout, { 8, 11, 0 } );
+        for ( int k = 0; k < 3; ++k )
+            EXPECT_EQ( findThreeTrianglesIntersection( s.f, s.x[k].tri, s.x[k].tri2 ), Vector3d( s.at[k] ) );
         auto pts = cutPoints( s.f, s.others );
         std::vector<std::optional<Fraction<FastInt512>>> limits( pts.defs.size() );
         // the cuts of X2, X1, X3 by others: R, S, A1, A2, B1, B2

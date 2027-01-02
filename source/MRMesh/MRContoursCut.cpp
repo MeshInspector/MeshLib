@@ -81,6 +81,12 @@ struct PreCutResult
     const PathsEdgeIndex* oldFaces( int c ) const { return oldEdgesInfo.data() + ( *offsets )[c]; }
 };
 
+/// whether the mesh is cut along its self-intersections (see SortIntersectionsData::meshAVertsNum)
+bool isSelfCut( const SortIntersectionsData* sortData )
+{
+    return sortData && sortData->meshAVertsNum == 0 && !sortData->rigidB2A;
+}
+
 /// prepares precise-coordinates for a vertex of mesh A or B as the boolean's predicates take them:
 /// the ids of B shifted by meshAVertsNum, its points moved by rigidB2A in float before the conversion
 PreciseVertCoords preciseVert( VertId v, const Mesh& mesh, bool isA, const SortIntersectionsData& sortData )
@@ -852,7 +858,8 @@ void splitCrossings( Mesh& mesh, const Vector<EdgePair>& crossings, FaceId oldFa
     NewEdgesMap* new2OldEdgeMap )
 {
     auto& tp = mesh.topology;
-    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change
+    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change;
+    // insertCrossings replaces them in a self-cut
     VertId v( tp.vertSize() );
     for ( const auto& [a, b] : crossings )
     {
@@ -938,6 +945,7 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
 
     // the faces are independent, so find their crossings in parallel
     Vector<std::optional<Vector<EdgePair>>> crossings( faces.size() );
+    Vector<Vector<Vector3f>> crossingPoints( faces.size() ); // of a self-cut only
     ParallelFor( crossings, [&] ( size_t k )
     {
         const auto& cf = faces[k];
@@ -950,6 +958,13 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             const auto tri = preciseOwnTri( cf.verts, mesh, *sortData );
             crossings[k] = PlanarTriangulation::findCrossings( mesh, loops, tri, [&] ( VertId v ) { return exact.point( cf, tri, v ); }, cutOf );
+            // each of the three faces crossing at a point gets a vertex there, and selfBoolean joins the three, so they must have the same point
+            if ( crossings[k] && isSelfCut( sortData ) )
+                for ( const auto& [a, b] : *crossings[k] )
+                {
+                    const auto p = findThreeTrianglesIntersection( tri, cutOf( a.undirected() ), cutOf( b.undirected() ) );
+                    crossingPoints[k].push_back( Vector3f( p / sortData->converter.invRange + sortData->converter.center ) );
+                }
             return;
         }
         // as in addMonotoneChords; the float sweep takes the sides as other edges, so a crossing with a side (or a path along it) leaves the face as it is
@@ -983,6 +998,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             continue;
         const VertId firstVert( tp.vertSize() );
         splitCrossings( mesh, *crossings[k], faces[k].f, pieces, new2OldEdgeMap );
+        for ( int i = 0; i < crossingPoints[k].size(); ++i )
+            mesh.points[firstVert + i] = crossingPoints[k][i];
         badFaces.reset( faces[k].f );
         if ( sortData )
             for ( const auto& [a, b] : *crossings[k] )
@@ -1631,7 +1648,6 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
 
     FaceBitSet res( mesh.topology.faceSize() );
     tbb::enumerable_thread_specific<FaceCrossingsBuffers> buffers;
-    const bool selfCut = sortData && sortData->meshAVertsNum == 0 && !sortData->rigidB2A; // along the self-intersections of the mesh
     ParallelFor( segs, buffers, [&] ( size_t i, FaceCrossingsBuffers& buf )
     {
         if ( i > 0 && segs[i - 1].f == segs[i].f )
@@ -1645,7 +1661,7 @@ FaceBitSet findCrossingFaces( const Mesh& mesh, const OneMeshContours& contours,
         auto crosses = [&] { return crossesInFace( buf, mesh, contours, preRes, sortData, faceSegs ); };
         // the boxes clear most faces of a self-cut without the slow exact predicates: the contour points, except at mesh vertices, are the exact
         // ones rounded, which keeps their order along every axis; not with more segments, whose sweep also compares the points of consecutive ones
-        const bool apart = selfCut && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs && !preRes.vertFaces.contains( segs[i].f )
+        const bool apart = isSelfCut( sortData ) && faceSegs.size() <= PlanarTriangulation::cMaxSegmentsInPairs && !preRes.vertFaces.contains( segs[i].f )
             && areBoxesApart( buf.boxes, contours, faceSegs );
         assert( !apart || !crosses() );
         // isolate keeps the nested parallel loops of the sweep from stealing this thread onto another face with the same buffers

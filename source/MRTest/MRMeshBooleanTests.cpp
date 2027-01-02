@@ -664,6 +664,25 @@ TEST( MRMesh, SelfBooleanThreeSpheres )
     EXPECT_NEAR( maxVolume, uni.mesh.volume(), 1e-8 * uni.mesh.volume() );
 }
 
+// three tetrahedra with a vertex at (0, 3, 0), where a face of each crosses the two others, and the last one is the first one turned inside out,
+// so that on the second one both contours go along one line, which does not tell where they cross: without the same point on all three faces,
+// joining their vertices there turns a triangle over
+TEST( MRMesh, SelfBooleanSameCrossingOnThreeFaces )
+{
+    const Triangulation t{ { 2_v, 0_v, 1_v }, { 1_v, 0_v, 3_v }, { 2_v, 1_v, 3_v }, { 3_v, 0_v, 2_v }, { 4_v, 6_v, 5_v }, { 4_v, 5_v, 7_v },
+        { 5_v, 6_v, 7_v }, { 4_v, 7_v, 6_v }, { 8_v, 10_v, 9_v }, { 8_v, 9_v, 11_v }, { 9_v, 10_v, 11_v }, { 8_v, 11_v, 10_v } };
+    const Mesh mesh = Mesh::fromTriangles( { Vector3f{ 1, 1, 1 }, { 2, 1, 1 }, { 0, 3, 0 }, { 2, 0, 1 },
+        { 1, 2, 0 }, { 0, 0, 3 }, { 2, 2, 3 }, { 0, 3, 0 }, { 1, 1, 1 }, { 2, 1, 1 }, { 0, 3, 0 }, { 2, 0, 1 } }, t );
+    FaceMap new2Old;
+    const auto res = selfBoolean( mesh, &new2Old );
+    ASSERT_TRUE( res.has_value() ) << res.error();
+    EXPECT_TRUE( res->topology.checkValidity() );
+    EXPECT_EQ( res->topology.findNumHoles(), 0 );
+    expectSelfBooleanFaceMap( mesh, *res, new2Old );
+    for ( auto f : res->topology.getValidFaces() )
+        EXPECT_GT( dot( res->dirDblArea( f ), mesh.dirDblArea( new2Old[f] ) ), -1e-5f );
+}
+
 // segments of the contours that cross with their boxes apart: they end at mesh vertices, where the contour points are not the exact ones rounded
 TEST( MRMesh, SelfBooleanCrossingAtVertices )
 {

@@ -2117,6 +2117,10 @@ TEST( MRMesh, ForceFillCrossingsFoldVertex )
                         crossings.autoResizeSet( v );
             EXPECT_EQ( crossings.count(), 2 ) << "face " << f;
         }
+        // the three faces of each of the two crossings have the same point
+        const auto first = split.points.begin() + all.points.size(), end = split.points.end();
+        for ( auto p = first; p != end; ++p )
+            EXPECT_EQ( std::count( first, end, *p ), 3 );
     } ) );
     const auto& [plain, forced] = bad;
     EXPECT_EQ( plain.count(), 2 );

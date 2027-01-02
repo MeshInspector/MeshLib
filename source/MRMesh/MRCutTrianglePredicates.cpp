@@ -900,14 +900,39 @@ CrossingExact crossingExact( const std::array<PreciseVertCoords, 3> & t, const s
     return res;
 }
 
+/// the crossing n / d of the cuts of triangle t by the planes P and Q (see crossingExact), or, if they are parallel before the perturbation, its limit
+/// as eps -> 0: the coefficients of the perturbed n and d at the lowest degree of their terms; d is zero if the crossing goes to infinity,
+/// out of the triangle, or if the cuts stay parallel
+CrossingExact crossingOrLimit( const std::array<PreciseVertCoords, 3> & t, const std::array<PreciseVertCoords, 3> & P,
+    const std::array<PreciseVertCoords, 3> & Q )
+{
+    if ( const auto x = crossingExact( t, P, Q ); x.d.sign() != 0 )
+        return x;
+    SosVerts r;
+    const auto vs = r.add( PreciseCutPoint{ .tri = P, .tri2 = Q }, t );
+    const auto ps = r.stages();
+    return ps.firstStage( [&] ( int s ) -> std::optional<CrossingExact>
+    {
+        // n and d are zero at the previous stage, if any, so the vertex of this one alone gives their terms of its place, if d has one (see Stage)
+        auto x = sosCrossing( { ps, s, true }, vs );
+        if ( s > 1 && leadOf( x.d ).first != ps.place( s ) ) // at stage 1, no other vertex is perturbed
+            x = sosCrossing( { ps, s }, vs );
+        std::int64_t lowest = cMaxPolyDAll; // of the terms of n and d, as the later stages add only larger ones
+        for ( const auto * p : { &x.n[0], &x.n[1], &x.n[2], &x.d } )
+            if ( !p->empty() )
+                lowest = std::min( lowest, p->get().front().first );
+        if ( lowest == cMaxPolyDAll )
+            return {}; // n and d are still zero
+        auto coef = [&] ( const SosPoly256 & p ) { return !p.empty() && p.get().front().first == lowest ? p.get().front().second : FastInt256(); };
+        return CrossingExact{ { coef( x.n[0] ), coef( x.n[1] ), coef( x.n[2] ) }, coef( x.d ) };
+    } ).value_or( CrossingExact{} );
+}
+
 /// a crossing of two cuts with its exact data
 struct CrossingData
 {
     WideCoords exact; // of the crossing, or of its limit if the cuts are parallel before the perturbation
-    // n and d of the crossing, or their leading coefficients at the degree of the limit (see addCrossing_); all zero for the limit
-    // in a triangle with a zero normal, or for a failed point
-    CrossingExact parts;
-    int dSign = 0; // the sign of the perturbed d (see crossingExact), which tells the sides of the planes (see crossingSideOfPlane_)
+    CrossingExact parts; // the same point with all three coordinates and the sign of d, which tells the sides of the planes (see crossingSideOfPlane_)
 };
 
 /// M = dot( m, n ) - offset * d for the parts of a crossing of two cuts (see CrossingData) and the plane with normal m and offset dot( m, R0 ),
@@ -1597,7 +1622,7 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
     };
     // the crossing is another point also after the perturbation if both triangles have a corner of this triangle, which they cross at;
     // triangles with two common vertices come as the crossing of their edge (see addPoint), and three are the same triangle, while distinct
-    // triangles in one plane give parallel cuts, which cross at the limit of their perturbed crossing (see below)
+    // triangles in one plane give parallel cuts, which cross at the limit of their perturbed crossing (see crossingOrLimit)
     const int numCommon = int( hasVert( p.tri, p.tri2[0].id ) ) + int( hasVert( p.tri, p.tri2[1].id ) ) + int( hasVert( p.tri, p.tri2[2].id ) );
     auto atCorner = [&]
     {
@@ -1606,88 +1631,17 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
                 return true;
         return false;
     };
-    bool valid = distinctIds( p.tri ) && distinctIds( p.tri2 ) && numCommon < 2 && !alongSide( p.tri ) && !alongSide( p.tri2 ) && !atCorner();
-    if ( valid )
-        c.parts = crossingExact( tri_, p.tri, p.tri2 );
-    if ( valid && c.parts.d.sign() != 0 )
-    {
-        c.dSign = c.parts.d.sign();
-        c.exact = { c.parts.n[kx_], c.parts.n[ky_], c.parts.d };
-    }
-    else if ( valid )
-    {
-        // the cuts are parallel before the perturbation, and only the perturbation makes them cross: as eps -> 0, the crossing tends to the point
-        // where the leading term of the denominator meets the terms of the numerators of the same degree, as no terms of the numerators of a lower
-        // degree are there unless the crossing goes away to infinity, out of the triangle, which is invalid
-        c.parts = {};
-        valid = false;
-        SosVerts r;
-        const auto vs = r.add( p, tri_ );
-        const auto ps = r.stages();
-        (void)ps.firstStage( [&] ( int s )
-        {
-            // the denominator and the numerators are zero at the previous stage (see below), so the vertex of this stage alone gives
-            // their terms of the place of the stage, if the denominator has one (see Stage)
-            for ( const bool alone : { true, false } )
-            {
-                if ( alone && s == 1 )
-                    continue; // the same as all vertices perturbed
-                const auto x = sosCrossing( { ps, s, alone }, vs );
-                if ( x.d.empty() )
-                {
-                    if ( alone )
-                        continue;
-                    // still parallel at this stage: the crossing goes to infinity if a numerator is not zero, since every term
-                    // of the denominator at a later stage has a degree of at least the place of that stage, above every term found now
-                    return !x.n[kx_].empty() || !x.n[ky_].empty();
-                }
-                const auto & [deg, cd] = x.d.get().front();
-                if ( alone && deg != ps.place( s ) )
-                    continue;
-                // the coefficients of the terms of degree deg of all components of n, by the axes, zero for a component without one
-                const int kz = 3 - kx_ - ky_;
-                std::array<FastInt256, 3> n;
-                for ( int k = 0; k < 3; ++k )
-                {
-                    const auto & num = x.n[k];
-                    if ( num.empty() )
-                        continue;
-                    const auto & [numDeg, numCoef] = num.get().front();
-                    if ( numDeg < deg && k != kz )
-                        return true; // at infinity: stays invalid
-                    assert( numDeg >= deg || normal_[kz] == 0 ); // see below
-                    if ( numDeg == deg )
-                        n[k] = numCoef;
-                }
-                c.dSign = cd.sign();
-                c.exact = { n[kx_], n[ky_], cd };
-                // the leading coefficients give the side of a plane at the limit, as the exact parts at an exact crossing (see crossingSideOfPlane_),
-                // if the exact normal of this triangle is not zero: n[kx] and n[ky] have no terms below deg (see above), and n[kz] has none either,
-                // since dot( nt, n ) = at * d identically (see crossingExact), so nt[kz] * n[kz] = at * d - nt[kx] * n[kx] - nt[ky] * n[ky] has none,
-                // while nt[kz] has the constant term normal_[kz], the largest component of the exact normal, not zero then; so for any plane R,
-                // M = dot( m, n ) - dot( m, R0 ) * d with the perturbed normal m and vertex R0 has no terms below deg, and its term of degree deg
-                // is M0 = dot( m, n0 ) - dot( m, R0 ) * d0 with the unperturbed m and R0 and the coefficients n0 and d0 of n and d at deg, since
-                // the perturbation adds only terms of positive degrees to m and R0; with the vertices of R added, as in sosCrossingSide,
-                // the degrees of the terms change, but neither their order, by the weights of the vertices from the largest id down
-                // (see getPointDegrees), nor their coefficients; so M0, if not zero, has the sign of M that sosCrossingSide finds, and the side
-                // follows with dSign as at an exact crossing; n0 and d0 are below 2^224 and 2^192, as all the coefficients are (see SosVec),
-                // so M0 is below 2^289 as there; with a zero normal, nt[kz] has no constant term, and the parts stay zero, for sosCrossingSide
-                if ( normal_[kz] != 0 )
-                    c.parts = { n, cd };
-                valid = true;
-                return true;
-            }
-            return false;
-        } );
-    }
-    if ( !valid )
+    if ( distinctIds( p.tri ) && distinctIds( p.tri2 ) && numCommon < 2 && !alongSide( p.tri ) && !alongSide( p.tri2 ) && !atCorner() )
+        c.parts = crossingOrLimit( tri_, p.tri, p.tri2 );
+    if ( c.parts.d.sign() == 0 )
     {
         // repeated ids, a triangle taken twice, along a side or this one, cuts crossing at a corner, or cuts that do not cross also after
         // the perturbation, or whose crossing goes to infinity
         fail_();
-        c.dSign = 1;
-        c.exact = { FastInt256( tri_[0].pt[kx_] ), FastInt256( tri_[0].pt[ky_] ), FastInt256( 1 ) }; // any point, since the answers are arbitrary now
+        const auto & q = tri_[0].pt;
+        c.parts = { { FastInt256( q.x ), FastInt256( q.y ), FastInt256( q.z ) }, FastInt256( 1 ) }; // any point, since the answers are arbitrary now
     }
+    c.exact = { c.parts.n[kx_], c.parts.n[ky_], c.parts.d };
     if ( c.exact.d.sign() < 0 )
     {
         c.exact.nx = -c.exact.nx;
@@ -1701,14 +1655,11 @@ void CutTrianglePredicates::addCrossing_( VertId v, const PreciseCutPoint & p )
 #ifndef NDEBUG
     // that the crossing is inside the triangle stays the caller's precondition, checked in Debug only; it may be on a side in the limit
     // of parallel cuts, whose crossing after the perturbation is inside
-    if ( valid )
-    {
-        auto corner = [&] ( int i ) { return WideCoords{ FastInt256( tri_[i].pt[kx_] ), FastInt256( tri_[i].pt[ky_] ), FastInt256( 1 ) }; };
-        for ( int i = 0; i < 3; ++i )
-            assert( orientWide( corner( i ), corner( ( i + 1 ) % 3 ), c.exact ) >= 0 );
-        // the parts are on the plane of this triangle, the limit as the exact crossing, as dot( nt, n ) = at * d gives (see above)
-        assert( planeValue( c.parts, normal_, normalDot( normal_, Vector3i64( tri_[0].pt ) ) ).sign() == 0 );
-    }
+    auto corner = [&] ( int i ) { return WideCoords{ FastInt256( tri_[i].pt[kx_] ), FastInt256( tri_[i].pt[ky_] ), FastInt256( 1 ) }; };
+    for ( int i = 0; i < 3; ++i )
+        assert( orientWide( corner( i ), corner( ( i + 1 ) % 3 ), c.exact ) >= 0 );
+    // the parts are on the plane of this triangle, the limit as the exact crossing, as dot( nt, n ) = at * d gives (see crossingExact)
+    assert( planeValue( c.parts, normal_, normalDot( normal_, Vector3i64( tri_[0].pt ) ) ).sign() == 0 );
 #endif
 }
 
@@ -1848,7 +1799,7 @@ std::optional<Vector2i> CutTrianglePredicates::directionAlongCut_( VertId p, Ver
         if ( side == 0 )
             return {}; // q is on both cuts
         // orient3d is true where m.( q - X ) < 0
-        const int t = ( k == 0 ? -side : side ) * impl_->crossings[x.crossing].dSign;
+        const int t = ( k == 0 ? -side : side ) * impl_->crossings[x.crossing].parts.d.sign();
         const auto dir = lineDirection_( { .plane = cut } );
         if ( dir == Vector2i() )
             return {}; // the planes coincide also after the perturbation, which needs repeated ids
@@ -2153,9 +2104,8 @@ int CutTrianglePredicates::sideOfPlane_( const std::array<PreciseVertCoords, 3> 
 
 /// sideOfPlane_ for a crossing X = n / d of two cuts (see crossingExact) and the plane R with normal m: the sign of m.( X - R0 ) is that
 /// of M * d for M = dot( m, n ) - dot( m, R0 ) * d (see planeValue), with the leading coefficients of the perturbed n and d at the limit
-/// of cuts parallel before the perturbation (see addCrossing_); or of the perturbed polynomials if M is zero: for the planes of four triangles
-/// through one point (common in CAD meshes), for a plane through the limit (as the other triangles in the plane of both cuts are), and for
-/// the limit in a triangle with a zero normal, whose parts are zero
+/// of cuts parallel before the perturbation (see crossingOrLimit); or of the perturbed polynomials if M is zero: for the planes of four triangles
+/// through one point (common in CAD meshes), and for a plane through the limit (as the other triangles in the plane of both cuts are)
 int CutTrianglePredicates::crossingSideOfPlane_( const std::array<PreciseVertCoords, 3> & plane, VertId x ) const
 {
     const auto & pt = impl_->points[x];
@@ -2163,6 +2113,8 @@ int CutTrianglePredicates::crossingSideOfPlane_( const std::array<PreciseVertCoo
         return 0; // on the cut by the plane
     const auto & c = impl_->crossings[pt.crossing];
     const auto m = normalOf( plane );
+    // at the limit, this is the leading coefficient of the perturbed M, if not zero: the parts are the coefficients of n and d at their lowest degree
+    // (see crossingOrLimit), the lowest one also with the vertices of the plane (see getPointDegrees), and the perturbation of m and R0 adds only larger ones
     int s = planeValue( c.parts, m, normalDot( m, Vector3i64( plane[0].pt ) ) ).sign();
     if ( s == 0 )
         s = sosCrossingSide( pt.def, tri_, plane );
@@ -2172,7 +2124,7 @@ int CutTrianglePredicates::crossingSideOfPlane_( const std::array<PreciseVertCoo
         return 1;
     }
     // orient3d is true where m.( X - R0 ) < 0
-    return s * c.dSign < 0 ? 1 : -1;
+    return s * c.parts.d.sign() < 0 ? 1 : -1;
 }
 
 int CutTrianglePredicates::exactOrient_( VertId a, VertId b, VertId c ) const
@@ -2517,6 +2469,15 @@ bool CutTrianglePredicates::ccwFromBehind( VertId b, VertId pivot ) const
     if ( const auto d = coincidentDirection_( pivot, b ) )
         return d->y != 0 ? d->y < 0 : d->x > 0;
     return false; // the failure: points defined alike, not told apart by their shifts
+}
+
+Vector3d findThreeTrianglesIntersection( const std::array<PreciseVertCoords, 3> & a, const std::array<PreciseVertCoords, 3> & b,
+    const std::array<PreciseVertCoords, 3> & c )
+{
+    const auto x = crossingOrLimit( a, b, c );
+    assert( x.d.sign() != 0 );
+    const double d = toDouble( x.d );
+    return { toDouble( x.n[0] ) / d, toDouble( x.n[1] ) / d, toDouble( x.n[2] ) / d };
 }
 
 #if __GNUC__ >= 12

@@ -936,9 +936,10 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         return t ? preciseOtherTri( t, *sortData ) : std::array<PreciseVertCoords, 3>{}; // invalid ids for an edge along a side
     };
 
+    const bool selfCut = sortData && sortData->meshAVertsNum == 0 && !sortData->rigidB2A; // along the self-intersections of the mesh
     // the faces are independent, so find their crossings in parallel
     Vector<std::optional<Vector<EdgePair>>> crossings( faces.size() );
-    Vector<Vector<Vector3f>> points( faces.size() ); // the points of the crossings, only for a cut along self-intersections
+    Vector<Vector<Vector3f>> crossingPoints( faces.size() ); // only if selfCut
     ParallelFor( crossings, [&] ( size_t k )
     {
         const auto& cf = faces[k];
@@ -951,11 +952,10 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         {
             const auto tri = preciseOwnTri( cf.verts, mesh, *sortData );
             crossings[k] = PlanarTriangulation::findCrossings( mesh, loops, tri, [&] ( VertId v ) { return exact.point( cf, tri, v ); }, cutOf );
-            // along self-intersections, three faces of this mesh cross there, and each of them gets a vertex, which must have the same point
-            // to be joined with the others; the closest points of the edges are arbitrary where the edges go along one line
-            if ( crossings[k] && sortData->meshAVertsNum == 0 )
+            // three faces of this mesh cross there, each with its own vertex, and selfBoolean joins the three, so they must have the same point
+            if ( crossings[k] && selfCut )
                 for ( const auto& [a, b] : *crossings[k] )
-                    points[k].push_back( Vector3f( findThreeTrianglesIntersection( tri, cutOf( a.undirected() ), cutOf( b.undirected() ) )
+                    crossingPoints[k].push_back( Vector3f( findThreeTrianglesIntersection( tri, cutOf( a.undirected() ), cutOf( b.undirected() ) )
                         / sortData->converter.invRange + sortData->converter.center ) );
             return;
         }
@@ -990,8 +990,8 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
             continue;
         const VertId firstVert( tp.vertSize() );
         splitCrossings( mesh, *crossings[k], faces[k].f, pieces, new2OldEdgeMap );
-        for ( int i = 0; i < points[k].size(); ++i )
-            mesh.points[firstVert + i] = points[k][i];
+        for ( int i = 0; i < crossingPoints[k].size(); ++i )
+            mesh.points[firstVert + i] = crossingPoints[k][i];
         badFaces.reset( faces[k].f );
         if ( sortData )
             for ( const auto& [a, b] : *crossings[k] )

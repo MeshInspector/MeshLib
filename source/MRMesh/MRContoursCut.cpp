@@ -848,23 +848,16 @@ void connectLoneContours( Mesh& mesh, const Vector<CutFace>& loneFaces, const Pr
 
 // splits both edges (without faces) of every crossing at one new vertex shared by them, in the order that findCrossings gives (along every edge);
 // adds the pieces of every split edge to `pieces` in the order along the edge, the last one keeping the id of the edge
-// \param points the points of the new vertices; if empty, the middles of the closest points of the edges
-void splitCrossings( Mesh& mesh, const Vector<EdgePair>& crossings, const Vector<Vector3f>& points, FaceId oldFace,
-    HashMap<UndirectedEdgeId, EdgePath>& pieces, NewEdgesMap* new2OldEdgeMap )
+void splitCrossings( Mesh& mesh, const Vector<EdgePair>& crossings, FaceId oldFace, HashMap<UndirectedEdgeId, EdgePath>& pieces,
+    NewEdgesMap* new2OldEdgeMap )
 {
     auto& tp = mesh.topology;
-    // the points of the new vertices, which splitEdge adds in this order, before the edges change
+    // the points of the new vertices, which splitEdge adds in this order: in the middle of the closest points of the edges, before they change
     VertId v( tp.vertSize() );
-    for ( int i = 0; i < crossings.size(); ++i )
+    for ( const auto& [a, b] : crossings )
     {
-        auto& p = mesh.points.autoResizeAt( v++ );
-        if ( !points.empty() )
-            p = points[i];
-        else
-        {
-            const auto cp = findTwoLineSegmClosestPoints( LineSegm3d( mesh.edgeSegment( crossings[i].first ) ), LineSegm3d( mesh.edgeSegment( crossings[i].second ) ) );
-            p = Vector3f( 0.5 * ( cp.a + cp.b ) );
-        }
+        const auto cp = findTwoLineSegmClosestPoints( LineSegm3d( mesh.edgeSegment( a ) ), LineSegm3d( mesh.edgeSegment( b ) ) );
+        mesh.points.autoResizeAt( v++ ) = Vector3f( 0.5 * ( cp.a + cp.b ) );
     }
 
     for ( const auto& [lower, upper] : crossings )
@@ -945,7 +938,7 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
 
     // the faces are independent, so find their crossings in parallel
     Vector<std::optional<Vector<EdgePair>>> crossings( faces.size() );
-    Vector<Vector<Vector3f>> points( faces.size() ); // the points of the crossings, if known here
+    Vector<Vector<Vector3f>> points( faces.size() ); // the points of the crossings, only for a cut along self-intersections
     ParallelFor( crossings, [&] ( size_t k )
     {
         const auto& cf = faces[k];
@@ -996,7 +989,9 @@ void insertCrossings( Mesh& mesh, const Vector<CutFace>& faces, PreCutResult& pr
         if ( !crossings[k] || crossings[k]->empty() )
             continue;
         const VertId firstVert( tp.vertSize() );
-        splitCrossings( mesh, *crossings[k], points[k], faces[k].f, pieces, new2OldEdgeMap );
+        splitCrossings( mesh, *crossings[k], faces[k].f, pieces, new2OldEdgeMap );
+        for ( int i = 0; i < points[k].size(); ++i )
+            mesh.points[firstVert + i] = points[k][i];
         badFaces.reset( faces[k].f );
         if ( sortData )
             for ( const auto& [a, b] : *crossings[k] )

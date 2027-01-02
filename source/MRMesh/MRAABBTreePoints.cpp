@@ -154,6 +154,8 @@ template<typename F>
 Vector<Piece> sortByCells( const VertCoords & points, const Box3f & gridBox, int numPoints, size_t numChunks, F && forChunk, Buffer<Point> & cells )
 {
     MR_TIMER;
+    if ( !gridBox.valid() ) // some coordinate is NaN in all points of the sample
+        return {};
     const auto size = gridBox.size();
     // if the points are on a surface, then a cell has about 12000 of them
     const int gridSize = std::clamp( int( std::sqrt( numPoints / 12000.0f ) ), 8, 64 );

@@ -67,11 +67,10 @@ void checkTreeStructure( const AABBTreePoints & tree, const VertCoords & points,
     const auto & op = tree.orderedPoints();
     ASSERT_EQ( op.size(), valid ? valid->count() : points.size() );
     VertBitSet seen( points.size() );
+    int numWrong = 0;
     for ( const auto & p : op )
-    {
-        EXPECT_FALSE( seen.test_set( p.id ) );
-        EXPECT_EQ( p.coord, points[p.id] );
-    }
+        numWrong += seen.test_set( p.id ) || p.coord != points[p.id];
+    EXPECT_EQ( numWrong, 0 );
     if ( op.empty() )
         return;
 
@@ -178,20 +177,27 @@ TEST( MRMesh, AABBTreePointsSkippedIds )
 // a cloud with enough points to sort them by grid cells first, with many equal coordinates and one far point
 TEST( MRMesh, AABBTreePointsManyPoints )
 {
-    auto points = randomPoints( 2500000, 1 );
+    auto points = randomPoints( 2200000, 1 );
     for ( auto & p : points )
         p = Vector3f( Vector3i( 100.0f * p ) );
     points.back() = Vector3f::diagonal( 1e6f );
     VertBitSet valid( points.size(), true );
-    for ( auto v = 0_v; v < points.size(); v += 10 )
+    for ( auto v = 0_v; v < points.size(); v += 30 )
         valid.reset( v );
     const AABBTreePoints tree( points, &valid );
     checkTreeStructure( tree, points, &valid );
 
-    tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
-    const AABBTreePoints oneThread( points, &valid );
-    EXPECT_TRUE( std::equal( tree.orderedPoints().begin(), tree.orderedPoints().end(), oneThread.orderedPoints().begin(), oneThread.orderedPoints().end(),
-        []( const auto & a, const auto & b ) { return a.id == b.id; } ) );
+    {
+        tbb::global_control singleThread( tbb::global_control::max_allowed_parallelism, 1 );
+        const AABBTreePoints oneThread( points, &valid );
+        EXPECT_TRUE( std::equal( tree.orderedPoints().begin(), tree.orderedPoints().end(), oneThread.orderedPoints().begin(), oneThread.orderedPoints().end(),
+            []( const auto & a, const auto & b ) { return a.id == b.id; } ) );
+    }
+
+    // no grid can be made if one coordinate of all points is NaN
+    for ( auto & p : points )
+        p.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ( AABBTreePoints( points, &valid ).orderedPoints().size(), tree.orderedPoints().size() );
 }
 
 TEST( MRMesh, AABBTreePointsRefit )

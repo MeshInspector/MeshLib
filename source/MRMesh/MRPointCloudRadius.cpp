@@ -20,7 +20,7 @@ float findAvgPointsRadius( const PointCloud& pointCloud, int avgPoints, int samp
     assert( avgPoints > 0 );
     assert( samples > 0 );
     const auto totalPoints = std::int64_t( pointCloud.validPoints.count() );
-    const auto numSamples = std::min( std::int64_t( samples ), totalPoints );
+    const auto numSamples = std::min( std::int64_t( std::max( samples, 1 ) ), totalPoints );
     Vector<VertId> sampleIds;
     sampleIds.reserve( numSamples );
     std::int64_t rank = 0, nextSampleRank = 0;

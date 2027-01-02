@@ -7,7 +7,6 @@
 #include "MRSelectByKey.hpp"
 #include "MRSimd4.hpp"
 #include "MRPch/MRTBB.h"
-#include <tbb/parallel_invoke.h>
 #include <algorithm>
 #include <bit>
 #include <cfloat>
@@ -55,9 +54,9 @@ inline void setPoint( Point & p, const Vector3f & coord, VertId id )
 constexpr int cParallelPoints = 8192;
 /// the box of at least this many points is computed in parallel
 constexpr int cParallelBox = 1 << 17;
-/// a cloud of at least this many points is sorted by the cells of a grid before the splits
+/// a cloud of at least this many points is first sorted by the cells of a grid
 constexpr int cMinPointsToSortByCells = 1 << 21;
-/// then the nodes of at least this many points are split by moving whole cells, and the smaller ones are copied to their places first
+/// then its nodes of at least this many points are split by moving whole cells, and the points of the smaller ones are first copied to their places
 constexpr int cMinPointsToSplitByCells = 1 << 16;
 
 /// the number of points in the first half of a binary node of n > cLeaf points: the middle rounded up to whole leaves
@@ -130,46 +129,51 @@ private:
     }
 };
 
-/// some points of one grid cell, which are together in the buffer
-struct Piece
+/// some points of one grid cell with their box
+struct CellPiece
 {
-    int first = 0;
+    Point * first = nullptr;
     int n = 0;
     Box3f box;
 };
 
-/// n points of a binary node with their box: in the pieces of the buffer, or already in their places [first, first + n) if there are no pieces
-struct Part
+/// n points of a binary node with their box: in the pieces if there are any, otherwise already in their places [first, first + n) in the tree
+struct NodePoints
 {
     int first = 0;
     int n = 0;
     Box3f box;
-    Vector<Piece> pieces;
+    Vector<CellPiece> pieces;
 };
 
-/// copies the points in the buffer (cells) sorted by the cells of a grid, and returns the cells with points;
-/// the grid covers the box of the sample, the points outside of it are in the cells on its border; forChunk( c, f ) calls f( v ) for all points of c-th chunk;
-/// returns nothing if some cell has too many points of the sample, or some point has a NaN coordinate
+inline bool hasNan( const Vector3f & p ) { return p != p; }
+
+/// sorts the valid points by the cells of a grid in the buffer, and returns the cells with points;
+/// returns nothing if too many points are in one cell, or some have NaN coordinates
 template<typename F>
-Vector<Piece> sortByCells( const VertCoords & points, const Vector<Vector3f> & sample, int numPoints, size_t numChunks, F && forChunk, Buffer<Point> & cells )
+Vector<CellPiece> sortByCells( const VertCoords & points, const VertBitSet & validPoints, int numPoints, size_t numChunks, F && forValidInChunk, Buffer<Point> & pointsByCells )
 {
     MR_TIMER;
+    // odd, because an organized cloud often has 2^k points in a row, and the sample must not be in a few columns
+    const int step = int( validPoints.size() / 4096 ) | 1;
+    Vector<Vector3f> sample;
     Box3f gridBox;
-    for ( const auto & p : sample )
+    for ( auto v = validPoints.find_first(); v; v = validPoints.find_next( v + step - 1 ) )
     {
-        if ( p != p )
+        const auto & p = points[v];
+        if ( hasNan( p ) )
             return {};
+        sample.push_back( p );
         gridBox.include( p );
     }
-    if ( !gridBox.valid() )
-        return {};
+
     const auto size = gridBox.size();
     const auto sortedDims = findSortedBoxDims( gridBox );
     const float length = size[sortedDims[2]], width = size[sortedDims[1]];
-    // if the points are on a surface, then a cell has about 12000 of them
-    const int gridSize = int( std::min( 64.0f, std::sqrt( numPoints / 12000.0f * length / width ) ) ); // 64 if length / width is NaN
+    // at most 64 cells in a row, and about 12000 points in a cell if they are on a surface
+    const int gridSize = int( std::min( 64.0f, std::sqrt( numPoints / 12000.0f * length / width ) ) );
     const float scale = gridSize / length;
-    if ( !( scale > 0 && scale < FLT_MAX ) )
+    if ( !std::isnormal( scale ) ) // the sampled points are all equal, or some are infinite
         return {};
     Vector3i dims;
     for ( int i = 0; i < 3; ++i )
@@ -189,50 +193,126 @@ Vector<Piece> sortByCells( const VertCoords & points, const Vector<Vector3f> & s
         if ( ++numSampled[cellOf( p )] > std::ssize( sample ) / 16 )
             return {};
 
-    // for each chunk and cell: the number of points, then the place of the next one; the last cell is for the points with NaN
-    Vector<Vector<int>> next( numChunks );
-    ParallelFor( next, [&] ( size_t c )
+    Vector<Vector<int>> countsThenPos( numChunks ); // of the cells in each chunk
+    ParallelFor( countsThenPos, [&] ( size_t c )
     {
-        auto & n = next[c];
-        n.resize( numCells + 1 );
-        forChunk( c, [&] ( VertId v )
+        auto & counts = countsThenPos[c];
+        counts.resize( numCells );
+        forValidInChunk( c, [&] ( VertId v )
         {
-            const auto & p = points[v];
-            ++n[p == p ? cellOf( p ) : numCells];
+            if ( const auto & p = points[v]; !hasNan( p ) )
+                ++counts[cellOf( p )];
         } );
     } );
-    Vector<Piece> res;
+    pointsByCells.resize( numPoints );
+    Vector<CellPiece> res;
     int sum = 0;
-    for ( int i = 0; i <= numCells; ++i )
+    for ( int cell = 0; cell < numCells; ++cell )
     {
         const int first = sum;
-        for ( auto & n : next )
-            sum += std::exchange( n[i], sum );
-        const int num = sum - first;
-        if ( i == numCells && num > 0 )
-            return {};
-        if ( num > 0 )
-            res.push_back( { first, num, {} } );
+        for ( auto & chunk : countsThenPos )
+            sum += std::exchange( chunk[cell], sum );
+        if ( sum > first )
+            res.push_back( { pointsByCells.data() + first, sum - first } );
     }
-    cells.resize( numPoints );
-    // touch the pages in order: if they are touched in random order, pinning this memory for CUDA is slow when it is allocated again
+    if ( sum < numPoints ) // the points with NaN are not counted
+        return {};
+
+    // touch the pages in order, otherwise pinning this memory for CUDA is slow when it is allocated again
     constexpr int cPointsInPage = 4096 / sizeof( Point );
-    ParallelFor( 0, ( numPoints - 1 ) / cPointsInPage + 1, [&] ( int page ) { cells[page * cPointsInPage].id = VertId(); } );
-    ParallelFor( next, [&] ( size_t c )
+    ParallelFor( 0, ( numPoints - 1 ) / cPointsInPage + 1, [&] ( int page ) { pointsByCells[page * cPointsInPage].id = VertId(); } );
+    ParallelFor( countsThenPos, [&] ( size_t c )
     {
-        auto & n = next[c];
-        forChunk( c, [&] ( VertId v ) { setPoint( cells[n[cellOf( points[v] )]++], points[v], v ); } );
+        auto & pos = countsThenPos[c];
+        forValidInChunk( c, [&] ( VertId v ) { setPoint( pointsByCells[pos[cellOf( points[v] )]++], points[v], v ); } );
     } );
-    ParallelFor( res, [&] ( size_t i ) { res[i].box = boxOfPoints( cells.data() + res[i].first, res[i].n ); } );
+    ParallelFor( res, [&] ( size_t i ) { res[i].box = boxOfPoints( res[i].first, res[i].n ); } );
     return res;
+}
+
+/// splits the pieces at the median of their points along given dimension between the halves, which have only the numbers of points yet;
+/// only the pieces that can have the median inside are read and partitioned
+void splitPieces( const Vector<CellPiece> & pieces, int splitDim, NodePoints ( &halves )[2] )
+{
+    int nth = halves[0].n;
+    // the median is between its values for the points moved to the min and to the max corners of the boxes of their pieces
+    Vector<std::pair<float, int>> corners( pieces.size() );
+    auto medianOfCorners = [&] ( Vector3f Box3f::* corner )
+    {
+        for ( size_t i = 0; i < pieces.size(); ++i )
+            corners[i] = { ( pieces[i].box.*corner )[splitDim], pieces[i].n };
+        std::sort( corners.begin(), corners.end() );
+        auto it = corners.begin();
+        for ( int numBefore = nth; numBefore >= it->second; ++it )
+            numBefore -= it->second;
+        return it->first;
+    };
+    const float lo = medianOfCorners( &Box3f::min ), hi = medianOfCorners( &Box3f::max );
+
+    auto add = [&] ( int k, const CellPiece & p )
+    {
+        halves[k].pieces.push_back( p );
+        halves[k].box.include( p.box );
+    };
+    Vector<CellPiece> toSplit;
+    int numToSplit = 0;
+    for ( const auto & p : pieces )
+    {
+        if ( p.box.max[splitDim] < lo )
+        {
+            add( 0, p );
+            nth -= p.n;
+        }
+        else if ( p.box.min[splitDim] > hi )
+            add( 1, p );
+        else
+        {
+            toSplit.push_back( p );
+            numToSplit += p.n;
+        }
+    }
+
+    Buffer<float> coords( numToSplit );
+    auto * coordsEnd = coords.data();
+    for ( const auto & p : toSplit )
+        coordsEnd = std::transform( p.first, p.first + p.n, coordsEnd, [splitDim] ( const Point & x ) { return x.coord[splitDim]; } );
+    selectByKey( coords.data(), coords.data() + nth, coordsEnd, [] ( float x ) { return x; } );
+    const float median = coords[nth];
+    auto numEqualInFirst = std::count( coords.data(), coords.data() + nth, median );
+    for ( const auto & p : toSplit )
+    {
+        auto * const last = p.first + p.n;
+        auto * mid = SelectByKey::partition( p.first, last, [=] ( const Point & x ) { return x.coord[splitDim] < median; } );
+        if ( numEqualInFirst > 0 )
+        {
+            auto * const equalEnd = SelectByKey::partition( mid, last, [=] ( const Point & x ) { return x.coord[splitDim] == median; } );
+            const auto numEqual = std::min( numEqualInFirst, equalEnd - mid );
+            mid += numEqual;
+            numEqualInFirst -= numEqual;
+        }
+        if ( const int n = int( mid - p.first ); n > 0 )
+            add( 0, { p.first, n, boxOfPoints( p.first, n ) } );
+        if ( const int n = int( last - mid ); n > 0 )
+            add( 1, { mid, n, boxOfPoints( mid, n ) } );
+    }
+}
+
+/// calls f( i ) for all i in [0, num), in parallel if they have many points together
+template<typename F>
+void forParts( int num, int numPoints, const F & f )
+{
+    if ( numPoints >= cParallelPoints )
+        tbb::parallel_for( 0, num, f );
+    else
+        for ( int i = 0; i < num; ++i )
+            f( i );
 }
 
 /// splits each node in two (or four) at the median of the points along the largest dimension of their box
 class Maker
 {
 public:
-    Maker( Vector<Point> & points, Buffer<Point> & cells, Vector<SimdNode> & nodes, const Shape & shape )
-        : points_( points ), cells_( cells ), nodes_( nodes ), shape_( shape ) {}
+    Maker( Vector<Point> & points, Vector<SimdNode> & nodes, const Shape & shape ) : points_( points ), nodes_( nodes ), shape_( shape ) {}
 
     Box3f boxOf( int first, int n ) const
     {
@@ -253,20 +333,19 @@ public:
         std::sort( points_.data() + first, points_.data() + first + n, [] ( const Point & a, const Point & b ) { return a.id < b.id; } );
     }
 
-    /// makes the node with given index of the points of the part, and all its subtree
-    void make( int idx, Part part )
+    /// makes the node with given index of given points, and all its subtree
+    void make( int idx, NodePoints pts )
     {
-        const int n = part.n;
-        if ( n < cMinPointsToSplitByCells && !part.pieces.empty() )
+        const int n = pts.n;
+        if ( n < cMinPointsToSplitByCells )
         {
-            auto * to = points_.data() + part.first;
-            for ( const auto & p : part.pieces )
-                to = std::copy_n( cells_.data() + p.first, p.n, to );
-            part.pieces.clear();
+            auto * place = points_.data() + pts.first;
+            for ( const auto & p : pts.pieces )
+                place = std::copy_n( p.first, p.n, place );
+            pts.pieces.clear();
         }
-        Part halves[2], halfSlots[2][2];
-        split_( part, halves );
-        // splits the expanded halves
+        NodePoints halves[2], halfSlots[2][2];
+        split_( pts, halves );
         auto makeHalf = [&] ( int k )
         {
             if ( shape_.expand( halves[k].n ) )
@@ -274,14 +353,8 @@ public:
             else
                 halfSlots[k][0] = std::move( halves[k] );
         };
-        if ( n >= cParallelPoints )
-            tbb::parallel_invoke( [&] { makeHalf( 0 ); }, [&] { makeHalf( 1 ); } );
-        else
-        {
-            makeHalf( 0 );
-            makeHalf( 1 );
-        }
-        Part * slots[4];
+        forParts( 2, n, makeHalf );
+        NodePoints * slots[4];
         int ns = 0;
         for ( auto & hs : halfSlots )
             for ( auto & sl : hs )
@@ -322,108 +395,30 @@ public:
             else
                 sortLeaf( s.first, s.n );
         };
-        if ( n >= cParallelPoints )
-            tbb::parallel_for( 0, ns, makeSlot );
-        else
-            for ( int i = 0; i < ns; ++i )
-                makeSlot( i );
+        forParts( ns, n, makeSlot );
     }
 
 private:
     Vector<Point> & points_;
-    Buffer<Point> & cells_;
     Vector<SimdNode> & nodes_;
     const Shape & shape_;
 
-    /// splits the part at firstHalf( n ) of its points along the largest dimension of its box
-    void split_( Part & part, Part ( &halves )[2] )
+    /// splits the points at firstHalf( n ) along the largest dimension of their box
+    void split_( const NodePoints & pts, NodePoints ( &halves )[2] )
     {
-        assert( part.n > cLeaf && part.first % cLeaf == 0 );
-        const int splitDim = findSortedBoxDims( part.box )[Vector3i::elements - 1];
-        const int a = firstHalf( part.n );
-        halves[0].first = part.first;
+        assert( pts.n > cLeaf && pts.first % cLeaf == 0 );
+        const int splitDim = findSortedBoxDims( pts.box )[Vector3i::elements - 1];
+        const int a = firstHalf( pts.n );
+        halves[0].first = pts.first;
         halves[0].n = a;
-        halves[1].first = part.first + a;
-        halves[1].n = part.n - a;
-        if ( !part.pieces.empty() )
-            return splitPieces_( part.pieces, splitDim, halves );
+        halves[1].first = pts.first + a;
+        halves[1].n = pts.n - a;
+        if ( !pts.pieces.empty() )
+            return splitPieces( pts.pieces, splitDim, halves );
         // the points with equal coordinates are not ordered, selectByKey places them the same with any standard library
-        auto * const p = points_.data() + part.first;
-        selectByKey( p, p + a, p + part.n, [splitDim]( const Point & x ) { return x.coord[splitDim]; } );
-        auto setBox = [&] ( Part & h ) { h.box = boxOf( h.first, h.n ); };
-        if ( part.n >= cParallelPoints )
-            tbb::parallel_invoke( [&] { setBox( halves[0] ); }, [&] { setBox( halves[1] ); } );
-        else
-        {
-            setBox( halves[0] );
-            setBox( halves[1] );
-        }
-    }
-
-    /// puts the pieces in the halves; only the pieces that can have the median inside are read and partitioned
-    void splitPieces_( const Vector<Piece> & pieces, int splitDim, Part ( &halves )[2] )
-    {
-        // the median is not greater than the maximum of the first pieces having together more than numLess points
-        Vector<std::pair<float, int>> ends( pieces.size() );
-        auto bound = [&] ( auto && maxOf, int numLess )
-        {
-            for ( size_t i = 0; i < pieces.size(); ++i )
-                ends[i] = { maxOf( pieces[i].box ), pieces[i].n };
-            std::sort( ends.begin(), ends.end() );
-            size_t i = 0;
-            while ( ( numLess -= ends[i].second ) >= 0 )
-                ++i;
-            return ends[i].first;
-        };
-        const float hi = bound( [&] ( const Box3f & b ) { return b.max[splitDim]; }, halves[0].n );
-        const float lo = -bound( [&] ( const Box3f & b ) { return -b.min[splitDim]; }, halves[1].n - 1 );
-
-        auto add = [&] ( int k, const Piece & p )
-        {
-            halves[k].pieces.push_back( p );
-            halves[k].box.include( p.box );
-        };
-        Vector<Piece> mid;
-        int numMid = 0, nth = halves[0].n;
-        for ( const auto & p : pieces )
-        {
-            if ( p.box.max[splitDim] < lo )
-            {
-                add( 0, p );
-                nth -= p.n;
-            }
-            else if ( p.box.min[splitDim] > hi )
-                add( 1, p );
-            else
-            {
-                mid.push_back( p );
-                numMid += p.n;
-            }
-        }
-        Buffer<float> keys( numMid );
-        auto * key = keys.data();
-        for ( const auto & p : mid )
-            for ( int i = 0; i < p.n; ++i )
-                *key++ = cells_[p.first + i].coord[splitDim];
-        selectByKey( keys.data(), keys.data() + nth, keys.data() + numMid, [] ( float x ) { return x; } );
-        const float median = keys[nth];
-        auto numEqual = std::count( keys.data(), keys.data() + nth, median ); // the points equal to the median in the first half
-        for ( const auto & p : mid )
-        {
-            auto * const first = cells_.data() + p.first, * const last = first + p.n;
-            auto * m = SelectByKey::partition( first, last, [=] ( const Point & x ) { return x.coord[splitDim] < median; } );
-            if ( numEqual > 0 )
-            {
-                const auto k = std::min( numEqual, SelectByKey::partition( m, last, [=] ( const Point & x ) { return x.coord[splitDim] == median; } ) - m );
-                m += k;
-                numEqual -= k;
-            }
-            const int n0 = int( m - first );
-            if ( n0 > 0 )
-                add( 0, { p.first, n0, boxOfPoints( first, n0 ) } );
-            if ( n0 < p.n )
-                add( 1, { p.first + n0, p.n - n0, boxOfPoints( m, p.n - n0 ) } );
-        }
+        auto * const p = points_.data() + pts.first;
+        selectByKey( p, p + a, p + pts.n, [splitDim]( const Point & x ) { return x.coord[splitDim]; } );
+        forParts( 2, pts.n, [&] ( int k ) { halves[k].box = boxOf( halves[k].first, halves[k].n ); } );
     }
 };
 
@@ -435,7 +430,7 @@ static void makeTree( const VertCoords & points, const VertBitSet & validPoints,
     MR_TIMER;
 
     const auto & blocks = validPoints.bits();
-    const size_t chunkBlocks = std::max( size_t( 1024 ), blocks.size() / 64 + 1 ); // at most 64 chunks: sortByCells counts the points of each one in all cells
+    const size_t chunkBlocks = std::max( size_t( 1024 ), blocks.size() / 64 + 1 ); // at most 64 chunks: sortByCells has a counter for each chunk and cell
     const size_t numChunks = ( blocks.size() + chunkBlocks - 1 ) / chunkBlocks;
     Vector<int> numValidBefore( numChunks + 1 );
     for ( size_t c = 0; c < numChunks; ++c )
@@ -444,8 +439,7 @@ static void makeTree( const VertCoords & points, const VertBitSet & validPoints,
     if ( numPoints <= 0 )
         return;
 
-    // calls f( v ) for all valid points of the chunk
-    auto forChunk = [&] ( size_t c, auto && f )
+    auto forValidInChunk = [&] ( size_t c, auto && f )
     {
         for ( size_t b = c * chunkBlocks, bEnd = std::min( b + chunkBlocks, blocks.size() ); b < bEnd; ++b )
             for ( auto bits = blocks[b]; bits; bits &= bits - 1 )
@@ -453,32 +447,24 @@ static void makeTree( const VertCoords & points, const VertBitSet & validPoints,
     };
 
     orderedPoints.resizeNoInit( numPoints );
-    Buffer<Point> cells;
-    Part root{ .n = numPoints };
+    const Shape shape( numPoints );
+    Maker maker( orderedPoints, nodes, shape );
+    Buffer<Point> pointsByCells;
+    NodePoints root{ .n = numPoints };
     if ( numPoints >= cMinPointsToSortByCells )
-    {
-        // the step is odd: an organized cloud often has 2^k points in a row, and all points of the sample must not be in a few columns
-        const size_t step = validPoints.size() / 4096 | 1;
-        Vector<Vector3f> sample;
-        for ( size_t i = 0; i < validPoints.size(); i += step )
-            if ( const auto bits = blocks[i / BitSet::bits_per_block] >> ( i % BitSet::bits_per_block ) )
-                sample.push_back( points[VertId( i + std::countr_zero( bits ) )] );
-        root.pieces = sortByCells( points, sample, numPoints, numChunks, forChunk, cells );
-    }
+        root.pieces = sortByCells( points, validPoints, numPoints, numChunks, forValidInChunk, pointsByCells );
+    for ( const auto & p : root.pieces )
+        root.box.include( p.box );
     if ( root.pieces.empty() )
+    {
         ParallelFor( size_t( 0 ), numChunks, [&] ( size_t c )
         {
             int rank = numValidBefore[c];
-            forChunk( c, [&] ( VertId v ) { setPoint( orderedPoints[rank++], points[v], v ); } );
+            forValidInChunk( c, [&] ( VertId v ) { setPoint( orderedPoints[rank++], points[v], v ); } );
         } );
-
-    const Shape shape( numPoints );
-    Maker maker( orderedPoints, cells, nodes, shape );
-    if ( root.pieces.empty() )
-        box = maker.boxOf( 0, numPoints );
-    for ( const auto & p : root.pieces )
-        box.include( p.box );
-    root.box = box;
+        root.box = maker.boxOf( 0, numPoints );
+    }
+    box = root.box;
     if ( numPoints <= cLeaf )
     {
         maker.sortLeaf( 0, numPoints );

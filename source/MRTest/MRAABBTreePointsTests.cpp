@@ -205,7 +205,7 @@ TEST( MRMesh, AABBTreePointsManyPoints )
 {
     auto points = randomPoints( 2200000, 1 );
     for ( auto & p : points )
-        p = Vector3f( Vector3i( 100.0f * p ) );
+        p = Vector3f( Vector3i( 100.0f * p.normalized() ) );
     points.back() = Vector3f::diagonal( 1e6f );
     VertBitSet valid( points.size(), true );
     for ( auto v = 0_v; v < points.size(); v += 30 )

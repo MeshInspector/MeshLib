@@ -31,6 +31,7 @@ def main(argv):
     # the input data must be converted to special wrapper objects
     # NB: the wrapper objects hold *references* to the source data, NOT their copies
     max_bbox = None
+    min_diagonal = float("inf")
     for i in range(input_clouds_num):
         points = mrmeshpy.loadPoints(file_args[i])
         # you may also set an affine transformation for each input as a second argument
@@ -39,6 +40,7 @@ def main(argv):
         bbox = points.getBoundingBox()
         if not max_bbox or bbox.volume() > max_bbox.volume():
             max_bbox = bbox
+        min_diagonal = min(min_diagonal, bbox.diagonal())
 
     # you can set various parameters for the global registration; see the documentation for more info
     sampling_params = mrmeshpy.MultiwayICPSamplingParameters()
@@ -46,13 +48,24 @@ def main(argv):
     sampling_params.samplingVoxelSize = max_bbox.diagonal() * 0.03
 
     icp = mrmeshpy.MultiwayICP(inputs, sampling_params)
-    icp.setParams(mrmeshpy.ICPProperties())
+
+    # first, calculate approximate transformations;
+    # do not ignore the pairs within 5% of the smallest input size, even if most of the pairs are much closer
+    icp_params = mrmeshpy.ICPProperties()
+    icp_params.farDistMin = min_diagonal * 0.05
+    icp_params.distThresholdSq = (min_diagonal * 0.1) ** 2  # Use points pairs with maximum distance specified
+    icp.setParams(icp_params)
 
     # gather statistics
     icp.updateAllPointPairs()
     print_stats(icp)
 
     print("Calculating transformations...")
+    icp.calculateTransformations()
+
+    # continue from the found positions for final refinement, now ignoring all relatively far pairs
+    icp_params.farDistMin = 0
+    icp.setParams(icp_params)
     xfs = icp.calculateTransformations()
     print_stats(icp)
 

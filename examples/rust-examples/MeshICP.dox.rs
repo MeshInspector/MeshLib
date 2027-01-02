@@ -12,13 +12,22 @@ fn main() -> Result<(), String>
     let mut icp_params = ICPProperties::new();
     icp_params.set_dist_threshold_sq((diagonal * 0.1).powi(2)); // Use points pairs with maximum distance specified
     icp_params.set_exit_val(diagonal * 0.003); // Stop when distance reached
+    // Do not ignore the pairs within this distance, even if most of the pairs are much closer;
+    // if the meshes differ a lot in size, use the diagonal of the smaller one here
+    icp_params.set_far_dist_min(diagonal * 0.05);
 
-    // Calculate transformation
+    // Calculate approximate transformation
     let mut icp = ICP::construct_5(
         &MeshOrPoints::construct_mr_mesh(&mesh_floating),
         &MeshOrPoints::construct_mr_mesh(&mesh_fixed),
         &AffineXf3f::new(), &AffineXf3f::new(),
         icp_sampling_voxel_size);
+    icp.set_params(&icp_params);
+    icp.calculate_transformation();
+
+    // Continue from the found position for final refinement, now ignoring all relatively far pairs
+    icp_params.set_far_dist_min(0.0);
+    icp_params.set_exit_val(0.0); // Do not stop early
     icp.set_params(&icp_params);
     let xf = icp.calculate_transformation();
 

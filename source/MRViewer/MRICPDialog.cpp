@@ -4,6 +4,7 @@
 #include "MRUIStyle.h"
 #include "MRRibbonConstants.h"
 #include <MRMesh/MRStringConvert.h>
+#include <MRPch/MRFmt.h>
 #include "imgui.h"
 #include "MRI18n.h"
 
@@ -66,7 +67,16 @@ ChangeFlags drawPairsFormingSettings(
             params.farDistFactor, 0.001f, 1.f, 10.f );
         if ( changed )
             flags |= ChangeFlags::ParamsChanging;
-        UI::setTooltipIfHovered( _tr("Points pair will be counted only if distance between points is lower than root-mean-square distance times this factor.") );
+        UI::setTooltipIfHovered( fmt::format( f_tr( "Points pair will be counted only if distance between points is lower than this factor times the distance that {} of all pairs do not exceed." ),
+            fmt::format( "{}%", params.farDistPercentile ) ) ); // no percent sign in the translated string: "% o" looks like C format there
+        if ( ImGui::IsItemDeactivatedAfterEdit() || ( changed && !ImGui::IsItemActive() ) )
+            flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
+
+        changed = UI::drag<LengthUnit>( _tr("Min Far Distance"), params.farDistMin,
+            objectSize * 1e-4f, 0.f, objectSize ); // constant speed to be able to reach zero
+        if ( changed )
+            flags |= ChangeFlags::ParamsChanging;
+        UI::setTooltipIfHovered( _tr("Far Distance Factor never excludes points pairs with distances up to this value. A positive value can help to find the right position if most of the pairs are already close. Then repeat the registration with zero value for better accuracy.") );
         if ( ImGui::IsItemDeactivatedAfterEdit() || ( changed && !ImGui::IsItemActive() ) )
             flags |= ChangeFlags::ParamsModified | ChangeFlags::PointPairsChanged;
 

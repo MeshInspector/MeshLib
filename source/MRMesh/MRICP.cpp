@@ -9,6 +9,8 @@
 #include "MRBitSetParallelFor.h"
 #include "MRPointCloud.h"
 #include "MRParallelFor.h"
+#include "MRSelectByKey.hpp"
+#include <algorithm>
 #include <numeric>
 
 namespace MR
@@ -51,6 +53,18 @@ size_t deactivateFarPairs( IPointPairs& pairs, float maxDistSq )
             pairs.active.reset( i );
     } );
     return cnt0 - pairs.active.count();
+}
+
+float findMaxPairDistSq( Vector<float>& distSqs, const ICPProperties& prop )
+{
+    if ( distSqs.empty() )
+        return prop.distThresholdSq;
+    const auto n = size_t( double( distSqs.size() ) * std::clamp( prop.farDistPercentile, 0.f, 100.f ) / 100 );
+    const auto percentile = distSqs.data() + std::min( n, distSqs.size() - 1 );
+    selectByKey( distSqs.data(), percentile, distSqs.data() + distSqs.size(), []( float d ) { return d; } );
+    if ( *percentile <= 0 && prop.farDistMin <= 0 )
+        return prop.distThresholdSq; // zero limit would leave only the pairs that do not show any misalignment
+    return std::min( std::max( sqr( prop.farDistFactor ) * *percentile, sqr( prop.farDistMin ) ), prop.distThresholdSq );
 }
 
 
@@ -292,17 +306,17 @@ void ICP::deactivatefarDistPairs_()
 {
     MR_TIMER;
 
-    for ( int i = 0; i < 3; ++i )
-    {
-        const auto avgDist = getMeanSqDistToPoint();
-        const auto maxDistSq = sqr( prop_.farDistFactor * avgDist );
-        if ( maxDistSq >= prop_.distThresholdSq )
-            break;
+    Vector<float> distSqs;
+    distSqs.reserve( getNumActivePairs() );
+    for ( const auto * pairs : { &flt2refPairs_, &ref2fltPairs_ } )
+        for ( size_t idx : pairs->active )
+            distSqs.push_back( pairs->vec[idx].distSq );
 
-        if ( MR::deactivateFarPairs( flt2refPairs_, maxDistSq ) +
-             MR::deactivateFarPairs( ref2fltPairs_, maxDistSq ) <= 0 )
-            break; // nothing was deactivated
-    }
+    const auto maxDistSq = findMaxPairDistSq( distSqs, prop_ );
+    if ( maxDistSq >= prop_.distThresholdSq )
+        return;
+    MR::deactivateFarPairs( flt2refPairs_, maxDistSq );
+    MR::deactivateFarPairs( ref2fltPairs_, maxDistSq );
 }
 
 bool ICP::p2ptIter_()

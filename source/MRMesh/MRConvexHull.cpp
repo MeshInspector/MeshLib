@@ -295,49 +295,38 @@ Mesh makeConvexHull( const PointCloud & in )
 
 Contour2f makeConvexHull( Contour2f points )
 {
-    if ( points.size() < 2 )
-        return points;
-
     // sort points by coordinates to find a start point and to remove duplicates
     std::sort( points.begin(), points.end(), [] ( auto&& a, auto&& b )
     {
         return std::tie( a.y, a.x ) < std::tie( b.y, b.x );
     } );
     points.erase( std::unique( points.begin(), points.end() ), points.end() );
-    const auto& minPoint = points.front();
+    if ( points.size() < 3 )
+        return points;
 
-    // sort points by polar angle and distance to the start point
-    std::sort( points.begin() + 1, points.end(), [&] ( const Vector2f& a, const Vector2f& b )
+    // monotone chain: the right side of the hull in the order of the sorting, then the left side in the opposite order;
+    // the points are not sorted by polar angle, because with rounding errors in cross products that order is not consistent,
+    // which is undefined behavior of std::sort
+    Contour2f res;
+    res.reserve( points.size() + 1 );
+    const auto add = [&res]( const Vector2f& p, size_t minSize )
     {
-        const auto va = a - minPoint, vb = b - minPoint;
-        if ( auto c = cross( va, vb ); c != 0.f )
-            return c > 0.f;
-        return va.lengthSq() > vb.lengthSq();
-    } );
-
-    size_t size = 2;
-    for ( auto i = 2; i < points.size(); ++i )
-    {
-        if ( cross( points[i - 1] - minPoint, points[i - 0] - minPoint ) == 0.f )
+        while ( res.size() >= minSize )
         {
-            assert( ( points[i - 1] - minPoint ).lengthSq() >= ( points[i - 0] - minPoint ).lengthSq() );
-            continue;
-        }
-
-        const auto& p = points[i];
-        while ( size >= 2 )
-        {
-            const auto& a = points[size - 2];
-            const auto& b = points[size - 1];
-            if ( cross( b - a, p - a ) > 0.f )
+            const Vector2d a( res[res.size() - 2] );
+            if ( cross( Vector2d( res.back() ) - a, Vector2d( p ) - a ) > 0 )
                 break;
-            size--;
+            res.pop_back();
         }
-        points[size++] = p;
-    }
-    points.erase( points.begin() + size, points.end() );
-
-    return points;
+        res.push_back( p );
+    };
+    for ( const auto& p : points )
+        add( p, 2 );
+    const size_t minSize = res.size() + 1;
+    for ( size_t i = points.size() - 1; i-- > 0; )
+        add( points[i], minSize );
+    res.pop_back(); // the start point again
+    return res;
 }
 
 } //namespace MR
